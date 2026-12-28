@@ -58,9 +58,21 @@ async function auditSlideDom(page, width, height) {
         const root = document.querySelector('.slide-root') || document.body;
         const overflowY = root.scrollHeight > H + 4;
         const overflowX = root.scrollWidth > W + 4;
+        const imgs = Array.from(document.querySelectorAll('img'));
+        const brokenImages = [];
+        const cutoutRects = [];
+        for (const img of imgs) {
+            if (!img.complete || img.naturalWidth === 0) {
+                brokenImages.push(img.getAttribute('src') || img.alt || 'img');
+            } else if (img.dataset?.cutout === 'true' || img.classList.contains('cutout')) {
+                const r = img.getBoundingClientRect();
+                if (r.width > 0 && r.height > 0) cutoutRects.push({ left: r.left, right: r.right, top: r.top, bottom: r.bottom });
+            }
+        }
         const textNodes = Array.from(document.querySelectorAll('h1,h2,h3,p,li,span,a,div'));
         const samples = [];
         let edgeClipped = false;
+        let cutoutOverlapCount = 0;
         for (const el of textNodes) {
             if (!el.textContent || !el.textContent.trim()) continue;
             if (el.children.length > 0 && !['H1', 'H2', 'H3', 'P', 'SPAN', 'LI'].includes(el.tagName)) continue;
@@ -68,6 +80,13 @@ async function auditSlideDom(page, width, height) {
             if (rect.width <= 0 || rect.height <= 0) continue;
             if (rect.left < 16 || rect.right > W - 16 || rect.top < 16 || rect.bottom > H - 16) {
                 edgeClipped = true;
+            }
+            if (['H1', 'H2', 'H3', 'P', 'LI'].includes(el.tagName)) {
+                for (const cr of cutoutRects) {
+                    const ix = Math.max(0, Math.min(rect.right, cr.right) - Math.max(rect.left, cr.left));
+                    const iy = Math.max(0, Math.min(rect.bottom, cr.bottom) - Math.max(rect.top, cr.top));
+                    if (ix * iy > 4500) cutoutOverlapCount++;
+                }
             }
             const style = getComputedStyle(el);
             let bgStr = style.backgroundColor;
@@ -86,7 +105,16 @@ async function auditSlideDom(page, width, height) {
                 bgColor: bgStr,
             });
         }
-        return { overflowX, overflowY, edgeClipped, scrollHeight: root.scrollHeight, scrollWidth: root.scrollWidth, samples };
+        return {
+            overflowX,
+            overflowY,
+            edgeClipped,
+            brokenImages,
+            cutoutOverlapCount,
+            scrollHeight: root.scrollHeight,
+            scrollWidth: root.scrollWidth,
+            samples,
+        };
     }, { W: width, H: height });
 
     let minContrast = 21;
@@ -105,6 +133,9 @@ async function auditSlideDom(page, width, height) {
         overflowX: metrics.overflowX,
         overflowY: metrics.overflowY,
         edgeClipped: metrics.edgeClipped,
+        brokenImageCount: metrics.brokenImages.length,
+        brokenImages: metrics.brokenImages,
+        cutoutOverlapCount: metrics.cutoutOverlapCount,
         scrollHeight: metrics.scrollHeight,
         scrollWidth: metrics.scrollWidth,
         minContrast: Number(minContrast.toFixed(2)),
@@ -147,7 +178,14 @@ async function main() {
     const browser = await chromium.launch({
         executablePath: process.env.CHROME_PATH || '/usr/bin/chromium',
         headless: true,
-        args: ['--no-sandbox', '--disable-setuid-sandbox', '--disable-dev-shm-usage', '--font-render-hinting=none'],
+        args: [
+            '--no-sandbox',
+            '--disable-setuid-sandbox',
+            '--disable-dev-shm-usage',
+            '--allow-file-access-from-files',
+            '--disable-web-security',
+            '--font-render-hinting=none',
+        ],
     });
 
     const qaSlides = [];
@@ -174,8 +212,10 @@ async function main() {
   @font-face { font-family: 'Caveat'; src: local('Caveat'), url('file:///opt/carousel-fonts/Caveat-Variable.ttf') format('truetype'); font-weight: 400 700; }
   @font-face { font-family: 'Space Grotesk'; src: local('Space Grotesk'), url('file:///opt/carousel-fonts/SpaceGrotesk-Variable.ttf') format('truetype'); font-weight: 300 700; }
   @font-face { font-family: 'Plus Jakarta Sans'; src: local('Plus Jakarta Sans'), url('file:///opt/carousel-fonts/PlusJakartaSans-Variable.ttf') format('truetype'); font-weight: 300 800; }
+  @font-face { font-family: 'Noto Sans Devanagari'; src: local('Noto Sans Devanagari'), url('file:///opt/carousel-fonts/NotoSansDevanagari-Variable.ttf') format('truetype'); font-weight: 100 900; }
+  @font-face { font-family: 'Noto Sans Arabic'; src: local('Noto Sans Arabic'), url('file:///opt/carousel-fonts/NotoSansArabic-Variable.ttf') format('truetype'); font-weight: 100 900; }
   * { box-sizing: border-box; margin: 0; padding: 0; }
-  html, body { width: ${width}px; height: ${height}px; overflow: hidden; background: #ffffff; -webkit-font-smoothing: antialiased; }
+  html, body { width: ${width}px; height: ${height}px; overflow: hidden; background: #ffffff; -webkit-font-smoothing: antialiased; font-family: 'Inter', 'Plus Jakarta Sans', 'Noto Sans Devanagari', 'Noto Sans Arabic', sans-serif; }
   .slide-root { width: ${width}px; height: ${height}px; position: relative; overflow: hidden; }
   ${globalCss}
   ${slideCss}
@@ -185,10 +225,23 @@ async function main() {
 </html>`;
 
             await page.setViewportSize({ width, height });
-            await page.setContent(fullDoc, { waitUntil: 'networkidle', timeout: 25_000 }).catch(async () => {
-                await page.setContent(fullDoc, { waitUntil: 'load', timeout: 15_000 });
+            const slideHtmlFile = path.join('/tmp', `_carousel_slide_${idx}.html`);
+            fs.writeFileSync(slideHtmlFile, fullDoc, 'utf8');
+            await page.goto(`file://${slideHtmlFile}`, { waitUntil: 'load', timeout: 20_000 }).catch(async () => {
+                await page.goto(`file://${slideHtmlFile}`, { waitUntil: 'domcontentloaded', timeout: 15_000 });
             });
             await page.evaluate(() => document.fonts && document.fonts.ready ? document.fonts.ready : Promise.resolve());
+            await page.evaluate(async () => {
+                const imgs = Array.from(document.querySelectorAll('img'));
+                await Promise.all(imgs.map((img) => {
+                    if (img.complete) return Promise.resolve();
+                    return new Promise((res) => {
+                        const timer = setTimeout(res, 6000);
+                        img.addEventListener('load', () => { clearTimeout(timer); res(); }, { once: true });
+                        img.addEventListener('error', () => { clearTimeout(timer); res(); }, { once: true });
+                    });
+                }));
+            });
 
             let qa = await auditSlideDom(page, width, height);
             let repaired = false;
@@ -220,7 +273,11 @@ async function main() {
               ${globalCss}
               ${String(spread?.css || '')}
             </style></head><body>${spreadHtml}</body></html>`;
-            await panoPage.setContent(panoDoc, { waitUntil: 'load', timeout: 15_000 });
+            const panoHtmlFile = path.join('/tmp', `_carousel_pano_${leftIndex}.html`);
+            fs.writeFileSync(panoHtmlFile, panoDoc, 'utf8');
+            await panoPage.goto(`file://${panoHtmlFile}`, { waitUntil: 'load', timeout: 20_000 }).catch(async () => {
+                await panoPage.goto(`file://${panoHtmlFile}`, { waitUntil: 'domcontentloaded', timeout: 15_000 });
+            });
             await panoPage.evaluate(() => document.fonts && document.fonts.ready ? document.fonts.ready : Promise.resolve());
             await panoPage.screenshot({
                 path: path.join(outDir, `slide-${String(leftIndex + 1).padStart(2, '0')}.png`),
@@ -242,8 +299,10 @@ async function main() {
           @font-face { font-family: 'Caveat'; src: local('Caveat'), url('file:///opt/carousel-fonts/Caveat-Variable.ttf') format('truetype'); font-weight: 400 700; }
           @font-face { font-family: 'Space Grotesk'; src: local('Space Grotesk'), url('file:///opt/carousel-fonts/SpaceGrotesk-Variable.ttf') format('truetype'); font-weight: 300 700; }
           @font-face { font-family: 'Plus Jakarta Sans'; src: local('Plus Jakarta Sans'), url('file:///opt/carousel-fonts/PlusJakartaSans-Variable.ttf') format('truetype'); font-weight: 300 800; }
+          @font-face { font-family: 'Noto Sans Devanagari'; src: local('Noto Sans Devanagari'), url('file:///opt/carousel-fonts/NotoSansDevanagari-Variable.ttf') format('truetype'); font-weight: 100 900; }
+          @font-face { font-family: 'Noto Sans Arabic'; src: local('Noto Sans Arabic'), url('file:///opt/carousel-fonts/NotoSansArabic-Variable.ttf') format('truetype'); font-weight: 100 900; }
           * { box-sizing: border-box; margin: 0; padding: 0; -webkit-print-color-adjust: exact !important; print-color-adjust: exact !important; }
-          html, body { width: ${width}px; background: #ffffff; }
+          html, body { width: ${width}px; background: #ffffff; font-family: 'Inter', 'Plus Jakarta Sans', 'Noto Sans Devanagari', 'Noto Sans Arabic', sans-serif; }
           .pdf-page { width: ${width}px; height: ${height}px; position: relative; overflow: hidden; page-break-after: always; }
           .pdf-page:last-child { page-break-after: auto; }
           .slide-root { width: ${width}px; height: ${height}px; position: relative; overflow: hidden; }
@@ -252,7 +311,11 @@ async function main() {
         </style></head><body>${renderedSlideDocs.map((d, i) => `<section class="pdf-page pdf-page-${i}">${d.bodyHtml.includes('slide-root') ? d.bodyHtml : `<div class="slide-root">${d.bodyHtml}</div>`}</section>`).join('')}</body></html>`;
 
         await pdfPage.setViewportSize({ width, height });
-        await pdfPage.setContent(combinedPdfDoc, { waitUntil: 'load', timeout: 25_000 });
+        const pdfHtmlFile = path.join('/tmp', `_carousel_pdf.html`);
+        fs.writeFileSync(pdfHtmlFile, combinedPdfDoc, 'utf8');
+        await pdfPage.goto(`file://${pdfHtmlFile}`, { waitUntil: 'load', timeout: 25_000 }).catch(async () => {
+            await pdfPage.goto(`file://${pdfHtmlFile}`, { waitUntil: 'domcontentloaded', timeout: 15_000 });
+        });
         await pdfPage.evaluate(() => document.fonts && document.fonts.ready ? document.fonts.ready : Promise.resolve());
         await pdfPage.pdf({
             path: path.join(outDir, 'carousel.pdf'),
@@ -273,7 +336,7 @@ async function main() {
         scale,
         slideCount: qaSlides.length,
         pdfGenerated: fs.existsSync(path.join(outDir, 'carousel.pdf')),
-        hasFailures: qaSlides.some((s) => s.overflowX || s.overflowY || s.contrastFailCount > 0),
+        hasFailures: qaSlides.some((s) => s.overflowX || s.overflowY || s.contrastFailCount > 0 || s.brokenImageCount > 0),
         slides: qaSlides,
     };
     fs.writeFileSync(path.join(outDir, 'qa-report.json'), JSON.stringify(report, null, 2));

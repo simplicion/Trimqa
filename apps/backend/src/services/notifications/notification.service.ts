@@ -46,6 +46,7 @@ export function inferNotificationCategory(type: string): NotificationCategory {
     if (t.startsWith('video_render')) return 'videoRenders';
     if (
         t.startsWith('calendar_') ||
+        t.startsWith('carousel_') ||
         t.startsWith('auto_post_') ||
         t.startsWith('social_publish') ||
         t.startsWith('social_post') ||

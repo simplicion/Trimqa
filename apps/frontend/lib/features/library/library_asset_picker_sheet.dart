@@ -112,11 +112,14 @@ class _LibraryAssetPickerSheetState extends ConsumerState<LibraryAssetPickerShee
   Future<void> _uploadNewToFolder() async {
     setState(() => _uploading = true);
     try {
+      final imagesOnly =
+          widget.allowedTypes.length == 1 && widget.allowedTypes.contains(VaultItemType.image);
       final added = await importVideosToLibrary(
         context,
         ref,
         folderId: _currentFolderId,
         includeAudio: widget.allowedTypes.contains(VaultItemType.audio),
+        imagesOnly: imagesOnly,
       );
       if (mounted && added.isNotEmpty) {
         setState(() {
@@ -311,21 +314,6 @@ class _LibraryAssetPickerSheetState extends ConsumerState<LibraryAssetPickerShee
               ],
             ),
           ),
-          if (!online) ...[
-            const SizedBox(height: 8),
-            Container(
-              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
-              decoration: BoxDecoration(
-                color: AppTheme.warning.withValues(alpha: 0.12),
-                borderRadius: BorderRadius.circular(10),
-                border: Border.all(color: AppTheme.warning.withValues(alpha: 0.35)),
-              ),
-              child: Text(
-                'Internet unavailable — browsing saved offline Library items.',
-                style: TextStyle(fontSize: 11.5, color: textPrimary),
-              ),
-            ),
-          ],
           const SizedBox(height: 8),
           Expanded(
             child: (visibleFolders.isEmpty && visibleItems.isEmpty)
@@ -376,21 +364,35 @@ class _LibraryAssetPickerSheetState extends ConsumerState<LibraryAssetPickerShee
                             final statusText = item.isUploading
                                 ? 'Uploading…'
                                 : item.isCompressing
-                                    ? 'Optimizing…'
+                                    ? 'Processing…'
                                     : item.isCloudReady
-                                        ? 'Cloud Ready'
+                                        ? 'Ready'
                                         : 'On Device';
+                            final hasPreviewThumb = item.type == VaultItemType.image &&
+                                item.r2Url != null &&
+                                item.r2Url!.isNotEmpty;
                             return ListTile(
                               key: ValueKey('lib_pick_${item.id}'),
                               leading: Container(
                                 width: 38,
                                 height: 38,
+                                clipBehavior: Clip.antiAlias,
                                 decoration: BoxDecoration(
                                   color: surface,
                                   borderRadius: BorderRadius.circular(10),
                                   border: Border.all(color: checked ? AppTheme.primary : border),
                                 ),
-                                child: Icon(_iconFor(item), color: checked ? AppTheme.primary : textSecondary, size: 19),
+                                child: hasPreviewThumb
+                                    ? Image.network(
+                                        item.r2Url!,
+                                        fit: BoxFit.cover,
+                                        errorBuilder: (_, _, _) => Icon(
+                                          _iconFor(item),
+                                          color: checked ? AppTheme.primary : textSecondary,
+                                          size: 19,
+                                        ),
+                                      )
+                                    : Icon(_iconFor(item), color: checked ? AppTheme.primary : textSecondary, size: 19),
                               ),
                               title: Text(
                                 item.name,

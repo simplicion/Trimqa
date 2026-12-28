@@ -60,6 +60,9 @@ class VaultFolder {
     required this.name,
     this.colorValue = 0xFF18181B, // Monochrome default
     this.parentId,
+    this.kind,
+    this.isProtected = false,
+    this.coverImageUrl,
     DateTime? createdAt,
     DateTime? updatedAt,
   })  : createdAt = createdAt ?? DateTime.now(),
@@ -69,8 +72,13 @@ class VaultFolder {
   final String name;
   final int colorValue;
   final String? parentId;
+  final String? kind;
+  final bool isProtected;
+  final String? coverImageUrl;
   final DateTime createdAt;
   final DateTime updatedAt;
+
+  bool get isRequiredAssetsFolder => isProtected || kind == 'required_assets';
 
   Color get color => Color(colorValue);
 
@@ -78,12 +86,18 @@ class VaultFolder {
     String? name,
     int? colorValue,
     String? parentId,
+    String? kind,
+    bool? isProtected,
+    String? coverImageUrl,
   }) =>
       VaultFolder(
         id: id,
         name: name ?? this.name,
         colorValue: colorValue ?? this.colorValue,
         parentId: parentId ?? this.parentId,
+        kind: kind ?? this.kind,
+        isProtected: isProtected ?? this.isProtected,
+        coverImageUrl: coverImageUrl ?? this.coverImageUrl,
         createdAt: createdAt,
         updatedAt: DateTime.now(),
       );
@@ -93,6 +107,9 @@ class VaultFolder {
         'name': name,
         'colorValue': colorValue,
         'parentId': parentId,
+        if (kind != null) 'kind': kind,
+        'isProtected': isProtected,
+        if (coverImageUrl != null) 'coverImageUrl': coverImageUrl,
         'createdAt': createdAt.toIso8601String(),
         'updatedAt': updatedAt.toIso8601String(),
       };
@@ -102,6 +119,9 @@ class VaultFolder {
         name: jStrOr(j['name'], 'Untitled folder'),
         colorValue: jInt(j['colorValue']) ?? 0xFF18181B,
         parentId: jStr(j['parentId']),
+        kind: jStr(j['kind']),
+        isProtected: j['isProtected'] == true || jStr(j['kind']) == 'required_assets',
+        coverImageUrl: jStr(j['coverImageUrl']),
         createdAt: jDate(j['createdAt']),
         updatedAt: jDate(j['updatedAt']),
       );
@@ -152,6 +172,8 @@ class VaultItem {
     this.tags = const [],
     this.pieceId,
     this.takeIndex,
+    this.isProtected = false,
+    this.protectedReason,
     DateTime? createdAt,
     DateTime? updatedAt,
   })  : createdAt = createdAt ?? DateTime.now(),
@@ -178,6 +200,8 @@ class VaultItem {
   final String? pieceId;
   /// 1-based order of the take within its piece; the editor uses this order.
   final int? takeIndex;
+  final bool isProtected;
+  final String? protectedReason;
   final DateTime createdAt;
   final DateTime updatedAt;
 
@@ -233,6 +257,8 @@ class VaultItem {
     List<String>? tags,
     String? pieceId,
     int? takeIndex,
+    bool? isProtected,
+    String? protectedReason,
   }) =>
       VaultItem(
         id: id,
@@ -254,6 +280,8 @@ class VaultItem {
         tags: tags ?? this.tags,
         pieceId: pieceId ?? this.pieceId,
         takeIndex: takeIndex ?? this.takeIndex,
+        isProtected: isProtected ?? this.isProtected,
+        protectedReason: protectedReason ?? this.protectedReason,
         createdAt: createdAt,
         updatedAt: DateTime.now(),
       );
@@ -278,6 +306,8 @@ class VaultItem {
         'tags': tags,
         'pieceId': pieceId,
         'takeIndex': takeIndex,
+        'isProtected': isProtected,
+        if (protectedReason != null) 'protectedReason': protectedReason,
         'createdAt': createdAt.toIso8601String(),
         'updatedAt': updatedAt.toIso8601String(),
       };
@@ -302,6 +332,8 @@ class VaultItem {
         tags: jStrList(j['tags']),
         pieceId: jStr(j['pieceId']),
         takeIndex: jInt(j['takeIndex']),
+        isProtected: j['isProtected'] == true,
+        protectedReason: jStr(j['protectedReason']),
         createdAt: jDate(j['createdAt']),
         updatedAt: jDate(j['updatedAt']),
       );

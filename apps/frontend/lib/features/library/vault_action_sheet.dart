@@ -356,6 +356,7 @@ Future<List<VaultItem>> importVideosToLibrary(
   WidgetRef ref, {
   String? folderId,
   bool includeAudio = false,
+  bool imagesOnly = false,
 }) async {
   try {
     final targetFolderId = folderId ?? ref.read(activeFolderIdProvider);
@@ -363,7 +364,7 @@ Future<List<VaultItem>> importVideosToLibrary(
     final online = ref.read(outboxProvider).online;
     final added = <VaultItem>[];
 
-    if (includeAudio) {
+    if (includeAudio && !imagesOnly) {
       final picked = await FilePicker.pickFiles(
         type: FileType.custom,
         allowedExtensions: ['mp4', 'mov', 'webm', 'mkv', 'm4v', 'png', 'jpg', 'jpeg', 'webp', 'mp3', 'm4a', 'wav', 'aac', 'ogg', 'flac', 'pdf', 'txt', 'doc', 'docx'],
@@ -413,7 +414,9 @@ Future<List<VaultItem>> importVideosToLibrary(
       }
     } else {
       final picker = ImagePicker();
-      final mediaList = await picker.pickMultipleMedia();
+      final mediaList = imagesOnly
+          ? await picker.pickMultiImage(imageQuality: 92, maxWidth: 2160)
+          : await picker.pickMultipleMedia();
       if (mediaList.isEmpty) return added;
 
       for (final file in mediaList) {
@@ -522,9 +525,9 @@ Future<void> showCreateFolderDialog(
         TextField(
           controller: nameController,
           autofocus: true,
-          maxLength: 15,
-          inputFormatters: [LengthLimitingTextInputFormatter(15)],
-          decoration: fieldDecoration('Folder Name', hint: 'Max 15 characters'),
+          maxLength: 64,
+          inputFormatters: [LengthLimitingTextInputFormatter(64)],
+          decoration: fieldDecoration('Folder Name', hint: 'Up to 64 characters'),
         ),
       ],
     ),

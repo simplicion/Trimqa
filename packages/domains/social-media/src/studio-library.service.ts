@@ -5,6 +5,7 @@
  * Client-generated ids make every push an idempotent upsert. Ids that already belong to another account are refused,
  * never overwritten. Soft deletes immediately reclaim R2 quota and return keys to purge from R2.
  */
+import crypto from 'node:crypto';
 import { getDb } from './publishing/http';
 import { SocialDomainError, notFound, requireUserId } from './tenant-scope';
 
@@ -74,6 +75,38 @@ export function classifyLibraryFilename(filename: string): { type: 'video' | 'im
     else throw invalid(`Unsupported library file extension "${ext}".`);
     const safeFilename = raw.replace(/[^a-zA-Z0-9._-]/g, '_').slice(0, 96) || `asset${ext}`;
     return { type, ext, safeFilename };
+}
+
+export function requiredAssetsFolderId(userId: string, projectId: string | null | undefined): string {
+    const raw = `${userId}:${String(projectId || '').trim()}`;
+    return `req_${crypto.createHash('sha1').update(raw).digest('hex').slice(0, 18)}`;
+}
+
+function extractLibraryIdsFromRefs(refs: unknown[], userId: string, itemsByUrl?: Map<string, string>): string[] {
+    const ids = new Set<string>();
+    for (const raw of refs) {
+        if (!raw) continue;
+        if (typeof raw === 'object') {
+            const o = raw as Record<string, any>;
+            const nested = [o.id, o.assetId, o.libraryAssetId, o.url, o.r2Url, o.remoteUrl];
+            for (const id of extractLibraryIdsFromRefs(nested, userId, itemsByUrl)) ids.add(id);
+            continue;
+        }
+        const s = String(raw).trim();
+        if (!s) continue;
+        if (ID_RE.test(s) && !s.includes('://') && !s.includes('/')) {
+            ids.add(s);
+            continue;
+        }
+        const m = s.match(/library-(?:raw|media)\/([^/]+)\/([^/]+)\//);
+        if (m && m[1] === userId && ID_RE.test(m[2])) {
+            ids.add(m[2]);
+            continue;
+        }
+        const mapped = itemsByUrl?.get(s);
+        if (mapped) ids.add(mapped);
+    }
+    return Array.from(ids);
 }
 
 export class StudioLibraryService {
@@ -242,12 +275,209 @@ export class StudioLibraryService {
         return { usage: await this.getStorageUsage(userId), r2KeysToDelete: Array.from(new Set(keys)) };
     }
 
+    static async ensureRequiredAssetsFolder(userId: string, projectId: string | null, dbOverride?: any) {
+        requireUserId(userId);
+        const scopedProjectId = dbOverride ? projectId : await this.requireProject(userId, projectId);
+        const db = (dbOverride ?? getDb()) as any;
+        const folderId = requiredAssetsFolderId(userId, scopedProjectId);
+        if (typeof db.studioMediaFolder?.findFirst !== 'function') {
+            return { id: folderId, userId, projectId: scopedProjectId, name: 'Required Assets', kind: 'required_assets', isProtected: true };
+        }
+        try {
+            const existing = await db.studioMediaFolder.findFirst({ where: { id: folderId, userId } });
+            if (existing) {
+                if (existing.deletedAt || !existing.isProtected || existing.kind !== 'required_assets' || existing.name !== 'Required Assets') {
+                    await db.studioMediaFolder.updateMany({
+                        where: { id: folderId, userId },
+                        data: { name: 'Required Assets', kind: 'required_assets', isProtected: true, deletedAt: null },
+                    });
+                }
+                return { ...existing, name: 'Required Assets', kind: 'required_assets', isProtected: true, deletedAt: null };
+            }
+            return await db.studioMediaFolder.create({
+                data: {
+                    id: folderId,
+                    userId,
+                    projectId: scopedProjectId,
+                    name: 'Required Assets',
+                    kind: 'required_assets',
+                    isProtected: true,
+                    colorValue: BigInt(0xFF0066FF),
+                    deletedAt: null,
+                },
+            });
+        } catch {
+            return { id: folderId, userId, projectId: scopedProjectId, name: 'Required Assets', kind: 'required_assets', isProtected: true };
+        }
+    }
+
+    static async findProtectedAssetUsage(db: any, userId: string, candidateIds?: string[]): Promise<Map<string, string>> {
+        const usage = new Map<string, string>();
+        if (!db) return usage;
+
+        const targetSet = candidateIds ? new Set(candidateIds) : null;
+        const urlToId = new Map<string, string>();
+        if (typeof db.studioMediaAsset?.findMany === 'function') {
+            const assets: any[] =
+                (await db.studioMediaAsset
+                    .findMany({
+                        where: { userId, deletedAt: null, ...(targetSet ? { id: { in: Array.from(targetSet) } } : {}) },
+                        select: { id: true, r2Url: true, thumbnailUrl: true },
+                    })
+                    .catch(() => [])) || [];
+            for (const a of assets) {
+                if (typeof a.r2Url === 'string' && a.r2Url) urlToId.set(a.r2Url, String(a.id));
+                if (typeof a.thumbnailUrl === 'string' && a.thumbnailUrl) urlToId.set(a.thumbnailUrl, String(a.id));
+            }
+        }
+
+        const markRefs = (refs: unknown[], label: string) => {
+            for (const id of extractLibraryIdsFromRefs(refs, userId, urlToId)) {
+                if (!targetSet || targetSet.has(id)) {
+                    if (!usage.has(id)) usage.set(id, label);
+                }
+            }
+        };
+
+        if (typeof db.carouselTemplate?.findMany === 'function') {
+            const tpls: any[] =
+                (await db.carouselTemplate
+                    .findMany({
+                        where: { userId, isSystem: false },
+                        select: { name: true, referenceAssetIdsJson: true, referenceImageUrlsJson: true },
+                    })
+                    .catch(() => [])) || [];
+            for (const t of tpls) {
+                const label = `Carousel Template "${String(t.name || 'Custom')}"`;
+                markRefs(Array.isArray(t.referenceAssetIdsJson) ? t.referenceAssetIdsJson : [], label);
+                markRefs(Array.isArray(t.referenceImageUrlsJson) ? t.referenceImageUrlsJson : [], label);
+            }
+        }
+
+        if (typeof db.videoAgentStyle?.findMany === 'function') {
+            const styles: any[] =
+                (await db.videoAgentStyle
+                    .findMany({
+                        where: { userId },
+                        select: { name: true, referenceAssets: true },
+                    })
+                    .catch(() => [])) || [];
+            for (const s of styles) {
+                const label = `Editing Style "${String(s.name || 'Custom')}"`;
+                markRefs(Array.isArray(s.referenceAssets) ? s.referenceAssets : [], label);
+            }
+        }
+
+        if (typeof db.carouselRenderSession?.findMany === 'function') {
+            const sessions: any[] =
+                (await db.carouselRenderSession
+                    .findMany({
+                        where: {
+                            userId,
+                            status: { in: ['queued', 'researching', 'sourcing_assets', 'building', 'rendering_slides', 'qa_checking', 'uploading'] },
+                        },
+                        select: { referenceAssetUrlsJson: true },
+                    })
+                    .catch(() => [])) || [];
+            for (const sess of sessions) {
+                markRefs(Array.isArray(sess.referenceAssetUrlsJson) ? sess.referenceAssetUrlsJson : [], 'Active Carousel Job');
+            }
+        }
+
+        return usage;
+    }
+
+    static async linkAssetsToRequiredFolder(userId: string, projectId: string | null, refs: unknown[], dbOverride?: any): Promise<string[]> {
+        requireUserId(userId);
+        if (!Array.isArray(refs) || refs.length === 0) return [];
+        const db = (dbOverride ?? getDb()) as any;
+        const reqFolder = await this.ensureRequiredAssetsFolder(userId, projectId, db);
+        const owned: any[] =
+            (await db.studioMediaAsset
+                ?.findMany?.({
+                    where: { userId, deletedAt: null, ...(projectId ? { projectId } : {}) },
+                    select: { id: true, r2Url: true, tags: true },
+                })
+                .catch(() => [])) || [];
+        const urlToId = new Map<string, string>();
+        for (const row of owned) {
+            if (typeof row.r2Url === 'string' && row.r2Url) urlToId.set(row.r2Url, String(row.id));
+        }
+        const matchedIds = extractLibraryIdsFromRefs(refs, userId, urlToId).filter((aid) =>
+            owned.some((o) => String(o.id) === aid)
+        );
+        if (matchedIds.length > 0 && typeof db.studioMediaAsset?.updateMany === 'function') {
+            await db.studioMediaAsset.updateMany({
+                where: { id: { in: matchedIds }, userId, deletedAt: null },
+                data: { folderId: reqFolder.id },
+            });
+        }
+        return matchedIds;
+    }
+
+    static async cleanupOrphanRequiredAssets(
+        userId: string,
+        projectId: string | null,
+        candidateRefs: unknown[],
+        dbOverride?: any,
+    ): Promise<{ deletedIds: string[]; r2KeysToDelete: string[] }> {
+        requireUserId(userId);
+        if (!Array.isArray(candidateRefs) || candidateRefs.length === 0) {
+            return { deletedIds: [], r2KeysToDelete: [] };
+        }
+        const db = (dbOverride ?? getDb()) as any;
+        const reqFolderId = requiredAssetsFolderId(userId, projectId);
+        const owned: any[] =
+            (await db.studioMediaAsset
+                ?.findMany?.({
+                    where: { userId, deletedAt: null, ...(projectId ? { projectId } : {}) },
+                    select: { id: true, folderId: true, r2Key: true, rawR2Key: true, r2Url: true },
+                })
+                .catch(() => [])) || [];
+        const urlToId = new Map<string, string>();
+        for (const row of owned) {
+            if (typeof row.r2Url === 'string' && row.r2Url) urlToId.set(row.r2Url, String(row.id));
+        }
+        const candidateIds = extractLibraryIdsFromRefs(candidateRefs, userId, urlToId);
+        if (candidateIds.length === 0) return { deletedIds: [], r2KeysToDelete: [] };
+
+        const stillUsed = await this.findProtectedAssetUsage(db, userId, candidateIds);
+        const toDeleteRows = owned.filter(
+            (r) => candidateIds.includes(String(r.id)) && !stillUsed.has(String(r.id)) && String(r.folderId || '') === reqFolderId,
+        );
+        if (toDeleteRows.length === 0) return { deletedIds: [], r2KeysToDelete: [] };
+
+        const r2KeysToDelete: string[] = [];
+        const deletedIds: string[] = [];
+        for (const row of toDeleteRows) {
+            deletedIds.push(String(row.id));
+            if (row.r2Key) r2KeysToDelete.push(String(row.r2Key));
+            if (row.rawR2Key) r2KeysToDelete.push(String(row.rawR2Key));
+        }
+        await db.studioMediaAsset.updateMany({
+            where: { id: { in: deletedIds }, userId },
+            data: { deletedAt: new Date(), rawR2Key: null, r2Key: null, r2Url: null, fileSizeBytes: BigInt(0) },
+        });
+        return { deletedIds, r2KeysToDelete: Array.from(new Set(r2KeysToDelete)) };
+    }
+
     static async softDeleteAsset(userId: string, assetIdInput: string) {
         requireUserId(userId);
         const assetId = id(assetIdInput, 'assetId');
         const db = getDb() as any;
         const existing = await db.studioMediaAsset.findFirst({ where: { id: assetId, userId } });
         if (!existing) throw notFound('Library asset');
+
+        const usage = await this.findProtectedAssetUsage(db, userId, [assetId]);
+        const refReason = usage.get(assetId);
+        if (refReason) {
+            throw new SocialDomainError(
+                'ASSET_IN_USE',
+                409,
+                `Protected file: currently attached to ${refReason}. Delete that template/style first to remove this asset.`
+            );
+        }
+
         const keys = [existing.rawR2Key, existing.r2Key].filter((k): k is string => typeof k === 'string' && k.length > 0);
         await db.studioMediaAsset.update({
             where: { id: assetId },
@@ -259,6 +489,9 @@ export class StudioLibraryService {
     static async pull(userId: string, opts: { projectId?: string | null; since?: string | null } = {}) {
         requireUserId(userId);
         const projectId = await this.requireProject(userId, opts.projectId ?? null);
+        if (projectId && !opts.since) {
+            await this.ensureRequiredAssetsFolder(userId, projectId);
+        }
         const since = opts.since ? new Date(opts.since) : null;
         if (since && Number.isNaN(since.getTime())) throw invalid('since must be an ISO date');
         const where: any = { userId, ...(projectId ? { projectId } : {}), ...(since ? { updatedAt: { gt: since } } : {}) };
@@ -268,7 +501,36 @@ export class StudioLibraryService {
             db.studioMediaAsset.findMany({ where, orderBy: { updatedAt: 'asc' }, take: 5000 }),
             this.getStorageUsage(userId),
         ]);
-        return { folders: folders.map(plain), items: items.map(plain), storage: usage, serverTime: new Date().toISOString() };
+
+        const protectedMap = await this.findProtectedAssetUsage(
+            db,
+            userId,
+            items.filter((i: any) => !i.deletedAt).map((i: any) => String(i.id))
+        );
+
+        // Compute coverImageUrl fallback from first image inside each folder when folder.coverImageUrl is unset
+        const folderCoverFallback = new Map<string, string>();
+        for (const item of items) {
+            if (item.deletedAt || !item.folderId || item.type !== 'image') continue;
+            if (!folderCoverFallback.has(String(item.folderId))) {
+                const candidate = (item.r2Url && String(item.r2Url)) || '';
+                if (candidate) folderCoverFallback.set(String(item.folderId), candidate);
+            }
+        }
+
+        return {
+            folders: folders.map((f: any) => ({
+                ...plain(f),
+                coverImageUrl: f.coverImageUrl || folderCoverFallback.get(String(f.id)) || null,
+            })),
+            items: items.map((i: any) => ({
+                ...plain(i),
+                isProtected: protectedMap.has(String(i.id)),
+                protectedReason: protectedMap.get(String(i.id)) || null,
+            })),
+            storage: usage,
+            serverTime: new Date().toISOString(),
+        };
     }
 
     static async push(userId: string, input: LibrarySyncInput) {
@@ -283,9 +545,10 @@ export class StudioLibraryService {
 
         const folderRows = folders.map((f) => ({
             id: id(f?.id, 'folders[].id'),
-            name: (str(f?.name, 15) ?? 'Untitled').slice(0, 15),
+            name: (str(f?.name, 64) ?? 'Untitled').slice(0, 64),
             colorValue: BigInt(int(f?.colorValue, 0, 0xffffffff)),
             parentId: optId(f?.parentId, 'folders[].parentId'),
+            ...(typeof f?.coverImageUrl === 'string' && f.coverImageUrl.trim() ? { coverImageUrl: f.coverImageUrl.trim().slice(0, 1200) } : {}),
         }));
         const itemRows = items.map((i) => {
             const type = String(i?.type || 'other');
@@ -315,9 +578,76 @@ export class StudioLibraryService {
         ]);
         if (foreignF.length || foreignI.length) throw new SocialDomainError('ID_CONFLICT', 409, 'Some library ids belong to another account.');
 
+        // Guard 1: Protect Required Assets folder & any actively referenced asset from delete or folder eviction.
+        if (delF.length > 0 && typeof db.studioMediaFolder?.findMany === 'function') {
+            const targetFolders: any[] =
+                (await db.studioMediaFolder
+                    .findMany({ where: { id: { in: delF }, userId }, select: { id: true, name: true, kind: true, isProtected: true } })
+                    .catch(() => [])) || [];
+            const lockedFolder = targetFolders.find((f) => f.isProtected || f.kind === 'required_assets');
+            if (lockedFolder) {
+                throw new SocialDomainError(
+                    'PROTECTED_FOLDER',
+                    409,
+                    'Required Assets is a system-protected folder holding template & style references and cannot be deleted.'
+                );
+            }
+            const folderAssetRows: any[] =
+                (await db.studioMediaAsset
+                    .findMany({ where: { userId, folderId: { in: delF }, deletedAt: null }, select: { id: true } })
+                    .catch(() => [])) || [];
+            const folderAssetIds = folderAssetRows.map((r) => String(r.id));
+            if (folderAssetIds.length > 0) {
+                const usage = await this.findProtectedAssetUsage(db, userId, folderAssetIds);
+                if (usage.size > 0) {
+                    const firstReason = Array.from(usage.values())[0];
+                    throw new SocialDomainError(
+                        'ASSET_IN_USE',
+                        409,
+                        `Cannot delete folder containing protected files referenced by ${firstReason}.`
+                    );
+                }
+            }
+        }
+
+        if (delI.length > 0) {
+            const usage = await this.findProtectedAssetUsage(db, userId, delI);
+            if (usage.size > 0) {
+                const firstReason = Array.from(usage.values())[0];
+                throw new SocialDomainError(
+                    'ASSET_IN_USE',
+                    409,
+                    `Protected file is referenced by ${firstReason}. Delete that template/style first to remove this file.`
+                );
+            }
+        }
+
+        if (itemRows.length > 0) {
+            const usage = await this.findProtectedAssetUsage(db, userId, itemRows.map((i) => i.id));
+            for (const item of itemRows) {
+                const refReason = usage.get(item.id);
+                if (!refReason) continue;
+                const existing = await db.studioMediaAsset?.findFirst?.({
+                    where: { id: item.id, userId },
+                    select: { folderId: true, projectId: true },
+                });
+                const reqFolderId = requiredAssetsFolderId(userId, existing?.projectId || projectId);
+                if (existing?.folderId === reqFolderId && item.folderId !== reqFolderId) {
+                    throw new SocialDomainError(
+                        'ASSET_IN_USE',
+                        409,
+                        `Protected file stays in Required Assets while referenced by ${refReason}.`
+                    );
+                }
+            }
+        }
+
         const now = new Date();
         for (const f of folderRows) {
-            const existing = await db.studioMediaFolder.findFirst({ where: { id: f.id, userId }, select: { id: true } });
+            const existing = await db.studioMediaFolder.findFirst({ where: { id: f.id, userId }, select: { id: true, isProtected: true, kind: true } });
+            if (existing?.isProtected || existing?.kind === 'required_assets') {
+                continue; // Do not overwrite system Required Assets metadata from client sync
+            }
             if (existing) await db.studioMediaFolder.updateMany({ where: { id: f.id, userId }, data: { ...f, deletedAt: null } });
             else await db.studioMediaFolder.create({ data: { ...f, userId, projectId } });
         }

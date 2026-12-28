@@ -105,9 +105,12 @@ class _CarouselTemplateDetailSheetState extends State<CarouselTemplateDetailShee
   Widget build(BuildContext context) {
     final tpl = widget.template;
     final hasUrls = tpl.previewSlideUrls.isNotEmpty;
+    final localAssets = tpl.localPreviewAssets;
     final slideCount = hasUrls
         ? tpl.previewSlideUrls.length
-        : (tpl.sampleSlides.isNotEmpty ? tpl.sampleSlides.length : tpl.slideCountDefault);
+        : (localAssets.isNotEmpty
+            ? localAssets.length
+            : (tpl.sampleSlides.isNotEmpty ? tpl.sampleSlides.length : tpl.slideCountDefault));
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -204,6 +207,24 @@ class _CarouselTemplateDetailSheetState extends State<CarouselTemplateDetailShee
             itemCount: slideCount,
             onPageChanged: (i) => setState(() => _pageIndex = i),
             itemBuilder: (_, idx) {
+              final sampleFallback = _SampleSlideFrame(
+                template: tpl,
+                slide: idx < tpl.sampleSlides.length
+                    ? tpl.sampleSlides[idx]
+                    : CarouselSampleSlideV2(
+                        index: idx,
+                        layout: 'bullets',
+                        eyebrow: 'SLIDE ${idx + 1}',
+                        headline: idx == 0 && (widget.customHeadline?.isNotEmpty == true)
+                            ? widget.customHeadline!
+                            : tpl.name,
+                        body: tpl.description,
+                        footerHandle: widget.customBrandLabel ?? '@yourbrand',
+                      ),
+                overrideFirstHeadline: idx == 0 ? widget.customHeadline : null,
+                overrideBrandLabel: widget.customBrandLabel,
+              );
+              final bundled = idx < localAssets.length ? localAssets[idx] : null;
               return Padding(
                 padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
                 child: AspectRatio(
@@ -214,38 +235,17 @@ class _CarouselTemplateDetailSheetState extends State<CarouselTemplateDetailShee
                           child: Image.network(
                             tpl.previewSlideUrls[idx],
                             fit: BoxFit.cover,
-                            errorBuilder: (_, _, _) => _SampleSlideFrame(
-                              template: tpl,
-                              slide: idx < tpl.sampleSlides.length
-                                  ? tpl.sampleSlides[idx]
-                                  : CarouselSampleSlideV2(
-                                      index: idx,
-                                      layout: 'bullets',
-                                      eyebrow: 'SLIDE ${idx + 1}',
-                                      headline: tpl.name,
-                                      body: tpl.description,
-                                      footerHandle: widget.customBrandLabel ?? '@yourbrand',
-                                    ),
-                            ),
+                            errorBuilder: (_, _, _) => bundled != null
+                                ? Image.asset(bundled, fit: BoxFit.cover, errorBuilder: (_, _, _) => sampleFallback)
+                                : sampleFallback,
                           ),
                         )
-                      : _SampleSlideFrame(
-                          template: tpl,
-                          slide: idx < tpl.sampleSlides.length
-                              ? tpl.sampleSlides[idx]
-                              : CarouselSampleSlideV2(
-                                  index: idx,
-                                  layout: 'bullets',
-                                  eyebrow: 'SLIDE ${idx + 1}',
-                                  headline: idx == 0 && (widget.customHeadline?.isNotEmpty == true)
-                                      ? widget.customHeadline!
-                                      : tpl.name,
-                                  body: tpl.description,
-                                  footerHandle: widget.customBrandLabel ?? '@yourbrand',
-                                ),
-                          overrideFirstHeadline: idx == 0 ? widget.customHeadline : null,
-                          overrideBrandLabel: widget.customBrandLabel,
-                        ),
+                      : (bundled != null
+                          ? ClipRRect(
+                              borderRadius: BorderRadius.circular(18),
+                              child: Image.asset(bundled, fit: BoxFit.cover, errorBuilder: (_, _, _) => sampleFallback),
+                            )
+                          : sampleFallback),
                 ),
               );
             },

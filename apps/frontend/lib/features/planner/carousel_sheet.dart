@@ -10,6 +10,7 @@ import '../../core/theme/app_theme.dart';
 import '../../core/util/poll_backoff.dart';
 import '../../core/widgets/common.dart';
 import '../../data/models/autopilot.dart';
+import '../shared_content/carousel_jobs_provider.dart';
 import '../shared_content/carousel_template_picker_sheet.dart';
 import '../shared_content/carousel_v2_models.dart';
 
@@ -65,6 +66,20 @@ class _CarouselSheetState extends ConsumerState<CarouselSheet> {
   int _polls = 0;
 
   @override
+  void initState() {
+    super.initState();
+    Future.microtask(() {
+      final existing = ref.read(carouselJobsProvider.notifier).latestForPieceOrPost(
+            pieceId: widget.pieceId,
+            postId: widget.postId,
+          );
+      if (existing != null && existing.projectId == widget.projectId && mounted) {
+        setState(() => _session = existing.session);
+      }
+    });
+  }
+
+  @override
   void dispose() {
     _timer?.cancel();
     super.dispose();
@@ -110,8 +125,17 @@ class _CarouselSheetState extends ConsumerState<CarouselSheet> {
         postId: widget.postId,
       );
       if (!mounted) return;
-      setState(() => _session = session);
-      _schedule();
+      ref.read(carouselJobsProvider.notifier).trackSession(
+            projectId: widget.projectId,
+            title: widget.title?.isNotEmpty == true ? widget.title! : 'Carousel',
+            session: session,
+            pieceId: widget.pieceId,
+            postId: widget.postId,
+          );
+      setState(() {
+        _session = session;
+        _starting = false;
+      });
       return;
     } catch (_) {
       // Fallback to legacy WS3 creative endpoint (also preserves mock unit tests that stub startCreative).
@@ -218,8 +242,16 @@ class _CarouselSheetState extends ConsumerState<CarouselSheet> {
           instruction: instruction,
         );
         if (!mounted) return;
+        if (next.isFinished) _regenerating = null;
+        ref.read(carouselJobsProvider.notifier).trackSession(
+              projectId: widget.projectId,
+              title: widget.title?.isNotEmpty == true ? widget.title! : 'Carousel',
+              session: next,
+              pieceId: widget.pieceId,
+              postId: widget.postId,
+            );
         setState(() => _session = next);
-        _schedule();
+        if (!next.isFinished) _schedule();
       } catch (e) {
         if (!mounted) return;
         setState(() => _regenerating = null);
@@ -251,7 +283,8 @@ class _CarouselSheetState extends ConsumerState<CarouselSheet> {
 
   @override
   Widget build(BuildContext context) {
-    final s = _session;
+    final tracked = _session != null ? ref.watch(carouselJobsProvider)[_session!.id] : null;
+    final s = tracked?.session ?? _session;
     final job = _legacyJob;
     final running = _starting || (s != null && !s.isFinished) || (job != null && !job.isFinished);
     final failed = _error != null || (s?.isFailed ?? false) || (job?.isFailed ?? false);
@@ -478,7 +511,7 @@ class _CarouselSheetState extends ConsumerState<CarouselSheet> {
       ),
       const SizedBox(height: 12),
       Text(
-        'Saved to this piece. Open it in Posts to review and publish.',
+        'Saved to a timestamped Library folder (${s?.libraryFolderId != null ? "open in Library" : "saved to this piece"}). You can publish directly from Posts or Library.',
         textAlign: TextAlign.center,
         style: Theme.of(context).textTheme.bodySmall,
       ),

@@ -69,6 +69,10 @@ class VaultFoldersNotifier extends AsyncNotifier<List<VaultFolder>> {
     return local;
   }
 
+  Future<void> refreshFromServer() async {
+    await _syncInBackground(state.valueOrNull ?? const <VaultFolder>[]);
+  }
+
   Future<void> _syncInBackground(List<VaultFolder> baseline) async {
     final server = await _sync.pull();
     if (server == null) return;
@@ -81,7 +85,7 @@ class VaultFoldersNotifier extends AsyncNotifier<List<VaultFolder>> {
   static String normalizeFolderName(String raw) {
     final trimmed = raw.trim();
     if (trimmed.isEmpty) return 'Folder';
-    return trimmed.length <= 15 ? trimmed : trimmed.substring(0, 15).trimRight();
+    return trimmed.length <= 64 ? trimmed : trimmed.substring(0, 64).trimRight();
   }
 
   Future<VaultFolder> createFolder({
@@ -105,6 +109,15 @@ class VaultFoldersNotifier extends AsyncNotifier<List<VaultFolder>> {
 
   Future<void> renameFolder(String id, String newName, {int? colorValue}) async {
     final current = state.valueOrNull ?? [];
+    final target = current.where((f) => f.id == id).firstOrNull;
+    if (target != null && target.isProtected) {
+      throw ApiException(
+        kind: ApiErrorKind.conflict,
+        statusCode: 409,
+        code: 'PROTECTED_FOLDER',
+        message: '${target.name} cannot be renamed.',
+      );
+    }
     final cleanName = normalizeFolderName(newName);
     final updated = current.map((f) {
       if (f.id == id) {
@@ -129,11 +142,34 @@ class VaultFoldersNotifier extends AsyncNotifier<List<VaultFolder>> {
     final targetIds = ids.toSet();
     if (targetIds.isEmpty) return;
     final current = state.valueOrNull ?? [];
+    final protectedTarget = current.where((f) => targetIds.contains(f.id) && f.isProtected).firstOrNull;
+    if (protectedTarget != null) {
+      throw ApiException(
+        kind: ApiErrorKind.conflict,
+        statusCode: 409,
+        code: 'PROTECTED_FOLDER',
+        message: '"${protectedTarget.name}" is a protected system folder and cannot be deleted.',
+      );
+    }
     final allRemovedIds = <String>{
       for (final f in current)
-        if (targetIds.contains(f.id) || (f.parentId != null && targetIds.contains(f.parentId))) f.id,
+        if ((targetIds.contains(f.id) || (f.parentId != null && targetIds.contains(f.parentId))) && !f.isProtected) f.id,
     };
     if (allRemovedIds.isEmpty) return;
+
+    final currentItems = ref.read(vaultItemsProvider).valueOrNull ?? const <VaultItem>[];
+    final lockedInside = currentItems
+        .where((it) => it.folderId != null && allRemovedIds.contains(it.folderId) && it.isProtected)
+        .firstOrNull;
+    if (lockedInside != null) {
+      throw ApiException(
+        kind: ApiErrorKind.conflict,
+        statusCode: 409,
+        code: 'ASSET_IN_USE',
+        message:
+            '"${lockedInside.name}" is used by ${lockedInside.protectedReason ?? "a template or editing style"}. Delete that template/style first.',
+      );
+    }
 
     final updated = current.where((f) => !allRemovedIds.contains(f.id)).toList();
     state = AsyncData(updated);
@@ -513,6 +549,16 @@ class VaultItemsNotifier extends AsyncNotifier<List<VaultItem>> {
     final targetIds = ids.toSet();
     if (targetIds.isEmpty) return;
     final current = state.valueOrNull ?? [];
+    final protected = current.where((i) => targetIds.contains(i.id) && i.isProtected).firstOrNull;
+    if (protected != null) {
+      throw ApiException(
+        kind: ApiErrorKind.conflict,
+        statusCode: 409,
+        code: 'ASSET_IN_USE',
+        message:
+            '"${protected.name}" cannot be deleted while referenced by ${protected.protectedReason ?? "a custom template or editing style"}.',
+      );
+    }
     final removed = current.where((i) => targetIds.contains(i.id)).toList();
     if (removed.isEmpty) return;
     final updated = current.where((i) => !targetIds.contains(i.id)).toList();
@@ -559,6 +605,16 @@ class VaultItemsNotifier extends AsyncNotifier<List<VaultItem>> {
 
   Future<void> moveItem(String itemId, String? newFolderId) async {
     final current = state.valueOrNull ?? [];
+    final target = current.where((i) => i.id == itemId).firstOrNull;
+    if (target != null && target.isProtected) {
+      throw ApiException(
+        kind: ApiErrorKind.conflict,
+        statusCode: 409,
+        code: 'ASSET_IN_USE',
+        message:
+            '"${target.name}" is locked in Required Assets while used by ${target.protectedReason ?? "a template or style"}.',
+      );
+    }
     final updated = current.map((i) {
       if (i.id == itemId) {
         return i.copyWith(folderId: newFolderId);

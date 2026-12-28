@@ -316,6 +316,58 @@ class _ActiveTasksPollerState extends ConsumerState<ActiveTasksPoller> with Widg
       final notifier = ref.read(activeTasksProvider.notifier);
 
       if (project != null) {
+        // 0) Hydrate & track Carousel Engine v2 render & template sessions
+        try {
+          final carRes = await api.get('/api/v1/social-media/projects/${project.id}/creative/sessions');
+          final rawSessions = carRes['sessions'];
+          if (rawSessions is List) {
+            for (final raw in rawSessions.whereType<Map>()) {
+              final id = raw['id']?.toString() ?? '';
+              if (id.isEmpty) continue;
+              final status = raw['status']?.toString() ?? '';
+              final kind = raw['kind']?.toString() ?? 'render_carousel';
+              final progress = (raw['progressPercent'] as num?)?.toInt() ?? 0;
+              final stage = raw['progressMessage']?.toString() ?? 'Rendering carousel…';
+              final isRunning = const {
+                'queued',
+                'researching',
+                'sourcing_assets',
+                'building',
+                'rendering_slides',
+                'qa_checking',
+                'uploading',
+              }.contains(status);
+              final label = kind == 'build_template'
+                  ? 'Custom Carousel Template'
+                  : 'Carousel: ${(raw['topicOrPrompt'] ?? 'Slides').toString()}';
+              if (isRunning) {
+                notifier.upsert(ActiveTaskItem(
+                  id: 'carousel:$id',
+                  kind: 'carousel_render',
+                  projectId: project.id,
+                  title: label,
+                  stage: stage,
+                  progress: progress.clamp(4, 98),
+                  status: ActiveTaskStatus.running,
+                  updatedAt: DateTime.now(),
+                  route: '/library',
+                ));
+              } else if (status == 'completed') {
+                notifier.complete(
+                  'carousel:$id',
+                  stage: kind == 'build_template' ? 'Custom template ready' : 'Saved to Library folder',
+                  route: '/library',
+                );
+              } else if (status == 'failed') {
+                notifier.fail(
+                  'carousel:$id',
+                  errorText(raw['errorMessage']?.toString() ?? 'Carousel generation failed'),
+                );
+              }
+            }
+          }
+        } catch (_) {}
+
         // 1) Hydrate & track Shared Content processing jobs
         try {
           final res = await api.get('/api/v1/social-media/shared-content', query: {'projectId': project.id});

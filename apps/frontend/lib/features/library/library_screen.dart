@@ -326,34 +326,46 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
               importAllFilesToLibrary(context, ref, folderId: folder.id);
             },
           ),
-          ListTile(
-            shape: RoundedRectangleBorder(borderRadius: AppRadius.mdAll),
-            leading: Icon(Icons.edit_rounded, color: AppTheme.textPrimary),
-            title: const Text('Rename Folder'),
-            onTap: () {
-              Navigator.pop(ctx);
-              showCreateFolderDialog(context, ref, existing: folder);
-            },
-          ),
-          ListTile(
-            shape: RoundedRectangleBorder(borderRadius: AppRadius.mdAll),
-            leading: Icon(Icons.delete_outline_rounded, color: AppTheme.error),
-            title: Text('Delete Folder', style: TextStyle(color: AppTheme.error)),
-            onTap: () async {
-              Navigator.pop(ctx);
-              final ok = await confirm(
-                context,
-                title: 'Delete folder "${folder.name}"?',
-                message: 'This removes the folder and any files inside it.',
-                action: 'Delete',
-                destructive: true,
-              );
-              if (ok && context.mounted) {
-                await ref.read(vaultFoldersProvider.notifier).deleteFolder(folder.id);
-                if (context.mounted) showSuccess(context, 'Folder deleted');
-              }
-            },
-          ),
+          if (!folder.isProtected) ...[
+            ListTile(
+              shape: RoundedRectangleBorder(borderRadius: AppRadius.mdAll),
+              leading: Icon(Icons.edit_rounded, color: AppTheme.textPrimary),
+              title: const Text('Rename Folder'),
+              onTap: () {
+                Navigator.pop(ctx);
+                showCreateFolderDialog(context, ref, existing: folder);
+              },
+            ),
+            ListTile(
+              shape: RoundedRectangleBorder(borderRadius: AppRadius.mdAll),
+              leading: Icon(Icons.delete_outline_rounded, color: AppTheme.error),
+              title: Text('Delete Folder', style: TextStyle(color: AppTheme.error)),
+              onTap: () async {
+                Navigator.pop(ctx);
+                final ok = await confirm(
+                  context,
+                  title: 'Delete folder "${folder.name}"?',
+                  message: 'This removes the folder and any files inside it.',
+                  action: 'Delete',
+                  destructive: true,
+                );
+                if (ok && context.mounted) {
+                  try {
+                    await ref.read(vaultFoldersProvider.notifier).deleteFolder(folder.id);
+                    if (context.mounted) showSuccess(context, 'Folder deleted');
+                  } catch (e) {
+                    if (context.mounted) showError(context, errorText(e));
+                  }
+                }
+              },
+            ),
+          ] else
+            ListTile(
+              shape: RoundedRectangleBorder(borderRadius: AppRadius.mdAll),
+              leading: Icon(Icons.lock_outline_rounded, color: AppTheme.textMuted),
+              title: const Text('Protected Required Assets'),
+              subtitle: const Text('Reference images in use by custom templates cannot be deleted directly.'),
+            ),
         ],
       ),
       ),
@@ -461,20 +473,41 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
               },
             ),
           ],
+          if (!item.isProtected)
+            ListTile(
+              shape: RoundedRectangleBorder(borderRadius: AppRadius.mdAll),
+              leading: Icon(Icons.drive_file_move_rounded, color: AppTheme.textPrimary),
+              title: const Text('Move to Another Folder'),
+              onTap: () {
+                Navigator.pop(ctx);
+                _showMoveDialog(context, ref, item);
+              },
+            ),
           ListTile(
             shape: RoundedRectangleBorder(borderRadius: AppRadius.mdAll),
-            leading: Icon(Icons.drive_file_move_rounded, color: AppTheme.textPrimary),
-            title: const Text('Move to Another Folder'),
-            onTap: () {
-              Navigator.pop(ctx);
-              _showMoveDialog(context, ref, item);
-            },
-          ),
-          ListTile(
-            shape: RoundedRectangleBorder(borderRadius: AppRadius.mdAll),
-            leading: Icon(Icons.delete_outline_rounded, color: AppTheme.error),
-            title: Text('Delete', style: TextStyle(color: AppTheme.error)),
+            leading: Icon(
+              item.isProtected ? Icons.lock_outline_rounded : Icons.delete_outline_rounded,
+              color: item.isProtected ? AppTheme.textMuted : AppTheme.error,
+            ),
+            title: Text(
+              item.isProtected ? 'Protected Reference Asset' : 'Delete',
+              style: TextStyle(color: item.isProtected ? AppTheme.textMuted : AppTheme.error),
+            ),
+            subtitle: item.isProtected
+                ? Text(
+                    'Used in ${item.protectedReason ?? "a custom template or editing style"}. Delete that template first to remove this file.',
+                    style: const TextStyle(fontSize: 11.5),
+                  )
+                : null,
             onTap: () async {
+              if (item.isProtected) {
+                Navigator.pop(ctx);
+                showError(
+                  context,
+                  'Locked: used by ${item.protectedReason ?? "a custom template or style"}. Delete that template first.',
+                );
+                return;
+              }
               Navigator.pop(ctx);
               final ok = await confirm(
                 context,
@@ -484,8 +517,12 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
                 destructive: true,
               );
               if (ok && context.mounted) {
-                await ref.read(vaultItemsProvider.notifier).deleteItem(item.id);
-                if (context.mounted) showSuccess(context, 'Deleted');
+                try {
+                  await ref.read(vaultItemsProvider.notifier).deleteItem(item.id);
+                  if (context.mounted) showSuccess(context, 'Deleted');
+                } catch (e) {
+                  if (context.mounted) showError(context, errorText(e));
+                }
               }
             },
           ),
@@ -556,8 +593,11 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
   }
 
   Future<void> _deleteSelectedFolders(List<VaultFolder> folders) async {
-    final ids = _selectedFolderIds.intersection({for (final f in folders) f.id});
-    if (ids.isEmpty) return;
+    final ids = _selectedFolderIds.intersection({for (final f in folders) if (!f.isProtected) f.id});
+    if (ids.isEmpty) {
+      showError(context, 'Protected system folders cannot be deleted.');
+      return;
+    }
     final ok = await confirm(
       context,
       title: 'Delete ${ids.length} folder${ids.length == 1 ? '' : 's'}?',
@@ -566,18 +606,25 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
       destructive: true,
     );
     if (!ok || !mounted) return;
-    await ref.read(vaultFoldersProvider.notifier).deleteFolders(ids);
-    if (!mounted) return;
-    setState(() {
-      _selectedFolderIds.clear();
-      _selectingFolders = false;
-    });
-    showSuccess(context, 'Deleted ${ids.length} folder${ids.length == 1 ? '' : 's'}');
+    try {
+      await ref.read(vaultFoldersProvider.notifier).deleteFolders(ids);
+      if (!mounted) return;
+      setState(() {
+        _selectedFolderIds.clear();
+        _selectingFolders = false;
+      });
+      showSuccess(context, 'Deleted ${ids.length} folder${ids.length == 1 ? '' : 's'}');
+    } catch (e) {
+      if (mounted) showError(context, errorText(e));
+    }
   }
 
   Future<void> _deleteSelectedItems(List<VaultItem> items) async {
-    final ids = _selectedItemIds.intersection({for (final i in items) i.id});
-    if (ids.isEmpty) return;
+    final ids = _selectedItemIds.intersection({for (final i in items) if (!i.isProtected) i.id});
+    if (ids.isEmpty) {
+      showError(context, 'Referenced assets in Required Assets are locked until their template or style is deleted.');
+      return;
+    }
     final ok = await confirm(
       context,
       title: 'Delete ${ids.length} item${ids.length == 1 ? '' : 's'}?',
@@ -586,13 +633,17 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
       destructive: true,
     );
     if (!ok || !mounted) return;
-    await ref.read(vaultItemsProvider.notifier).deleteItems(ids);
-    if (!mounted) return;
-    setState(() {
-      _selectedItemIds.clear();
-      _selectingItems = false;
-    });
-    showSuccess(context, 'Deleted ${ids.length} item${ids.length == 1 ? '' : 's'}');
+    try {
+      await ref.read(vaultItemsProvider.notifier).deleteItems(ids);
+      if (!mounted) return;
+      setState(() {
+        _selectedItemIds.clear();
+        _selectingItems = false;
+      });
+      showSuccess(context, 'Deleted ${ids.length} item${ids.length == 1 ? '' : 's'}');
+    } catch (e) {
+      if (mounted) showError(context, errorText(e));
+    }
   }
 
   @override
@@ -1567,29 +1618,54 @@ class _FolderCard extends StatelessWidget {
                     const SizedBox(width: 10),
                   ],
                   Container(
-                    width: 36,
-                    height: 36,
+                    width: 40,
+                    height: 40,
+                    clipBehavior: Clip.antiAlias,
                     decoration: BoxDecoration(
                       color: AppTheme.primary.withValues(alpha: 0.12),
                       borderRadius: BorderRadius.circular(10),
                       border: Border.all(color: AppTheme.primary.withValues(alpha: 0.22)),
                     ),
-                    child: Icon(Icons.folder_rounded, color: activeBlue, size: 19),
+                    child: (folder.coverImageUrl != null && folder.coverImageUrl!.isNotEmpty)
+                        ? Image.network(
+                            folder.coverImageUrl!,
+                            fit: BoxFit.cover,
+                            errorBuilder: (_, _, _) => Icon(
+                              folder.isProtected ? Icons.lock_rounded : Icons.folder_rounded,
+                              color: activeBlue,
+                              size: 20,
+                            ),
+                          )
+                        : Icon(
+                            folder.isProtected ? Icons.lock_rounded : Icons.folder_rounded,
+                            color: activeBlue,
+                            size: 20,
+                          ),
                   ),
                   const SizedBox(width: 12),
                   Expanded(
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        Text(
-                          folder.name.length > 15 ? folder.name.substring(0, 15) : folder.name,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: TextStyle(
-                            fontWeight: FontWeight.w600,
-                            fontSize: 14,
-                            color: AppTheme.textPrimary,
-                          ),
+                        Row(
+                          children: [
+                            Expanded(
+                              child: Text(
+                                folder.name,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  fontWeight: FontWeight.w600,
+                                  fontSize: 14,
+                                  color: AppTheme.textPrimary,
+                                ),
+                              ),
+                            ),
+                            if (folder.isProtected) ...[
+                              const SizedBox(width: 6),
+                              Icon(Icons.lock_outline_rounded, size: 13, color: AppTheme.textMuted),
+                            ],
+                          ],
                         ),
                         const SizedBox(height: 2),
                         Text(
@@ -1816,15 +1892,25 @@ class _VaultItemTile extends StatelessWidget {
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        Text(
-                          item.name,
-                          style: TextStyle(
-                            fontWeight: FontWeight.w600,
-                            fontSize: 13.5,
-                            color: AppTheme.textPrimary,
-                          ),
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
+                        Row(
+                          children: [
+                            Expanded(
+                              child: Text(
+                                item.name,
+                                style: TextStyle(
+                                  fontWeight: FontWeight.w600,
+                                  fontSize: 13.5,
+                                  color: AppTheme.textPrimary,
+                                ),
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                              ),
+                            ),
+                            if (item.isProtected) ...[
+                              const SizedBox(width: 6),
+                              Icon(Icons.lock_outline_rounded, size: 14, color: AppTheme.textMuted),
+                            ],
+                          ],
                         ),
                         const SizedBox(height: 3),
                         Text(

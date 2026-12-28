@@ -1,4 +1,6 @@
 import { prisma } from '@workspace/db';
+import { StudioLibraryService } from '@workspace/social-media';
+import { deleteObjectFromR2 } from '../../../../services/storage/r2-storage';
 import { VideoAgentError, normalizeProjectId } from './video-agent.service';
 import {
     ValidatedAttachment,
@@ -114,6 +116,16 @@ export async function createUserEditingStyle(params: {
             isDefault: Boolean(params.isDefault),
         },
     });
+    const refAssetIds = referenceAssets
+        .map((a) => String((a as any)?.assetId || '').trim())
+        .filter(Boolean);
+    if (refAssetIds.length > 0 && scopedProjectId) {
+        await StudioLibraryService.linkAssetsToRequiredFolder(
+            params.userId,
+            scopedProjectId,
+            refAssetIds,
+        ).catch(() => {});
+    }
     return toPublicStyle(row);
 }
 
@@ -187,6 +199,29 @@ export async function updateUserEditingStyle(params: {
         where: { id: existing.id },
         data,
     });
+    if (params.referenceAssets !== undefined) {
+        const effectiveProjId = normalizeProjectId(existing.projectId);
+        const prevIds = Array.isArray(existing.referenceAssets)
+            ? (existing.referenceAssets as any[]).map((a) => String(a?.assetId || '').trim()).filter(Boolean)
+            : [];
+        const nextIds = Array.isArray(data.referenceAssets)
+            ? (data.referenceAssets as any[]).map((a) => String(a?.assetId || '').trim()).filter(Boolean)
+            : [];
+        if (effectiveProjId && nextIds.length > 0) {
+            await StudioLibraryService.linkAssetsToRequiredFolder(params.userId, effectiveProjId, nextIds).catch(() => {});
+        }
+        const removedIds = prevIds.filter((x) => !nextIds.includes(x));
+        if (removedIds.length > 0) {
+            const cleaned = await StudioLibraryService.cleanupOrphanRequiredAssets(
+                params.userId,
+                effectiveProjId,
+                removedIds,
+            ).catch(() => ({ r2KeysToDelete: [] as string[] }));
+            for (const key of cleaned.r2KeysToDelete || []) {
+                await deleteObjectFromR2(key).catch(() => {});
+            }
+        }
+    }
     return toPublicStyle(updated);
 }
 
@@ -207,7 +242,20 @@ export async function deleteUserEditingStyle(params: {
     if (!existing) {
         throw new VideoAgentError(404, 'STYLE_NOT_FOUND', 'Editing style not found.');
     }
+    const prevAssetIds = Array.isArray(existing.referenceAssets)
+        ? (existing.referenceAssets as any[]).map((a) => String(a?.assetId || '').trim()).filter(Boolean)
+        : [];
     await db.videoAgentStyle.delete({ where: { id: existing.id } });
+    if (prevAssetIds.length > 0) {
+        const cleaned = await StudioLibraryService.cleanupOrphanRequiredAssets(
+            params.userId,
+            scopedProjectId,
+            prevAssetIds,
+        ).catch(() => ({ r2KeysToDelete: [] as string[] }));
+        for (const key of cleaned.r2KeysToDelete || []) {
+            await deleteObjectFromR2(key).catch(() => {});
+        }
+    }
     return { deleted: true, id: existing.id };
 }
 

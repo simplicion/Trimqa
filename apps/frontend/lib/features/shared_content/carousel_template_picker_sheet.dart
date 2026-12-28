@@ -1,20 +1,14 @@
 import 'dart:async';
-import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:image_picker/image_picker.dart';
 
 import '../../core/theme/app_theme.dart';
-import '../../data/models/vault_item.dart';
-import '../library/library_asset_picker_sheet.dart';
 import '../projects/project_provider.dart';
-import '../video_agent/models/video_agent_models.dart';
-import '../video_agent/providers/video_agent_providers.dart';
-import '../video_agent/widgets/cli_agents_sheet.dart';
 import 'carousel_slide_renderer.dart';
 import 'carousel_template_detail_sheet.dart';
 import 'carousel_v2_models.dart';
+import 'custom_carousel_template_sheet.dart';
 
 class CustomCarouselTemplate {
   const CustomCarouselTemplate({
@@ -126,163 +120,38 @@ class _CarouselTemplatePickerSheetState extends ConsumerState<_CarouselTemplateP
   String _searchQuery = '';
   final _searchCtl = TextEditingController();
 
-  // Custom reference template builder state
-  bool _creatingCustom = false;
-  final _nameCtl = TextEditingController();
-  final _promptCtl = TextEditingController();
-  String _customFormat = '4:5';
-  VideoAgentProvider? _selectedProvider;
-  final List<_AttachedReference> _references = [];
-  bool _submittingCustom = false;
-  CarouselRenderSessionV2? _buildSession;
-  Timer? _pollTimer;
-  String? _error;
-
   @override
   void dispose() {
-    _pollTimer?.cancel();
     _searchCtl.dispose();
-    _nameCtl.dispose();
-    _promptCtl.dispose();
     super.dispose();
   }
 
-  Future<void> _pickGalleryReferences() async {
-    if (_references.length >= 4) return;
-    try {
-      final picker = ImagePicker();
-      final files = await picker.pickMultiImage(imageQuality: 85, maxWidth: 1440);
-      if (files.isEmpty || !mounted) return;
-      final remaining = 4 - _references.length;
-      setState(() {
-        for (final f in files.take(remaining)) {
-          _references.add(_AttachedReference(label: f.name, localPath: f.path));
-        }
-      });
-    } catch (e) {
-      if (mounted) setState(() => _error = 'Could not pick gallery images: $e');
-    }
-  }
-
-  Future<void> _pickLibraryReferences() async {
-    if (_references.length >= 4) return;
-    final items = await LibraryAssetPickerSheet.show(
+  Future<void> _openCustomSheet({
+    String? initialName,
+    String? initialPrompt,
+    List<String> initialReferenceUrls = const [],
+  }) async {
+    final session = await showCustomCarouselTemplateSheet(
       context,
-      allowedTypes: const {VaultItemType.image},
-      multiSelect: true,
-      title: 'Attach Reference Screenshots (up to 4)',
+      initialName: initialName,
+      initialPrompt: initialPrompt,
+      initialReferenceUrls: initialReferenceUrls,
     );
-    if (items == null || items.isEmpty || !mounted) return;
-    final remaining = 4 - _references.length;
-    setState(() {
-      for (final item in items.take(remaining)) {
-        final remote = item.r2Url?.isNotEmpty == true ? item.r2Url : null;
-        final local = item.localPath?.isNotEmpty == true ? item.localPath : null;
-        if (remote != null || local != null) {
-          _references.add(_AttachedReference(label: item.name, remoteUrl: remote, localPath: local));
-        }
-      }
-    });
-  }
-
-  Future<void> _buildCustomTemplate() async {
-    final name = _nameCtl.text.trim();
-    final prompt = _promptCtl.text.trim();
-    if (name.length < 2) {
-      setState(() => _error = 'Enter a template name (min 2 chars).');
-      return;
-    }
-    if (prompt.length < 3 && _references.isEmpty) {
-      setState(() => _error = 'Describe the style or attach 1-4 reference carousel screenshots.');
-      return;
-    }
-
-    final projectId = ref.read(activeProjectProvider).valueOrNull?.id;
-    if (projectId == null || projectId.isEmpty) {
-      setState(() => _error = 'Select a project first.');
-      return;
-    }
-
-    setState(() {
-      _submittingCustom = true;
-      _error = null;
-    });
-
-    try {
-      final uploadedUrls = <String>[];
-      for (final r in _references.take(4)) {
-        if (r.remoteUrl != null && r.remoteUrl!.isNotEmpty) {
-          uploadedUrls.add(r.remoteUrl!);
-        } else if (r.localPath != null && File(r.localPath!).existsSync()) {
-          final bytes = await File(r.localPath!).readAsBytes();
-          final url = await CarouselV2Api.uploadReferenceImageBytes(
-            ref,
-            projectId: projectId,
-            bytes: bytes,
-            filename: r.label,
-          );
-          if (url != null && url.isNotEmpty) uploadedUrls.add(url);
-        }
-      }
-
-      final session = await CarouselV2Api.startCustomTemplateBuild(
-        ref,
-        projectId: projectId,
-        name: name,
-        prompt: prompt.isNotEmpty ? prompt : 'Replicate visual grammar of attached reference screenshots',
-        referenceUrls: uploadedUrls,
-        aspectRatio: _customFormat,
-        provider: _selectedProvider?.apiValue,
-      );
-
-      if (!mounted) return;
-      setState(() => _buildSession = session);
-      _startPollingCustomSession(projectId, session.id);
-    } catch (e) {
-      if (mounted) {
-        setState(() {
-          _submittingCustom = false;
-          _error = 'Failed to build custom template: $e';
-        });
-      }
-    }
-  }
-
-  void _startPollingCustomSession(String projectId, String sessionId) {
-    _pollTimer?.cancel();
-    _pollTimer = Timer.periodic(const Duration(seconds: 2), (_) async {
-      try {
-        final updated = await CarouselV2Api.getRenderSession(ref, projectId: projectId, sessionId: sessionId);
-        if (!mounted) return;
-        setState(() => _buildSession = updated);
-        if (updated.isFinished) {
-          _pollTimer?.cancel();
-          setState(() => _submittingCustom = false);
-          ref.invalidate(carouselTemplatesV2Provider);
-          if (updated.isCompleted && updated.templateId != null) {
-            final newTemplateId = updated.templateId!;
-            setState(() {
-              _creatingCustom = false;
-              _selectedCategory = 'My Custom';
-              _buildSession = null;
-              _nameCtl.clear();
-              _promptCtl.clear();
-              _references.clear();
-            });
-            try {
-              final fresh = await ref.refresh(carouselTemplatesV2Provider.future);
-              if (!mounted) return;
-              final built = fresh.templates.where((t) => t.id == newTemplateId).firstOrNull;
-              if (built != null) {
-                unawaited(_openTemplateDetail(built));
-              }
-            } catch (_) {}
-          } else if (updated.isFailed) {
-            setState(() => _error = updated.errorMessage ?? 'Template builder failed.');
+    if (!mounted) return;
+    if (session != null) {
+      ref.invalidate(carouselTemplatesV2Provider);
+      setState(() => _selectedCategory = 'My Custom');
+      if (session.isCompleted && session.templateId != null) {
+        try {
+          final fresh = await ref.refresh(carouselTemplatesV2Provider.future);
+          if (!mounted) return;
+          final built = fresh.templates.where((t) => t.id == session.templateId).firstOrNull;
+          if (built != null) {
+            unawaited(_openTemplateDetail(built));
           }
-        }
-      } catch (_) {}
-    });
+        } catch (_) {}
+      }
+    }
   }
 
   Future<void> _openTemplateDetail(CarouselTemplateV2 tpl) async {
@@ -312,18 +181,11 @@ class _CarouselTemplatePickerSheetState extends ConsumerState<_CarouselTemplateP
       await CarouselV2Api.deleteCustomTemplate(ref, projectId: projectId, templateId: tpl.id);
       ref.invalidate(carouselTemplatesV2Provider);
     } else if (res.action == CarouselDetailActionType.editWithCli) {
-      setState(() {
-        _creatingCustom = true;
-        _nameCtl.text = '${tpl.name} v2';
-        _promptCtl.text = tpl.description;
-        _references
-          ..clear()
-          ..addAll(
-            tpl.referenceImageUrls.take(4).toList().asMap().entries.map(
-                  (e) => _AttachedReference(label: 'Ref ${e.key + 1}', remoteUrl: e.value),
-                ),
-          );
-      });
+      await _openCustomSheet(
+        initialName: '${tpl.name} v2',
+        initialPrompt: tpl.description,
+        initialReferenceUrls: tpl.referenceImageUrls,
+      );
     }
   }
 
@@ -373,7 +235,7 @@ class _CarouselTemplatePickerSheetState extends ConsumerState<_CarouselTemplateP
                     ),
                     const SizedBox(height: 2),
                     Text(
-                      'Tap any template to swipe 5-6 sample slides or build from references.',
+                      'Tap any template to swipe 5–6 sample slides or create a custom template.',
                       style: TextStyle(fontSize: 12.5, color: AppTheme.textSecondary),
                     ),
                   ],
@@ -381,66 +243,60 @@ class _CarouselTemplatePickerSheetState extends ConsumerState<_CarouselTemplateP
               ),
               FilledButton.tonalIcon(
                 key: const Key('carouselPicker.customBtn'),
-                onPressed: () => setState(() {
-                  _creatingCustom = !_creatingCustom;
-                  _error = null;
-                }),
-                icon: Icon(_creatingCustom ? Icons.close_rounded : Icons.add_photo_alternate_outlined, size: 17),
-                label: Text(_creatingCustom ? 'Close' : 'Custom'),
+                onPressed: () => _openCustomSheet(),
+                icon: const Icon(Icons.add_photo_alternate_outlined, size: 17),
+                label: const Text('Custom'),
               ),
             ],
           ),
         ),
-        if (!_creatingCustom) ...[
-          Padding(
-            padding: const EdgeInsets.fromLTRB(20, 2, 20, 8),
-            child: TextField(
-              key: const Key('carouselPicker.searchField'),
-              controller: _searchCtl,
-              onChanged: (v) => setState(() => _searchQuery = v),
-              decoration: InputDecoration(
-                hintText: 'Search templates, styles, categories...',
-                prefixIcon: const Icon(Icons.search_rounded, size: 19),
-                suffixIcon: _searchQuery.isNotEmpty
-                    ? IconButton(
-                        icon: const Icon(Icons.clear_rounded, size: 18),
-                        onPressed: () {
-                          _searchCtl.clear();
-                          setState(() => _searchQuery = '');
-                        },
-                      )
-                    : null,
-                isDense: true,
-              ),
+        Padding(
+          padding: const EdgeInsets.fromLTRB(20, 2, 20, 8),
+          child: TextField(
+            key: const Key('carouselPicker.searchField'),
+            controller: _searchCtl,
+            onChanged: (v) => setState(() => _searchQuery = v),
+            decoration: InputDecoration(
+              hintText: 'Search templates, styles, categories...',
+              prefixIcon: const Icon(Icons.search_rounded, size: 19),
+              suffixIcon: _searchQuery.isNotEmpty
+                  ? IconButton(
+                      icon: const Icon(Icons.clear_rounded, size: 18),
+                      onPressed: () {
+                        _searchCtl.clear();
+                        setState(() => _searchQuery = '');
+                      },
+                    )
+                  : null,
+              isDense: true,
             ),
           ),
-          SizedBox(
-            height: 40,
-            child: ListView.separated(
-              padding: const EdgeInsets.symmetric(horizontal: 20),
-              scrollDirection: Axis.horizontal,
-              itemCount: kCarouselCategoriesV2.length,
-              separatorBuilder: (_, _) => const SizedBox(width: 8),
-              itemBuilder: (_, i) {
-                final cat = kCarouselCategoriesV2[i];
-                final selected = _selectedCategory == cat;
-                return ChoiceChip(
-                  key: Key('carouselPicker.cat.$cat'),
-                  avatar: cat == 'Favorites' ? const Icon(Icons.star_rounded, size: 14, color: Color(0xFFF59E0B)) : null,
-                  label: Text(cat, style: const TextStyle(fontSize: 12)),
-                  selected: selected,
-                  onSelected: (_) => setState(() => _selectedCategory = cat),
-                );
-              },
-            ),
+        ),
+        SizedBox(
+          height: 40,
+          child: ListView.separated(
+            padding: const EdgeInsets.symmetric(horizontal: 20),
+            scrollDirection: Axis.horizontal,
+            itemCount: kCarouselCategoriesV2.length,
+            separatorBuilder: (_, _) => const SizedBox(width: 8),
+            itemBuilder: (_, i) {
+              final cat = kCarouselCategoriesV2[i];
+              final selected = _selectedCategory == cat;
+              return ChoiceChip(
+                key: Key('carouselPicker.cat.$cat'),
+                avatar: cat == 'Favorites' ? const Icon(Icons.star_rounded, size: 14, color: Color(0xFFF59E0B)) : null,
+                label: Text(cat, style: const TextStyle(fontSize: 12)),
+                selected: selected,
+                onSelected: (_) => setState(() => _selectedCategory = cat),
+              );
+            },
           ),
-          const SizedBox(height: 8),
-        ],
+        ),
+        const SizedBox(height: 8),
         Expanded(
           child: ListView(
             padding: const EdgeInsets.fromLTRB(20, 4, 20, 28),
             children: [
-              if (_creatingCustom) _buildCustomBuilderCard(context),
               if (filtered.isEmpty)
                 Padding(
                   padding: const EdgeInsets.symmetric(vertical: 40),
@@ -481,168 +337,6 @@ class _CarouselTemplatePickerSheetState extends ConsumerState<_CarouselTemplateP
       ],
     );
   }
-
-  Widget _buildCustomBuilderCard(BuildContext context) {
-    return Container(
-      margin: const EdgeInsets.only(bottom: 16),
-      padding: const EdgeInsets.all(14),
-      decoration: BoxDecoration(
-        color: AppTheme.surfaceElevated,
-        borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: AppTheme.primary.withValues(alpha: 0.45)),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Row(
-            children: [
-              Icon(Icons.auto_awesome_rounded, color: AppTheme.primary, size: 18),
-              const SizedBox(width: 8),
-              const Text('Create Custom Template From References', style: TextStyle(fontSize: 14, fontWeight: FontWeight.w700)),
-            ],
-          ),
-          const SizedBox(height: 10),
-          TextField(
-            key: const Key('carouselCustom.nameField'),
-            controller: _nameCtl,
-            decoration: const InputDecoration(labelText: 'Template Name', hintText: 'e.g. Lime Agency Cutout'),
-          ),
-          const SizedBox(height: 10),
-          TextField(
-            key: const Key('carouselCustom.promptField'),
-            controller: _promptCtl,
-            maxLines: 3,
-            decoration: const InputDecoration(
-              labelText: 'Style Prompt (colors, fonts, layout rules)',
-              hintText: 'Match attached reference screenshots: white background, purple rounded blocks, lime pill highlight.',
-            ),
-          ),
-          const SizedBox(height: 10),
-          Row(
-            children: [
-              Expanded(
-                child: OutlinedButton.icon(
-                  key: const Key('carouselCustom.galleryBtn'),
-                  onPressed: _references.length >= 4 || _submittingCustom ? null : _pickGalleryReferences,
-                  icon: const Icon(Icons.photo_library_outlined, size: 16),
-                  label: Text('Gallery (${_references.length}/4)', style: const TextStyle(fontSize: 12)),
-                ),
-              ),
-              const SizedBox(width: 8),
-              Expanded(
-                child: OutlinedButton.icon(
-                  key: const Key('carouselCustom.libraryBtn'),
-                  onPressed: _references.length >= 4 || _submittingCustom ? null : _pickLibraryReferences,
-                  icon: const Icon(Icons.folder_copy_outlined, size: 16),
-                  label: const Text('From Library', style: TextStyle(fontSize: 12)),
-                ),
-              ),
-            ],
-          ),
-          if (_references.isNotEmpty) ...[
-            const SizedBox(height: 8),
-            Wrap(
-              spacing: 6,
-              runSpacing: 6,
-              children: [
-                for (int i = 0; i < _references.length; i++)
-                  Chip(
-                    label: Text(_references[i].label, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 11)),
-                    onDeleted: _submittingCustom ? null : () => setState(() => _references.removeAt(i)),
-                  ),
-              ],
-            ),
-          ],
-          const SizedBox(height: 8),
-          SegmentedButton<String>(
-            segments: const [
-              ButtonSegment(value: '4:5', label: Text('4:5 Portrait')),
-              ButtonSegment(value: '1:1', label: Text('1:1 Square')),
-            ],
-            selected: {_customFormat},
-            onSelectionChanged: (s) => setState(() => _customFormat = s.first),
-          ),
-          const SizedBox(height: 10),
-          Builder(
-            builder: (ctx) {
-              final accountsSnap = ref.watch(videoAgentAccountsProvider).valueOrNull;
-              final projectId = ref.watch(activeProjectProvider).valueOrNull?.id;
-              final hasConn = accountsSnap?.hasConnectedAgent ?? false;
-              final activeProv = _selectedProvider ??
-                  accountsSnap?.bestAvailableProvider ??
-                  VideoAgentProvider.antigravity;
-              return InkWell(
-                key: const Key('carouselCustom.cliSelectorBtn'),
-                borderRadius: BorderRadius.circular(12),
-                onTap: _submittingCustom
-                    ? null
-                    : () async {
-                        final picked = await CliAgentsManagerSheet.showSelector(
-                          ctx,
-                          projectId: projectId,
-                          selectedProvider: activeProv,
-                        );
-                        if (picked != null && mounted) {
-                          setState(() => _selectedProvider = picked);
-                        }
-                      },
-                child: Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-                  decoration: BoxDecoration(
-                    color: AppTheme.surface,
-                    borderRadius: BorderRadius.circular(12),
-                    border: Border.all(color: AppTheme.borderSubtle),
-                  ),
-                  child: Row(
-                    children: [
-                      Icon(activeProv.icon, size: 17, color: activeProv.accentColor),
-                      const SizedBox(width: 8),
-                      Expanded(
-                        child: Text(
-                          'CLI Agent: ${activeProv.shortLabel}${!hasConn ? ' (or Trimqa Fallback)' : ''}',
-                          style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600),
-                        ),
-                      ),
-                      const Icon(Icons.swap_horiz_rounded, size: 17),
-                    ],
-                  ),
-                ),
-              );
-            },
-          ),
-          if (_buildSession != null) ...[
-            const SizedBox(height: 12),
-            LinearProgressIndicator(value: _buildSession!.progressPercent / 100.0, minHeight: 6),
-            const SizedBox(height: 6),
-            Text(
-              '${_buildSession!.progressMessage} (${_buildSession!.progressPercent}%)',
-              style: TextStyle(fontSize: 12, color: AppTheme.textSecondary),
-            ),
-          ],
-          if (_error != null) ...[
-            const SizedBox(height: 8),
-            Text(_error!, style: TextStyle(color: AppTheme.error, fontSize: 12)),
-          ],
-          const SizedBox(height: 12),
-          FilledButton.icon(
-            key: const Key('carouselCustom.buildBtn'),
-            onPressed: _submittingCustom ? null : _buildCustomTemplate,
-            icon: _submittingCustom
-                ? const SizedBox(width: 15, height: 15, child: CircularProgressIndicator(strokeWidth: 2))
-                : const Icon(Icons.auto_fix_high_rounded, size: 17),
-            label: Text(_submittingCustom ? 'Analyzing & Rendering Sample Slides...' : 'Build 6-Slide Template'),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-class _AttachedReference {
-  const _AttachedReference({required this.label, this.localPath, this.remoteUrl});
-  final String label;
-  final String? localPath;
-  final String? remoteUrl;
 }
 
 class _TemplateGalleryCard extends StatelessWidget {
@@ -666,6 +360,15 @@ class _TemplateGalleryCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final spec = template.toCarouselDesignSpec();
     final hasPreviewUrl = template.previewSlideUrls.isNotEmpty;
+    final bundledFirst = template.localPreviewAssets.firstOrNull;
+    final fallbackWidget = Center(
+      child: CarouselSlidePreviewCard(
+        spec: spec,
+        headline: template.sampleSlides.isNotEmpty ? template.sampleSlides.first.headline : headline,
+        body: template.sampleSlides.isNotEmpty ? template.sampleSlides.first.body : body,
+        brandLabel: brandLabel,
+      ),
+    );
 
     return InkWell(
       key: Key('carouselPicker.card.${template.id}'),
@@ -694,21 +397,21 @@ class _TemplateGalleryCard extends StatelessWidget {
                           ? Image.network(
                               template.previewSlideUrls.first,
                               fit: BoxFit.cover,
-                              errorBuilder: (_, _, _) => CarouselSlidePreviewCard(
-                                spec: spec,
-                                headline: template.sampleSlides.isNotEmpty ? template.sampleSlides.first.headline : headline,
-                                body: body,
-                                brandLabel: brandLabel,
-                              ),
+                              errorBuilder: (_, _, _) => bundledFirst != null
+                                  ? Image.asset(
+                                      bundledFirst,
+                                      fit: BoxFit.cover,
+                                      errorBuilder: (_, _, _) => fallbackWidget,
+                                    )
+                                  : fallbackWidget,
                             )
-                          : Center(
-                              child: CarouselSlidePreviewCard(
-                                spec: spec,
-                                headline: template.sampleSlides.isNotEmpty ? template.sampleSlides.first.headline : headline,
-                                body: template.sampleSlides.isNotEmpty ? template.sampleSlides.first.body : body,
-                                brandLabel: brandLabel,
-                              ),
-                            ),
+                          : (bundledFirst != null
+                              ? Image.asset(
+                                  bundledFirst,
+                                  fit: BoxFit.cover,
+                                  errorBuilder: (_, _, _) => fallbackWidget,
+                                )
+                              : fallbackWidget),
                     ),
                   ),
                   if (template.isRecommended)

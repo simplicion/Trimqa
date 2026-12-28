@@ -13,8 +13,10 @@ from rembg import new_session, remove
 def add_sticker_border(img: Image.Image, border_px: int = 12) -> Image.Image:
     rgba = img.convert("RGBA")
     alpha = rgba.getchannel("A")
-    # Expand alpha silhouette cleanly for crisp white scrapbook die-cut stroke
-    dilated = alpha.filter(ImageFilter.MaxFilter(size=border_px * 2 + 1))
+    # Crisp mask threshold prevents faint gray background halos from expanding into sticker boxes
+    hard_mask = alpha.point(lambda p: 255 if p >= 115 else 0)
+    rgba.putalpha(alpha.point(lambda p: 0 if p < 35 else p))
+    dilated = hard_mask.filter(ImageFilter.MaxFilter(size=border_px * 2 + 1))
     white_outline = Image.new("RGBA", rgba.size, (255, 255, 255, 0))
     white_outline.paste((255, 255, 255, 255), mask=dilated)
     combined = Image.alpha_composite(white_outline, rgba)

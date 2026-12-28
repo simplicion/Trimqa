@@ -17,6 +17,7 @@ void main() {
 
     for (final tpl in list) {
       expect(tpl.sampleSlides.length, greaterThanOrEqualTo(5));
+      expect(tpl.localPreviewAssets.length, greaterThanOrEqualTo(5));
     }
   });
 
@@ -53,7 +54,7 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text('Swipe to preview slides (1 / 6)'), findsOneWidget);
-    expect(find.text('Do You Know Your Market Value?'), findsOneWidget);
+    expect(find.byType(Image), findsWidgets);
 
     await tester.drag(find.byKey(const Key('carouselDetail.slidePageView')), const Offset(-320, 0));
     await tester.pumpAndSettle();
@@ -70,7 +71,7 @@ void main() {
     expect(popped?.isFavorite, isTrue);
   });
 
-  testWidgets('CarouselTemplatePickerSheet filters categories, searches, and toggles Custom Reference Builder', (tester) async {
+  testWidgets('CarouselTemplatePickerSheet filters categories, searches, and opens dedicated CustomCarouselTemplateSheet (Library-only, no Gallery)', (tester) async {
     await tester.pumpWidget(
       ProviderScope(
         child: MaterialApp(
@@ -104,14 +105,15 @@ void main() {
     expect(find.text('Journal Scrapbook'), findsOneWidget);
     expect(find.text('Market Value Cutout'), findsNothing);
 
+    // Tapping Custom opens the dedicated CustomCarouselTemplateSheet with Library-only picker (up to 5 refs)
     await tester.tap(find.byKey(const Key('carouselPicker.customBtn')));
     await tester.pumpAndSettle();
-    expect(find.text('Create Custom Template From References'), findsOneWidget);
-    expect(find.byKey(const Key('carouselCustom.galleryBtn')), findsOneWidget);
+    expect(find.text('Create Custom Template'), findsOneWidget);
+    expect(find.byKey(const Key('carouselCustom.galleryBtn')), findsNothing);
     expect(find.byKey(const Key('carouselCustom.libraryBtn')), findsOneWidget);
+    expect(find.text('From Library (0/5)'), findsOneWidget);
     expect(find.byKey(const Key('carouselCustom.cliSelectorBtn')), findsOneWidget);
 
-    // Clear spec verification
     final spec = CarouselDesignSpec.presets.first;
     expect(spec.presetId, isNotEmpty);
   });

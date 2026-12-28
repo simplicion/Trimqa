@@ -716,17 +716,20 @@ model PostVideoIntelligence {
   @@index([userId, projectId])
 }
 
-/// Studio library folder (metadata only; media files stay on the device that recorded them).
+/// Studio library folder (including protected per-project Required Assets and auto-saved Carousel decks).
 model StudioMediaFolder {
-  id         String    @id
-  userId     String
-  projectId  String?
-  name       String
-  colorValue BigInt    @default(4283385573)
-  parentId   String?
-  deletedAt  DateTime?
-  createdAt  DateTime  @default(now())
-  updatedAt  DateTime  @updatedAt
+  id            String    @id
+  userId        String
+  projectId     String?
+  name          String
+  kind          String?   // "required_assets" | "carousel" | null
+  isProtected   Boolean   @default(false)
+  coverImageUrl String?   @db.Text
+  colorValue    BigInt    @default(4283385573)
+  parentId      String?
+  deletedAt     DateTime?
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
 
   @@index([userId, projectId])
 }
@@ -1181,6 +1184,7 @@ model CarouselTemplate {
   htmlTemplate          String?  @db.Text
   cssTemplate           String?  @db.Text
   referenceImageUrlsJson Json    @default("[]")
+  referenceAssetIdsJson  Json    @default("[]")
   sampleSlidesJson      Json     @default("[]")
   previewSlideUrlsJson  Json     @default("[]")
   generatedByProvider   String?
@@ -1217,6 +1221,8 @@ model CarouselRenderSession {
   stockAssetsJson      Json      @default("[]")
   slidesSpecJson       Json      @default("[]")
   slideUrlsJson        Json      @default("[]")
+  libraryFolderId      String?
+  libraryAssetIdsJson  Json      @default("[]")
   pdfUrl               String?   @db.Text
   pdfKey               String?
   qaReportJson         Json      @default("{}")

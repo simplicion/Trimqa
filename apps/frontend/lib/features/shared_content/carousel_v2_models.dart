@@ -150,7 +150,20 @@ class CarouselTemplateV2 {
   final List<String> referenceImageUrls;
   final String? generatedByProvider;
 
-  int get totalPreviewCount => previewSlideUrls.isNotEmpty ? previewSlideUrls.length : sampleSlides.length;
+  int get totalPreviewCount =>
+      previewSlideUrls.isNotEmpty
+          ? previewSlideUrls.length
+          : (localPreviewAssets.isNotEmpty ? localPreviewAssets.length : sampleSlides.length);
+
+  /// Bundled Playwright-rendered flagship PNG/WebP previews shipped offline inside the app.
+  List<String> get localPreviewAssets {
+    if (!isSystem) return const [];
+    final count = sampleSlides.isNotEmpty ? sampleSlides.length : slideCountDefault;
+    return [
+      for (int i = 0; i < count.clamp(1, 6); i++)
+        'assets/carousel_previews/${archetypeKey}_s${i + 1}.webp',
+    ];
+  }
 
   CarouselDesignSpec toCarouselDesignSpec() {
     return CarouselDesignSpec(
@@ -242,6 +255,7 @@ class CarouselRenderSessionV2 {
     this.templateId,
     this.slideUrls = const [],
     this.pdfUrl,
+    this.libraryFolderId,
     this.errorMessage,
   });
 
@@ -256,6 +270,7 @@ class CarouselRenderSessionV2 {
   final String? templateId;
   final List<String> slideUrls;
   final String? pdfUrl;
+  final String? libraryFolderId;
   final String? errorMessage;
 
   bool get isCompleted => status == 'completed';
@@ -277,6 +292,7 @@ class CarouselRenderSessionV2 {
           ? (j['slideUrlsJson'] as List).map((e) => e.toString()).where((u) => u.isNotEmpty).toList()
           : const [],
       pdfUrl: j['pdfUrl']?.toString(),
+      libraryFolderId: j['libraryFolderId']?.toString(),
       errorMessage: j['errorMessage']?.toString(),
     );
   }
@@ -708,6 +724,7 @@ class CarouselV2Api {
     required String name,
     required String prompt,
     required List<String> referenceUrls,
+    List<String> referenceAssetIds = const [],
     String aspectRatio = '4:5',
     String? provider,
     String? agentAccountId,
@@ -718,6 +735,7 @@ class CarouselV2Api {
         'name': name,
         'prompt': prompt,
         'referenceUrls': referenceUrls,
+        if (referenceAssetIds.isNotEmpty) 'referenceAssetIds': referenceAssetIds,
         'aspectRatio': aspectRatio,
         'provider': ?provider,
         'agentAccountId': ?agentAccountId,
@@ -766,6 +784,21 @@ class CarouselV2Api {
       },
     );
     return CarouselRenderSessionV2.fromJson(Map<String, dynamic>.from(res['session'] as Map));
+  }
+
+  static Future<List<CarouselRenderSessionV2>> listSessions(
+    WidgetRef ref, {
+    required String projectId,
+  }) async {
+    final res = await ref.read(apiClientProvider).get(
+      '/api/v1/social-media/projects/$projectId/creative/sessions',
+    );
+    final raw = res['sessions'];
+    if (raw is! List) return const [];
+    return raw
+        .whereType<Map>()
+        .map((m) => CarouselRenderSessionV2.fromJson(Map<String, dynamic>.from(m)))
+        .toList();
   }
 
   static Future<CarouselRenderSessionV2> getRenderSession(

@@ -32,6 +32,7 @@ const desktopRoutes = require('./api/v1/desktop/desktop.routes').default;
 const videoAgentModule = require('./api/v1/video-agent/video-agent.routes');
 const videoAgentRoutes = videoAgentModule.default;
 const videoAgentInternalRouter = videoAgentModule.videoAgentInternalRouter;
+const { carouselInternalRouter } = require('./api/v1/social-media/creative/creative.routes');
 const { VideoAgentCalendarScheduler } = require('./api/v1/video-agent/video-agent-calendar.service');
 const { publicShareRouter } = require('./api/v1/social-media/share/share.routes');
 
@@ -308,6 +309,7 @@ app.use('/desktop', protect, desktopRoutes);
 app.use('/api/v1/video-agent', protect, requireActiveSubscriptionOrPass, videoAgentRoutes);
 app.use('/v1/video-agent', protect, requireActiveSubscriptionOrPass, videoAgentRoutes);
 app.use('/internal/video-agent', videoAgentInternalRouter);
+app.use('/internal/carousel', carouselInternalRouter);
 
 // ─── Error Handling ───────────────────────────────────────────────────────────
 app.use((err: any, req: Request, res: Response, next: NextFunction) => {

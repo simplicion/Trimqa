@@ -35,14 +35,17 @@ import {
     findFlagshipTemplate,
     FLAGSHIP_CAROUSEL_TEMPLATES,
     searchCarouselStockImages,
+    StudioLibraryService,
     type AssetStore,
     type CreativeService,
 } from '@workspace/social-media';
 import {
     createR2PresignedPutUrl,
+    deleteObjectFromR2,
     isR2Configured,
     uploadBufferToR2,
 } from '../../../../services/storage/r2-storage';
+import { NotificationService } from '../../../../services/notifications/notification.service';
 import { providerPriorityRank } from '../../video-agent/video-agent.service';
 
 const creativeUploadsDir = path.resolve(process.cwd(), 'uploads');
@@ -354,7 +357,10 @@ export function createCreativeRouter(getService: () => CreativeService = default
         const prompt = String(req.body?.prompt || '').trim();
         const name = String(req.body?.name || '').trim();
         const refUrls: string[] = Array.isArray(req.body?.referenceUrls)
-            ? req.body.referenceUrls.map((u: any) => String(u || '').trim()).filter(Boolean).slice(0, 4)
+            ? req.body.referenceUrls.map((u: any) => String(u || '').trim()).filter(Boolean).slice(0, 5)
+            : [];
+        const refAssetIds: string[] = Array.isArray(req.body?.referenceAssetIds)
+            ? req.body.referenceAssetIds.map((id: any) => String(id || '').trim()).filter(Boolean).slice(0, 5)
             : [];
         for (const u of refUrls) {
             try {
@@ -372,9 +378,17 @@ export function createCreativeRouter(getService: () => CreativeService = default
             return res.status(400).json({
                 success: false,
                 code: 'INVALID_INPUT',
-                error: 'Provide a style prompt or attach 1-4 reference carousel screenshots.',
+                error: 'Provide a style prompt or attach 1-5 reference carousel screenshots.',
             });
         }
+
+        // Link Library reference assets into protected Required Assets folder immediately
+        const linkedAssetIds = await StudioLibraryService.linkAssetsToRequiredFolder(
+            ctx.userId,
+            ctx.projectId,
+            [...refAssetIds, ...refUrls],
+            db,
+        ).catch(() => refAssetIds);
 
         const cli = await pickPreferredProjectCli(
             db,
@@ -405,6 +419,7 @@ export function createCreativeRouter(getService: () => CreativeService = default
                 useCutouts: req.body?.useCutouts !== false,
                 usePanoramic: Boolean(req.body?.usePanoramic),
                 referenceAssetUrlsJson: refUrls,
+                libraryAssetIdsJson: linkedAssetIds,
                 expiresAt: new Date(Date.now() + 24 * 3600 * 1000),
             },
         });
@@ -445,11 +460,25 @@ export function createCreativeRouter(getService: () => CreativeService = default
     router.delete('/templates/:templateId', guard(async (req, res, ctx) => {
         const db = dbOf();
         await requireOwnedProject(db, ctx.userId, ctx.projectId);
+        const existing = await db.carouselTemplate?.findFirst?.({
+            where: { id: String(req.params.templateId), userId: ctx.userId, projectId: ctx.projectId, isSystem: false },
+            select: { id: true, referenceAssetIdsJson: true, referenceImageUrlsJson: true },
+        });
         const del = await db.carouselTemplate?.deleteMany?.({
             where: { id: String(req.params.templateId), userId: ctx.userId, projectId: ctx.projectId, isSystem: false },
         });
         if (!del?.count) {
             return res.status(404).json({ success: false, code: 'NOT_FOUND', error: 'Custom template not found.' });
+        }
+        const orphanRefs = [
+            ...(Array.isArray(existing?.referenceAssetIdsJson) ? existing.referenceAssetIdsJson : []),
+            ...(Array.isArray(existing?.referenceImageUrlsJson) ? existing.referenceImageUrlsJson : []),
+        ];
+        if (orphanRefs.length > 0) {
+            const cleanup = await StudioLibraryService.cleanupOrphanRequiredAssets(ctx.userId, ctx.projectId, orphanRefs, db).catch(() => ({ deletedIds: [], r2KeysToDelete: [] }));
+            for (const key of cleanup.r2KeysToDelete) {
+                await deleteObjectFromR2(key).catch(() => {});
+            }
         }
         res.json({ success: true, deletedId: String(req.params.templateId) });
     }));
@@ -469,7 +498,7 @@ export function createCreativeRouter(getService: () => CreativeService = default
                     where: { userId: ctx.userId, projectId: ctx.projectId, deletedAt: null, type: 'image' },
                     orderBy: { createdAt: 'desc' },
                     take: 6,
-                    select: { id: true, title: true, r2Url: true },
+                    select: { id: true, name: true, r2Url: true },
                 })
                 .catch(() => [])) || [];
 
@@ -478,7 +507,7 @@ export function createCreativeRouter(getService: () => CreativeService = default
             .map((r) => ({
                 sourceId: `library:${r.id}`,
                 provider: 'library' as const,
-                title: String(r.title || 'Project Library Image'),
+                title: String(r.name || 'Project Library Image'),
                 url: String(r.r2Url),
                 previewUrl: String(r.r2Url),
                 attribution: 'Project Library',
@@ -667,3 +696,95 @@ export function createCreativeRouter(getService: () => CreativeService = default
 }
 
 export default createCreativeRouter();
+
+function verifyCarouselWorkerSecret(provided: string | undefined): boolean {
+    const expected = (process.env.RENDER_WORKER_SECRET || '').trim();
+    if (!expected || !provided) return false;
+    const a = Buffer.from(provided, 'utf8');
+    const b = Buffer.from(expected, 'utf8');
+    if (a.length !== b.length) return false;
+    return crypto.timingSafeEqual(a, b);
+}
+
+export const carouselInternalRouter = Router();
+
+carouselInternalRouter.post('/sessions/:sessionId/notify', async (req: Request, res: Response) => {
+    try {
+        const secret = String(req.headers['x-render-worker-secret'] || '');
+        if (!verifyCarouselWorkerSecret(secret)) {
+            return res.status(401).json({ success: false, error: 'Unauthorized carousel worker callback.' });
+        }
+        const db = prisma as any;
+        const session = await db.carouselRenderSession?.findUnique?.({
+            where: { id: String(req.params.sessionId) },
+        });
+        if (!session) {
+            return res.status(404).json({ success: false, error: 'Carousel session not found.' });
+        }
+
+        const status = String(session.status || '').toLowerCase();
+        const isTemplate = String(session.kind || '') === 'build_template';
+        const projId = session.projectId ? String(session.projectId) : null;
+
+        if (status === 'completed' || status === 'ready') {
+            if (isTemplate) {
+                await NotificationService.dispatch({
+                    userId: String(session.userId),
+                    projectId: projId,
+                    type: 'carousel_template_ready',
+                    title: 'Custom carousel template ready',
+                    message: 'Your 6-slide generative template is ready in Carousel Templates.',
+                    route: '/library',
+                    link: '/library',
+                    dedupeKey: `carousel_tpl_done:${session.id}`,
+                    data: {
+                        sessionId: String(session.id),
+                        templateId: session.templateId ? String(session.templateId) : '',
+                        projectId: projId || '',
+                    },
+                }).catch(() => {});
+            } else {
+                const slidesCount = Array.isArray(session.slideUrlsJson)
+                    ? session.slideUrlsJson.length
+                    : Number(session.slideCount || 0);
+                await NotificationService.dispatch({
+                    userId: String(session.userId),
+                    projectId: projId,
+                    type: 'carousel_ready',
+                    title: 'Carousel deck ready',
+                    message: slidesCount > 0
+                        ? `${slidesCount} slides saved to your Library folder and ready to post.`
+                        : 'Your generative carousel is saved in your Library.',
+                    route: '/library',
+                    link: '/library',
+                    dedupeKey: `carousel_done:${session.id}`,
+                    data: {
+                        sessionId: String(session.id),
+                        folderId: session.libraryFolderId ? String(session.libraryFolderId) : '',
+                        projectId: projId || '',
+                    },
+                }).catch(() => {});
+            }
+        } else if (status === 'failed') {
+            await NotificationService.dispatch({
+                userId: String(session.userId),
+                projectId: projId,
+                type: 'carousel_failed',
+                title: isTemplate ? 'Custom template build paused' : 'Carousel generation paused',
+                message: String(session.errorMessage || 'Tap to check details and retry in Trimqa.'),
+                route: '/library',
+                link: '/library',
+                dedupeKey: `carousel_fail:${session.id}`,
+                data: {
+                    sessionId: String(session.id),
+                    errorCode: 'CAROUSEL_FAILED',
+                    projectId: projId || '',
+                },
+            }).catch(() => {});
+        }
+
+        return res.json({ success: true });
+    } catch (err) {
+        return sendError(res, err);
+    }
+});

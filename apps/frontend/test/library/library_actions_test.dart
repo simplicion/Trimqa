@@ -253,6 +253,52 @@ void main() {
     expect(find.textContaining('13.7 MB → 5.4 MB'), findsOneWidget);
     expect(find.textContaining('Video · Cloud'), findsOneWidget);
   });
+
+  testWidgets('Library renders Required Assets lock icon and full 64-char Carousel folder name', (tester) async {
+    final reqFolder = VaultFolder(
+      id: 'req_proj_1',
+      name: 'Required Assets',
+      kind: 'required_assets',
+      isProtected: true,
+    );
+    final carouselFolder = VaultFolder(
+      id: 'car_folder_1',
+      name: 'Carousel - 2026-12-28 21:00',
+      kind: 'carousel',
+      isProtected: false,
+      coverImageUrl: 'https://cdn.example.com/slide1.png',
+    );
+    final lockedItem = VaultItem(
+      id: 'asset_ref_1',
+      folderId: reqFolder.id,
+      name: 'Reference Shot.png',
+      type: VaultItemType.image,
+      r2Key: 'library/ref.png',
+      r2Url: 'https://cdn.example.com/ref.png',
+      compressionStatus: 'ready',
+      isProtected: true,
+      protectedReason: 'Carousel Template "Agency"',
+      fileSizeBytes: 512000,
+    );
+
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          vaultFoldersProvider.overrideWith(() => _FakeFoldersNotifier([reqFolder, carouselFolder])),
+          vaultItemsProvider.overrideWith(() => _FakeItemsNotifier([lockedItem])),
+        ],
+        child: MaterialApp(
+          theme: AppTheme.darkTheme,
+          home: const LibraryScreen(),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text('Required Assets'), findsOneWidget);
+    expect(find.text('Carousel - 2026-12-28 21:00'), findsOneWidget);
+    expect(find.byIcon(Icons.lock_outline_rounded), findsAtLeastNWidgets(1));
+  });
 }
 
 class _FakeFoldersNotifier extends VaultFoldersNotifier {

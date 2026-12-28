@@ -4,6 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import {
+    buildCarouselResearchPlan,
     buildDeterministicFallbackDeck,
     fetchHostStockAssets,
     pickCarouselAccount,
@@ -125,4 +126,23 @@ test('processCarouselSession fails safely via updateMany without P2025 when proj
         slideCount: 4,
     });
     assert.ok(updates.length >= 1);
+});
+
+test('buildCarouselResearchPlan builds distinct per-slide queries, roles, icons, and prompt-only detail', () => {
+    const plan = buildCarouselResearchPlan({
+        topicOrPrompt: 'Create a carousel about Why Landing Pages Lose 80% of Mobile Traffic',
+        slideCount: 6,
+        useCutouts: true,
+        hasReferences: false,
+        brandAudience: 'SaaS Founders',
+        brandTone: 'sharp and direct',
+    });
+
+    assert.equal(plan.slides.length, 6);
+    assert.equal(plan.slides[0].role, 'hook');
+    assert.equal(plan.slides[5].role, 'cta');
+    assert.ok(!plan.slides[0].headline.toLowerCase().startsWith('create a carousel'));
+    assert.ok(plan.queries.length >= 4);
+    assert.equal(plan.slides[0].needsCutout, true);
+    assert.ok(plan.slides[1].bullets.length >= 3);
 });
