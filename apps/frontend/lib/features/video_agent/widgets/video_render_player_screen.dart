@@ -3,11 +3,11 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:share_plus/share_plus.dart';
 import 'package:video_player/video_player.dart';
 
 import '../../../core/config/app_config.dart';
 import '../../../core/providers.dart';
+import '../../../core/services/install_referrer_service.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../../core/widgets/common.dart';
 import '../models/video_agent_models.dart';
@@ -561,10 +561,21 @@ class _VideoRenderPlayerScreenState extends ConsumerState<VideoRenderPlayerScree
                               ),
                               if (widget.job.outputVideoUrl != null)
                                 IconButton(
+                                  key: const Key('player.shareSmartLink'),
                                   icon: const Icon(Icons.share_rounded, color: Colors.white),
                                   tooltip: 'Share video link',
-                                  onPressed: () => SharePlus.instance.share(
-                                    ShareParams(text: widget.job.outputVideoUrl!),
+                                  onPressed: () => ShareLinkHelper.shareTarget(
+                                    context: context,
+                                    ref: ref,
+                                    targetType: 'video_render',
+                                    targetId: widget.job.id,
+                                    title: widget.job.socialTitle ??
+                                        widget.job.socialCaption ??
+                                        '2D Animation made with Trimqa',
+                                    subtitle: widget.job.socialCaption ?? widget.job.prompt,
+                                    previewImageUrl: widget.job.outputThumbnailUrl,
+                                    mediaUrl: widget.job.outputVideoUrl,
+                                    fallbackShareText: widget.job.outputVideoUrl,
                                   ),
                                 ),
                               IconButton(

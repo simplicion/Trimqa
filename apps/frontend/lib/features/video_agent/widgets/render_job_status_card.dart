@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/state/optimistic_ui.dart';
+import '../../../core/services/install_referrer_service.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../../core/widgets/common.dart';
 import '../models/video_agent_models.dart';
@@ -264,6 +265,22 @@ class RenderJobStatusCard extends ConsumerWidget {
                     label: const Text('Revise', maxLines: 1, softWrap: false),
                   ),
                 ],
+                const SizedBox(width: 4),
+                IconButton(
+                  tooltip: 'Share smart video link',
+                  icon: const Icon(Icons.share_rounded),
+                  onPressed: () => ShareLinkHelper.shareTarget(
+                    context: context,
+                    ref: ref,
+                    targetType: 'video_render',
+                    targetId: job.id,
+                    title: job.socialTitle ?? job.socialCaption ?? '2D Animation made with Trimqa',
+                    subtitle: job.socialCaption ?? job.prompt,
+                    previewImageUrl: job.outputThumbnailUrl,
+                    mediaUrl: job.outputVideoUrl,
+                    fallbackShareText: job.outputVideoUrl,
+                  ),
+                ),
               ],
             ),
           ],

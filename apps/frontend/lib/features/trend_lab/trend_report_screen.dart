@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../../core/providers.dart';
+import '../../core/services/install_referrer_service.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/widgets/common.dart';
 import '../../data/models/trend_report.dart';
@@ -57,7 +58,24 @@ class _TrendReportScreenState extends ConsumerState<TrendReportScreen> with JobP
     final clusters = report?.clusters ?? const <TrendCluster>[];
     final selected = clusters.where((c) => c.id == _clusterId).firstOrNull ?? clusters.firstOrNull;
     return Scaffold(
-      appBar: AppBar(title: Text(j?.topic.isNotEmpty == true ? j!.topic : 'Trend Report', maxLines: 1, overflow: TextOverflow.ellipsis)),
+      appBar: AppBar(
+        title: Text(j?.topic.isNotEmpty == true ? j!.topic : 'Trend Report', maxLines: 1, overflow: TextOverflow.ellipsis),
+        actions: [
+          if (selected != null && j?.isDone == true)
+            IconButton(
+              tooltip: 'Share trend report link',
+              icon: const Icon(Icons.share_rounded),
+              onPressed: () => ShareLinkHelper.shareTarget(
+                context: context,
+                ref: ref,
+                targetType: 'trend_report',
+                targetId: j!.reportId,
+                title: selected.title.isNotEmpty ? selected.title : j.topic,
+                subtitle: 'Opportunity ${selected.metrics.opportunityScore}/100 · Trimqa Trend Lab',
+              ),
+            ),
+        ],
+      ),
       body: j == null
           ? (pollError != null ? ErrorView(error: pollError!, onRetry: startPolling) : const LoadingView())
           : j.isFailed
