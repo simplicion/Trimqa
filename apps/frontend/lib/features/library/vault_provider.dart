@@ -363,6 +363,7 @@ class VaultItemsNotifier extends AsyncNotifier<List<VaultItem>> {
       final sizeMatches = effectiveRaw == sizeBytes || (it.localPath != null && it.localPath == localPath);
       if (!sizeMatches) return false;
       return it.compressionStatus == 'uploading' ||
+          it.compressionStatus == 'media_queued' ||
           it.compressionStatus == 'queued' ||
           it.compressionStatus == 'compressing' ||
           it.compressionStatus == 'ready';
@@ -556,6 +557,25 @@ class VaultItemsNotifier extends AsyncNotifier<List<VaultItem>> {
     final updated = current.map((i) => i.id == item.id ? item : i).toList();
     state = AsyncData(updated);
     await _storage.saveItems(updated, userId: _userId, projectId: _projectId);
+  }
+
+  Future<void> renameItem(String id, String newName) async {
+    final trimmed = newName.trim();
+    if (trimmed.isEmpty) return;
+    final cleanName = trimmed.length <= 200 ? trimmed : trimmed.substring(0, 200).trimRight();
+    final current = state.valueOrNull ?? [];
+    VaultItem? renamed;
+    final updated = current.map((i) {
+      if (i.id == id) {
+        renamed = i.copyWith(name: cleanName);
+        return renamed!;
+      }
+      return i;
+    }).toList();
+    if (renamed == null) return;
+    state = AsyncData(updated);
+    await _storage.saveItems(updated, userId: _userId, projectId: _projectId);
+    _sync.push(items: [renamed!]);
   }
 
   Future<void> updateItem(VaultItem item) async {

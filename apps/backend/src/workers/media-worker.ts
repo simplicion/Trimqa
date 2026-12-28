@@ -22,6 +22,7 @@ import {
 import { redis } from '../config/redis';
 import {
     deleteObjectFromR2,
+    deletePrefixFromR2,
     downloadR2ObjectToFile,
     getR2PublicUrl,
     isR2Configured,
@@ -35,7 +36,7 @@ dotenv.config({ path: path.resolve(__dirname, '../../.env') });
 dotenv.config({ path: path.resolve(process.cwd(), 'apps/backend/.env') });
 
 const WORKER_CONCURRENCY = Math.max(1, Number(process.env.MEDIA_WORKER_CONCURRENCY || (os.cpus().length >= 4 ? 2 : 1)));
-const DB_FALLBACK_POLL_MS = 8000;
+const DB_FALLBACK_POLL_MS = 2500;
 const RAW_GC_INTERVAL_MS = 60 * 60 * 1000; // Hourly GC sweep
 const RAW_GC_MIN_AGE_MS = 2 * 60 * 60 * 1000; // Orphan raw files > 2h old
 
@@ -60,16 +61,25 @@ async function processSingleAsset(assetId?: string): Promise<boolean> {
                 updatedAt: { lt: staleCutoff },
                 deletedAt: null,
             },
-            data: { compressionStatus: 'queued' },
+            data: { compressionStatus: 'media_queued' },
         })
         .catch(() => {});
 
     const candidate = assetId
         ? await db.studioMediaAsset.findFirst({
-              where: { id: assetId, compressionStatus: 'queued', deletedAt: null, rawR2Key: { not: null } },
+              where: {
+                  id: assetId,
+                  compressionStatus: { in: ['media_queued', 'queued'] },
+                  deletedAt: null,
+                  rawR2Key: { not: null },
+              },
           })
         : await db.studioMediaAsset.findFirst({
-              where: { compressionStatus: 'queued', deletedAt: null, rawR2Key: { not: null } },
+              where: {
+                  compressionStatus: { in: ['media_queued', 'queued'] },
+                  deletedAt: null,
+                  rawR2Key: { not: null },
+              },
               orderBy: { updatedAt: 'asc' },
           });
     if (!candidate) return false;
@@ -83,7 +93,7 @@ async function processSingleAsset(assetId?: string): Promise<boolean> {
     }
 
     const claimed = await db.studioMediaAsset.updateMany({
-        where: { id: candidate.id, compressionStatus: 'queued' },
+        where: { id: candidate.id, compressionStatus: { in: ['media_queued', 'queued'] } },
         data: { compressionStatus: 'processing' },
     });
     if (!claimed.count) {
@@ -126,6 +136,7 @@ async function processSingleAsset(assetId?: string): Promise<boolean> {
             if (rawKey) {
                 await deleteObjectFromR2(rawKey).catch(() => {});
             }
+            await deletePrefixFromR2(`library-raw/${candidate.userId}/${candidate.id}/`).catch(() => {});
 
             await db.studioMediaAsset.update({
                 where: { id: candidate.id },
@@ -177,6 +188,7 @@ async function processSingleAsset(assetId?: string): Promise<boolean> {
             if (rawKey && rawKey !== destKey) {
                 await deleteObjectFromR2(rawKey).catch(() => {});
             }
+            await deletePrefixFromR2(`library-raw/${candidate.userId}/${candidate.id}/`).catch(() => {});
 
             await db.studioMediaAsset.update({
                 where: { id: candidate.id },
@@ -218,6 +230,7 @@ async function processSingleAsset(assetId?: string): Promise<boolean> {
         const msg = String(err?.message || err).slice(0, 400);
         console.error(`[media-worker] Failed ${candidate.id}: ${msg}`);
         if (rawKey) await deleteObjectFromR2(rawKey).catch(() => {});
+        await deletePrefixFromR2(`library-raw/${candidate.userId}/${candidate.id}/`).catch(() => {});
         await db.studioMediaAsset
             .update({
                 where: { id: candidate.id },
@@ -263,7 +276,7 @@ async function sweepAbandonedRawObjects(): Promise<void> {
                     where: {
                         rawR2Key: obj.key,
                         deletedAt: null,
-                        compressionStatus: { in: ['uploading', 'queued', 'processing', 'compressing'] },
+                        compressionStatus: { in: ['uploading', 'media_queued', 'queued', 'processing', 'compressing'] },
                     },
                     select: { id: true },
                 })
@@ -282,7 +295,11 @@ async function sweepAbandonedRawObjects(): Promise<void> {
 }
 
 async function runWorkerSlot(slotId: number): Promise<void> {
-    const blockingRedis = redis && typeof redis.duplicate === 'function' ? redis.duplicate() : null;
+    const blockingRedis = redis && typeof redis.duplicate === 'function' ? redis.duplicate({ lazyConnect: true }) : null;
+    if (blockingRedis) {
+        blockingRedis.on('error', () => {});
+        await blockingRedis.connect().catch(() => {});
+    }
     while (!shuttingDown) {
         try {
             let processed = false;

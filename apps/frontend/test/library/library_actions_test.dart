@@ -398,10 +398,28 @@ void main() {
     expect(find.text('17.0 MB'), findsOneWidget);
     expect(find.text('4.2 MB (-75%)'), findsOneWidget);
     expect(find.text('Open in Instagram Edits'), findsNothing);
+    expect(find.text('Share / Open in Other App'), findsNothing);
     expect(find.byKey(const Key('library.sheet.editInStudio')), findsOneWidget);
     expect(find.byKey(const Key('library.sheet.share')), findsOneWidget);
+    expect(find.byKey(const Key('library.sheet.rename')), findsOneWidget);
     expect(find.byKey(const Key('library.sheet.move')), findsOneWidget);
     expect(find.byKey(const Key('library.sheet.delete')), findsOneWidget);
+
+    await tester.tap(find.byKey(const Key('library.sheet.rename')));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byKey(const Key('library.rename.field')), 'Renamed_Master.mp4');
+    await tester.tap(find.byKey(const Key('library.rename.saveBtn')));
+    await tester.pumpAndSettle();
+    expect(find.text('Renamed_Master.mp4'), findsOneWidget);
+
+    final mediaQueued = VaultItem(
+      id: 'v_mq',
+      name: 'Queued.mp4',
+      type: VaultItemType.video,
+      compressionStatus: 'media_queued',
+    );
+    expect(mediaQueued.isCompressing, isTrue);
+    expect(mediaQueued.isProcessedReady, isFalse);
   });
 
   testWidgets('Edit in Studio works for cloud-only HLS ready Library video (no localPath)', (tester) async {
@@ -501,10 +519,18 @@ class _FakeFoldersNotifier extends VaultFoldersNotifier {
 
 class _FakeItemsNotifier extends VaultItemsNotifier {
   _FakeItemsNotifier(this._items);
-  final List<VaultItem> _items;
+  List<VaultItem> _items;
 
   @override
   Future<List<VaultItem>> build() async => _items;
+
+  @override
+  Future<void> renameItem(String id, String newName) async {
+    final trimmed = newName.trim();
+    if (trimmed.isEmpty) return;
+    _items = _items.map((i) => i.id == id ? i.copyWith(name: trimmed) : i).toList();
+    state = AsyncData(_items);
+  }
 }
 
 class _FakeUrlDownloadsNotifier extends StateNotifier<List<LibraryUrlDownloadTask>> implements LibraryUrlDownloadsNotifier {

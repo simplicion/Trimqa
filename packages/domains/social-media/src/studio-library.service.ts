@@ -12,6 +12,7 @@ import { SocialDomainError, notFound, requireUserId } from './tenant-scope';
 export const LIBRARY_QUOTA_BYTES = 2 * 1024 * 1024 * 1024; // 2 GB strict per-account quota
 export const MAX_SINGLE_LIBRARY_FILE_BYTES = 300 * 1024 * 1024; // 300 MB max single upload
 export const MAX_LIBRARY_MEDIA_DURATION_MS = 305_000; // 5 minutes (+5s container rounding tolerance)
+export const QUEUED_COMPRESSION_STATUSES = ['media_queued', 'queued'] as const;
 
 const ID_RE = /^[A-Za-z0-9_-]{1,64}$/;
 const ITEM_TYPES = ['video', 'image', 'audio', 'note', 'document', 'other'];
@@ -262,11 +263,11 @@ export class StudioLibraryService {
             where: { id: assetId },
             data: {
                 rawR2Key: input.rawKey,
-                r2Key: input.rawKey,
-                r2Url: input.publicUrl,
+                r2Key: skipCompress ? input.rawKey : null,
+                r2Url: skipCompress ? input.publicUrl : null,
                 rawSizeBytes: BigInt(size),
                 fileSizeBytes: BigInt(size),
-                compressionStatus: skipCompress ? 'ready' : 'queued',
+                compressionStatus: skipCompress ? 'ready' : 'media_queued',
                 compressionError: null,
                 deletedAt: null,
             },
@@ -769,12 +770,13 @@ export class StudioLibraryService {
             else await db.studioMediaFolder.create({ data: { ...f, userId, projectId } });
         }
         for (const i of itemRows) {
-            const existing = await db.studioMediaAsset.findFirst({ where: { id: i.id, userId }, select: { id: true, r2Key: true, r2Url: true, fileSizeBytes: true, compressionStatus: true } });
+            const existing = await db.studioMediaAsset.findFirst({ where: { id: i.id, userId }, select: { id: true, r2Key: true, r2Url: true, fileSizeBytes: true, durationMs: true, compressionStatus: true } });
             const hasCloudFile = Boolean(existing?.r2Key);
             const data = {
                 ...i,
-                // Preserve server-tracked compressed byte size once cloud-backed
+                // Preserve server-tracked compressed byte size & duration once cloud-backed
                 ...(hasCloudFile ? { fileSizeBytes: existing.fileSizeBytes } : {}),
+                ...(hasCloudFile && Number(existing?.durationMs || 0) > 0 && !i.durationMs ? { durationMs: existing.durationMs } : {}),
                 ...(deviceId ? { deviceId } : {}),
                 deletedAt: null,
             };

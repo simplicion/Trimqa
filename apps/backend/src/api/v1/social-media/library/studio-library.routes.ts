@@ -162,7 +162,11 @@ router.post('/uploads/multipart/complete', async (req: Request, res: Response) =
             publicUrl,
             sizeBytes: b.sizeBytes != null ? Number(b.sizeBytes) : undefined,
         });
-        if (done.asset?.compressionStatus === 'queued' && redis && redis.status === 'ready') {
+        if (
+            (done.asset?.compressionStatus === 'media_queued' || done.asset?.compressionStatus === 'queued') &&
+            redis &&
+            redis.status === 'ready'
+        ) {
             await redis.lpush(LIBRARY_PROCESS_QUEUE_KEY, assetId).catch(() => {});
         }
         res.json({ success: true, asset: done.asset, storage: done.usage });

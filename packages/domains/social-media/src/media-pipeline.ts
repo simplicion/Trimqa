@@ -257,11 +257,11 @@ async function encodeChunkToMp4Pair(params: {
             '-level:v',
             '4.1',
             '-crf',
-            '24',
+            '26',
             '-maxrate',
-            '2600k',
+            '1900k',
             '-bufsize',
-            '5200k',
+            '3800k',
             '-aq-mode',
             '3',
             '-psy-rd',
@@ -287,11 +287,11 @@ async function encodeChunkToMp4Pair(params: {
             '-level:v',
             '3.1',
             '-crf',
-            '28',
+            '30',
             '-maxrate',
-            '450k',
+            '360k',
             '-bufsize',
-            '900k',
+            '720k',
             '-aq-mode',
             '2',
             '-g',
@@ -305,12 +305,13 @@ async function encodeChunkToMp4Pair(params: {
             params.out360Path
         );
     } else {
+        const audioArgsSd = params.hasAudio ? ['-map', '0:a:0', '-c:a', 'aac', '-b:a', '80k', '-ac', '2', '-ar', '44100'] : ['-an'];
         args.push(
             '-vf',
-            `fps=${params.targetFps},scale=${params.dim360.w}:${params.dim360.h}:flags=bilinear,format=yuv420p`,
+            `fps=${params.targetFps},scale=${params.dim360.w}:${params.dim360.h}:flags=lanczos,format=yuv420p`,
             '-map',
             '0:v:0',
-            ...audioArgs360,
+            ...audioArgsSd,
             '-c:v',
             'libx264',
             '-preset',
@@ -322,9 +323,11 @@ async function encodeChunkToMp4Pair(params: {
             '-crf',
             '27',
             '-maxrate',
-            '550k',
+            '850k',
             '-bufsize',
-            '1100k',
+            '1700k',
+            '-aq-mode',
+            '3',
             '-g',
             String(gop),
             '-keyint_min',
@@ -407,9 +410,13 @@ async function processVideoToDualTierHls(params: {
     await fs.promises.mkdir(chunksDir, { recursive: true });
 
     const shortEdge = Math.min(probe.width || 1080, probe.height || 1920);
-    const include1080 = probe.width === 0 || probe.height === 0 || shortEdge > 420;
+    // Use dual 1080p + 360p HLS for HD/FullHD/4K (>= 640p); single crisp adaptive tier for <= 540p clips
+    // so already-small WhatsApp/screen-share clips compress 50-70% without storing two redundant tiers.
+    const include1080 = probe.width === 0 || probe.height === 0 || shortEdge >= 640;
     const dim1080 = computeScaledDimensions(probe.width, probe.height, 1920);
-    const dim360 = computeScaledDimensions(probe.width, probe.height, 640, 360);
+    const dim360 = include1080
+        ? computeScaledDimensions(probe.width, probe.height, 640, 360)
+        : computeScaledDimensions(probe.width, probe.height, 960, Math.min(shortEdge || 480, 480));
     const targetFps = Math.max(15, Math.min(30, Math.round(probe.fps || 30)));
 
     // Extract lightweight JPEG poster (< 25 KB) for Library grid/sheet previews

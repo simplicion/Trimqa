@@ -218,6 +218,7 @@ class VaultItem {
   bool get isUploading => compressionStatus == 'uploading';
   bool get isCompressing =>
       compressionStatus == 'queued' ||
+      compressionStatus == 'media_queued' ||
       compressionStatus == 'processing' ||
       compressionStatus == 'compressing';
   bool get isFailed => compressionStatus == 'failed';

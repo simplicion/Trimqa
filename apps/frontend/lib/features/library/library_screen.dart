@@ -145,6 +145,17 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
     );
   }
 
+  Future<void> _showRenameItemDialog(BuildContext context, WidgetRef ref, VaultItem item) async {
+    final result = await showDialog<String>(
+      context: context,
+      useRootNavigator: true,
+      builder: (_) => _RenameFileDialog(initialName: item.name),
+    );
+    if (result == null || result == item.name) return;
+    await ref.read(vaultItemsProvider.notifier).renameItem(item.id, result);
+    if (context.mounted) showSuccess(context, 'Renamed to "$result"');
+  }
+
   Future<void> _showMoveDialog(BuildContext context, WidgetRef ref, VaultItem item) async {
     final folders = ref.read(vaultFoldersProvider).valueOrNull ?? [];
     final selectedFolderId = await AppBottomSheet.show<String?>(
@@ -521,24 +532,16 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
                       await _shareProcessedItem(context, item);
                     },
             ),
-          if (!kIsWeb && !isNote && item.localPath != null && File(item.localPath!).existsSync())
-            ListTile(
-              shape: RoundedRectangleBorder(borderRadius: AppRadius.mdAll),
-              leading: Icon(Icons.ios_share_rounded, color: AppTheme.textPrimary),
-              title: const Text('Share / Open in Other App'),
-              onTap: () async {
-                Navigator.pop(ctx);
-                try {
-                  await DeviceMediaHandoffService.openVideoInExternalApp(
-                    item.localPath!,
-                    preferInstagramEdits: false,
-                    title: item.name,
-                  );
-                } catch (e) {
-                  if (context.mounted) showError(context, '$e');
-                }
-              },
-            ),
+          ListTile(
+            key: const Key('library.sheet.rename'),
+            shape: RoundedRectangleBorder(borderRadius: AppRadius.mdAll),
+            leading: Icon(Icons.drive_file_rename_outline_rounded, color: AppTheme.textPrimary),
+            title: const Text('Rename'),
+            onTap: () {
+              Navigator.pop(ctx);
+              _showRenameItemDialog(context, ref, item);
+            },
+          ),
           if (!item.isProtected)
             ListTile(
               key: const Key('library.sheet.move'),
@@ -2474,6 +2477,59 @@ class _LibraryMediaPreviewDialogState extends State<_LibraryMediaPreviewDialog> 
           ],
         ),
       ),
+    );
+  }
+}
+
+class _RenameFileDialog extends StatefulWidget {
+  const _RenameFileDialog({required this.initialName});
+
+  final String initialName;
+
+  @override
+  State<_RenameFileDialog> createState() => _RenameFileDialogState();
+}
+
+class _RenameFileDialogState extends State<_RenameFileDialog> {
+  late final TextEditingController _ctl = TextEditingController(text: widget.initialName);
+
+  @override
+  void dispose() {
+    _ctl.dispose();
+    super.dispose();
+  }
+
+  void _submit() {
+    final trimmed = _ctl.text.trim();
+    if (trimmed.isNotEmpty) Navigator.of(context).pop(trimmed);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: const Text('Rename File'),
+      content: TextField(
+        key: const Key('library.rename.field'),
+        controller: _ctl,
+        autofocus: true,
+        maxLength: 200,
+        decoration: const InputDecoration(
+          labelText: 'File Name',
+          hintText: 'Enter file name',
+        ),
+        onSubmitted: (_) => _submit(),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(),
+          child: const Text('Cancel'),
+        ),
+        FilledButton(
+          key: const Key('library.rename.saveBtn'),
+          onPressed: _submit,
+          child: const Text('Save'),
+        ),
+      ],
     );
   }
 }

@@ -87,16 +87,25 @@ export async function processLibraryAssetById(
                 updatedAt: { lt: staleCutoff },
                 deletedAt: null,
             },
-            data: { compressionStatus: 'queued' },
+            data: { compressionStatus: 'media_queued' },
         })
         .catch(() => {});
 
     const candidate = assetId
         ? await db.studioMediaAsset.findFirst({
-              where: { id: assetId, compressionStatus: 'queued', deletedAt: null, rawR2Key: { not: null } },
+              where: {
+                  id: assetId,
+                  compressionStatus: { in: ['media_queued', 'queued'] },
+                  deletedAt: null,
+                  rawR2Key: { not: null },
+              },
           })
         : await db.studioMediaAsset.findFirst({
-              where: { compressionStatus: 'queued', deletedAt: null, rawR2Key: { not: null } },
+              where: {
+                  compressionStatus: { in: ['media_queued', 'queued'] },
+                  deletedAt: null,
+                  rawR2Key: { not: null },
+              },
               orderBy: { updatedAt: 'asc' },
           });
     if (!candidate) return false;
@@ -110,7 +119,7 @@ export async function processLibraryAssetById(
     }
 
     const claimed = await db.studioMediaAsset.updateMany({
-        where: { id: candidate.id, compressionStatus: 'queued' },
+        where: { id: candidate.id, compressionStatus: { in: ['media_queued', 'queued'] } },
         data: { compressionStatus: 'processing' },
     });
     if (!claimed.count) {
