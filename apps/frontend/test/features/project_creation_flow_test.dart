@@ -87,8 +87,10 @@ void main() {
     await tapVisible(tester, find.text('New project'));
     await settle(tester);
 
-    // Step 1 bottom sheet opens with Name, Logo picker, Primary Color, and Secondary Color
+    // Step 1 bottom sheet opens with generic profile icon (no "NP"), Logo picker, Primary Color, and Secondary Color
     expect(find.text('Create New Project'), findsOneWidget);
+    expect(find.text('NP'), findsNothing);
+    expect(find.byIcon(Icons.person_outline_rounded), findsOneWidget);
     expect(find.byKey(const Key('newProject.logoPicker')), findsOneWidget);
     expect(find.byKey(const Key('newProject.primaryColorCard')), findsOneWidget);
     expect(find.byKey(const Key('newProject.secondaryColorCard')), findsOneWidget);
@@ -118,9 +120,11 @@ void main() {
     expect(colors['primary'], '#4F46E5');
     expect(colors['secondary'], '#06B6D4');
 
-    // Step 2 bottom sheet immediately appears and cannot be dismissed by tapping outside or back
+    // Step 2 bottom sheet immediately appears cleanly (no blueprint subtitle or flash banner) and cannot be dismissed outside
     expect(find.byType(ProjectSetupCompletionSheet), findsOneWidget);
-    expect(find.textContaining('Step 2 · Niche, Language & Voice'), findsOneWidget);
+    expect(find.textContaining('Complete this quick 2-minute blueprint'), findsNothing);
+    expect(find.textContaining('Step 2 · Niche, Language & Voice'), findsNothing);
+    expect(find.byKey(const Key('brand.industryDropdown')), findsOneWidget);
     await tester.tapAt(const Offset(10, 10));
     await settle(tester);
     expect(find.byType(ProjectSetupCompletionSheet), findsOneWidget);
@@ -158,8 +162,9 @@ void main() {
     expect(step2Save['setupStep'], 3);
     expect(step2Save['industry'], 'B2B SaaS');
 
-    // Step 3 opens cleanly
-    expect(find.textContaining('Step 3 · Strategy, Pillars & Guardrails'), findsOneWidget);
+    // Step 3 opens cleanly without Step 3 banner card or duplicate labels
+    expect(find.textContaining('Step 3 · Strategy, Pillars & Guardrails'), findsNothing);
+    expect(find.byKey(const Key('setup.goalField')), findsOneWidget);
 
     // Pick Goal from 150+ catalog
     await tapVisible(tester, find.byKey(const Key('setup.goalField')));
@@ -247,7 +252,7 @@ void main() {
 
     expect(find.byType(ProjectSetupCompletionSheet), findsOneWidget);
     expect(find.text('Finish "Resume Brand" Setup'), findsOneWidget);
-    expect(find.textContaining('Step 3 · Strategy, Pillars & Guardrails'), findsOneWidget);
+    expect(find.byKey(const Key('setup.goalField')), findsOneWidget);
   });
 
   appTest('Shell-wide guard: opening Library directly when any project is incomplete enforces Step 2', (tester) async {
@@ -269,7 +274,37 @@ void main() {
 
     expect(find.byType(ProjectSetupCompletionSheet), findsOneWidget);
     expect(find.text('Finish "Interrupted Brand" Setup'), findsOneWidget);
-    expect(find.textContaining('Step 2 · Niche, Language & Voice'), findsOneWidget);
+    expect(find.byKey(const Key('brand.industryDropdown')), findsOneWidget);
+  });
+
+  appTest('Discard button in Step 2 calls POST /projects/:id/discard and closes setup sheet', (tester) async {
+    final b = seededBackend()
+      ..json('GET', '$sm/projects', {
+        'success': true,
+        'projects': [
+          {
+            ...projectJson(id: 'p_draft', name: 'Draft Brand'),
+            'socialSettings': {'projectSetupCompleted': false, 'setupStep': 2},
+          },
+        ],
+      })
+      ..json('GET', '$sm/brand-voice/:projectId', {'success': true, 'profile': {'projectId': 'p_draft'}})
+      ..json('POST', '$sm/projects/p_draft/discard', {'success': true, 'discarded': true, 'restoredExtraSlot': true});
+
+    await pumpApp(tester, b, location: '/home');
+    await settle(tester);
+
+    expect(find.byType(ProjectSetupCompletionSheet), findsOneWidget);
+    await tapVisible(tester, find.byKey(const Key('setup.discardBtn')));
+    await settle(tester);
+    expect(find.textContaining('Discard "Draft Brand"'), findsOneWidget);
+
+    b.json('GET', '$sm/projects', {'success': true, 'projects': []});
+    await tapVisible(tester, find.widgetWithText(TextButton, 'Discard').last);
+    await settle(tester);
+
+    expect(b.last('POST', '$sm/projects/p_draft/discard'), isNotNull);
+    expect(find.byType(ProjectSetupCompletionSheet), findsNothing);
   });
 
   appTest('Step 1 sheet shows ₹650 extra-slot prompt at 2-project base limit & handles EXTRA_PROJECT_PAYMENT_REQUIRED',
@@ -312,6 +347,50 @@ void main() {
     await settle(tester);
 
     expect(find.byKey(const Key('newProject.nameField')), findsOneWidget);
+    expect(find.byIcon(Icons.person_outline_rounded), findsOneWidget);
+    expect(find.text('NP'), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+
+  appTest('Step 2 shows inline error validation without crashing and single-line +N dropdown chips',
+      (tester) async {
+    tester.view.physicalSize = const Size(360, 740);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+
+    final b = seededBackend()
+      ..json('GET', '$sm/projects', {
+        'success': true,
+        'projects': [
+          {
+            ...projectJson(id: 'p_val', name: 'Nskaak'),
+            'socialSettings': {'projectSetupCompleted': false, 'setupStep': 2},
+          },
+        ],
+      })
+      ..json('GET', '$sm/brand-voice/:projectId', {
+        'success': true,
+        'profile': {
+          'projectId': 'p_val',
+          'industry':
+              'Tech & AI, Fitness & Health, E-Commerce & DTC, SaaS & DevTools, Personal Finance & Fintech',
+          'tone': 'Professional & authoritative',
+        },
+      });
+
+    await pumpApp(tester, b, location: '/home');
+    await settle(tester);
+
+    expect(find.byType(ProjectSetupCompletionSheet), findsOneWidget);
+    expect(find.textContaining('Complete this quick 2-minute blueprint'), findsNothing);
+    expect(find.textContaining('STEP 2 · NICHE'), findsNothing);
+    // Single-line chip overflow badge (+N) renders when 5 industries exceed one horizontal row
+    expect(find.byKey(const Key('dropdown.overflowBadge')), findsOneWidget);
+
+    // Submit empty narrative -> inline red validation appears & focuses positioning without crashing
+    await tapVisible(tester, find.byKey(const Key('setup.step2Next')));
+    await settle(tester);
+    expect(find.textContaining('Need 100 more chars'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 }

@@ -399,7 +399,7 @@ class _LibraryAssetPickerSheetState extends ConsumerState<LibraryAssetPickerShee
                                 style: TextStyle(fontWeight: FontWeight.w600, fontSize: 13.5, color: textPrimary),
                               ),
                               subtitle: Text(
-                                '${item.formattedSize.isNotEmpty ? item.formattedSize : "Note"} · $statusText',
+                                '${item.formattedSizeWithSavings.isNotEmpty ? item.formattedSizeWithSavings : "Note"} · $statusText',
                                 maxLines: 1,
                                 overflow: TextOverflow.ellipsis,
                                 style: TextStyle(fontSize: 11.5, color: textSecondary),

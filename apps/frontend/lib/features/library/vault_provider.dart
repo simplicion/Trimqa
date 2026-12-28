@@ -153,12 +153,13 @@ final vaultItemsProvider =
 
 class VaultItemsNotifier extends AsyncNotifier<List<VaultItem>> {
   static final Map<String, Future<VaultItem>> _inFlightCloudUploads = <String, Future<VaultItem>>{};
+  static final Map<String, Future<VaultItem>> _inFlightFileSignatures = <String, Future<VaultItem>>{};
 
   static Future<VaultItem>? activeUploadFor(String assetId) => _inFlightCloudUploads[assetId];
 
   VaultStorageService get _storage => ref.read(vaultStorageServiceProvider);
-  String? get _userId => ref.watch(sessionProvider).valueOrNull?.user.id;
-  String? get _projectId => ref.watch(activeProjectProvider).valueOrNull?.id;
+  String? get _userId => ref.watch(sessionProvider.select((s) => s.valueOrNull?.user.id));
+  String? get _projectId => ref.watch(activeProjectProvider.select((p) => p.valueOrNull?.id));
 
   LibrarySync get _sync => ref.read(librarySyncProvider);
 
@@ -302,6 +303,29 @@ class VaultItemsNotifier extends AsyncNotifier<List<VaultItem>> {
     int durationMs = 0,
     List<String> tags = const [],
   }) async {
+    final cleanName = filename.trim();
+    final sigKey = '${_projectId ?? 'global'}:${folderId ?? 'root'}:${cleanName.toLowerCase()}:$sizeBytes';
+    final existingInFlight = _inFlightFileSignatures[sigKey];
+    if (existingInFlight != null) {
+      return existingInFlight;
+    }
+
+    final existingItems = state.valueOrNull ?? const <VaultItem>[];
+    final duplicate = existingItems.where((it) {
+      if (it.folderId != folderId) return false;
+      if (it.name.trim().toLowerCase() != cleanName.toLowerCase()) return false;
+      final effectiveRaw = it.rawSizeBytes > 0 ? it.rawSizeBytes : it.fileSizeBytes;
+      final sizeMatches = effectiveRaw == sizeBytes || (it.localPath != null && it.localPath == localPath);
+      if (!sizeMatches) return false;
+      return it.compressionStatus == 'uploading' ||
+          it.compressionStatus == 'queued' ||
+          it.compressionStatus == 'compressing' ||
+          it.compressionStatus == 'ready';
+    }).firstOrNull;
+    if (duplicate != null) {
+      return duplicate;
+    }
+
     final socialApi = ref.read(socialApiProvider);
     final apiClient = ref.read(apiClientProvider);
     final assetId = 'lib_${const Uuid().v4().replaceAll('-', '').substring(0, 20)}';
@@ -310,8 +334,8 @@ class VaultItemsNotifier extends AsyncNotifier<List<VaultItem>> {
       'assetId': assetId,
       'projectId': ?_projectId,
       'folderId': ?folderId,
-      'name': filename.trim(),
-      'filename': filename.trim(),
+      'name': cleanName,
+      'filename': cleanName,
       'mimeType': ?mimeType,
       'sizeBytes': sizeBytes,
       'durationMs': durationMs,
@@ -331,18 +355,19 @@ class VaultItemsNotifier extends AsyncNotifier<List<VaultItem>> {
     final uploadingItem = VaultItem(
       id: assetId,
       folderId: folderId,
-      name: filename.trim(),
+      name: cleanName,
       type: type,
       localPath: localPath,
       r2Key: key,
       mimeType: mimeType,
       compressionStatus: 'uploading',
       fileSizeBytes: sizeBytes,
+      rawSizeBytes: sizeBytes,
       durationMs: durationMs,
       tags: tags,
     );
     final current = state.valueOrNull ?? [];
-    final withNew = [uploadingItem, ...current];
+    final withNew = [uploadingItem, ...current.where((i) => i.id != assetId)];
     state = AsyncData(withNew);
     await _storage.saveItems(withNew, userId: _userId, projectId: _projectId);
 
@@ -455,9 +480,11 @@ class VaultItemsNotifier extends AsyncNotifier<List<VaultItem>> {
         rethrow;
       } finally {
         _inFlightCloudUploads.remove(assetId);
+        _inFlightFileSignatures.remove(sigKey);
       }
     }();
     _inFlightCloudUploads[assetId] = runFuture;
+    _inFlightFileSignatures[sigKey] = runFuture;
     return runFuture;
   }
 

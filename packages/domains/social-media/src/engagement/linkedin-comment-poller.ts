@@ -254,6 +254,12 @@ export class LinkedInCommentPoller {
                             result.commentsIngested++;
 
                             // 5. Build inbound engagement event and evaluate against active rules
+                            const matchingVariant = await db.socialPostVariant
+                                .findFirst({
+                                    where: { socialAccountId: account.id, platform: 'linkedin', externalId: postUrn },
+                                    select: { postId: true },
+                                })
+                                .catch(() => null);
                             const event: InboundEngagementEvent = {
                                 userId: account.userId,
                                 projectId: account.projectId || undefined,
@@ -262,7 +268,7 @@ export class LinkedInCommentPoller {
                                 eventType: 'comment',
                                 commentId,
                                 mediaId: postUrn,
-                                postId: postUrn,
+                                postId: matchingVariant?.postId || undefined,
                                 senderId: actorUrn || commentId,
                                 senderHandle: actorUrn.replace(/^urn:li:(person|organization):/, ''),
                                 senderName: actorName,

@@ -787,4 +787,184 @@ function describeOrTest() {
         assert.equal(skippedSecondReminder, false, 'Repeated non-confirmation question should not re-spam follow reminder');
         assert.equal(calls.some((c) => c.method === 'POST'), false);
     });
+
+    test('Existing Post media discovery + replies work for LinkedIn, YouTube, and Facebook composite IDs', async () => {
+        await db.project.create({ data: { id: 'proj-cross', userId: 'u-1', name: 'Cross Channel' } });
+        await db.socialAccount.create({
+            data: {
+                id: 'acc-li-x',
+                userId: 'u-1',
+                projectId: 'proj-cross',
+                platform: 'linkedin',
+                platformAccountId: 'urn:li:organization:778899',
+                accountName: 'Acme Corp',
+                username: 'acme-corp',
+                isActive: true,
+                reauthRequired: false,
+            },
+        });
+        await db.socialAccount.create({
+            data: {
+                id: 'acc-yt-x',
+                userId: 'u-1',
+                projectId: 'proj-cross',
+                platform: 'youtube',
+                platformAccountId: 'UC_BRAND_123',
+                accountName: 'Acme YT',
+                username: 'acmeyt',
+                isActive: true,
+                reauthRequired: false,
+            },
+        });
+        await db.socialAccount.create({
+            data: {
+                id: 'acc-fb-x',
+                userId: 'u-1',
+                projectId: 'proj-cross',
+                platform: 'facebook',
+                platformAccountId: '11223344',
+                accountName: 'Acme FB Page',
+                username: 'acmefb',
+                isActive: true,
+                reauthRequired: false,
+            },
+        });
+        await SocialTokenVault.saveTokens('acc-li-x', 'u-1', { accessToken: 'tok-li-x' } as any);
+        await SocialTokenVault.saveTokens('acc-yt-x', 'u-1', { accessToken: 'tok-yt-x' } as any);
+        await SocialTokenVault.saveTokens('acc-fb-x', 'u-1', { accessToken: 'tok-fb-x' } as any);
+
+        await db.socialPost.create({
+            data: {
+                id: 'post-li-db-1',
+                userId: 'u-1',
+                projectId: 'proj-cross',
+                title: 'LinkedIn Launch Post',
+                content: 'Published via Trimqa',
+                mediaUrls: ['https://cdn.example.com/li-cover.png'],
+            },
+        });
+        await db.socialPostVariant.create({
+            data: {
+                id: 'var-li-db-1',
+                postId: 'post-li-db-1',
+                socialAccountId: 'acc-li-x',
+                platform: 'linkedin',
+                publishStatus: 'published',
+                externalId: 'urn:li:ugcPost:99001122',
+                externalUrl: 'https://www.linkedin.com/feed/update/urn:li:ugcPost:99001122/',
+                publishedAt: new Date(),
+            },
+        });
+
+        fetchMock.restore();
+        fetchMock = new FetchMock((c) => {
+            let parsedBody: any = null;
+            if (typeof c.body === 'string') {
+                try { parsedBody = JSON.parse(c.body); } catch { parsedBody = c.body; }
+            } else {
+                parsedBody = c.body ?? null;
+            }
+            calls.push({ method: c.method, url: c.url, body: parsedBody });
+            if (c.url.includes('api.linkedin.com/rest/posts')) {
+                return json(403, { message: 'Not enough permissions to access posts' });
+            }
+            if (c.url.includes('youtube/v3/channels') && c.url.includes('id=UC_BRAND_123')) {
+                return json(200, { items: [{ contentDetails: { relatedPlaylists: { uploads: 'UU_BRAND_123' } } }] });
+            }
+            if (c.url.includes('youtube/v3/playlistItems')) {
+                return json(200, {
+                    items: [{ contentDetails: { videoId: 'yt_vid_55' }, snippet: { title: 'YT Existing Video', thumbnails: { medium: { url: 'https://i.ytimg.com/vi/yt_vid_55/mqdefault.jpg' } } } }],
+                });
+            }
+            if (c.url.includes('youtube/v3/videos')) {
+                return json(200, { items: [{ id: 'yt_vid_55', statistics: { commentCount: '12' } }] });
+            }
+            if (c.url.includes('11223344/posts')) {
+                return json(200, { data: [{ id: '11223344_889900', message: 'FB Page Post' }] });
+            }
+            if (c.url.includes('11223344/videos')) {
+                return json(200, { data: [{ id: '776655', title: 'FB Reel', permalink_url: '/reel/776655' }] });
+            }
+            return json(200, { id: 'ok', success: true });
+        }).install();
+
+        // 1. LinkedIn still surfaces Trimqa-published post even when /rest/posts lacks read scope
+        const liMedia = await AccountMediaService.listRecentMedia('u-1', 'acc-li-x');
+        assert.equal(liMedia.items.some((m) => m.id === 'urn:li:ugcPost:99001122'), true);
+
+        // 2. YouTube resolves brand channel by ID first
+        const ytMedia = await AccountMediaService.listRecentMedia('u-1', 'acc-yt-x');
+        assert.equal(ytMedia.items.some((m) => m.id === 'yt_vid_55' && m.commentsCount === 12), true);
+
+        // 3. Facebook merges /posts + /videos
+        const fbMedia = await AccountMediaService.listRecentMedia('u-1', 'acc-fb-x');
+        assert.equal(fbMedia.items.some((m) => m.id === '11223344_889900'), true);
+        assert.equal(fbMedia.items.some((m) => m.id === '776655'), true);
+
+        // 4. LinkedIn replyToComment targets rootPostUrn + parentComment instead of comment URN as object
+        await db.socialEngagementRule.create({
+            data: {
+                id: 'r-li-reply',
+                userId: 'u-1',
+                projectId: 'proj-cross',
+                socialAccountId: 'acc-li-x',
+                platformMediaId: 'urn:li:ugcPost:99001122',
+                name: 'LinkedIn Post Funnel',
+                status: 'active',
+                triggerType: 'comment_keyword',
+                triggerKeywords: ['INFO'],
+                actionAutoLike: false,
+                actionPublicReplies: ['Thanks! Check out our docs.'],
+                actionSendDm: false,
+            },
+        });
+        const liRule = await db.socialEngagementRule.findUnique({ where: { id: 'r-li-reply' } });
+        const liExec = await EngagementDispatcher.executeEngagement(liRule, {
+            userId: 'u-1',
+            projectId: 'proj-cross',
+            socialAccountId: 'acc-li-x',
+            platform: 'linkedin',
+            eventType: 'comment',
+            mediaId: 'urn:li:ugcPost:99001122',
+            commentId: 'urn:li:comment:(urn:li:ugcPost:99001122,12345)',
+            senderId: 'urn:li:person:alice',
+            senderHandle: 'alice',
+            text: 'Can you share INFO?',
+        });
+        assert.equal(liExec.publicReplySent, 'Thanks! Check out our docs.');
+        const liReplyCall = calls.find((c) => c.method === 'POST' && c.url.includes('socialActions/urn%3Ali%3AugcPost%3A99001122/comments'));
+        assert.ok(liReplyCall, 'LinkedIn reply must post to encoded rootPostUrn socialActions endpoint');
+        assert.equal(liReplyCall.body.object, 'urn:li:ugcPost:99001122');
+        assert.equal(liReplyCall.body.parentComment, 'urn:li:comment:(urn:li:ugcPost:99001122,12345)');
+
+        // 5. Facebook composite ID matching: rule saved with '11223344_889900' matches webhook/polled mediaId '889900'
+        await db.socialEngagementRule.create({
+            data: {
+                id: 'r-fb-comp',
+                userId: 'u-1',
+                projectId: 'proj-cross',
+                socialAccountId: 'acc-fb-x',
+                platformMediaId: '11223344_889900',
+                name: 'FB Post Funnel',
+                status: 'active',
+                triggerType: 'comment_keyword',
+                triggerKeywords: ['LINK'],
+                actionAutoLike: false,
+                actionPublicReplies: ['Sending link!'],
+                actionSendDm: false,
+            },
+        });
+        const matchedFb = await EngagementMatcher.findMatchingRule({
+            userId: 'u-1',
+            projectId: 'proj-cross',
+            socialAccountId: 'acc-fb-x',
+            platform: 'facebook',
+            eventType: 'comment',
+            mediaId: '889900',
+            senderId: 'fb-user-1',
+            senderHandle: 'fb_user',
+            text: 'Send LINK please',
+        });
+        assert.equal(matchedFb?.id, 'r-fb-comp');
+    });
 }

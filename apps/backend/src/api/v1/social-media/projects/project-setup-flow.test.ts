@@ -28,11 +28,21 @@ function stubSetupFlowDb() {
     const origBrandVoice = pAny.brandVoiceProfile;
     const origUser = pAny.user;
     const origSocialAccount = pAny.socialAccount;
+    const origTx = pAny.$transaction;
 
     const findProject = (id: string) => projects.get(id) ?? null;
 
+    pAny.$transaction = async (fn: any) => fn(pAny);
+
     pAny.user = {
         findUnique: async ({ where }: any) => (where?.id === user.id ? user : null),
+        update: async ({ where, data }: any) => {
+            if (where?.id !== user.id) throw new Error('User not found');
+            if (data?.billingMetadata !== undefined) {
+                user.billingMetadata = data.billingMetadata;
+            }
+            return user;
+        },
     };
 
     pAny.socialAccount = {
@@ -126,6 +136,7 @@ function stubSetupFlowDb() {
     };
 
     return {
+        user,
         projects,
         brandProfiles,
         restore() {
@@ -133,6 +144,7 @@ function stubSetupFlowDb() {
             pAny.brandVoiceProfile = origBrandVoice;
             pAny.user = origUser;
             pAny.socialAccount = origSocialAccount;
+            pAny.$transaction = origTx;
         },
     };
 }
@@ -237,6 +249,38 @@ test('3-step project setup: Step 1 pending -> Step 2 partial -> Step 3 completed
             assert.deepEqual(finalBrand.forbiddenWords, [
                 'No overnight miracle skin claims or fake discount urgency',
             ]);
+
+            // Completed projects cannot be discarded via discardIncompleteProject
+            await assert.rejects(
+                () => SocialProjectService.discardIncompleteProject(created.id, 'user_setup_1'),
+                (err: any) => err?.code === 'PROJECT_ALREADY_COMPLETED',
+            );
+
+            // Discarding an incomplete paid extra project soft-deletes it AND preserves the 30-day slot in unclaimedExtraSlots
+            const expiry = new Date(Date.now() + 29 * 86_400_000);
+            db.projects.set('proj_extra_draft', {
+                id: 'proj_extra_draft',
+                userId: 'user_setup_1',
+                name: 'Unfinished Extra Brand',
+                projectType: 'social_media',
+                billingSlotType: 'extra',
+                extraAccessExpiresAt: expiry,
+                lastPaidSessionId: 'sess_paid_extra_99',
+                socialSettings: { projectSetupCompleted: false, setupStep: 2 },
+                deletedAt: null,
+                createdAt: new Date(),
+                updatedAt: new Date(),
+            });
+
+            const discardRes = await SocialProjectService.discardIncompleteProject('proj_extra_draft', 'user_setup_1');
+            assert.equal(discardRes.discarded, true);
+            assert.equal(discardRes.restoredExtraSlot, true);
+            assert.equal(discardRes.slotExpiresAt, expiry.toISOString());
+            assert.ok(db.projects.get('proj_extra_draft').deletedAt instanceof Date);
+            const restoredSlots = (db.user.billingMetadata as any).unclaimedExtraSlots || [];
+            assert.equal(restoredSlots.length, 1);
+            assert.equal(restoredSlots[0].sessionId, 'sess_paid_extra_99');
+            assert.equal(restoredSlots[0].expiresAt, expiry.toISOString());
         });
     } finally {
         db.restore();

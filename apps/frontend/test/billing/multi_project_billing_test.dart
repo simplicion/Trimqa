@@ -58,7 +58,7 @@ void main() {
     expect(project.isBillingPaused, isTrue);
   });
 
-  testWidgets('Subscription page supports selective 1-of-3 paused project reactivation pricing', (tester) async {
+  testWidgets('Subscription page renders full-page layout without Projects & Extra Slots card', (tester) async {
     final billing = CreatorBillingStatus(
       canAccess: true,
       isTrial: false,
@@ -75,8 +75,6 @@ void main() {
         ProjectBillingInfo(projectId: 'p1', name: 'Alpha', slotKind: 'base', status: 'active', isActive: true, isPaused: false),
         ProjectBillingInfo(projectId: 'p2', name: 'Beta', slotKind: 'base', status: 'active', isActive: true, isPaused: false),
         ProjectBillingInfo(projectId: 'p3', name: 'Gamma', slotKind: 'extra', status: 'paused', isActive: false, isPaused: true, pauseReason: 'EXTRA_PROJECT_UNPAID', monthlyPriceInr: 650, canSelectForPayment: true),
-        ProjectBillingInfo(projectId: 'p4', name: 'Delta', slotKind: 'extra', status: 'paused', isActive: false, isPaused: true, pauseReason: 'EXTRA_PROJECT_UNPAID', monthlyPriceInr: 650, canSelectForPayment: true),
-        ProjectBillingInfo(projectId: 'p5', name: 'Epsilon', slotKind: 'extra', status: 'paused', isActive: false, isPaused: true, pauseReason: 'EXTRA_PROJECT_UNPAID', monthlyPriceInr: 650, canSelectForPayment: true),
       ],
     );
 
@@ -101,19 +99,10 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    expect(find.text('Pay ₹1950 to Reactivate 3 Projects'), findsOneWidget);
-
-    // Uncheck Gamma (p3) and Delta (p4) so only Epsilon (p5) remains selected -> ₹650
-    final cb3 = find.byKey(const Key('billing.extraProjectCheckbox.p3'));
-    final cb4 = find.byKey(const Key('billing.extraProjectCheckbox.p4'));
-    await tester.ensureVisible(cb3);
-    await tester.tap(cb3);
-    await tester.pumpAndSettle();
-    await tester.ensureVisible(cb4);
-    await tester.tap(cb4);
-    await tester.pumpAndSettle();
-
-    expect(find.text('Pay ₹650 to Reactivate 1 Project'), findsOneWidget);
+    expect(find.byKey(const ValueKey('active_plan_card')), findsOneWidget);
+    expect(find.byKey(const ValueKey('projects_billing_card')), findsNothing);
+    expect(find.text('Projects & Extra Slots'), findsNothing);
+    expect(find.textContaining('Monthly Plan'), findsWidgets);
   });
 
   testWidgets('Paused project banner renders Pay ₹650 action cleanly', (tester) async {

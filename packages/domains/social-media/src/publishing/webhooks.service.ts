@@ -362,12 +362,26 @@ export class MetaWebhooksService {
                     }
                     const fromUser = val.from?.name || val.from?.username || `User ${fromId.slice(-4)}`;
                     const fromHandle = val.from?.username || fromId;
-                    const mediaId = val.media?.id || val.post_id || val.root_id || undefined;
+                    const rawMediaId = val.media?.id || val.post_id || val.video_id || val.root_id || undefined;
+                    const mediaId = rawMediaId ? String(rawMediaId) : undefined;
                     messagesIngested++;
 
                     // The platform media id → our post (same user), so post-scoped rules match without polluting DMs Inbox.
                     const variant = mediaId
-                        ? await db.socialPostVariant.findFirst({ where: { externalId: String(mediaId), post: { userId: account.userId } }, select: { postId: true } }).catch(() => null)
+                        ? await db.socialPostVariant
+                              .findFirst({
+                                  where: {
+                                      OR: [
+                                          { externalId: mediaId },
+                                          ...(mediaId.includes('_')
+                                              ? [{ externalId: mediaId.split('_').pop() }]
+                                              : [{ externalId: { endsWith: `_${mediaId}` } }]),
+                                      ],
+                                      post: { userId: account.userId },
+                                  },
+                                  select: { postId: true },
+                              })
+                              .catch(() => null)
                         : null;
                     const event: InboundEngagementEvent = {
                         userId: account.userId,

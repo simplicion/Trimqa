@@ -178,7 +178,6 @@ class _EngagementTabState extends ConsumerState<EngagementTab> {
         onToggle: () => setState(() => _fabExpanded = !_fabExpanded),
         onExistingPost: () => _startExistingPostFlow(context),
         onCommentFunnel: () => _openRuleFormSheet(context, initialMode: AutomationCreationMode.commentFunnel),
-        onDmKeyword: () => _openRuleFormSheet(context, initialMode: AutomationCreationMode.dmKeyword),
       ),
       body: Stack(
         children: [
@@ -246,7 +245,7 @@ class _EngagementTabState extends ConsumerState<EngagementTab> {
                       return EmptyView(
                         icon: Icons.auto_fix_high_rounded,
                         title: 'No Automations Yet',
-                        message: 'Tap + to create an Existing Post, Comment Funnel, or DM Keyword automation.',
+                        message: 'Tap + to create an Existing Post or Comment Funnel automation.',
                         actionLabel: 'Create Automation',
                         onAction: () => setState(() => _fabExpanded = true),
                       );
@@ -992,20 +991,53 @@ class _RuleDetailSheet extends ConsumerWidget {
       );
 }
 
-class _ExpandableEngageFab extends StatelessWidget {
+class _ExpandableEngageFab extends StatefulWidget {
   const _ExpandableEngageFab({
     required this.isOpen,
     required this.onToggle,
     required this.onExistingPost,
     required this.onCommentFunnel,
-    required this.onDmKeyword,
   });
 
   final bool isOpen;
   final VoidCallback onToggle;
   final VoidCallback onExistingPost;
   final VoidCallback onCommentFunnel;
-  final VoidCallback onDmKeyword;
+
+  @override
+  State<_ExpandableEngageFab> createState() => _ExpandableEngageFabState();
+}
+
+class _ExpandableEngageFabState extends State<_ExpandableEngageFab>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _ctl = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 220),
+    value: widget.isOpen ? 1.0 : 0.0,
+  );
+  late final Animation<double> _curve = CurvedAnimation(
+    parent: _ctl,
+    curve: Curves.easeOutBack,
+    reverseCurve: Curves.easeInCubic,
+  );
+
+  @override
+  void didUpdateWidget(covariant _ExpandableEngageFab oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.isOpen != oldWidget.isOpen) {
+      if (widget.isOpen) {
+        _ctl.forward();
+      } else {
+        _ctl.reverse();
+      }
+    }
+  }
+
+  @override
+  void dispose() {
+    _ctl.dispose();
+    super.dispose();
+  }
 
   Widget _actionRow({
     required Key key,
@@ -1014,64 +1046,90 @@ class _ExpandableEngageFab extends StatelessWidget {
     required IconData icon,
     required Color color,
     required VoidCallback onTap,
+    required double startInterval,
   }) {
-    return Row(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        Flexible(
-          child: Material(
-            color: AppTheme.surfaceElevated,
-            elevation: 4,
-            borderRadius: BorderRadius.circular(12),
-            child: InkWell(
-              onTap: onTap,
+    final itemAnim = CurvedAnimation(
+      parent: _ctl,
+      curve: Interval(startInterval, 1.0, curve: Curves.easeOutBack),
+      reverseCurve: Curves.easeInCubic,
+    );
+    return AnimatedBuilder(
+      animation: itemAnim,
+      builder: (_, child) {
+        final t = itemAnim.value.clamp(0.0, 1.0);
+        return IgnorePointer(
+          ignoring: !widget.isOpen && t < 0.1,
+          child: Opacity(
+            opacity: t,
+            child: Transform.translate(
+              offset: Offset(0, (1.0 - t) * 18),
+              child: Transform.scale(
+                scale: 0.75 + 0.25 * t,
+                alignment: Alignment.centerRight,
+                child: child,
+              ),
+            ),
+          ),
+        );
+      },
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Flexible(
+            child: Material(
+              color: AppTheme.surfaceElevated,
+              elevation: 4,
               borderRadius: BorderRadius.circular(12),
-              child: Container(
-                constraints: const BoxConstraints(maxWidth: 210),
-                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-                decoration: BoxDecoration(
-                  borderRadius: BorderRadius.circular(12),
-                  border: Border.all(color: AppTheme.border),
-                ),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.end,
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Text(
-                      label,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700, color: AppTheme.textPrimary),
-                    ),
-                    Text(
-                      subtitle,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(fontSize: 10.5, color: AppTheme.textSecondary),
-                    ),
-                  ],
+              child: InkWell(
+                onTap: onTap,
+                borderRadius: BorderRadius.circular(12),
+                child: Container(
+                  constraints: const BoxConstraints(maxWidth: 210),
+                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                  decoration: BoxDecoration(
+                    borderRadius: BorderRadius.circular(12),
+                    border: Border.all(color: AppTheme.border),
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.end,
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Text(
+                        label,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700, color: AppTheme.textPrimary),
+                      ),
+                      Text(
+                        subtitle,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(fontSize: 10.5, color: AppTheme.textSecondary),
+                      ),
+                    ],
+                  ),
                 ),
               ),
             ),
           ),
-        ),
-        const SizedBox(width: 10),
-        Material(
-          color: color,
-          elevation: 5,
-          shape: const CircleBorder(),
-          child: InkWell(
-            key: key,
-            customBorder: const CircleBorder(),
-            onTap: onTap,
-            child: SizedBox(
-              width: 46,
-              height: 46,
-              child: Icon(icon, color: Colors.white, size: 22),
+          const SizedBox(width: 10),
+          Material(
+            color: color,
+            elevation: 5,
+            shape: const CircleBorder(),
+            child: InkWell(
+              key: key,
+              customBorder: const CircleBorder(),
+              onTap: onTap,
+              child: SizedBox(
+                width: 46,
+                height: 46,
+                child: Icon(icon, color: Colors.white, size: 22),
+              ),
             ),
           ),
-        ),
-      ],
+        ],
+      ),
     );
   }
 
@@ -1081,45 +1139,48 @@ class _ExpandableEngageFab extends StatelessWidget {
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.end,
       children: [
-        if (isOpen) ...[
-          _actionRow(
-            key: const Key('engagement.fab.existingPost'),
-            label: 'Existing Post',
-            subtitle: 'Pick a published post',
-            icon: Icons.video_library_rounded,
-            color: AppTheme.primary,
-            onTap: onExistingPost,
+        AnimatedBuilder(
+          animation: _curve,
+          builder: (_, child) => _ctl.value == 0.0 && !widget.isOpen
+              ? const SizedBox.shrink()
+              : child!,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.end,
+            children: [
+              _actionRow(
+                key: const Key('engagement.fab.existingPost'),
+                label: 'Existing Post',
+                subtitle: 'Pick a published post',
+                icon: Icons.video_library_rounded,
+                color: AppTheme.primary,
+                onTap: widget.onExistingPost,
+                startInterval: 0.12,
+              ),
+              const SizedBox(height: 10),
+              _actionRow(
+                key: const Key('engagement.fab.commentFunnel'),
+                label: 'Comment Funnel',
+                subtitle: 'Any or future posts',
+                icon: Icons.mark_chat_read_rounded,
+                color: AppTheme.accent,
+                onTap: widget.onCommentFunnel,
+                startInterval: 0.0,
+              ),
+              const SizedBox(height: 14),
+            ],
           ),
-          const SizedBox(height: 10),
-          _actionRow(
-            key: const Key('engagement.fab.commentFunnel'),
-            label: 'Comment Funnel',
-            subtitle: 'Any or future posts',
-            icon: Icons.mark_chat_read_rounded,
-            color: AppTheme.accent,
-            onTap: onCommentFunnel,
-          ),
-          const SizedBox(height: 10),
-          _actionRow(
-            key: const Key('engagement.fab.dmKeyword'),
-            label: 'DM Keyword',
-            subtitle: 'Reply on DM word',
-            icon: Icons.chat_bubble_rounded,
-            color: AppTheme.success,
-            onTap: onDmKeyword,
-          ),
-          const SizedBox(height: 14),
-        ],
+        ),
         FloatingActionButton(
           key: const Key('engagement.fab.main'),
           heroTag: 'engagement.fab.main',
-          tooltip: isOpen ? 'Close options' : 'Create Automation',
+          tooltip: widget.isOpen ? 'Close options' : 'Create Automation',
           backgroundColor: AppTheme.primary,
           foregroundColor: Colors.white,
-          onPressed: onToggle,
+          onPressed: widget.onToggle,
           child: AnimatedRotation(
-            turns: isOpen ? 0.125 : 0.0,
-            duration: const Duration(milliseconds: 180),
+            turns: widget.isOpen ? 0.125 : 0.0,
+            duration: const Duration(milliseconds: 200),
             child: const Icon(Icons.add_rounded, size: 28),
           ),
         ),
@@ -1158,11 +1219,17 @@ class _EngagementRuleFormSheetState extends ConsumerState<_EngagementRuleFormShe
   late final _nameCtl = TextEditingController(text: widget.editing?.name ?? '');
   late final _keywordsCtl = TextEditingController(text: widget.editing?.triggerKeywords.join(', ') ?? '');
   late final _dmTemplateCtl = TextEditingController(
-    text: (widget.editing?.requireFollow == true && (widget.editing?.actionDmAfterFollowTemplate?.isNotEmpty ?? false))
-        ? widget.editing!.actionDmAfterFollowTemplate!
-        : (widget.editing?.actionDmTemplate ?? ''),
+    text: () {
+      final rawTpl = (widget.editing?.requireFollow == true &&
+              (widget.editing?.actionDmAfterFollowTemplate?.isNotEmpty ?? false))
+          ? widget.editing!.actionDmAfterFollowTemplate!
+          : (widget.editing?.actionDmTemplate ?? '');
+      final link = widget.editing?.actionDmDeliverableUrl?.trim() ?? '';
+      if (link.isEmpty) return rawTpl;
+      if (rawTpl.contains(link) || rawTpl.toLowerCase().contains('{link}')) return rawTpl;
+      return rawTpl.trim().isEmpty ? link : '${rawTpl.trim()} $link';
+    }(),
   );
-  late final _deliverableUrlCtl = TextEditingController(text: widget.editing?.actionDmDeliverableUrl ?? '');
   late final _beforeFollowCtl = TextEditingController(text: widget.editing?.actionDmBeforeFollowTemplate ?? '');
 
   late final List<TextEditingController> _publicReplyCtls = () {
@@ -1205,7 +1272,7 @@ class _EngagementRuleFormSheetState extends ConsumerState<_EngagementRuleFormShe
             )
           : null);
   late bool _autoLike = widget.editing?.actionAutoLike ?? true;
-  late bool _sendDm = widget.editing?.actionSendDm ?? true;
+  late bool _sendDm = widget.editing?.actionSendDm ?? (_mode == AutomationCreationMode.dmKeyword);
   late bool _enableAiFollowUp = widget.editing?.actionEnableAiAgent ?? true;
   bool _saving = false;
 
@@ -1216,7 +1283,6 @@ class _EngagementRuleFormSheetState extends ConsumerState<_EngagementRuleFormShe
     _nameCtl.dispose();
     _keywordsCtl.dispose();
     _dmTemplateCtl.dispose();
-    _deliverableUrlCtl.dispose();
     _beforeFollowCtl.dispose();
     for (final c in _publicReplyCtls) {
       c.dispose();
@@ -1327,12 +1393,11 @@ class _EngagementRuleFormSheetState extends ConsumerState<_EngagementRuleFormShe
     final actionAiPublicReply = !isDmMode && _publicReplyMode == _PublicReplyMode.ai;
     final shouldSendDm = supportsDm && (isDmMode || _sendDm || (_requireFollow && supportsFollowGate));
     final dmTemplate = _dmTemplateCtl.text.trim();
-    final deliverableUrl = _deliverableUrlCtl.text.trim();
-
-    if (deliverableUrl.isNotEmpty && !deliverableUrl.toLowerCase().startsWith('https://')) {
-      showError(context, 'Deliverable link must start with https://');
-      return;
-    }
+    // Auto-extract the first https:// URL inside the unified Message & Link field so CTA buttons / follow-gate work seamlessly.
+    final urlMatch = RegExp(r'https://[^\s<>"\x27]+', caseSensitive: false).firstMatch(dmTemplate);
+    final deliverableUrl = urlMatch == null
+        ? ''
+        : urlMatch.group(0)!.replaceAll(RegExp(r'[.,;!?)\]]+$'), '');
 
     setState(() => _saving = true);
     final useFollowGate = !isDmMode && supportsFollowGate && _requireFollow;
@@ -1384,6 +1449,7 @@ class _EngagementRuleFormSheetState extends ConsumerState<_EngagementRuleFormShe
     required String title,
     String? subtitle,
     String? infoTopicId,
+    Widget? headerTrailing,
     required List<Widget> children,
   }) {
     return Container(
@@ -1418,6 +1484,10 @@ class _EngagementRuleFormSheetState extends ConsumerState<_EngagementRuleFormShe
                   ],
                 ),
               ),
+              if (headerTrailing != null) ...[
+                const SizedBox(width: 8),
+                headerTrailing,
+              ],
               if (infoTopicId != null) AppInfoButton(topicId: infoTopicId),
             ],
           ),
@@ -1490,8 +1560,7 @@ class _EngagementRuleFormSheetState extends ConsumerState<_EngagementRuleFormShe
         (!isFacebookOnly) &&
         (_isUniversal ? (hasAnyInstagram || allEligible.isEmpty) : (effectiveAccount?.platform == SocialPlatform.instagram));
 
-    final effectiveCreatorHandle =
-        effectiveAccount?.username?.isNotEmpty == true ? '@${effectiveAccount!.username}' : '@yourhandle';
+    final scopeDropdownValue = _isUniversal ? '__universal__' : (effectiveAccountId ?? '__universal__');
 
     return Container(
       constraints: BoxConstraints(maxHeight: MediaQuery.of(context).size.height * 0.92),
@@ -1535,10 +1604,64 @@ class _EngagementRuleFormSheetState extends ConsumerState<_EngagementRuleFormShe
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  // 1. Target Scope & Account / Post
+                  // 1. Where It Runs + compact Universal/Account dropdown right beside title
                   _buildSectionCard(
                     icon: Icons.tune_rounded,
-                    title: _mode == AutomationCreationMode.existingPost ? 'Target Video & Name' : 'Where It Runs',
+                    title: _mode == AutomationCreationMode.existingPost ? 'Target Post' : 'Where It Runs',
+                    headerTrailing: _mode == AutomationCreationMode.existingPost
+                        ? null
+                        : Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 2),
+                            decoration: BoxDecoration(
+                              color: AppTheme.surface,
+                              borderRadius: BorderRadius.circular(10),
+                              border: Border.all(color: AppTheme.border),
+                            ),
+                            child: DropdownButtonHideUnderline(
+                              child: DropdownButton<String>(
+                                key: const Key('engagement.scopeDropdown'),
+                                isDense: true,
+                                value: scopeDropdownValue,
+                                dropdownColor: AppTheme.surfaceElevated,
+                                style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: AppTheme.textPrimary),
+                                items: [
+                                  const DropdownMenuItem(
+                                    value: '__universal__',
+                                    child: Text('Universal'),
+                                  ),
+                                  for (final acc in eligibleAccounts)
+                                    DropdownMenuItem<String>(
+                                      value: acc.id,
+                                      child: Row(
+                                        mainAxisSize: MainAxisSize.min,
+                                        children: [
+                                          PlatformBrandIcon(platform: acc.platform, size: 13),
+                                          const SizedBox(width: 6),
+                                          ConstrainedBox(
+                                            constraints: const BoxConstraints(maxWidth: 110),
+                                            child: Text(
+                                              '@${acc.username?.isNotEmpty == true ? acc.username! : acc.accountName}',
+                                              overflow: TextOverflow.ellipsis,
+                                            ),
+                                          ),
+                                        ],
+                                      ),
+                                    ),
+                                ],
+                                onChanged: (val) => setState(() {
+                                  if (val == null || val == '__universal__') {
+                                    _isUniversal = true;
+                                    _selectedMedia = null;
+                                    _selectedPostId = null;
+                                  } else {
+                                    _isUniversal = false;
+                                    _selectedAccountId = val;
+                                    _selectedMedia = null;
+                                  }
+                                }),
+                              ),
+                            ),
+                          ),
                     children: [
                       TextField(
                         controller: _nameCtl,
@@ -1546,7 +1669,7 @@ class _EngagementRuleFormSheetState extends ConsumerState<_EngagementRuleFormShe
                           'Automation Name *',
                           hint: _mode == AutomationCreationMode.dmKeyword
                               ? 'e.g. Pricing Inquiry DM'
-                              : 'e.g. Prompt Comment Funnel',
+                              : 'e.g. App Link Funnel',
                           prefix: Icon(Icons.drive_file_rename_outline_rounded, size: 18, color: AppTheme.textSecondary),
                         ),
                       ),
@@ -1577,115 +1700,12 @@ class _EngagementRuleFormSheetState extends ConsumerState<_EngagementRuleFormShe
                             icon: Icon(Icons.video_library_rounded, size: 18, color: AppTheme.primary),
                             label: const Text('Pick Video or Post'),
                           ),
-                      ] else ...[
-                        const SizedBox(height: 14),
-                        Text(
-                          'Account Scope',
-                          style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: AppTheme.textPrimary),
-                        ),
-                        const SizedBox(height: 8),
-                        SizedBox(
-                          width: double.infinity,
-                          child: SegmentedButton<bool>(
-                            segments: const [
-                              ButtonSegment(
-                                value: true,
-                                label: Text('Universal (All)', overflow: TextOverflow.ellipsis),
-                                icon: Icon(Icons.public_rounded, size: 16),
-                              ),
-                              ButtonSegment(
-                                value: false,
-                                label: Text('One Account', overflow: TextOverflow.ellipsis),
-                                icon: Icon(Icons.person_outline_rounded, size: 16),
-                              ),
-                            ],
-                            selected: {_isUniversal},
-                            onSelectionChanged: (sel) => setState(() {
-                              _isUniversal = sel.first;
-                              if (_isUniversal) {
-                                _selectedMedia = null;
-                                _selectedPostId = null;
-                              }
-                            }),
-                          ),
-                        ),
-                        const SizedBox(height: 10),
-                        if (_isUniversal)
-                          Container(
-                            width: double.infinity,
-                            padding: const EdgeInsets.all(10),
-                            decoration: BoxDecoration(
-                              color: AppTheme.surface,
-                              borderRadius: BorderRadius.circular(10),
-                              border: Border.all(color: AppTheme.border),
-                            ),
-                            child: Text(
-                              _mode == AutomationCreationMode.dmKeyword
-                                  ? 'Runs on all DM-enabled Instagram & Facebook accounts in this project.'
-                                  : 'Runs across every connected channel (Reply + DM on IG/FB, Comment Reply on YouTube & LinkedIn).',
-                              style: TextStyle(fontSize: 11.5, color: AppTheme.textSecondary),
-                            ),
-                          )
-                        else if (accountsAsync.isLoading)
-                          const LinearProgressIndicator()
-                        else if (eligibleAccounts.isEmpty)
-                          Container(
-                            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-                            decoration: BoxDecoration(
-                              color: AppTheme.surface,
-                              borderRadius: BorderRadius.circular(10),
-                              border: Border.all(color: AppTheme.border),
-                            ),
-                            child: Row(
-                              children: [
-                                Icon(Icons.info_outline_rounded, size: 18, color: AppTheme.warning),
-                                const SizedBox(width: 8),
-                                Expanded(
-                                  child: Text(
-                                    _mode == AutomationCreationMode.dmKeyword
-                                        ? 'Connect an Instagram or Facebook account in Channels first.'
-                                        : 'Connect Instagram, Facebook, YouTube, or LinkedIn in Channels first.',
-                                    style: TextStyle(fontSize: 12, color: AppTheme.textSecondary),
-                                  ),
-                                ),
-                              ],
-                            ),
-                          )
-                        else
-                          DropdownButtonFormField<String>(
-                            isExpanded: true,
-                            initialValue: effectiveAccountId,
-                            dropdownColor: AppTheme.surfaceElevated,
-                            decoration: fieldDecoration('Select Account'),
-                            items: [
-                              for (final acc in eligibleAccounts)
-                                DropdownMenuItem<String>(
-                                  value: acc.id,
-                                  child: Row(
-                                    children: [
-                                      PlatformBrandIcon(platform: acc.platform, size: 17),
-                                      const SizedBox(width: 8),
-                                      Expanded(
-                                        child: Text(
-                                          '@${acc.username?.isNotEmpty == true ? acc.username! : acc.accountName}',
-                                          overflow: TextOverflow.ellipsis,
-                                        ),
-                                      ),
-                                    ],
-                                  ),
-                                ),
-                            ],
-                            onChanged: (val) => setState(() {
-                              _selectedAccountId = val;
-                              _selectedMedia = null;
-                            }),
-                          ),
                       ],
                     ],
                   ),
-                  const SizedBox(height: 16),
+                  const SizedBox(height: 14),
 
-                  // 2. Trigger Section (Mode-Specific)
+                  // 2. Trigger + Compressed Comment Actions (all inside "When Someone Comments")
                   _buildSectionCard(
                     icon: Icons.bolt_rounded,
                     title: _mode == AutomationCreationMode.dmKeyword ? 'DM Trigger Word' : 'When Someone Comments',
@@ -1714,7 +1734,7 @@ class _EngagementRuleFormSheetState extends ConsumerState<_EngagementRuleFormShe
                             'Trigger Keywords *',
                             hint: _mode == AutomationCreationMode.dmKeyword
                                 ? 'e.g. PRICE, DEMO, BOOK'
-                                : 'e.g. PROMPT, GUIDE, LINK',
+                                : 'e.g. APP LINK, GUIDE, PROMPT',
                             prefix: Icon(Icons.tag_rounded, size: 18, color: AppTheme.textSecondary),
                           ),
                         ),
@@ -1726,72 +1746,85 @@ class _EngagementRuleFormSheetState extends ConsumerState<_EngagementRuleFormShe
                       ] else if (_mode == AutomationCreationMode.dmKeyword) ...[
                         const SizedBox(height: 10),
                         Text(
-                          'Sends once to welcome first-time senders; follow-up questions still route cleanly to AI Inbox Reply.',
+                          'Sends once to welcome first-time senders; follow-up questions route to AI Inbox Reply.',
                           style: TextStyle(fontSize: 11.5, color: AppTheme.textSecondary),
                         ),
                       ] else ...[
                         const SizedBox(height: 10),
                         Text(
-                          'Triggers automatically on every new comment under the targeted content.',
+                          'Triggers automatically on every new comment.',
                           style: TextStyle(fontSize: 11.5, color: AppTheme.textSecondary),
                         ),
                       ],
-                    ],
-                  ),
-
-                  // 3. Comment Actions (Hidden in DM Keyword mode!)
-                  if (_mode != AutomationCreationMode.dmKeyword) ...[
-                    const SizedBox(height: 16),
-                    _buildSectionCard(
-                      icon: Icons.forum_outlined,
-                      title: 'Comment Actions',
-                      subtitle: 'Runs directly under the user’s comment',
-                      children: [
-                        if (supportsLike) ...[
-                          Material(
-                            color: AppTheme.surface,
-                            shape: RoundedRectangleBorder(
-                              borderRadius: BorderRadius.circular(12),
-                              side: BorderSide(color: AppTheme.border),
-                            ),
-                            clipBehavior: Clip.antiAlias,
-                            child: SwitchListTile.adaptive(
-                              contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 2),
-                              value: _autoLike,
-                              activeTrackColor: AppTheme.primary,
-                              title: Text(
-                                'Auto-Like Comment',
-                                style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: AppTheme.textPrimary),
+                      if (_mode != AutomationCreationMode.dmKeyword) ...[
+                        const SizedBox(height: 14),
+                        Row(
+                          key: const Key('engagement.commentActionsRow'),
+                          children: [
+                            Expanded(
+                              child: DropdownButtonFormField<_PublicReplyMode>(
+                                key: const Key('engagement.publicReplyDropdown'),
+                                isExpanded: true,
+                                initialValue: _publicReplyMode,
+                                dropdownColor: AppTheme.surfaceElevated,
+                                decoration: fieldDecoration('Public Reply'),
+                                items: const [
+                                  DropdownMenuItem(
+                                    value: _PublicReplyMode.off,
+                                    child: Text('Off'),
+                                  ),
+                                  DropdownMenuItem(
+                                    value: _PublicReplyMode.templates,
+                                    child: Text('Custom'),
+                                  ),
+                                  DropdownMenuItem(
+                                    value: _PublicReplyMode.ai,
+                                    child: Text('AI Reply'),
+                                  ),
+                                ],
+                                onChanged: (v) {
+                                  if (v != null) setState(() => _publicReplyMode = v);
+                                },
                               ),
-                              onChanged: (v) => setState(() => _autoLike = v),
                             ),
-                          ),
-                          const SizedBox(height: 12),
-                        ],
-                        Text(
-                          'Public Comment Reply',
-                          style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: AppTheme.textPrimary),
-                        ),
-                        const SizedBox(height: 8),
-                        SizedBox(
-                          width: double.infinity,
-                          child: SegmentedButton<_PublicReplyMode>(
-                            segments: const [
-                              ButtonSegment(value: _PublicReplyMode.off, label: Text('Off')),
-                              ButtonSegment(value: _PublicReplyMode.templates, label: Text('Custom')),
-                              ButtonSegment(value: _PublicReplyMode.ai, label: Text('AI Reply')),
+                            if (supportsLike) ...[
+                              const SizedBox(width: 10),
+                              Container(
+                                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                                decoration: BoxDecoration(
+                                  color: AppTheme.surface,
+                                  borderRadius: BorderRadius.circular(12),
+                                  border: Border.all(color: AppTheme.border),
+                                ),
+                                child: Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    Text(
+                                      'Auto-Like',
+                                      style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: AppTheme.textPrimary),
+                                    ),
+                                    const SizedBox(width: 6),
+                                    SizedBox(
+                                      height: 28,
+                                      child: FittedBox(
+                                        fit: BoxFit.scaleDown,
+                                        child: Switch.adaptive(
+                                          key: const Key('engagement.autoLikeSwitch'),
+                                          value: _autoLike,
+                                          activeTrackColor: AppTheme.primary,
+                                          materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                                          onChanged: (v) => setState(() => _autoLike = v),
+                                        ),
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
                             ],
-                            selected: {_publicReplyMode},
-                            onSelectionChanged: (sel) => setState(() => _publicReplyMode = sel.first),
-                          ),
+                          ],
                         ),
                         if (_publicReplyMode == _PublicReplyMode.templates) ...[
                           const SizedBox(height: 10),
-                          Text(
-                            'Add 1–5 variations so replies rotate naturally and avoid spam limits.',
-                            style: TextStyle(fontSize: 11, color: AppTheme.textSecondary),
-                          ),
-                          const SizedBox(height: 8),
                           for (int i = 0; i < _publicReplyCtls.length; i++) ...[
                             Row(
                               children: [
@@ -1799,16 +1832,16 @@ class _EngagementRuleFormSheetState extends ConsumerState<_EngagementRuleFormShe
                                   child: TextField(
                                     controller: _publicReplyCtls[i],
                                     decoration: fieldDecoration(
-                                      _publicReplyCtls.length == 1 ? 'Public Reply' : 'Reply Variation ${i + 1}',
+                                      _publicReplyCtls.length == 1 ? 'Public Reply' : 'Reply ${i + 1}',
                                       hint: i == 0
-                                          ? 'Sent! Check your DMs @{handle}'
-                                          : 'Just dropped it in your inbox!',
+                                          ? 'Sent! Check your DM @{handle}'
+                                          : 'Dropped it in your inbox!',
                                     ),
                                   ),
                                 ),
                                 if (_publicReplyCtls.length > 1)
                                   IconButton(
-                                    tooltip: 'Remove reply variation',
+                                    tooltip: 'Remove variation',
                                     icon: Icon(Icons.close_rounded, size: 18, color: AppTheme.textMuted),
                                     onPressed: () {
                                       final removed = _publicReplyCtls.removeAt(i);
@@ -1821,7 +1854,7 @@ class _EngagementRuleFormSheetState extends ConsumerState<_EngagementRuleFormShe
                             if (i < _publicReplyCtls.length - 1) const SizedBox(height: 8),
                           ],
                           if (_publicReplyCtls.length < 5) ...[
-                            const SizedBox(height: 8),
+                            const SizedBox(height: 4),
                             Align(
                               alignment: Alignment.centerLeft,
                               child: TextButton.icon(
@@ -1832,69 +1865,45 @@ class _EngagementRuleFormSheetState extends ConsumerState<_EngagementRuleFormShe
                             ),
                           ],
                         ] else if (_publicReplyMode == _PublicReplyMode.ai) ...[
-                          const SizedBox(height: 8),
+                          const SizedBox(height: 6),
                           Text(
                             'AI replies publicly using your post caption and Brand Voice.',
                             style: TextStyle(fontSize: 11.5, color: AppTheme.textSecondary),
                           ),
-                        ] else ...[
-                          const SizedBox(height: 8),
-                          Text(
-                            'No public comment reply will be posted.',
-                            style: TextStyle(fontSize: 11.5, color: AppTheme.textMuted),
-                          ),
                         ],
                       ],
-                    ),
-                  ],
+                    ],
+                  ),
 
-                  // 4. Private DM & Follow Gate Section (Only when DM supported)
+                  // 3. Private DM & Follow Gate Section (Only when DM supported; OFF by default)
                   if (supportsDm) ...[
-                    const SizedBox(height: 16),
+                    const SizedBox(height: 14),
                     _buildSectionCard(
                       icon: Icons.send_rounded,
-                      title: _mode == AutomationCreationMode.dmKeyword ? 'DM Reply & Link' : 'Private DM Delivery',
-                      subtitle: _mode == AutomationCreationMode.dmKeyword
-                          ? 'Sends immediately when the DM matches'
-                          : 'DMs the commenter privately (IG & Facebook)',
-                      children: [
-                        if (_mode != AutomationCreationMode.dmKeyword) ...[
-                          Material(
-                            color: AppTheme.surface,
-                            shape: RoundedRectangleBorder(
-                              borderRadius: BorderRadius.circular(12),
-                              side: BorderSide(color: AppTheme.border),
-                            ),
-                            clipBehavior: Clip.antiAlias,
-                            child: SwitchListTile.adaptive(
-                              contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 2),
-                              value: _sendDm || (_requireFollow && supportsFollowGate),
-                              activeTrackColor: AppTheme.primary,
-                              title: Text(
-                                'Send Private DM',
-                                style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: AppTheme.textPrimary),
+                      title: _mode == AutomationCreationMode.dmKeyword ? 'DM Reply & Link' : 'Private DM',
+                      headerTrailing: _mode == AutomationCreationMode.dmKeyword
+                          ? null
+                          : SizedBox(
+                              height: 28,
+                              child: FittedBox(
+                                fit: BoxFit.scaleDown,
+                                child: Switch.adaptive(
+                                  key: const Key('engagement.sendDmSwitch'),
+                                  value: _sendDm || (_requireFollow && supportsFollowGate),
+                                  activeTrackColor: AppTheme.primary,
+                                  materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                                  onChanged: (v) => setState(() {
+                                    _sendDm = v;
+                                    if (!v) _requireFollow = false;
+                                  }),
+                                ),
                               ),
-                              onChanged: (v) => setState(() {
-                                _sendDm = v;
-                                if (!v) _requireFollow = false;
-                              }),
                             ),
-                          ),
-                          const SizedBox(height: 12),
-                        ],
+                      children: [
                         if (_mode == AutomationCreationMode.dmKeyword ||
                             _sendDm ||
                             (_requireFollow && supportsFollowGate)) ...[
-                          TextField(
-                            controller: _deliverableUrlCtl,
-                            decoration: fieldDecoration(
-                              'Deliverable / Link URL (Optional)',
-                              hint: 'https://yoursite.com/resource',
-                              prefix: Icon(Icons.link_rounded, size: 18, color: AppTheme.textSecondary),
-                            ),
-                          ),
                           if (supportsFollowGate) ...[
-                            const SizedBox(height: 10),
                             Material(
                               color: AppTheme.surface,
                               shape: RoundedRectangleBorder(
@@ -1907,6 +1916,8 @@ class _EngagementRuleFormSheetState extends ConsumerState<_EngagementRuleFormShe
                               ),
                               clipBehavior: Clip.antiAlias,
                               child: CheckboxListTile(
+                                key: const Key('engagement.requireFollowCheckbox'),
+                                dense: true,
                                 value: _requireFollow,
                                 activeColor: AppTheme.primary,
                                 controlAffinity: ListTileControlAffinity.leading,
@@ -1914,87 +1925,45 @@ class _EngagementRuleFormSheetState extends ConsumerState<_EngagementRuleFormShe
                                   'Required Follow',
                                   style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: AppTheme.textPrimary),
                                 ),
-                                subtitle: Text(
-                                  'Verify Instagram follow before sending link',
-                                  style: TextStyle(fontSize: 11, color: AppTheme.textSecondary),
-                                ),
                                 onChanged: (v) => setState(() {
                                   _requireFollow = v ?? false;
                                   if (_requireFollow) _sendDm = true;
                                 }),
                               ),
                             ),
+                            const SizedBox(height: 10),
                           ],
                           if (supportsFollowGate && _requireFollow) ...[
-                            const SizedBox(height: 12),
-                            Container(
-                              padding: const EdgeInsets.all(12),
-                              decoration: BoxDecoration(
-                                color: AppTheme.surface,
-                                borderRadius: BorderRadius.circular(12),
-                                border: Border.all(color: AppTheme.primary.withValues(alpha: 0.3)),
-                              ),
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  Text(
-                                    'Step 1 · Ask Them to Follow',
-                                    style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: AppTheme.primary),
-                                  ),
-                                  const SizedBox(height: 6),
-                                  TextField(
-                                    controller: _beforeFollowCtl,
-                                    maxLines: 2,
-                                    decoration: fieldDecoration(
-                                      'Before-Follow Prompt (Optional)',
-                                      hint: 'Hey {name}! Follow {creator_handle} first, then tap "I\'ve Followed".',
-                                    ),
-                                  ),
-                                  const SizedBox(height: 8),
-                                  Wrap(
-                                    spacing: 6,
-                                    runSpacing: 6,
-                                    children: [
-                                      Chip(
-                                        visualDensity: VisualDensity.compact,
-                                        avatar: const Icon(Icons.open_in_new_rounded, size: 13),
-                                        label: Text('Follow $effectiveCreatorHandle', style: const TextStyle(fontSize: 11)),
-                                      ),
-                                      const Chip(
-                                        visualDensity: VisualDensity.compact,
-                                        avatar: Icon(Icons.check_circle_outline_rounded, size: 13),
-                                        label: Text("I've Followed", style: TextStyle(fontSize: 11)),
-                                      ),
-                                    ],
-                                  ),
-                                  const Divider(height: 18),
-                                  Text(
-                                    'Step 2 · Send Link After Follow Verified',
-                                    style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: AppTheme.success),
-                                  ),
-                                  const SizedBox(height: 6),
-                                  TextField(
-                                    controller: _dmTemplateCtl,
-                                    maxLines: 3,
-                                    decoration: fieldDecoration(
-                                      'After-Follow Reward DM (Optional)',
-                                      hint: 'Thanks for following! Here is your link: {link}',
-                                      prefix: Icon(Icons.mark_chat_unread_outlined, size: 18, color: AppTheme.textSecondary),
-                                    ),
-                                  ),
-                                  const SizedBox(height: 8),
-                                  _tokenChipsRow(_dmTemplateCtl),
-                                ],
+                            TextField(
+                              key: const Key('engagement.beforeFollowField'),
+                              controller: _beforeFollowCtl,
+                              maxLines: 2,
+                              decoration: fieldDecoration(
+                                'Ask to Follow Message',
+                                hint: 'Hey {name}! Follow {creator_handle} first to unlock your link.',
                               ),
                             ),
-                          ] else ...[
-                            const SizedBox(height: 12),
+                            const SizedBox(height: 10),
                             TextField(
+                              key: const Key('engagement.dmMessageLinkField'),
                               controller: _dmTemplateCtl,
                               maxLines: 3,
                               decoration: fieldDecoration(
-                                'Direct Message (Optional)',
-                                hint: 'Leave blank for AI DM using your Brand Voice & link',
+                                'Message & Link After Follow',
+                                hint: 'Thanks for following! Here is your link: https://...',
+                                prefix: Icon(Icons.mark_chat_unread_outlined, size: 18, color: AppTheme.textSecondary),
+                              ),
+                            ),
+                            const SizedBox(height: 8),
+                            _tokenChipsRow(_dmTemplateCtl),
+                          ] else ...[
+                            TextField(
+                              key: const Key('engagement.dmMessageLinkField'),
+                              controller: _dmTemplateCtl,
+                              maxLines: 3,
+                              decoration: fieldDecoration(
+                                'DM Message & Link',
+                                hint: 'Write your message & paste https://... link (or leave blank for AI DM)',
                                 prefix: Icon(Icons.mark_chat_unread_outlined, size: 18, color: AppTheme.textSecondary),
                               ),
                             ),
@@ -2010,6 +1979,7 @@ class _EngagementRuleFormSheetState extends ConsumerState<_EngagementRuleFormShe
                             ),
                             clipBehavior: Clip.antiAlias,
                             child: SwitchListTile.adaptive(
+                              key: const Key('engagement.aiFollowUpSwitch'),
                               contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 2),
                               value: _enableAiFollowUp,
                               activeTrackColor: AppTheme.primary,
@@ -2018,11 +1988,16 @@ class _EngagementRuleFormSheetState extends ConsumerState<_EngagementRuleFormShe
                                 style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600, color: AppTheme.textPrimary),
                               ),
                               subtitle: Text(
-                                'Let AI answer follow-up questions after this DM',
+                                'AI answers follow-up DM questions after this DM',
                                 style: TextStyle(fontSize: 11, color: AppTheme.textSecondary),
                               ),
                               onChanged: (v) => setState(() => _enableAiFollowUp = v),
                             ),
+                          ),
+                        ] else ...[
+                          Text(
+                            'Turn on to send a private DM with your link when triggered.',
+                            style: TextStyle(fontSize: 11.5, color: AppTheme.textMuted),
                           ),
                         ],
                       ],

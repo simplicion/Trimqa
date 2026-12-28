@@ -42,7 +42,7 @@ void main() {
     expect(b.last('PUT', '$sm/inbox/ai-settings/accounts/a1')!.json, {'mode': 'qualify'});
   });
 
-  appTest('Engagement New Automation form sends actionAutoLike, actionSendDm, and actionEnableAiAgent for comment-to-DM rules', (tester) async {
+  appTest('Engagement New Automation form hides DM Keyword, defaults Send Private DM off, and saves simplified Comment Funnel', (tester) async {
     final b = seededBackend()
       ..json('POST', '$sm/engagement/rules', {
         'success': true,
@@ -55,14 +55,38 @@ void main() {
           'triggerKeywords': ['GUIDE'],
           'actionAutoLike': true,
           'actionSendDm': true,
+          'actionDmTemplate': 'Grab the guide here: https://trimqa.com/guide',
+          'actionDmDeliverableUrl': 'https://trimqa.com/guide',
           'actionEnableAiAgent': true,
         },
       }, status: 201);
     await pumpApp(tester, b, location: '/engagement');
     await tapVisible(tester, find.byKey(const Key('engagement.fab.main')));
+    await settle(tester);
+    expect(find.byKey(const Key('engagement.fab.existingPost')), findsOneWidget);
+    expect(find.byKey(const Key('engagement.fab.commentFunnel')), findsOneWidget);
+    expect(find.text('DM Keyword'), findsNothing);
+
     await tapVisible(tester, find.byKey(const Key('engagement.fab.commentFunnel')));
+    await settle(tester);
     await tester.enterText(find.widgetWithText(TextField, 'Automation Name *'), 'IG Reel DM Funnel');
     await tester.enterText(find.widgetWithText(TextField, 'Trigger Keywords *'), 'GUIDE');
+
+    // Send Private DM starts OFF by default
+    final dmSwitch = tester.widget<Switch>(find.byKey(const Key('engagement.sendDmSwitch')));
+    expect(dmSwitch.value, isFalse);
+
+    // Enable Private DM and fill unified DM Message & Link field
+    await tapVisible(tester, find.byKey(const Key('engagement.sendDmSwitch')));
+    await settle(tester);
+    expect(find.text('Verify Instagram follow before sending link'), findsNothing);
+
+    await tester.enterText(
+      find.byKey(const Key('engagement.dmMessageLinkField')),
+      'Grab the guide here: https://trimqa.com/guide',
+    );
+    await settle(tester);
+
     final saveBtn = find.text('Save Automation');
     await tester.drag(find.byType(SingleChildScrollView).last, const Offset(0, -600));
     await tester.pumpAndSettle();
@@ -75,6 +99,7 @@ void main() {
     expect(sent['actionAutoLike'], isTrue);
     expect(sent['actionSendDm'], isTrue);
     expect(sent['actionEnableAiAgent'], isTrue);
+    expect(sent['actionDmDeliverableUrl'], 'https://trimqa.com/guide');
     expect(sent['actionAiPublicReply'], isFalse);
     expect(sent['triggerType'], 'comment_keyword');
   });

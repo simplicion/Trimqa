@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/foundation.dart' show kIsWeb;
@@ -8,6 +9,7 @@ import 'package:go_router/go_router.dart';
 import 'package:intl/intl.dart';
 
 import '../../core/native_engine/device_media_handoff_service.dart';
+import '../../core/providers.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/widgets/common.dart';
 import '../../data/models/vault_item.dart';
@@ -32,6 +34,26 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
   final Set<String> _selectedFolderIds = <String>{};
   bool _selectingItems = false;
   final Set<String> _selectedItemIds = <String>{};
+  Timer? _compressPollTimer;
+
+  @override
+  void dispose() {
+    _compressPollTimer?.cancel();
+    super.dispose();
+  }
+
+  void _syncCompressionPolling(List<VaultItem> items, bool online) {
+    final hasInFlight = online && items.any((i) => i.isUploading || i.isCompressing);
+    if (hasInFlight && _compressPollTimer == null) {
+      _compressPollTimer = Timer.periodic(const Duration(seconds: 4), (_) {
+        if (!mounted) return;
+        ref.read(vaultItemsProvider.notifier).refreshFromServer();
+      });
+    } else if (!hasInFlight && _compressPollTimer != null) {
+      _compressPollTimer?.cancel();
+      _compressPollTimer = null;
+    }
+  }
 
   void _shootWithFolderTeleprompter(BuildContext context, WidgetRef ref, VaultFolder folder) {
     final activeProjectId = ref.read(activeProjectProvider).valueOrNull?.id;
@@ -584,6 +606,11 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
     final allItems = itemsAsync.valueOrNull ?? [];
     final search = ref.watch(vaultSearchQueryProvider);
     final activeFilter = ref.watch(vaultTypeFilterProvider);
+    final online = ref.watch(outboxProvider.select((o) => o.online));
+
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _syncCompressionPolling(allItems, online);
+    });
 
     final pendingTarget = ref.watch(pendingLibraryTargetProvider);
     if (pendingTarget != null && !foldersAsync.isLoading && !itemsAsync.isLoading) {
@@ -1746,8 +1773,9 @@ class _VaultItemTile extends StatelessWidget {
                     ? item.noteCategory.label
                     : 'Document';
     final dateLabel = DateFormat('MMM d').format(item.updatedAt);
-    final sizeLabel = item.fileSizeBytes > 0
-        ? item.formattedSize
+    final formattedSavings = item.formattedSizeWithSavings;
+    final sizeLabel = formattedSavings.isNotEmpty
+        ? formattedSavings
         : (isNote ? '${(item.noteContent?.length ?? 0)} chars' : '0 B');
 
     return Material(

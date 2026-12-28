@@ -26,7 +26,6 @@ import '../../data/models/social_account.dart';
 import '../../data/models/social_post.dart';
 import '../auth/auth_provider.dart';
 import '../command_center/channel_analytics_sheet.dart';
-import '../common/feature_lock_view.dart';
 import '../manager/manager_copilot_sheet.dart';
 import '../posts/post_providers.dart';
 import '../projects/new_project_sheets.dart';
@@ -409,11 +408,7 @@ void showProfileAndAccountsSheet(BuildContext context, WidgetRef ref) {
                             child: InkWell(
                               onTap: () {
                                 Navigator.of(sheetContext).pop();
-                                Navigator.of(context).push(
-                                  MaterialPageRoute(
-                                    builder: (_) => const FeatureLockView(),
-                                  ),
-                                );
+                                context.push('/billing');
                               },
                               child: Padding(
                                 padding: const EdgeInsets.symmetric(
@@ -1136,7 +1131,7 @@ class _OverviewState extends ConsumerState<_Overview> {
                   _buildCrossPlatformViewsCard(context, ref, project, now),
                   const SizedBox(height: 8),
 
-                  // 2. Single Compact Delivery & Cadence Strip (no redundant double KPI boxes)
+                  // 2. Single Compact Delivery & Real Platform Paragraph Strip (replaces bulky usage cards)
                   InkWell(
                     key: const Key('home.cadenceStrip'),
                     onTap: _scrollToUpcoming,
@@ -1144,51 +1139,66 @@ class _OverviewState extends ConsumerState<_Overview> {
                     child: Container(
                       padding: const EdgeInsets.symmetric(
                         horizontal: 12,
-                        vertical: 8,
+                        vertical: 9,
                       ),
                       decoration: AppDecorations.card(
                         color: AppTheme.surfaceElevated,
                         borderColor: AppTheme.borderSubtle,
                         radius: 10,
                       ),
-                      child: Row(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          Icon(
-                            Icons.trending_up_rounded,
-                            size: 14,
-                            color: AppTheme.accent,
-                          ),
-                          const SizedBox(width: 8),
-                          Expanded(
-                            child: Text(
-                              isEmptyCadence
-                                  ? 'No posts queued yet'
-                                  : '$postedThisMonth delivered · $scheduledThisMonth in queue · This week: $scheduledThisWeek${draftsCount > 0 ? ' · $draftsCount ${draftsCount == 1 ? 'draft' : 'drafts'}' : ''}',
-                              style: TextStyle(
-                                fontSize: 11,
-                                fontWeight: FontWeight.w600,
-                                color: AppTheme.textSecondary,
+                          Row(
+                            children: [
+                              Icon(
+                                Icons.trending_up_rounded,
+                                size: 14,
+                                color: AppTheme.accent,
                               ),
-                              overflow: TextOverflow.ellipsis,
-                            ),
-                          ),
-                          const SizedBox(width: 8),
-                          if (failuresCount > 0) ...[
-                            Text(
-                              '$failuresCount failed · ',
-                              style: TextStyle(
-                                fontSize: 10.5,
-                                fontWeight: FontWeight.w700,
-                                color: AppTheme.error,
+                              const SizedBox(width: 7),
+                              Expanded(
+                                child: Text(
+                                  isEmptyCadence
+                                      ? 'No posts queued yet'
+                                      : '$postedThisMonth delivered · $scheduledThisMonth in queue · This week: $scheduledThisWeek${draftsCount > 0 ? ' · $draftsCount ${draftsCount == 1 ? 'draft' : 'drafts'}' : ''}',
+                                  style: TextStyle(
+                                    fontSize: 11.5,
+                                    fontWeight: FontWeight.w600,
+                                    color: AppTheme.textPrimary,
+                                  ),
+                                  overflow: TextOverflow.ellipsis,
+                                ),
                               ),
-                            ),
-                          ],
+                              const SizedBox(width: 8),
+                              if (failuresCount > 0)
+                                Text(
+                                  '$failuresCount failed · ',
+                                  style: TextStyle(
+                                    fontSize: 10.5,
+                                    fontWeight: FontWeight.w700,
+                                    color: AppTheme.error,
+                                  ),
+                                ),
+                              Text(
+                                '$deliveredPct% delivered',
+                                style: TextStyle(
+                                  fontSize: 10.5,
+                                  fontWeight: FontWeight.w700,
+                                  color: AppTheme.accent,
+                                ),
+                              ),
+                            ],
+                          ),
+                          const SizedBox(height: 4),
                           Text(
-                            '$deliveredPct% delivered',
+                            _buildCompactPlatformParagraph(d),
+                            maxLines: 3,
+                            overflow: TextOverflow.ellipsis,
                             style: TextStyle(
-                              fontSize: 10.5,
-                              fontWeight: FontWeight.w700,
-                              color: AppTheme.accent,
+                              fontSize: 11,
+                              height: 1.35,
+                              color: AppTheme.textSecondary,
                             ),
                           ),
                         ],
@@ -1197,14 +1207,10 @@ class _OverviewState extends ConsumerState<_Overview> {
                   ),
                   const SizedBox(height: 10),
 
-                  // 3. Compact, Real-Data-Only Trimqa Platform Activity & Workspace Usage
-                  _buildPlatformUsageSection(context, ref, project, d),
-                  const SizedBox(height: 10),
-
-                  // 4. Single Pinned AI Milestone Box (hidden when user has zero active milestones)
+                  // 3. Single Pinned AI Milestone Box (hidden when user has zero active milestones)
                   _buildMilestonesBox(context, ref, project),
 
-                  // 5. Upcoming Content Section (inline month calendar + next 2 upcoming drops only)
+                  // 4. Upcoming Content Section (inline month calendar + next 2 upcoming drops only)
                   const SectionHeader('Upcoming content'),
                   HomeUpcomingCalendar(
                     key: _upcomingKey,
@@ -1222,156 +1228,20 @@ class _OverviewState extends ConsumerState<_Overview> {
     );
   }
 
-  void _goToShellBranch(BuildContext context, int branchIndex, String fallbackRoute) {
-    final shell = StatefulNavigationShell.maybeOf(context);
-    if (shell != null) {
-      shell.goBranch(branchIndex);
-    } else {
-      context.go(fallbackRoute);
-    }
-  }
-
-  Widget _buildPlatformUsageSection(
-    BuildContext context,
-    WidgetRef ref,
-    Project project,
-    ProjectDashboard dashboard,
-  ) {
-    final u = dashboard.platformUsage;
+  String _buildCompactPlatformParagraph(ProjectDashboard d) {
+    final u = d.platformUsage;
     final unreadInbox = u.unreadConversations > 0
         ? u.unreadConversations
-        : dashboard.metric('unreadInboxCount');
-    final autoPosted = dashboard.metric('autoPostedCount');
-    final manualPosted = dashboard.metric('manualPostsCount');
-
-    final engageSub = u.failedOrSkipped > 0
-        ? '${u.activeRules} rules · ${u.commentsLiked} likes · ${u.failedOrSkipped} failed'
-        : '${u.activeRules} active rules · ${u.commentsLiked} likes';
-    final coverageSuffix = u.calendarCoverageEnd != null
-        ? ' · to ${DateFormat.MMMd().format(u.calendarCoverageEnd!)}'
-        : '';
-    final productionSub = u.autoPostReviewCount > 0
-        ? '${u.calendarReadyPieces} ready · ${u.autoPostReviewCount} review'
-        : '${u.calendarReadyPieces} ready · ${u.autoPostActiveCount} auto$coverageSuffix';
-    final productionBadge = u.activeRenders > 0
-        ? '${u.activeRenders} live'
-        : (u.failedRenders > 0 ? '${u.failedRenders} failed' : null);
-    final productionBadgeColor = u.activeRenders > 0
-        ? AppTheme.success
-        : AppTheme.error;
-    final engineSub = u.cooldownEngines > 0
-        ? '${u.cooldownEngines} in cooldown · failover on'
-        : (u.connectedEngines == 0
-              ? 'Tap to connect free AI CLI'
-              : 'Auto-failover ready');
-
-    return Column(
-      key: const Key('home.platformUsageSection'),
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        const SectionHeader('Platform Activity & Usage'),
-        Row(
-          children: [
-            Expanded(
-              child: _CompactUsageTile(
-                key: const Key('home.usage.production'),
-                label: 'AI Production',
-                badge: productionBadge,
-                badgeColor: productionBadgeColor,
-                value:
-                    '${u.videosRendered} AI ${u.videosRendered == 1 ? 'video' : 'videos'}',
-                subtitle: productionSub,
-                onTap: () => _goToShellBranch(context, 4, '/studio'),
-              ),
-            ),
-            const SizedBox(width: 6),
-            Expanded(
-              child: _CompactUsageTile(
-                key: const Key('home.usage.engage'),
-                label: 'Engage & Auto-DM',
-                badge: u.activeRules > 0 ? '${u.activeRules} rules' : null,
-                badgeColor: AppTheme.primary,
-                value: '${u.dmsSent} DMs · ${u.publicRepliesSent} replies',
-                subtitle: engageSub,
-                onTap: () => context.push('/projects/${project.id}/engagement'),
-              ),
-            ),
-          ],
-        ),
-        const SizedBox(height: 6),
-        Row(
-          children: [
-            Expanded(
-              child: _CompactUsageTile(
-                key: const Key('home.usage.leads'),
-                label: 'Leads & Inbox',
-                badge: unreadInbox > 0 ? '$unreadInbox unread' : null,
-                badgeColor: AppTheme.warning,
-                value:
-                    '${u.leadsCaptured} ${u.leadsCaptured == 1 ? 'lead' : 'leads'}',
-                subtitle:
-                    '$unreadInbox unread DMs · ${u.leadsQualifiedOrConverted} qualified',
-                onTap: () => context.push('/projects/${project.id}/leads'),
-              ),
-            ),
-            const SizedBox(width: 6),
-            Expanded(
-              child: _CompactUsageTile(
-                key: const Key('home.usage.mix'),
-                label: 'Post Source & Mix',
-                value: '$autoPosted auto · $manualPosted manual',
-                subtitle:
-                    '${u.calendarReelsCount}R · ${u.calendarCarouselsCount}C · ${u.calendarTextCount}T planned',
-                onTap: () => _goToShellBranch(context, 1, '/planner'),
-              ),
-            ),
-          ],
-        ),
-        const SizedBox(height: 6),
-        SectionCard(
-          key: const Key('home.usage.resources'),
-          padding: EdgeInsets.zero,
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              _CompactResourceRow(
-                key: const Key('home.usage.library'),
-                title: 'Cloud Library',
-                subtitle:
-                    '${u.projectVideos}v · ${u.projectImages}i · ${u.projectAudio}a · ${u.projectNotesScripts} notes${u.indexedEntries > 0 ? ' · ${u.indexedEntries} indexed' : ''}',
-                trailing:
-                    '${u.projectFiles} files · ${_formatBytesCompact(u.accountUsedBytes)} / ${_formatBytesCompact(u.accountQuotaBytes)}',
-                onTap: () => _goToShellBranch(context, 3, '/library'),
-              ),
-              Divider(height: 1, thickness: 1, color: AppTheme.borderSubtle),
-              _CompactResourceRow(
-                key: const Key('home.usage.engines'),
-                title: 'AI Engines',
-                subtitle: engineSub,
-                trailing: '${u.connectedEngines}/${u.totalProviders} connected',
-                onTap: () => CliAgentsManagerSheet.showManager(
-                  context,
-                  projectId: project.id,
-                ),
-              ),
-              Divider(height: 1, thickness: 1, color: AppTheme.borderSubtle),
-              _CompactResourceRow(
-                key: const Key('home.usage.intelligence'),
-                title: 'Brand & Research',
-                subtitle: 'Saved brand rules, trends & links',
-                trailing:
-                    '${u.brandRulesLearned} ${u.brandRulesLearned == 1 ? 'rule' : 'rules'} · ${u.trendReportsCompleted} ${u.trendReportsCompleted == 1 ? 'trend' : 'trends'} · ${u.sharedLinksWaiting} ${u.sharedLinksWaiting == 1 ? 'link' : 'links'}',
-                onTap: () => context.push(
-                  u.sharedLinksWaiting > 0
-                      ? '/projects/${project.id}/shared_content'
-                      : '/projects/${project.id}/brand',
-                ),
-              ),
-            ],
-          ),
-        ),
-      ],
-    );
+        : d.metric('unreadInboxCount');
+    final parts = <String>[
+      '${u.videosRendered} AI ${u.videosRendered == 1 ? 'video' : 'videos'}${u.activeRenders > 0 ? ' (${u.activeRenders} rendering)' : ''}',
+      '${u.activeRules} engage ${u.activeRules == 1 ? 'rule' : 'rules'} (${u.dmsSent} DMs, ${u.publicRepliesSent} replies)',
+      if (u.leadsCaptured > 0 || unreadInbox > 0)
+        '${u.leadsCaptured} ${u.leadsCaptured == 1 ? 'lead' : 'leads'}${unreadInbox > 0 ? ' · $unreadInbox unread DMs' : ''}',
+      if (u.projectFiles > 0) '${u.projectFiles} library files',
+      '${u.connectedEngines}/${u.totalProviders} AI engines',
+    ];
+    return parts.join(' · ');
   }
 
   Widget _buildMilestonesBox(
@@ -2231,181 +2101,6 @@ class _CompactPlatformCard extends StatelessWidget {
             ),
           ),
         ],
-      ),
-    );
-  }
-}
-
-String _formatBytesCompact(int bytes) {
-  if (bytes >= 1024 * 1024 * 1024) {
-    final gb = bytes / (1024 * 1024 * 1024);
-    return '${gb >= 10 ? gb.toStringAsFixed(0) : gb.toStringAsFixed(1)} GB';
-  }
-  if (bytes >= 1024 * 1024) {
-    final mb = bytes / (1024 * 1024);
-    return '${mb >= 100 ? mb.toStringAsFixed(0) : mb.toStringAsFixed(1)} MB';
-  }
-  if (bytes >= 1024) {
-    return '${(bytes / 1024).round()} KB';
-  }
-  return '$bytes B';
-}
-
-class _CompactUsageTile extends StatelessWidget {
-  const _CompactUsageTile({
-    super.key,
-    required this.label,
-    required this.value,
-    required this.subtitle,
-    required this.onTap,
-    this.badge,
-    this.badgeColor,
-  });
-
-  final String label;
-  final String value;
-  final String subtitle;
-  final VoidCallback onTap;
-  final String? badge;
-  final Color? badgeColor;
-
-  @override
-  Widget build(BuildContext context) {
-    return SectionCard(
-      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-      onTap: onTap,
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Row(
-            children: [
-              Expanded(
-                child: Text(
-                  label,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    fontSize: 10.5,
-                    fontWeight: FontWeight.w600,
-                    color: AppTheme.textSecondary,
-                  ),
-                ),
-              ),
-              if (badge != null) ...[
-                const SizedBox(width: 4),
-                Container(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 5,
-                    vertical: 1,
-                  ),
-                  decoration: AppDecorations.statusBanner(
-                    badgeColor ?? AppTheme.primary,
-                    radius: 5,
-                  ),
-                  child: Text(
-                    badge!,
-                    style: TextStyle(
-                      fontSize: 9.5,
-                      fontWeight: FontWeight.w700,
-                      color: badgeColor ?? AppTheme.primary,
-                    ),
-                  ),
-                ),
-              ],
-            ],
-          ),
-          const SizedBox(height: 4),
-          FittedBox(
-            fit: BoxFit.scaleDown,
-            alignment: Alignment.centerLeft,
-            child: Text(
-              value,
-              maxLines: 1,
-              style: TextStyle(
-                fontSize: 14,
-                fontWeight: FontWeight.w800,
-                letterSpacing: -0.2,
-                color: AppTheme.textPrimary,
-              ),
-            ),
-          ),
-          const SizedBox(height: 2),
-          Text(
-            subtitle,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: TextStyle(fontSize: 10, color: AppTheme.textMuted),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-class _CompactResourceRow extends StatelessWidget {
-  const _CompactResourceRow({
-    super.key,
-    required this.title,
-    required this.subtitle,
-    required this.trailing,
-    required this.onTap,
-  });
-
-  final String title;
-  final String subtitle;
-  final String trailing;
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    return InkWell(
-      onTap: onTap,
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-        child: Row(
-          children: [
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    title,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                      fontSize: 12,
-                      fontWeight: FontWeight.w700,
-                      color: AppTheme.textPrimary,
-                    ),
-                  ),
-                  const SizedBox(height: 1),
-                  Text(
-                    subtitle,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(fontSize: 10, color: AppTheme.textMuted),
-                  ),
-                ],
-              ),
-            ),
-            const SizedBox(width: 8),
-            ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 185),
-              child: Text(
-                trailing,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                textAlign: TextAlign.end,
-                style: TextStyle(
-                  fontSize: 11,
-                  fontWeight: FontWeight.w700,
-                  color: AppTheme.textSecondary,
-                ),
-              ),
-            ),
-          ],
-        ),
       ),
     );
   }

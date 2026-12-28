@@ -144,6 +144,8 @@ class VaultItem {
     this.compressionStatus = 'none',
     this.compressionError,
     this.fileSizeBytes = 0,
+    this.rawSizeBytes = 0,
+    this.compressedSizeBytes = 0,
     this.durationMs = 0,
     this.noteContent,
     this.noteCategory = VaultNoteCategory.general,
@@ -166,6 +168,8 @@ class VaultItem {
   final String compressionStatus;
   final String? compressionError;
   final int fileSizeBytes;
+  final int rawSizeBytes;
+  final int compressedSizeBytes;
   final int durationMs;
   final String? noteContent;
   final VaultNoteCategory noteCategory;
@@ -181,14 +185,25 @@ class VaultItem {
   bool get isCompressing => compressionStatus == 'queued' || compressionStatus == 'compressing';
   bool get isCloudReady => r2Key != null && r2Key!.isNotEmpty && r2Url != null && r2Url!.isNotEmpty && !isUploading;
 
-  String get formattedSize {
-    if (fileSizeBytes <= 0) return '';
-    if (fileSizeBytes < 1024) return '$fileSizeBytes B';
-    if (fileSizeBytes < 1024 * 1024) return '${(fileSizeBytes / 1024).toStringAsFixed(1)} KB';
-    if (fileSizeBytes < 1024 * 1024 * 1024) {
-      return '${(fileSizeBytes / (1024 * 1024)).toStringAsFixed(1)} MB';
+  static String formatBytes(int bytes) {
+    if (bytes <= 0) return '';
+    if (bytes < 1024) return '$bytes B';
+    if (bytes < 1024 * 1024) return '${(bytes / 1024).toStringAsFixed(1)} KB';
+    if (bytes < 1024 * 1024 * 1024) {
+      return '${(bytes / (1024 * 1024)).toStringAsFixed(1)} MB';
     }
-    return '${(fileSizeBytes / (1024 * 1024 * 1024)).toStringAsFixed(2)} GB';
+    return '${(bytes / (1024 * 1024 * 1024)).toStringAsFixed(2)} GB';
+  }
+
+  String get formattedSize => formatBytes(fileSizeBytes);
+
+  /// Shows `rawSize -> compressedSize` (e.g. `13.7 MB → 5.4 MB`) once optimization reduced size.
+  String get formattedSizeWithSavings {
+    final finalSize = compressedSizeBytes > 0 ? compressedSizeBytes : fileSizeBytes;
+    if (compressionStatus == 'ready' && rawSizeBytes > 0 && finalSize > 0 && finalSize < rawSizeBytes) {
+      return '${formatBytes(rawSizeBytes)} → ${formatBytes(finalSize)}';
+    }
+    return finalSize > 0 ? formatBytes(finalSize) : formatBytes(rawSizeBytes);
   }
 
   String get formattedDuration {
@@ -210,6 +225,8 @@ class VaultItem {
     String? compressionStatus,
     String? compressionError,
     int? fileSizeBytes,
+    int? rawSizeBytes,
+    int? compressedSizeBytes,
     int? durationMs,
     String? noteContent,
     VaultNoteCategory? noteCategory,
@@ -229,6 +246,8 @@ class VaultItem {
         compressionStatus: compressionStatus ?? this.compressionStatus,
         compressionError: compressionError ?? this.compressionError,
         fileSizeBytes: fileSizeBytes ?? this.fileSizeBytes,
+        rawSizeBytes: rawSizeBytes ?? this.rawSizeBytes,
+        compressedSizeBytes: compressedSizeBytes ?? this.compressedSizeBytes,
         durationMs: durationMs ?? this.durationMs,
         noteContent: noteContent ?? this.noteContent,
         noteCategory: noteCategory ?? this.noteCategory,
@@ -251,6 +270,8 @@ class VaultItem {
         'compressionStatus': compressionStatus,
         'compressionError': compressionError,
         'fileSizeBytes': fileSizeBytes,
+        'rawSizeBytes': rawSizeBytes,
+        'compressedSizeBytes': compressedSizeBytes,
         'durationMs': durationMs,
         'noteContent': noteContent,
         'noteCategory': noteCategory.name,
@@ -273,6 +294,8 @@ class VaultItem {
         compressionStatus: jStr(j['compressionStatus']) ?? 'none',
         compressionError: jStr(j['compressionError']),
         fileSizeBytes: jInt(j['fileSizeBytes']) ?? 0,
+        rawSizeBytes: jInt(j['rawSizeBytes']) ?? 0,
+        compressedSizeBytes: jInt(j['compressedSizeBytes']) ?? 0,
         durationMs: jInt(j['durationMs']) ?? 0,
         noteContent: jStr(j['noteContent']),
         noteCategory: VaultNoteCategory.fromString(jStr(j['noteCategory'])),

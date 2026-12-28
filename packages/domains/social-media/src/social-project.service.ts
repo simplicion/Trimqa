@@ -2,7 +2,7 @@ import { prisma, requestContext } from '@workspace/db';
 import { getDb } from './publishing/http';
 import { PlatformVideosService } from './platform-team/platform-videos.service';
 import { LIBRARY_QUOTA_BYTES } from './studio-library.service';
-import { SAFE_ACCOUNT_SELECT, notFound } from './tenant-scope';
+import { SAFE_ACCOUNT_SELECT, SocialDomainError, notFound } from './tenant-scope';
 import { SocialTokenVault } from './publishing/token-vault';
 import {
     BASE_INCLUDED_PROJECTS,
@@ -1128,6 +1128,104 @@ export class SocialProjectService {
         });
 
         return updated;
+    }
+
+    /**
+     * Discards an incomplete draft project (`projectSetupCompleted == false`).
+     * If the project consumed a paid 30-day extra slot (`extraAccessExpiresAt > now`),
+     * restores that unused slot back into `User.billingMetadata.unclaimedExtraSlots`
+     * (no refund, reusable for 30 days from original purchase).
+     */
+    static async discardIncompleteProject(projectId: string, explicitUserId?: string) {
+        const userId = explicitUserId || (requestContext.getStore()?.userId as string);
+        if (!userId) throw new SocialDomainError('UNAUTHENTICATED', 401, 'Authentication required');
+
+        return withUserProjectLock(userId, async () => {
+            const db = prisma as any;
+            const existing = await db.project.findFirst({
+                where: { id: projectId, userId, projectType: 'social_media', deletedAt: null },
+            });
+            if (!existing) throw notFound('Project');
+
+            const settings =
+                existing.socialSettings && typeof existing.socialSettings === 'object'
+                    ? (existing.socialSettings as Record<string, any>)
+                    : {};
+            if (settings.projectSetupCompleted === true) {
+                throw new SocialDomainError(
+                    'PROJECT_ALREADY_COMPLETED',
+                    400,
+                    'Completed projects cannot be discarded here. Delete the project from settings instead.',
+                );
+            }
+
+            const now = new Date();
+            const expiresAt = existing.extraAccessExpiresAt ? new Date(existing.extraAccessExpiresAt) : null;
+            const shouldRestoreExtraSlot =
+                Boolean(expiresAt && Number.isFinite(expiresAt.getTime()) && expiresAt.getTime() > now.getTime()) &&
+                String(existing.billingSlotType || '').toLowerCase() === 'extra';
+
+            const runDiscard = async (txProj: any, txUser: any) => {
+                await txProj.update({
+                    where: { id: projectId },
+                    data: {
+                        deletedAt: now,
+                        extraAccessExpiresAt: null,
+                    },
+                });
+                if (shouldRestoreExtraSlot && expiresAt && typeof txUser?.findUnique === 'function' && typeof txUser?.update === 'function') {
+                    const userRow = await txUser.findUnique({
+                        where: { id: userId },
+                        select: { id: true, billingMetadata: true },
+                    });
+                    if (userRow) {
+                        const meta = parseBillingMetadata(userRow.billingMetadata);
+                        const existingSlots = Array.isArray(meta.unclaimedExtraSlots)
+                            ? meta.unclaimedExtraSlots
+                            : [];
+                        const restoredId = `restored_${projectId}`;
+                        const alreadyRestored = existingSlots.some((s: any) => s?.id === restoredId);
+                        if (!alreadyRestored) {
+                            await txUser.update({
+                                where: { id: userId },
+                                data: {
+                                    billingMetadata: {
+                                        ...meta,
+                                        unclaimedExtraSlots: [
+                                            ...existingSlots,
+                                            {
+                                                id: restoredId,
+                                                sessionId: existing.lastPaidSessionId || restoredId,
+                                                expiresAt: expiresAt.toISOString(),
+                                                grantedAt: existing.createdAt
+                                                    ? new Date(existing.createdAt).toISOString()
+                                                    : now.toISOString(),
+                                                amountInr: EXTRA_PROJECT_PRICE_INR,
+                                            },
+                                        ],
+                                    },
+                                },
+                            });
+                        }
+                    }
+                }
+            };
+
+            if (typeof db.$transaction === 'function') {
+                await db.$transaction(async (tx: any) =>
+                    runDiscard(tx.project || db.project, tx.user || db.user),
+                );
+            } else {
+                await runDiscard(db.project, db.user);
+            }
+
+            return {
+                discarded: true,
+                projectId,
+                restoredExtraSlot: shouldRestoreExtraSlot,
+                slotExpiresAt: shouldRestoreExtraSlot && expiresAt ? expiresAt.toISOString() : null,
+            };
+        });
     }
 
     static async getProjectBrandConsciousness(projectId: string, explicitUserId?: string): Promise<BrandConsciousnessWithPrompt> {

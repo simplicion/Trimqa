@@ -267,6 +267,7 @@ class SearchableMultiSelectField extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final hasError = errorText != null && errorText!.trim().isNotEmpty;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -278,37 +279,157 @@ class SearchableMultiSelectField extends StatelessWidget {
             decoration: fieldDecoration(
               label,
               suffix: const Icon(Icons.keyboard_arrow_down_rounded),
-            ).copyWith(errorText: errorText),
+            ).copyWith(
+              errorText: errorText,
+              enabledBorder: hasError
+                  ? OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(12),
+                      borderSide: BorderSide(color: AppTheme.error, width: 1.4),
+                    )
+                  : null,
+            ),
             child: Text(
-              selected.isEmpty ? hint : selected.join(', '),
+              selected.isEmpty ? hint : '${selected.length} selected · Tap to edit',
               style: TextStyle(
                 fontSize: 13.5,
-                color: selected.isEmpty ? AppTheme.textMuted : AppTheme.textPrimary,
+                color: selected.isEmpty ? AppTheme.textMuted : AppTheme.textSecondary,
               ),
-              maxLines: 2,
+              maxLines: 1,
               overflow: TextOverflow.ellipsis,
             ),
           ),
         ),
         if (selected.isNotEmpty) ...[
-          const SizedBox(height: 8),
-          Wrap(
-            spacing: 6,
-            runSpacing: 6,
-            children: [
-              for (final item in selected)
-                InputChip(
-                  visualDensity: VisualDensity.compact,
-                  label: Text(item, style: const TextStyle(fontSize: 12)),
-                  onDeleted: () {
-                    final next = List<String>.from(selected)..remove(item);
-                    onChanged(next);
-                  },
-                ),
-            ],
+          const SizedBox(height: 6),
+          _SingleLineSelectedChips(
+            selected: selected,
+            onRemove: (item) {
+              final next = List<String>.from(selected)..remove(item);
+              onChanged(next);
+            },
+            onOpenMore: () => _openPicker(context),
           ),
         ],
       ],
+    );
+  }
+}
+
+/// Strictly renders selected dropdown tags in ONE single horizontal row below the dropdown
+/// with an automatic `+N` overflow badge (e.g., `+2`, `+3`) whenever items exceed row width.
+class _SingleLineSelectedChips extends StatelessWidget {
+  const _SingleLineSelectedChips({
+    required this.selected,
+    required this.onRemove,
+    required this.onOpenMore,
+  });
+
+  final List<String> selected;
+  final ValueChanged<String> onRemove;
+  final VoidCallback onOpenMore;
+
+  @override
+  Widget build(BuildContext context) {
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final maxW = constraints.maxWidth.isFinite ? constraints.maxWidth : 300.0;
+        const style = TextStyle(fontSize: 11.5, fontWeight: FontWeight.w500);
+        const overflowBadgeReserve = 46.0;
+        const chipChromeWidth = 34.0; // horizontal padding + delete icon + spacing
+        const gap = 6.0;
+
+        var used = 0.0;
+        var visibleCount = 0;
+
+        for (var i = 0; i < selected.length; i++) {
+          final tp = TextPainter(
+            text: TextSpan(text: selected[i], style: style),
+            maxLines: 1,
+            textDirection: TextDirection.ltr,
+          )..layout();
+          final estWidth = (tp.width + chipChromeWidth).clamp(56.0, maxW - overflowBadgeReserve);
+          final hasMoreAfter = i < selected.length - 1;
+          final reserve = hasMoreAfter ? overflowBadgeReserve + gap : 0.0;
+          final nextUsed = used + (visibleCount > 0 ? gap : 0.0) + estWidth;
+          if (visibleCount == 0 || nextUsed + reserve <= maxW) {
+            used = nextUsed;
+            visibleCount++;
+          } else {
+            break;
+          }
+        }
+
+        final hiddenCount = selected.length - visibleCount;
+        final visibleItems = selected.take(visibleCount).toList();
+
+        return SizedBox(
+          height: 30,
+          child: Row(
+            children: [
+              for (var i = 0; i < visibleItems.length; i++) ...[
+                if (i > 0) const SizedBox(width: 6),
+                Flexible(
+                  fit: FlexFit.loose,
+                  child: Container(
+                    height: 28,
+                    padding: const EdgeInsets.only(left: 10, right: 6),
+                    decoration: BoxDecoration(
+                      color: AppTheme.surfaceElevated,
+                      borderRadius: BorderRadius.circular(999),
+                      border: Border.all(color: AppTheme.border),
+                    ),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Flexible(
+                          child: Text(
+                            visibleItems[i],
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: style.copyWith(color: AppTheme.textPrimary),
+                          ),
+                        ),
+                        const SizedBox(width: 4),
+                        InkWell(
+                          onTap: () => onRemove(visibleItems[i]),
+                          borderRadius: BorderRadius.circular(99),
+                          child: Icon(Icons.close_rounded, size: 13, color: AppTheme.textMuted),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ],
+              if (hiddenCount > 0) ...[
+                const SizedBox(width: 6),
+                InkWell(
+                  key: const Key('dropdown.overflowBadge'),
+                  onTap: onOpenMore,
+                  borderRadius: BorderRadius.circular(999),
+                  child: Container(
+                    height: 28,
+                    padding: const EdgeInsets.symmetric(horizontal: 10),
+                    alignment: Alignment.center,
+                    decoration: BoxDecoration(
+                      color: AppTheme.primary.withValues(alpha: 0.14),
+                      borderRadius: BorderRadius.circular(999),
+                      border: Border.all(color: AppTheme.primary.withValues(alpha: 0.4)),
+                    ),
+                    child: Text(
+                      '+$hiddenCount',
+                      style: TextStyle(
+                        fontSize: 11.5,
+                        fontWeight: FontWeight.w700,
+                        color: AppTheme.primary,
+                      ),
+                    ),
+                  ),
+                ),
+              ],
+            ],
+          ),
+        );
+      },
     );
   }
 }
@@ -320,18 +441,20 @@ class MultiSelectIndustryDropdown extends StatelessWidget {
     required this.options,
     required this.selected,
     required this.onChanged,
+    this.fieldKey,
     this.errorText,
   });
 
   final List<String> options;
   final List<String> selected;
   final ValueChanged<List<String>> onChanged;
+  final Key? fieldKey;
   final String? errorText;
 
   @override
   Widget build(BuildContext context) {
     return SearchableMultiSelectField(
-      fieldKey: const Key('brand.industryDropdown'),
+      fieldKey: fieldKey ?? const Key('brand.industryDropdown'),
       label: 'Industry *',
       sheetTitle: 'Select Industry',
       hint: 'Tap to search & select industries',

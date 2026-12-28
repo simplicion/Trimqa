@@ -751,6 +751,7 @@ export class LibraryUrlImportService {
             for (let i = 0; i < items.length; i++) {
                 const candidate = items[i];
                 const assetId = `lib_${crypto.randomUUID().replace(/-/g, '').slice(0, 20)}`;
+                const rawStat = await fs.promises.stat(candidate.localPath);
 
                 const compressed = await compressFn({
                     inputPath: candidate.localPath,
@@ -798,7 +799,7 @@ export class LibraryUrlImportService {
                         type: candidate.type,
                         durationMs: candidate.durationMs || 0,
                         fileSizeBytes: BigInt(compStat.size),
-                        rawSizeBytes: BigInt(compStat.size),
+                        rawSizeBytes: BigInt(rawStat.size),
                         compressedSizeBytes: BigInt(compStat.size),
                         mimeType: compressed.contentType,
                         rawR2Key: null,

@@ -236,6 +236,24 @@ router.delete('/:id/accounts/:accId', async (req: Request, res: Response) => {
     }
 });
 
+// Discard an incomplete draft project (no password needed; preserves any unlocked 30-day paid slot)
+router.post('/:id/discard', async (req: Request, res: Response) => {
+    try {
+        const userId = userOf(req);
+        if (!userId) {
+            return res.status(401).json({ success: false, error: 'Authentication required' });
+        }
+        const projectId = String(req.params.id);
+        const service = getService();
+        const discardRes = await service.discardIncompleteProject(projectId, userId);
+        // Clean up any partial R2/brand artifacts asynchronously without failing slot preservation
+        await destroyProjectCompletely({ projectId, userId }).catch(() => {});
+        res.json({ success: true, ...discardRes });
+    } catch (error: any) {
+        sendRouteError(res, error, 'projects.discard');
+    }
+});
+
 // Permanently destroy social media project (password-verified, wipes all DB data, R2 files, and social links)
 router.delete('/:id', async (req: Request, res: Response) => {
     try {

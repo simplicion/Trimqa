@@ -239,7 +239,13 @@ export class LinkedInAdapter {
         return { activityUrn: outcome.externalId, liveUrl: outcome.url };
     }
 
-    static async replyToComment(targetUrn: string, actorUrn: string, text: string, accessToken: string): Promise<{ commentUrn: string }> {
+    static async replyToComment(
+        targetUrn: string,
+        actorUrn: string,
+        text: string,
+        accessToken: string,
+        rootPostUrn?: string,
+    ): Promise<{ commentUrn: string }> {
         requireToken(accessToken, 'linkedin');
         if (isSandboxToken(accessToken)) {
             return { commentUrn: `urn:li:comment:sim_${Date.now()}` };
@@ -247,18 +253,23 @@ export class LinkedInAdapter {
         const author = actorUrn.startsWith('urn:li:')
             ? actorUrn
             : (/^[0-9]+$/.test(actorUrn) ? `urn:li:organization:${actorUrn}` : `urn:li:person:${actorUrn}`);
-        const cleanTarget = targetUrn.startsWith('urn:li:') ? targetUrn : `urn:li:comment:${targetUrn}`;
-        const res = await providerFetch('linkedin', `${REST}/socialActions/${encodeURIComponent(cleanTarget)}/comments`, {
+        const cleanComment = targetUrn.startsWith('urn:li:') ? targetUrn : `urn:li:comment:${targetUrn}`;
+        const rootObject = rootPostUrn && rootPostUrn.startsWith('urn:li:') ? rootPostUrn : cleanComment;
+        const body: Record<string, any> = {
+            actor: author,
+            object: rootObject,
+            message: { text },
+        };
+        if (rootPostUrn && cleanComment !== rootObject) {
+            body.parentComment = cleanComment;
+        }
+        const res = await providerFetch('linkedin', `${REST}/socialActions/${encodeURIComponent(rootObject)}/comments`, {
             method: 'POST',
             headers: headers(accessToken),
-            body: JSON.stringify({
-                actor: author,
-                object: cleanTarget,
-                message: { text },
-            }),
+            body: JSON.stringify(body),
         });
         const data = await expectOk('linkedin', res, 'LinkedIn comment reply');
-        const urn = res.headers.get('x-restli-id') || data?.id || cleanTarget;
+        const urn = res.headers.get('x-restli-id') || data?.id || cleanComment;
         return { commentUrn: urn };
     }
 

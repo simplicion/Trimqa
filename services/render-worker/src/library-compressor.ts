@@ -229,19 +229,21 @@ export async function processNextLibraryCompressionJob(deps: LibraryCompressorDe
         const destKey = `library-media/${candidate.userId}/${candidate.id}/${baseNoExt}${out.finalExt}`;
         const uploaded = await uploadFn(out.finalPath, destKey, out.contentType);
 
-        // Delete raw uncompressed object once compressed master is safely stored in R2
-        if (rawKey !== uploaded.key) {
+        // Delete raw uncompressed object once final master is safely stored in R2
+        if (rawKey && rawKey !== uploaded.key) {
             await delFn(rawKey).catch((err) => {
                 console.warn(`[library-compressor] Failed to delete raw R2 key ${rawKey}:`, err?.message || err);
             });
         }
 
+        const rawBytes = Number(candidate.rawSizeBytes || candidate.fileSizeBytes || uploaded.sizeBytes || 0);
         await db.studioMediaAsset.update({
             where: { id: candidate.id },
             data: {
                 r2Key: uploaded.key,
                 r2Url: uploaded.url,
                 rawR2Key: null,
+                rawSizeBytes: BigInt(Math.max(0, rawBytes)),
                 compressedSizeBytes: BigInt(uploaded.sizeBytes),
                 fileSizeBytes: BigInt(uploaded.sizeBytes),
                 mimeType: out.contentType,
@@ -250,18 +252,23 @@ export async function processNextLibraryCompressionJob(deps: LibraryCompressorDe
             },
         });
         console.log(
-            `[library-compressor] Compressed ${candidate.id} (${candidate.type}): raw=${Number(candidate.rawSizeBytes || 0)} -> final=${uploaded.sizeBytes}`,
+            `[library-compressor] Compressed ${candidate.id} (${candidate.type}): raw=${rawBytes} -> final=${uploaded.sizeBytes}`,
         );
     } catch (err: any) {
         const msg = String(err?.message || err).slice(0, 400);
         console.error(`[library-compressor] Failed for ${candidate.id}: ${msg}`);
-        // Preserve raw file as usable fallback if compression binary failed, but surface error state cleanly
+        // Keep raw file usable under final master key if compression binary failed and purge raw pointer if duplicated
+        const fallbackKey = candidate.r2Key ? String(candidate.r2Key) : null;
+        if (candidate.rawR2Key && fallbackKey && String(candidate.rawR2Key) !== fallbackKey) {
+            await delFn(String(candidate.rawR2Key)).catch(() => {});
+        }
         await db.studioMediaAsset
             .update({
                 where: { id: candidate.id },
                 data: {
                     compressionStatus: 'ready',
                     compressionError: msg,
+                    ...(candidate.rawR2Key && fallbackKey && String(candidate.rawR2Key) !== fallbackKey ? { rawR2Key: null } : {}),
                 },
             })
             .catch(() => {});

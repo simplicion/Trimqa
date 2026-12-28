@@ -165,12 +165,24 @@ export class MetaEngagementPoller {
                             if (m?.id) mediaIds.add(String(m.id));
                         }
                     } else if (platform === 'youtube') {
-                        const chRes = await providerFetch(
-                            'youtube',
-                            'https://www.googleapis.com/youtube/v3/channels?part=contentDetails&mine=true',
-                            { headers: { Authorization: `Bearer ${token}` }, timeoutMs: 10_000 },
-                        );
-                        const chBody = await readBody(chRes);
+                        const channelId = String(account.platformAccountId || '').trim();
+                        let chBody: any = null;
+                        if (channelId && channelId.startsWith('UC')) {
+                            const byIdRes = await providerFetch(
+                                'youtube',
+                                `https://www.googleapis.com/youtube/v3/channels?part=contentDetails&id=${encodeURIComponent(channelId)}`,
+                                { headers: { Authorization: `Bearer ${token}` }, timeoutMs: 10_000 },
+                            );
+                            if (byIdRes.ok) chBody = await readBody(byIdRes);
+                        }
+                        if (!chBody?.items?.length) {
+                            const chRes = await providerFetch(
+                                'youtube',
+                                'https://www.googleapis.com/youtube/v3/channels?part=contentDetails&mine=true',
+                                { headers: { Authorization: `Bearer ${token}` }, timeoutMs: 10_000 },
+                            );
+                            chBody = await readBody(chRes);
+                        }
                         const uploadsId = chBody?.items?.[0]?.contentDetails?.relatedPlaylists?.uploads;
                         if (uploadsId) {
                             const plRes = await providerFetch(

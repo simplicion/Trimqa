@@ -93,6 +93,9 @@ class _Step1CreateProjectSheet extends ConsumerStatefulWidget {
 class _Step1CreateProjectSheetState
     extends ConsumerState<_Step1CreateProjectSheet> {
   final _name = TextEditingController();
+  final _nameKey = GlobalKey();
+  final _nameFocus = FocusNode();
+  String? _nameError;
   String? _primaryHex = '#4F46E5';
   String? _secondaryHex = '#06B6D4';
   String? _pickedLogoPath;
@@ -109,6 +112,7 @@ class _Step1CreateProjectSheetState
   @override
   void dispose() {
     _name.dispose();
+    _nameFocus.dispose();
     super.dispose();
   }
 
@@ -120,15 +124,6 @@ class _Step1CreateProjectSheetState
       if (val != null) return Color(val);
     }
     return fallback;
-  }
-
-  String _initials(String name) {
-    final parts = name.trim().split(RegExp(r'\s+')).where((p) => p.isNotEmpty).toList();
-    if (parts.isEmpty) return 'NP';
-    if (parts.length == 1) {
-      return parts.first.substring(0, parts.first.length.clamp(0, 2)).toUpperCase();
-    }
-    return '${parts.first[0]}${parts[1][0]}'.toUpperCase();
   }
 
   Future<void> _pickLogo() async {
@@ -191,9 +186,19 @@ class _Step1CreateProjectSheetState
   Future<void> _submit() async {
     final name = _name.text.trim();
     if (name.length < 2) {
-      showError(context, 'Give your project a name (at least 2 characters).');
+      setState(() => _nameError = 'Enter at least 2 characters for project name.');
+      if (_nameKey.currentContext != null) {
+        Scrollable.ensureVisible(
+          _nameKey.currentContext!,
+          duration: const Duration(milliseconds: 240),
+          curve: Curves.easeOutCubic,
+          alignment: 0.2,
+        );
+      }
+      _nameFocus.requestFocus();
       return;
     }
+    if (_nameError != null) setState(() => _nameError = null);
 
     setState(() => _saving = true);
     final input = CreateProjectInput(
@@ -375,14 +380,11 @@ class _Step1CreateProjectSheetState
                           ? (kIsWeb
                               ? Image.network(_pickedLogoPath!, fit: BoxFit.cover)
                               : Image.file(File(_pickedLogoPath!), fit: BoxFit.cover))
-                          : Center(
-                              child: Text(
-                                _initials(_name.text),
-                                style: const TextStyle(
-                                  color: Colors.white,
-                                  fontSize: 19,
-                                  fontWeight: FontWeight.w800,
-                                ),
+                          : const Center(
+                              child: Icon(
+                                Icons.person_outline_rounded,
+                                color: Colors.white,
+                                size: 28,
                               ),
                             ),
                     ),
@@ -445,16 +447,28 @@ class _Step1CreateProjectSheetState
         ),
         const SizedBox(height: 16),
 
-        TextField(
-          key: const Key('newProject.nameField'),
-          controller: _name,
+        KeyedSubtree(
+          key: _nameKey,
+          child: TextField(
+            key: const Key('newProject.nameField'),
+            focusNode: _nameFocus,
+            controller: _name,
           textCapitalization: TextCapitalization.words,
           enabled: !_saving,
-          onChanged: (_) => setState(() {}),
+          onChanged: (_) => setState(() => _nameError = null),
           decoration: fieldDecoration(
             'Project or brand name *',
             hint: 'e.g. Acme Studio or Dr. Riya Wellness',
+          ).copyWith(
+            errorText: _nameError,
+            enabledBorder: _nameError != null
+                ? OutlineInputBorder(
+                    borderRadius: BorderRadius.circular(12),
+                    borderSide: BorderSide(color: AppTheme.error, width: 1.4),
+                  )
+                : null,
           ),
+        ),
         ),
         const SizedBox(height: 14),
 
@@ -597,15 +611,6 @@ class ProjectSetupCompletionSheet extends ConsumerStatefulWidget {
         showHandle: false,
         showCloseButton: false,
         title: 'Finish "${project.name}" Setup',
-        subtitle: 'Complete this quick 2-minute blueprint to unlock your workspace',
-        icon: Container(
-          padding: const EdgeInsets.all(6),
-          decoration: BoxDecoration(
-            color: AppTheme.primary.withValues(alpha: 0.14),
-            borderRadius: BorderRadius.circular(10),
-          ),
-          child: Icon(Icons.bolt_rounded, color: AppTheme.primary, size: 18),
-        ),
         builder: (sheetCtx) {
           _openingAt = null;
           _openSheetContext = WeakReference(sheetCtx);
@@ -632,6 +637,20 @@ class _ProjectSetupCompletionSheetState
   bool _loadingVoice = true;
   bool _saving = false;
   BrandCatalogData _catalog = BrandCatalogRepository.fallbackData;
+
+  final _industryKey = GlobalKey();
+  final _positioningKey = GlobalKey();
+  final _toneKey = GlobalKey();
+  final _goalKey = GlobalKey();
+  final _audienceKey = GlobalKey();
+  final _pillarsKey = GlobalKey();
+  final _restrictedKey = GlobalKey();
+
+  final _positioningFocus = FocusNode();
+  final _audienceFocus = FocusNode();
+  final _restrictedFocus = FocusNode();
+
+  final Map<String, String?> _fieldErrors = <String, String?>{};
 
   late BrandVoice _voice =
       widget.project.brandVoice ?? BrandVoice(projectId: widget.project.id);
@@ -687,6 +706,9 @@ class _ProjectSetupCompletionSheetState
     _positioningCtl.dispose();
     _audienceCtl.dispose();
     _restrictedCtl.dispose();
+    _positioningFocus.dispose();
+    _audienceFocus.dispose();
+    _restrictedFocus.dispose();
     super.dispose();
   }
 
@@ -708,44 +730,143 @@ class _ProjectSetupCompletionSheetState
     );
   }
 
-  String? _validateStep2() {
+  void _scrollToFirstInvalid(GlobalKey key, [FocusNode? focus]) {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      final ctx = key.currentContext;
+      if (ctx != null) {
+        Scrollable.ensureVisible(
+          ctx,
+          duration: const Duration(milliseconds: 260),
+          curve: Curves.easeOutCubic,
+          alignment: 0.15,
+        );
+      }
+      focus?.requestFocus();
+    });
+  }
+
+  bool _validateStep2AndScroll() {
+    final errs = <String, String?>{};
+    GlobalKey? firstKey;
+    FocusNode? firstFocus;
+
     if (_industries.isEmpty) {
-      return 'Pick at least 1 Industry (or add your own custom niche).';
+      errs['industry'] = 'Select at least 1 Industry (or add custom).';
+      firstKey ??= _industryKey;
     }
     final pitchLen = _positioningCtl.text.trim().length;
     if (pitchLen < 100 || pitchLen > 1000) {
-      return 'What You Do & Who You Help must be 100 to 1000 characters ($pitchLen now).';
+      errs['positioning'] = pitchLen < 100
+          ? 'Need ${100 - pitchLen} more chars (min 100 chars).'
+          : 'Keep within 1000 characters ($pitchLen now).';
+      firstKey ??= _positioningKey;
+      firstFocus ??= _positioningFocus;
     }
     if (_tones.isEmpty) {
-      return 'Choose at least 1 Tone of Voice.';
+      errs['tone'] = 'Choose at least 1 Tone of Voice.';
+      firstKey ??= _toneKey;
     }
-    return null;
+
+    setState(() {
+      _fieldErrors
+        ..remove('industry')
+        ..remove('positioning')
+        ..remove('tone')
+        ..addAll(errs);
+    });
+    if (firstKey != null) {
+      _scrollToFirstInvalid(firstKey, firstFocus);
+      return false;
+    }
+    return true;
   }
 
-  String? _validateStep3() {
+  bool _validateStep3AndScroll() {
+    final errs = <String, String?>{};
+    GlobalKey? firstKey;
+    FocusNode? firstFocus;
+
     if (_goals.isEmpty) {
-      return 'Select at least 1 Primary Social Goal.';
+      errs['goal'] = 'Select at least 1 Primary Social Goal.';
+      firstKey ??= _goalKey;
     }
     final audLen = _audienceCtl.text.trim().length;
     if (audLen < 100 || audLen > 1000) {
-      return 'Target Audience must be 100 to 1000 characters ($audLen now).';
+      errs['audience'] = audLen < 100
+          ? 'Need ${100 - audLen} more chars (min 100 chars).'
+          : 'Keep within 1000 characters ($audLen now).';
+      firstKey ??= _audienceKey;
+      firstFocus ??= _audienceFocus;
     }
     if (_pillars.isEmpty) {
-      return 'Pick at least 1 Content Pillar (or add a custom pillar).';
+      errs['pillars'] = 'Pick at least 1 Content Pillar (or add custom).';
+      firstKey ??= _pillarsKey;
     }
     final resLen = _restrictedCtl.text.trim().length;
     if (resLen < 10 || resLen > 100) {
-      return 'Words / Vibes to Avoid must be 10 to 100 characters ($resLen now).';
+      errs['restricted'] = resLen < 10
+          ? 'Need ${10 - resLen} more chars (10–100 chars).'
+          : 'Max 100 characters ($resLen now).';
+      firstKey ??= _restrictedKey;
+      firstFocus ??= _restrictedFocus;
     }
-    return null;
+
+    setState(() {
+      _fieldErrors
+        ..remove('goal')
+        ..remove('audience')
+        ..remove('pillars')
+        ..remove('restricted')
+        ..addAll(errs);
+    });
+    if (firstKey != null) {
+      _scrollToFirstInvalid(firstKey, firstFocus);
+      return false;
+    }
+    return true;
+  }
+
+  Future<void> _discardProject() async {
+    final hasExtraSlot = widget.project.billingStatus?.slotKind == 'extra';
+    final ok = await confirm(
+      context,
+      title: 'Discard "${widget.project.name}"?',
+      message: hasExtraSlot
+          ? 'This unfinished project will be discarded. Your paid ₹$kExtraProjectPriceInr project slot stays unlocked on your account for 30 days so you can create another project anytime (no refund).'
+          : 'This unfinished project will be removed cleanly.',
+      action: 'Discard',
+      destructive: true,
+    );
+    if (!ok || !mounted) return;
+    setState(() => _saving = true);
+    try {
+      final api = ref.read(socialApiProvider);
+      await api.discardIncompleteProject(widget.project.id);
+      if (ref.read(activeProjectIdProvider) == widget.project.id) {
+        await ref.read(activeProjectIdProvider.notifier).select(null);
+      }
+      ref.invalidate(allProjectsProvider);
+      ref.invalidate(projectListProvider);
+      await ref.read(sessionProvider.notifier).refreshEntitlement();
+      if (!mounted) return;
+      showSuccess(
+        context,
+        hasExtraSlot
+            ? 'Project discarded. Paid slot remains available for 30 days.'
+            : 'Project discarded.',
+      );
+      Navigator.pop(context, false);
+    } catch (e) {
+      if (mounted) {
+        setState(() => _saving = false);
+        showError(context, 'Could not discard project: ${errorText(e)}');
+      }
+    }
   }
 
   Future<void> _saveStep2AndAdvance() async {
-    final err = _validateStep2();
-    if (err != null) {
-      showError(context, err);
-      return;
-    }
+    if (!_validateStep2AndScroll()) return;
     setState(() => _saving = true);
     final updatedVoice = _buildCurrentVoice();
     final api = ref.read(socialApiProvider);
@@ -769,11 +890,7 @@ class _ProjectSetupCompletionSheetState
   }
 
   Future<void> _completeStep3() async {
-    final err = _validateStep3();
-    if (err != null) {
-      showError(context, err);
-      return;
-    }
+    if (!_validateStep3AndScroll()) return;
     setState(() => _saving = true);
     final updatedVoice = _buildCurrentVoice();
     final api = ref.read(socialApiProvider);
@@ -854,14 +971,6 @@ class _ProjectSetupCompletionSheetState
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        const _StepFunBanner(
-          emoji: '🎙️',
-          title: 'Step 2 · Niche, Language & Voice',
-          subtitle:
-              'Tell Trimqa what language you create in and the voice your audience loves.',
-        ),
-        const SizedBox(height: 14),
-
         Text(
           'Content Languages',
           style: TextStyle(
@@ -938,19 +1047,17 @@ class _ProjectSetupCompletionSheetState
         ),
         const SizedBox(height: 14),
 
-        Text(
-          'Industry * (${_catalog.industries.length}+ curated or custom)',
-          style: TextStyle(
-            fontSize: 12.5,
-            fontWeight: FontWeight.w700,
-            color: AppTheme.textSecondary,
+        KeyedSubtree(
+          key: _industryKey,
+          child: MultiSelectIndustryDropdown(
+            options: _catalog.industries,
+            selected: _industries,
+            errorText: _fieldErrors['industry'],
+            onChanged: (next) => setState(() {
+              _industries = next;
+              _fieldErrors['industry'] = null;
+            }),
           ),
-        ),
-        const SizedBox(height: 6),
-        MultiSelectIndustryDropdown(
-          options: _catalog.industries,
-          selected: _industries,
-          onChanged: (next) => setState(() => _industries = next),
         ),
         const SizedBox(height: 14),
 
@@ -984,61 +1091,77 @@ class _ProjectSetupCompletionSheetState
           ],
         ),
         const SizedBox(height: 8),
-        _MeteredTextField(
-          fieldKey: const Key('setup.positioningField'),
-          controller: _positioningCtl,
-          label: 'Your positioning & superpower (100–1000 chars) *',
-          hint:
-              'e.g. We help busy SaaS founders turn messy customer stories into crisp 45-second authority videos that book demos daily.',
-          minChars: 100,
-          maxChars: 1000,
-          minLines: 3,
-          maxLines: 5,
-          onChanged: () => setState(() {}),
+        KeyedSubtree(
+          key: _positioningKey,
+          child: _MeteredTextField(
+            fieldKey: const Key('setup.positioningField'),
+            focusNode: _positioningFocus,
+            controller: _positioningCtl,
+            label: 'Your positioning & superpower (100–1000 chars) *',
+            hint:
+                'e.g. We help busy SaaS founders turn messy customer stories into crisp 45-second authority videos that book demos daily.',
+            minChars: 100,
+            maxChars: 1000,
+            minLines: 3,
+            maxLines: 5,
+            errorText: _fieldErrors['positioning'],
+            onChanged: () => setState(() => _fieldErrors['positioning'] = null),
+          ),
         ),
         const SizedBox(height: 14),
 
-        Text(
-          'Tone of Voice * (${_catalog.tones.length}+ voices or custom)',
-          style: TextStyle(
-            fontSize: 12.5,
-            fontWeight: FontWeight.w700,
-            color: AppTheme.textSecondary,
+        KeyedSubtree(
+          key: _toneKey,
+          child: SearchableMultiSelectField(
+            fieldKey: const Key('setup.toneField'),
+            label: 'Tone of voice *',
+            sheetTitle: 'Pick Your Tone of Voice',
+            hint: 'How should scripts & captions sound?',
+            customHint: 'Search tones or add your own...',
+            sheetIcon: Icons.record_voice_over_outlined,
+            options: _catalog.tones,
+            selected: _tones,
+            errorText: _fieldErrors['tone'],
+            onChanged: (next) => setState(() {
+              _tones = next;
+              _fieldErrors['tone'] = null;
+            }),
           ),
-        ),
-        const SizedBox(height: 6),
-        SearchableMultiSelectField(
-          fieldKey: const Key('setup.toneField'),
-          label: 'Tone of voice *',
-          sheetTitle: 'Pick Your Tone of Voice',
-          hint: 'How should scripts & captions sound?',
-          customHint: 'Search tones or add your own...',
-          sheetIcon: Icons.record_voice_over_outlined,
-          options: _catalog.tones,
-          selected: _tones,
-          onChanged: (next) => setState(() => _tones = next),
         ),
         const SizedBox(height: 18),
 
-        SizedBox(
-          height: 48,
-          child: FilledButton(
-            key: const Key('setup.step2Next'),
-            onPressed: _saving ? null : _saveStep2AndAdvance,
-            child: _saving
-                ? const SizedBox(
-                    width: 20,
-                    height: 20,
-                    child: CircularProgressIndicator(
-                      strokeWidth: 2,
-                      color: Colors.white,
-                    ),
-                  )
-                : const Text(
-                    'Next: Goals & Content Pillars →',
-                    style: TextStyle(fontWeight: FontWeight.w700),
-                  ),
-          ),
+        Row(
+          children: [
+            TextButton(
+              key: const Key('setup.discardBtn'),
+              onPressed: _saving ? null : _discardProject,
+              style: TextButton.styleFrom(foregroundColor: AppTheme.error),
+              child: const Text('Discard'),
+            ),
+            const SizedBox(width: 8),
+            Expanded(
+              child: SizedBox(
+                height: 48,
+                child: FilledButton(
+                  key: const Key('setup.step2Next'),
+                  onPressed: _saving ? null : _saveStep2AndAdvance,
+                  child: _saving
+                      ? const SizedBox(
+                          width: 20,
+                          height: 20,
+                          child: CircularProgressIndicator(
+                            strokeWidth: 2,
+                            color: Colors.white,
+                          ),
+                        )
+                      : const Text(
+                          'Next: Goals & Pillars →',
+                          style: TextStyle(fontWeight: FontWeight.w700),
+                        ),
+                ),
+              ),
+            ),
+          ],
         ),
       ],
     );
@@ -1054,33 +1177,23 @@ class _ProjectSetupCompletionSheetState
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        const _StepFunBanner(
-          emoji: '🚀',
-          title: 'Step 3 · Strategy, Pillars & Guardrails',
-          subtitle:
-              'Final check! Lock your goals, audience, 1,000+ pillar library, and off-limits vibes.',
-        ),
-        const SizedBox(height: 14),
-
-        Text(
-          'Primary Social Goals * (${_catalog.goals.length}+ researched or custom)',
-          style: TextStyle(
-            fontSize: 12.5,
-            fontWeight: FontWeight.w700,
-            color: AppTheme.textSecondary,
+        KeyedSubtree(
+          key: _goalKey,
+          child: SearchableMultiSelectField(
+            fieldKey: const Key('setup.goalField'),
+            label: 'Primary social goal *',
+            sheetTitle: 'Select Social Goals',
+            hint: 'What wins matter most right now?',
+            customHint: 'Search goals or add custom...',
+            sheetIcon: Icons.flag_outlined,
+            options: _catalog.goals,
+            selected: _goals,
+            errorText: _fieldErrors['goal'],
+            onChanged: (next) => setState(() {
+              _goals = next;
+              _fieldErrors['goal'] = null;
+            }),
           ),
-        ),
-        const SizedBox(height: 6),
-        SearchableMultiSelectField(
-          fieldKey: const Key('setup.goalField'),
-          label: 'Primary social goal *',
-          sheetTitle: 'Select Social Goals',
-          hint: 'What wins matter most right now?',
-          customHint: 'Search goals or add custom...',
-          sheetIcon: Icons.flag_outlined,
-          options: _catalog.goals,
-          selected: _goals,
-          onChanged: (next) => setState(() => _goals = next),
         ),
         const SizedBox(height: 14),
 
@@ -1114,39 +1227,42 @@ class _ProjectSetupCompletionSheetState
           ],
         ),
         const SizedBox(height: 8),
-        _MeteredTextField(
-          fieldKey: const Key('setup.audienceField'),
-          controller: _audienceCtl,
-          label: 'Describe your dream viewer or buyer (100–1000 chars) *',
-          hint:
-              'Who is scrolling and stopping for your posts? Mention role, pains, desires, and objections.',
-          minChars: 100,
-          maxChars: 1000,
-          minLines: 3,
-          maxLines: 5,
-          onChanged: () => setState(() {}),
+        KeyedSubtree(
+          key: _audienceKey,
+          child: _MeteredTextField(
+            fieldKey: const Key('setup.audienceField'),
+            focusNode: _audienceFocus,
+            controller: _audienceCtl,
+            label: 'Describe your dream viewer or buyer (100–1000 chars) *',
+            hint:
+                'Who is scrolling and stopping for your posts? Mention role, pains, desires, and objections.',
+            minChars: 100,
+            maxChars: 1000,
+            minLines: 3,
+            maxLines: 5,
+            errorText: _fieldErrors['audience'],
+            onChanged: () => setState(() => _fieldErrors['audience'] = null),
+          ),
         ),
         const SizedBox(height: 14),
 
-        Text(
-          'Content Pillars & Core Topics *',
-          style: TextStyle(
-            fontSize: 12.5,
-            fontWeight: FontWeight.w700,
-            color: AppTheme.textSecondary,
+        KeyedSubtree(
+          key: _pillarsKey,
+          child: SearchableMultiSelectField(
+            fieldKey: const Key('setup.pillarsField'),
+            label: 'Content pillars & core topics *',
+            sheetTitle: 'Explore Content Pillars',
+            hint: nicheHint,
+            customHint: 'Search ${prioritizedPillars.length}+ pillars or add custom...',
+            sheetIcon: Icons.view_column_outlined,
+            options: prioritizedPillars,
+            selected: _pillars,
+            errorText: _fieldErrors['pillars'],
+            onChanged: (next) => setState(() {
+              _pillars = next;
+              _fieldErrors['pillars'] = null;
+            }),
           ),
-        ),
-        const SizedBox(height: 6),
-        SearchableMultiSelectField(
-          fieldKey: const Key('setup.pillarsField'),
-          label: 'Content pillars & core topics *',
-          sheetTitle: 'Explore Content Pillars',
-          hint: nicheHint,
-          customHint: 'Search ${prioritizedPillars.length}+ pillars or add custom...',
-          sheetIcon: Icons.view_column_outlined,
-          options: prioritizedPillars,
-          selected: _pillars,
-          onChanged: (next) => setState(() => _pillars = next),
         ),
         const SizedBox(height: 14),
 
@@ -1159,16 +1275,21 @@ class _ProjectSetupCompletionSheetState
           ),
         ),
         const SizedBox(height: 6),
-        _MeteredTextField(
-          fieldKey: const Key('setup.restrictedField'),
-          controller: _restrictedCtl,
-          label: 'No-go words, claims or cringe topics (10–100 chars) *',
-          hint: 'e.g. No fake urgency, get-rich-quick promises, or competitor bashing.',
-          minChars: 10,
-          maxChars: 100,
-          minLines: 2,
-          maxLines: 3,
-          onChanged: () => setState(() {}),
+        KeyedSubtree(
+          key: _restrictedKey,
+          child: _MeteredTextField(
+            fieldKey: const Key('setup.restrictedField'),
+            focusNode: _restrictedFocus,
+            controller: _restrictedCtl,
+            label: 'No-go words, claims or cringe topics (10–100 chars) *',
+            hint: 'e.g. No fake urgency, get-rich-quick promises, or competitor bashing.',
+            minChars: 10,
+            maxChars: 100,
+            minLines: 2,
+            maxLines: 3,
+            errorText: _fieldErrors['restricted'],
+            onChanged: () => setState(() => _fieldErrors['restricted'] = null),
+          ),
         ),
         const SizedBox(height: 18),
 
@@ -1178,7 +1299,14 @@ class _ProjectSetupCompletionSheetState
               onPressed: _saving ? null : () => setState(() => _step = 2),
               child: const Text('← Back'),
             ),
-            const SizedBox(width: 10),
+            const SizedBox(width: 6),
+            TextButton(
+              key: const Key('setup.step3DiscardBtn'),
+              onPressed: _saving ? null : _discardProject,
+              style: TextButton.styleFrom(foregroundColor: AppTheme.error),
+              child: const Text('Discard'),
+            ),
+            const SizedBox(width: 6),
             Expanded(
               child: SizedBox(
                 height: 48,
@@ -1195,7 +1323,7 @@ class _ProjectSetupCompletionSheetState
                           ),
                         )
                       : const Text(
-                          'Complete & Launch Project',
+                          'Complete',
                           style: TextStyle(fontWeight: FontWeight.w700),
                         ),
                 ),
@@ -1268,56 +1396,6 @@ class _SetupProgressHeader extends StatelessWidget {
           if (i < 3) const SizedBox(width: 8),
         ],
       ],
-    );
-  }
-}
-
-class _StepFunBanner extends StatelessWidget {
-  const _StepFunBanner({
-    required this.emoji,
-    required this.title,
-    required this.subtitle,
-  });
-
-  final String emoji;
-  final String title;
-  final String subtitle;
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-      decoration: BoxDecoration(
-        color: AppTheme.primary.withValues(alpha: 0.09),
-        borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: AppTheme.primary.withValues(alpha: 0.28)),
-      ),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Text(emoji, style: const TextStyle(fontSize: 18)),
-          const SizedBox(width: 10),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  title,
-                  style: const TextStyle(
-                    fontSize: 13,
-                    fontWeight: FontWeight.w700,
-                  ),
-                ),
-                const SizedBox(height: 2),
-                Text(
-                  subtitle,
-                  style: TextStyle(fontSize: 11.5, color: AppTheme.textSecondary),
-                ),
-              ],
-            ),
-          ),
-        ],
-      ),
     );
   }
 }
@@ -1442,6 +1520,8 @@ class _MeteredTextField extends StatelessWidget {
     required this.minLines,
     required this.maxLines,
     required this.onChanged,
+    this.focusNode,
+    this.errorText,
   });
 
   final Key fieldKey;
@@ -1453,25 +1533,43 @@ class _MeteredTextField extends StatelessWidget {
   final int minLines;
   final int maxLines;
   final VoidCallback onChanged;
+  final FocusNode? focusNode;
+  final String? errorText;
 
   @override
   Widget build(BuildContext context) {
     final len = controller.text.trim().length;
     final met = len >= minChars && len <= maxChars;
-    final color = len == 0
-        ? AppTheme.textMuted
-        : (met ? AppTheme.success : AppTheme.warning);
+    final hasErr = errorText != null && errorText!.trim().isNotEmpty;
+    final color = hasErr
+        ? AppTheme.error
+        : (len == 0 ? AppTheme.textMuted : (met ? AppTheme.success : AppTheme.warning));
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         TextField(
           key: fieldKey,
+          focusNode: focusNode,
           controller: controller,
           minLines: minLines,
           maxLines: maxLines,
           maxLength: maxChars,
           onChanged: (_) => onChanged(),
-          decoration: fieldDecoration(label, hint: hint).copyWith(counterText: ''),
+          decoration: fieldDecoration(label, hint: hint).copyWith(
+            counterText: '',
+            enabledBorder: hasErr
+                ? OutlineInputBorder(
+                    borderRadius: BorderRadius.circular(12),
+                    borderSide: BorderSide(color: AppTheme.error, width: 1.4),
+                  )
+                : null,
+            focusedBorder: hasErr
+                ? OutlineInputBorder(
+                    borderRadius: BorderRadius.circular(12),
+                    borderSide: BorderSide(color: AppTheme.error, width: 1.6),
+                  )
+                : null,
+          ),
         ),
         const SizedBox(height: 4),
         Row(
@@ -1479,7 +1577,9 @@ class _MeteredTextField extends StatelessWidget {
           children: [
             Flexible(
               child: Text(
-                met ? '$minChars–$maxChars chars ready' : 'Min $minChars chars needed',
+                hasErr
+                    ? errorText!
+                    : (met ? '$minChars–$maxChars chars ready' : 'Min $minChars chars needed'),
                 style: TextStyle(fontSize: 11, color: color),
                 overflow: TextOverflow.ellipsis,
               ),

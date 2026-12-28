@@ -4,6 +4,18 @@ import { InboundEngagementEvent, EngagementTriggerType } from './types';
 // In-memory sliding de-duplication cache as fallback if Redis is unavailable
 const dedupMemoryCache = new Set<string>();
 
+function mediaIdsMatch(ruleMediaId?: string | null, eventMediaId?: string | null): boolean {
+    if (!ruleMediaId) return true;
+    if (!eventMediaId) return false;
+    const a = String(ruleMediaId).trim();
+    const b = String(eventMediaId).trim();
+    if (a === b) return true;
+    // Handle Facebook composite IDs ({pageId}_{postId} <-> {postId})
+    if (a.includes('_') && a.split('_').pop() === b) return true;
+    if (b.includes('_') && b.split('_').pop() === a) return true;
+    return false;
+}
+
 export class EngagementMatcher {
     /**
      * Builds a deduplication key to ensure a user only receives ONE automated DM
@@ -146,7 +158,14 @@ export class EngagementMatcher {
                     OR: [
                         { postId: null, platformMediaId: null },
                         ...(event.postId ? [{ postId: event.postId }] : []),
-                        ...(event.mediaId ? [{ platformMediaId: event.mediaId }] : []),
+                        ...(event.mediaId
+                            ? [
+                                  { platformMediaId: event.mediaId },
+                                  ...(String(event.mediaId).includes('_')
+                                      ? [{ platformMediaId: String(event.mediaId).split('_').pop() }]
+                                      : [{ platformMediaId: { endsWith: `_${event.mediaId}` } }]),
+                              ]
+                            : []),
                     ],
                 },
             ];
@@ -198,7 +217,7 @@ export class EngagementMatcher {
             // A post-scoped rule only fires for comments on that post (unless simulating globally without a mediaId/postId).
             if (!isSim || event.postId || event.mediaId) {
                 if (rule.postId && !(event.postId && rule.postId === event.postId)) continue;
-                if (rule.platformMediaId && !(event.mediaId && rule.platformMediaId === event.mediaId)) continue;
+                if (rule.platformMediaId && !mediaIdsMatch(rule.platformMediaId, event.mediaId)) continue;
             }
 
             // If triggerType is comment_any or dm_inbound without keywords, it matches

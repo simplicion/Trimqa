@@ -45,11 +45,8 @@ class FeatureLockView extends ConsumerStatefulWidget {
 class _FeatureLockViewState extends ConsumerState<FeatureLockView> with WidgetsBindingObserver {
   int _selectedDays = 7;
   bool _isLoadingCheckout = false;
-  bool _isLoadingExtraCheckout = false;
   bool _isCancelling = false;
   String? _pendingCheckoutSessionId;
-  final Set<String> _selectedExtraProjectIds = <String>{};
-  bool _initializedExtraSelection = false;
 
   @override
   void initState() {
@@ -81,11 +78,7 @@ class _FeatureLockViewState extends ConsumerState<FeatureLockView> with WidgetsB
       ref.read(socialApiProvider).verifyBillingSession(sid).then((res) async {
         if (res['settled'] == true) {
           _pendingCheckoutSessionId = null;
-          _initializedExtraSelection = false;
-          _selectedExtraProjectIds.clear();
           await ref.read(sessionProvider.notifier).refreshEntitlement();
-          ref.invalidate(allProjectsProvider);
-          ref.invalidate(projectListProvider);
           if (mounted) showSuccess(context, 'Payment confirmed. Creator access unlocked.');
         }
       }).catchError((_) {});
@@ -328,85 +321,6 @@ class _FeatureLockViewState extends ConsumerState<FeatureLockView> with WidgetsB
     }
   }
 
-  Future<void> _handleExtraProjectsCheckout({
-    required String checkoutKind,
-    List<String>? projectIds,
-    int? slotCount,
-  }) async {
-    setState(() => _isLoadingExtraCheckout = true);
-    CreatorCheckoutResult? checkout;
-    try {
-      final api = ref.read(socialApiProvider);
-      checkout = await api.createBillingCheckout(
-        checkoutKind: checkoutKind,
-        projectIds: projectIds,
-        slotCount: slotCount,
-        returnUrl: AppConfig.oauthRedirectUri,
-      );
-      _pendingCheckoutSessionId = checkout.sessionId;
-      final uri = Uri.parse(checkout.checkoutUrl);
-      if (!mounted) return;
-
-      final paid = await PayBottomSheet.show(
-        context,
-        checkoutUrl: uri,
-        returnUrl: AppConfig.oauthRedirectUri,
-      );
-
-      final sid = checkout.sessionId;
-      var verifiedPaid = paid;
-      if (sid != null && sid.isNotEmpty) {
-        const pollDelaysMs = [0, 1000, 1500, 2000, 3000, 4000];
-        for (var attempt = 0; attempt < pollDelaysMs.length; attempt++) {
-          if (pollDelaysMs[attempt] > 0) {
-            await Future<void>.delayed(Duration(milliseconds: pollDelaysMs[attempt]));
-          }
-          try {
-            final res = await api.verifyBillingSession(sid);
-            if (res['settled'] == true) {
-              verifiedPaid = true;
-              _pendingCheckoutSessionId = null;
-              break;
-            }
-            final st = (res['status']?.toString() ?? '').toLowerCase();
-            if (st == 'failed' || st == 'expired' || st == 'cancelled' || st == 'canceled') {
-              verifiedPaid = false;
-              _pendingCheckoutSessionId = null;
-              break;
-            }
-          } catch (_) {}
-        }
-      }
-
-      if (verifiedPaid) {
-        _initializedExtraSelection = false;
-        _selectedExtraProjectIds.clear();
-        await ref.read(sessionProvider.notifier).refreshEntitlement();
-        ref.invalidate(allProjectsProvider);
-        ref.invalidate(projectListProvider);
-        if (mounted) {
-          final count = projectIds?.length ?? slotCount ?? 1;
-          showSuccess(
-            context,
-            checkoutKind == 'new_extra_slot'
-                ? 'Extra project slot unlocked! You can now create a new project.'
-                : 'Reactivated $count project${count == 1 ? '' : 's'} immediately.',
-          );
-        }
-      } else if (paid && sid != null && sid.isNotEmpty && mounted) {
-        showInfo(
-          context,
-          'Payment submitted. Verification is syncing — pull down to refresh in a moment.',
-          color: AppTheme.primary,
-        );
-      }
-    } catch (e) {
-      if (mounted) showError(context, 'Could not complete project checkout: $e');
-    } finally {
-      if (mounted) setState(() => _isLoadingExtraCheckout = false);
-    }
-  }
-
   @override
   Widget build(BuildContext context) {
     final session = ref.watch(sessionProvider).valueOrNull;
@@ -571,15 +485,11 @@ class _FeatureLockViewState extends ConsumerState<FeatureLockView> with WidgetsB
 
                 const SizedBox(height: 18),
 
-                // Active plan summary + Cancel (no refund) OR 1–30 day slider when inactive
+                // Active plan summary + Cancel (no refund) OR 1–30 day slider across the full page
                 if (hasActivePlan && billing != null)
-                  _buildActivePlanCard(billing)
+                  _buildActivePlanFullPage(billing)
                 else
-                  _buildUnifiedPlanCard(rechargeCost),
-                if (billing != null) ...[
-                  const SizedBox(height: 16),
-                  _buildProjectsBillingCard(billing),
-                ],
+                  _buildUnifiedPlanFullPage(rechargeCost),
                 const SizedBox(height: 24),
               ],
             ),
@@ -592,7 +502,7 @@ class _FeatureLockViewState extends ConsumerState<FeatureLockView> with WidgetsB
 );
   }
 
-  Widget _buildActivePlanCard(dynamic billing) {
+  Widget _buildActivePlanFullPage(dynamic billing) {
     final isMonthly = billing.hasActiveSubscription == true;
     final isCancelled = billing.cancelAtPeriodEnd == true;
     final accentColor = isCancelled ? AppTheme.warning : AppTheme.success;
@@ -600,362 +510,83 @@ class _FeatureLockViewState extends ConsumerState<FeatureLockView> with WidgetsB
     final DateTime? expiresAt = billing.subscriptionEndDate as DateTime?;
     final int daysLeft = billing.passDaysRemaining as int;
 
-    return Container(
+    return Column(
       key: const ValueKey('active_plan_card'),
-      padding: const EdgeInsets.all(20),
-      decoration: BoxDecoration(
-        color: AppTheme.surface,
-        borderRadius: BorderRadius.circular(20),
-        border: Border.all(color: accentColor.withValues(alpha: 0.65), width: 1.5),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Row(
-            children: [
-              Container(
-                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-                decoration: BoxDecoration(
-                  color: accentColor.withValues(alpha: 0.16),
-                  borderRadius: BorderRadius.circular(12),
-                  border: Border.all(color: accentColor.withValues(alpha: 0.45)),
-                ),
-                child: Text(
-                  isCancelled ? 'CANCELLED' : 'CURRENT PLAN',
-                  style: TextStyle(color: accentColor, fontSize: 10.5, fontWeight: FontWeight.w800, letterSpacing: 0.8),
-                ),
-              ),
-              const Spacer(),
-              Text(
-                isMonthly ? '₹1,499 / mo' : '$daysLeft day${daysLeft == 1 ? '' : 's'} left',
-                style: TextStyle(color: accentColor, fontWeight: FontWeight.w800, fontSize: 14),
-              ),
-            ],
-          ),
-          const SizedBox(height: 14),
-          Text(
-            planLabel,
-            style: TextStyle(fontSize: 20, fontWeight: FontWeight.w800, color: AppTheme.textPrimary),
-          ),
-          const SizedBox(height: 6),
-          Text(
-            expiresAt != null
-                ? '${isCancelled ? 'Access ends' : 'Current period ends'} on ${_formatDate(expiresAt)}.'
-                : 'Your creator access is active.',
-            style: TextStyle(fontSize: 13.5, color: AppTheme.textSecondary, height: 1.35),
-          ),
-          const SizedBox(height: 14),
-          Container(
-            padding: const EdgeInsets.all(12),
-            decoration: BoxDecoration(
-              color: AppTheme.surfaceElevated,
-              borderRadius: BorderRadius.circular(12),
-              border: Border.all(color: AppTheme.borderSubtle),
-            ),
-            child: Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Icon(Icons.info_outline_rounded, size: 17, color: AppTheme.textMuted),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: Text(
-                    isCancelled
-                        ? 'Your plan is cancelled and will not renew. No refund is issued.'
-                        : 'If you cancel this plan, you will NOT receive any refund.',
-                    style: TextStyle(fontSize: 12.5, color: AppTheme.textSecondary, height: 1.35),
-                  ),
-                ),
-              ],
-            ),
-          ),
-          if (!isCancelled) ...[
-            const SizedBox(height: 18),
-            OutlinedButton.icon(
-              key: const Key('billing.cancel.openSheetButton'),
-              onPressed: _isCancelling ? null : () => _showCancelConfirmation(planLabel, expiresAt),
-              style: OutlinedButton.styleFrom(
-                foregroundColor: AppTheme.error,
-                side: BorderSide(color: AppTheme.error.withValues(alpha: 0.7)),
-                minimumSize: const Size.fromHeight(48),
-                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-              ),
-              icon: _isCancelling
-                  ? SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2, color: AppTheme.error))
-                  : const Icon(Icons.cancel_outlined, size: 18),
-              label: Text(_isCancelling ? 'Cancelling...' : 'Cancel Plan'),
-            ),
-          ],
-        ],
-      ),
-    );
-  }
-
-  Widget _buildProjectsBillingCard(CreatorBillingStatus billing) {
-    final allProjects = billing.projectsBilling;
-    final pausedExtra = allProjects.where((p) => p.canSelectForPayment).toList();
-    if (!_initializedExtraSelection && pausedExtra.isNotEmpty) {
-      _selectedExtraProjectIds
-        ..clear()
-        ..addAll(pausedExtra.map((p) => p.projectId));
-      _initializedExtraSelection = true;
-    }
-
-    final validSelected = pausedExtra
-        .where((p) => _selectedExtraProjectIds.contains(p.projectId))
-        .map((p) => p.projectId)
-        .toList();
-    final selectedCost = validSelected.length * billing.extraProjectPriceInr;
-
-    return Container(
-      key: const ValueKey('projects_billing_card'),
-      padding: const EdgeInsets.all(18),
-      decoration: BoxDecoration(
-        color: AppTheme.surface,
-        borderRadius: BorderRadius.circular(20),
-        border: Border.all(
-          color: pausedExtra.isNotEmpty
-              ? AppTheme.warning.withValues(alpha: 0.55)
-              : AppTheme.borderSubtle,
-          width: 1.3,
-        ),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Row(
-            children: [
-              Icon(
-                Icons.workspaces_rounded,
-                size: 18,
-                color: pausedExtra.isNotEmpty ? AppTheme.warning : AppTheme.primary,
-              ),
-              const SizedBox(width: 8),
-              Expanded(
-                child: Text(
-                  'Projects & Extra Slots',
-                  style: TextStyle(
-                    fontSize: 16,
-                    fontWeight: FontWeight.w800,
-                    color: AppTheme.textPrimary,
-                  ),
-                ),
-              ),
-              Container(
-                padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 3),
-                decoration: BoxDecoration(
-                  color: AppTheme.primary.withValues(alpha: 0.14),
-                  borderRadius: BorderRadius.circular(999),
-                ),
-                child: Text(
-                  '${billing.baseIncludedProjects} Included · ₹${billing.extraProjectPriceInr}/extra',
-                  style: TextStyle(
-                    fontSize: 11,
-                    fontWeight: FontWeight.w700,
-                    color: AppTheme.primary,
-                  ),
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 6),
-          Text(
-            'Your base plan includes ${billing.baseIncludedProjects} active projects. Add unlimited extra projects at ₹${billing.extraProjectPriceInr}/month each.',
-            style: TextStyle(fontSize: 12.5, color: AppTheme.textSecondary, height: 1.35),
-          ),
-          if (billing.unclaimedExtraSlotsCount > 0) ...[
-            const SizedBox(height: 10),
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Divider(color: AppTheme.borderSubtle, height: 1),
+        const SizedBox(height: 18),
+        Row(
+          children: [
             Container(
-              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
               decoration: BoxDecoration(
-                color: AppTheme.success.withValues(alpha: 0.12),
-                borderRadius: BorderRadius.circular(10),
-                border: Border.all(color: AppTheme.success.withValues(alpha: 0.35)),
+                color: accentColor.withValues(alpha: 0.16),
+                borderRadius: BorderRadius.circular(12),
+                border: Border.all(color: accentColor.withValues(alpha: 0.45)),
               ),
               child: Text(
-                '${billing.unclaimedExtraSlotsCount} paid extra project slot${billing.unclaimedExtraSlotsCount == 1 ? '' : 's'} ready to use when creating a new project.',
-                style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: AppTheme.success),
+                isCancelled ? 'CANCELLED' : 'CURRENT PLAN',
+                style: TextStyle(color: accentColor, fontSize: 10.5, fontWeight: FontWeight.w800, letterSpacing: 0.8),
+              ),
+            ),
+            const Spacer(),
+            Text(
+              isMonthly ? '₹1,499 / mo' : '$daysLeft day${daysLeft == 1 ? '' : 's'} left',
+              style: TextStyle(color: accentColor, fontWeight: FontWeight.w800, fontSize: 15),
+            ),
+          ],
+        ),
+        const SizedBox(height: 14),
+        Text(
+          planLabel,
+          style: TextStyle(fontSize: 22, fontWeight: FontWeight.w800, color: AppTheme.textPrimary),
+        ),
+        const SizedBox(height: 6),
+        Text(
+          expiresAt != null
+              ? '${isCancelled ? 'Access ends' : 'Current period ends'} on ${_formatDate(expiresAt)}.'
+              : 'Your creator access is active.',
+          style: TextStyle(fontSize: 14, color: AppTheme.textSecondary, height: 1.4),
+        ),
+        const SizedBox(height: 16),
+        Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Icon(Icons.info_outline_rounded, size: 17, color: AppTheme.textMuted),
+            const SizedBox(width: 8),
+            Expanded(
+              child: Text(
+                isCancelled
+                    ? 'Your plan is cancelled and will not renew. No refund is issued.'
+                    : 'Includes $kMaxProjectsPerUser active projects. If you cancel this plan, you will NOT receive any refund.',
+                style: TextStyle(fontSize: 12.5, color: AppTheme.textSecondary, height: 1.4),
               ),
             ),
           ],
-          if (allProjects.isNotEmpty) ...[
-            const SizedBox(height: 12),
-            if (pausedExtra.length > 1)
-              Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                children: [
-                  Text(
-                    'Select projects to reactivate (${validSelected.length}/${pausedExtra.length})',
-                    style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: AppTheme.textSecondary),
-                  ),
-                  TextButton(
-                    onPressed: () {
-                      setState(() {
-                        if (validSelected.length == pausedExtra.length) {
-                          _selectedExtraProjectIds.clear();
-                        } else {
-                          _selectedExtraProjectIds
-                            ..clear()
-                            ..addAll(pausedExtra.map((p) => p.projectId));
-                        }
-                      });
-                    },
-                    style: TextButton.styleFrom(
-                      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
-                      minimumSize: Size.zero,
-                      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                    ),
-                    child: Text(validSelected.length == pausedExtra.length ? 'Clear' : 'Select All'),
-                  ),
-                ],
-              ),
-            const SizedBox(height: 6),
-            for (final p in allProjects)
-              Container(
-                margin: const EdgeInsets.only(bottom: 8),
-                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-                decoration: BoxDecoration(
-                  color: AppTheme.surfaceElevated,
-                  borderRadius: BorderRadius.circular(12),
-                  border: Border.all(
-                    color: p.isPaused
-                        ? AppTheme.warning.withValues(alpha: 0.45)
-                        : AppTheme.borderSubtle,
-                  ),
-                ),
-                child: Row(
-                  children: [
-                    if (p.canSelectForPayment)
-                      Checkbox(
-                        key: Key('billing.extraProjectCheckbox.${p.projectId}'),
-                        value: _selectedExtraProjectIds.contains(p.projectId),
-                        onChanged: _isLoadingExtraCheckout
-                            ? null
-                            : (checked) {
-                                setState(() {
-                                  if (checked == true) {
-                                    _selectedExtraProjectIds.add(p.projectId);
-                                  } else {
-                                    _selectedExtraProjectIds.remove(p.projectId);
-                                  }
-                                });
-                              },
-                        visualDensity: VisualDensity.compact,
-                      )
-                    else
-                      Padding(
-                        padding: const EdgeInsets.only(right: 10, left: 4),
-                        child: Icon(
-                          p.isActive ? Icons.check_circle_rounded : Icons.pause_circle_outline_rounded,
-                          size: 18,
-                          color: p.isActive ? AppTheme.success : AppTheme.warning,
-                        ),
-                      ),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            p.name,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: TextStyle(
-                              fontSize: 13.5,
-                              fontWeight: FontWeight.w700,
-                              color: AppTheme.textPrimary,
-                            ),
-                          ),
-                          const SizedBox(height: 2),
-                          Text(
-                            p.slotKind == 'base'
-                                ? (p.isActive ? 'Included in Base Plan' : 'Paused (Base Plan expired)')
-                                : p.isActive
-                                    ? 'Extra Project · Active${p.extraAccessExpiresAt != null ? ' until ${_formatDate(p.extraAccessExpiresAt!)}' : ''}'
-                                    : 'Project is paused · Pay ₹${billing.extraProjectPriceInr}/mo to reactivate',
-                            style: TextStyle(
-                              fontSize: 11.5,
-                              color: p.isPaused ? AppTheme.warning : AppTheme.textSecondary,
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                    const SizedBox(width: 8),
-                    Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-                      decoration: BoxDecoration(
-                        color: (p.isActive ? AppTheme.success : AppTheme.warning).withValues(alpha: 0.14),
-                        borderRadius: BorderRadius.circular(999),
-                      ),
-                      child: Text(
-                        p.isActive
-                            ? (p.slotKind == 'base' ? 'BASE' : 'ACTIVE')
-                            : 'PAUSED',
-                        style: TextStyle(
-                          fontSize: 10,
-                          fontWeight: FontWeight.w800,
-                          color: p.isActive ? AppTheme.success : AppTheme.warning,
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-          ],
-          if (pausedExtra.isNotEmpty) ...[
-            const SizedBox(height: 8),
-            FilledButton.icon(
-              key: const Key('billing.paySelectedExtraBtn'),
-              onPressed: (_isLoadingExtraCheckout || validSelected.isEmpty)
-                  ? null
-                  : () => _handleExtraProjectsCheckout(
-                        checkoutKind: 'extra_projects',
-                        projectIds: validSelected,
-                      ),
-              style: FilledButton.styleFrom(
-                backgroundColor: AppTheme.warning,
-                foregroundColor: Colors.black,
-                minimumSize: const Size.fromHeight(46),
-                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-              ),
-              icon: _isLoadingExtraCheckout
-                  ? const SizedBox(
-                      width: 16,
-                      height: 16,
-                      child: CircularProgressIndicator(strokeWidth: 2, color: Colors.black),
-                    )
-                  : const Icon(Icons.bolt_rounded, size: 18),
-              label: Text(
-                validSelected.isEmpty
-                    ? 'Select at least 1 paused project'
-                    : 'Pay ₹$selectedCost to Reactivate ${validSelected.length} Project${validSelected.length == 1 ? '' : 's'}',
-                style: const TextStyle(fontWeight: FontWeight.w800),
-              ),
-            ),
-          ],
-          const SizedBox(height: 8),
+        ),
+        if (!isCancelled) ...[
+          const SizedBox(height: 24),
           OutlinedButton.icon(
-            key: const Key('billing.addExtraSlotBtn'),
-            onPressed: _isLoadingExtraCheckout
-                ? null
-                : () => _handleExtraProjectsCheckout(
-                      checkoutKind: 'new_extra_slot',
-                      slotCount: 1,
-                    ),
+            key: const Key('billing.cancel.openSheetButton'),
+            onPressed: _isCancelling ? null : () => _showCancelConfirmation(planLabel, expiresAt),
             style: OutlinedButton.styleFrom(
-              foregroundColor: AppTheme.primary,
-              side: BorderSide(color: AppTheme.primary.withValues(alpha: 0.45)),
-              minimumSize: const Size.fromHeight(42),
+              foregroundColor: AppTheme.error,
+              side: BorderSide(color: AppTheme.error.withValues(alpha: 0.7)),
+              minimumSize: const Size.fromHeight(48),
               shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
             ),
-            icon: const Icon(Icons.add_circle_outline_rounded, size: 17),
-            label: Text('Unlock +1 Extra Project Slot (₹${billing.extraProjectPriceInr}/mo)'),
+            icon: _isCancelling
+                ? SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2, color: AppTheme.error))
+                : const Icon(Icons.cancel_outlined, size: 18),
+            label: Text(_isCancelling ? 'Cancelling...' : 'Cancel Plan'),
           ),
         ],
-      ),
+      ],
     );
   }
 
-  Widget _buildUnifiedPlanCard(int rechargeCost) {
+  Widget _buildUnifiedPlanFullPage(int rechargeCost) {
     final isMonthly = _isMonthlyTier;
     final activeColor = isMonthly ? AppTheme.primary : AppTheme.accent;
     final priceLabel = isMonthly ? '₹1,499 / mo' : '₹$rechargeCost';
@@ -963,210 +594,195 @@ class _FeatureLockViewState extends ConsumerState<FeatureLockView> with WidgetsB
         ? 'Slide for Monthly — ₹1,499/mo'
         : 'Slide to Pay — ₹$rechargeCost';
 
-    return AnimatedContainer(
-      duration: const Duration(milliseconds: 240),
-      curve: Curves.easeOutCubic,
+    return Column(
       key: const ValueKey('unified_recharge_card'),
-      padding: const EdgeInsets.all(20),
-      decoration: BoxDecoration(
-        color: AppTheme.surface,
-        borderRadius: BorderRadius.circular(20),
-        border: Border.all(color: activeColor.withValues(alpha: 0.7), width: 1.5),
-        boxShadow: [
-          BoxShadow(
-            color: activeColor.withValues(alpha: 0.12),
-            blurRadius: 20,
-            offset: const Offset(0, 6),
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Divider(color: AppTheme.borderSubtle, height: 1),
+        const SizedBox(height: 18),
+        Row(
+          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+          children: [
+            Flexible(
+              child: Container(
+                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                decoration: BoxDecoration(
+                  color: activeColor.withValues(alpha: 0.16),
+                  borderRadius: BorderRadius.circular(12),
+                  border: Border.all(color: activeColor.withValues(alpha: 0.45)),
+                ),
+                child: Text(
+                  isMonthly ? 'MONTHLY PLAN' : 'PAY AS YOU GO',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    color: activeColor,
+                    fontSize: 10,
+                    fontWeight: FontWeight.bold,
+                    letterSpacing: 0.8,
+                  ),
+                ),
+              ),
+            ),
+            const SizedBox(width: 8),
+            Flexible(
+              child: Text(
+                isMonthly ? '30 Days Full Access' : '~ ₹54 / day',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  fontSize: 12.5,
+                  fontWeight: FontWeight.w600,
+                  color: activeColor,
+                ),
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 12),
+        Text(
+          isMonthly ? 'Monthly Creator Plan' : 'Recharge & Use Pass',
+          style: TextStyle(
+            fontSize: 21,
+            fontWeight: FontWeight.bold,
+            color: AppTheme.textPrimary,
           ),
-        ],
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
+        ),
+        const SizedBox(height: 4),
+        Text(
+          isMonthly
+              ? 'Full unlimited studio access unlocked at ₹1,499 per month (includes $kMaxProjectsPerUser active projects).'
+              : 'Choose custom days below, or slide up to 28-30 days for the ₹1,499/month plan.',
+          style: TextStyle(fontSize: 13.5, color: AppTheme.textSecondary, height: 1.4),
+        ),
+        const SizedBox(height: 18),
+
+        // Days Slider (1 to 30 days)
+        SliderTheme(
+          data: SliderTheme.of(context).copyWith(
+            activeTrackColor: activeColor,
+            inactiveTrackColor: AppTheme.border,
+            thumbColor: Colors.white,
+            overlayColor: activeColor.withValues(alpha: 0.22),
+            trackHeight: 7,
+            thumbShape: _GlowingSliderThumbShape(ringColor: activeColor),
+          ),
+          child: Slider(
+            key: const Key('lock.daysSlider'),
+            value: _selectedDays.toDouble(),
+            min: 1,
+            max: 30,
+            divisions: 29,
+            onChanged: (val) {
+              setState(() {
+                _selectedDays = val.round();
+              });
+            },
+          ),
+        ),
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 4),
+          child: Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
               Flexible(
-                child: Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-                  decoration: BoxDecoration(
-                    color: activeColor.withValues(alpha: 0.16),
-                    borderRadius: BorderRadius.circular(12),
-                    border: Border.all(color: activeColor.withValues(alpha: 0.45)),
-                  ),
-                  child: Text(
-                    isMonthly ? 'MONTHLY PLAN' : 'PAY AS YOU GO',
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                      color: activeColor,
-                      fontSize: 10,
-                      fontWeight: FontWeight.bold,
-                      letterSpacing: 0.8,
-                    ),
-                  ),
+                child: Text(
+                  '1 Day (₹54)',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(fontSize: 11.5, color: AppTheme.textMuted),
                 ),
               ),
               const SizedBox(width: 8),
               Flexible(
                 child: Text(
-                  isMonthly ? '30 Days Full Access' : '~ ₹54 / day',
+                  '30 Days (₹1,499/mo)',
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    fontSize: 12,
-                    fontWeight: FontWeight.w600,
-                    color: activeColor,
-                  ),
+                  textAlign: TextAlign.right,
+                  style: TextStyle(fontSize: 11.5, color: AppTheme.textMuted),
                 ),
               ),
             ],
           ),
-          const SizedBox(height: 12),
-          Text(
-            isMonthly ? 'Monthly Creator Plan' : 'Recharge & Use Pass',
-            style: TextStyle(
-              fontSize: 19,
-              fontWeight: FontWeight.bold,
-              color: AppTheme.textPrimary,
-            ),
-          ),
-          const SizedBox(height: 4),
-          Text(
-            isMonthly
-                ? 'Full unlimited studio access unlocked at ₹1,499 per month.'
-                : 'Choose custom days below, or slide up to 28-30 days for the ₹1,499/month plan.',
-            style: TextStyle(fontSize: 13, color: AppTheme.textSecondary, height: 1.35),
-          ),
-          const SizedBox(height: 14),
+        ),
+        const SizedBox(height: 18),
 
-          // Days Slider (1 to 30 days)
-          SliderTheme(
-            data: SliderTheme.of(context).copyWith(
-              activeTrackColor: activeColor,
-              inactiveTrackColor: AppTheme.border,
-              thumbColor: Colors.white,
-              overlayColor: activeColor.withValues(alpha: 0.22),
-              trackHeight: 7,
-              thumbShape: _GlowingSliderThumbShape(ringColor: activeColor),
-            ),
-            child: Slider(
-              key: const Key('lock.daysSlider'),
-              value: _selectedDays.toDouble(),
-              min: 1,
-              max: 30,
-              divisions: 29,
-              onChanged: (val) {
-                setState(() {
-                  _selectedDays = val.round();
-                });
-              },
-            ),
+        // Summary strip across full page
+        Container(
+          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+          decoration: BoxDecoration(
+            color: AppTheme.surfaceElevated,
+            borderRadius: BorderRadius.circular(14),
+            border: Border.all(color: activeColor.withValues(alpha: 0.28)),
           ),
-          Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 4),
-            child: Row(
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-              children: [
-                Flexible(
-                  child: Text(
-                    '1 Day (₹54)',
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(fontSize: 11, color: AppTheme.textMuted),
-                  ),
-                ),
-                const SizedBox(width: 8),
-                Flexible(
-                  child: Text(
-                    '30 Days (₹1,499/mo)',
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    textAlign: TextAlign.right,
-                    style: TextStyle(fontSize: 11, color: AppTheme.textMuted),
-                  ),
-                ),
-              ],
-            ),
-          ),
-          const SizedBox(height: 14),
-
-          // Summary Box (shows selected days OR automatic Monthly Plan at 28-30 days)
-          Container(
-            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-            decoration: BoxDecoration(
-              color: AppTheme.surfaceElevated,
-              borderRadius: BorderRadius.circular(14),
-              border: Border.all(color: activeColor.withValues(alpha: 0.25)),
-            ),
-            child: Row(
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-              children: [
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        isMonthly ? 'Monthly Plan' : 'Custom Access',
-                        style: TextStyle(fontSize: 12, color: AppTheme.textMuted),
+          child: Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      isMonthly ? 'Monthly Plan' : 'Custom Access',
+                      style: TextStyle(fontSize: 12, color: AppTheme.textMuted),
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      isMonthly
+                          ? '30 Days Full Access'
+                          : '$_selectedDays Day${_selectedDays > 1 ? 's' : ''} Access',
+                      style: TextStyle(
+                        fontSize: 15,
+                        fontWeight: FontWeight.w700,
+                        color: AppTheme.textPrimary,
                       ),
-                      const SizedBox(height: 2),
-                      Text(
-                        isMonthly
-                            ? '30 Days Full Access'
-                            : '$_selectedDays Day${_selectedDays > 1 ? 's' : ''} Access',
-                        style: TextStyle(
-                          fontSize: 14.5,
-                          fontWeight: FontWeight.w700,
-                          color: AppTheme.textPrimary,
-                        ),
-                      ),
-                    ],
-                  ),
+                    ),
+                  ],
                 ),
-                const SizedBox(width: 8),
-                Text(
-                  priceLabel,
-                  style: TextStyle(
-                    fontSize: 20,
-                    fontWeight: FontWeight.w900,
-                    color: activeColor,
-                  ),
+              ),
+              const SizedBox(width: 8),
+              Text(
+                priceLabel,
+                style: TextStyle(
+                  fontSize: 21,
+                  fontWeight: FontWeight.w900,
+                  color: activeColor,
                 ),
-              ],
-            ),
+              ),
+            ],
           ),
+        ),
 
-          const SizedBox(height: 16),
+        const SizedBox(height: 20),
 
-          _SlideToPayButton(
-            label: slideLabel,
-            hint: isMonthly
-                ? 'Slide handle right or tap to subscribe at ₹1,499/month'
-                : 'Slide handle right or tap to activate $_selectedDays-day pass',
-            accentColor: activeColor,
-            isLoading: _isLoadingCheckout,
-            onSlideComplete: _handleCheckout,
-          ),
-          const SizedBox(height: 10),
-          Center(
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Icon(Icons.shield_outlined, size: 12, color: AppTheme.textMuted),
-                const SizedBox(width: 4),
-                Flexible(
-                  child: Text(
-                    'Opens in-app 180 Pay checkout · Instant activation',
-                    style: TextStyle(fontSize: 11, color: AppTheme.textMuted),
-                    overflow: TextOverflow.ellipsis,
-                  ),
+        _SlideToPayButton(
+          label: slideLabel,
+          hint: isMonthly
+              ? 'Slide handle right or tap to subscribe at ₹1,499/month'
+              : 'Slide handle right or tap to activate $_selectedDays-day pass',
+          accentColor: activeColor,
+          isLoading: _isLoadingCheckout,
+          onSlideComplete: _handleCheckout,
+        ),
+        const SizedBox(height: 12),
+        Center(
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(Icons.shield_outlined, size: 12, color: AppTheme.textMuted),
+              const SizedBox(width: 4),
+              Flexible(
+                child: Text(
+                  'Opens in-app 180 Pay checkout · Instant activation',
+                  style: TextStyle(fontSize: 11, color: AppTheme.textMuted),
+                  overflow: TextOverflow.ellipsis,
                 ),
-              ],
-            ),
+              ),
+            ],
           ),
-        ],
-      ),
+        ),
+      ],
     );
   }
 }

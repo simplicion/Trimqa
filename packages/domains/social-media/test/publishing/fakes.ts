@@ -36,6 +36,8 @@ export function matches(row: Row, where: Row = {}): boolean {
                 if (n === null ? v == null : cmp(v) === cmp(n)) return false;
             }
             if ('equals' in cond && cmp(v) !== cmp((cond as any).equals)) return false;
+            if ('startsWith' in cond && !(typeof v === 'string' && v.startsWith(String((cond as any).startsWith)))) return false;
+            if ('endsWith' in cond && !(typeof v === 'string' && v.endsWith(String((cond as any).endsWith)))) return false;
             if ('lt' in cond && !(v != null && cmp(v) < cmp((cond as any).lt))) return false;
             if ('lte' in cond && !(v != null && cmp(v) <= cmp((cond as any).lte))) return false;
             if ('gt' in cond && !(v != null && cmp(v) > cmp((cond as any).gt))) return false;

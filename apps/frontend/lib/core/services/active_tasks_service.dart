@@ -732,67 +732,106 @@ class ActiveTasksSheet extends ConsumerWidget {
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            Row(
+            Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                const Expanded(
-                  child: Text('Live Tasks & Progress', style: TextStyle(fontSize: 18, fontWeight: FontWeight.w700)),
+                Row(
+                  children: [
+                    const Expanded(
+                      child: Text(
+                        'Live Tasks & Progress',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(fontSize: 17, fontWeight: FontWeight.w700),
+                      ),
+                    ),
+                    IconButton(
+                      tooltip: 'Notification settings',
+                      visualDensity: VisualDensity.compact,
+                      icon: Icon(Icons.tune_rounded, size: 20, color: AppTheme.textSecondary),
+                      onPressed: () => showNotificationPreferencesSheet(context),
+                    ),
+                  ],
                 ),
-                if (hasUnread)
-                  TextButton(
-                    onPressed: () async {
-                      try {
-                        await ref.read(apiClientProvider).post(
-                          '/api/v1/social-media/notifications/read',
-                          body: {
-                            'all': true,
-                            if (activeProjectId != null && activeProjectId.isNotEmpty) 'projectId': activeProjectId,
-                          },
-                        );
-                        ref.read(serverNotificationsProvider.notifier).state = [
-                          for (final n in allNotifications)
-                            ServerNotificationItem(
-                              id: n.id,
-                              type: n.type,
-                              title: n.title,
-                              message: n.message,
-                              isRead: true,
-                              createdAt: n.createdAt,
-                              projectId: n.projectId,
-                              link: n.link,
+                if (hasUnread || hasReadNotifications || hasFinished)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 4),
+                    child: Wrap(
+                      spacing: 8,
+                      runSpacing: 4,
+                      children: [
+                        if (hasUnread)
+                          TextButton(
+                            style: TextButton.styleFrom(
+                              visualDensity: VisualDensity.compact,
+                              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                              minimumSize: Size.zero,
+                              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
                             ),
-                        ];
-                      } catch (_) {}
-                    },
-                    child: const Text('Mark read'),
+                            onPressed: () async {
+                              try {
+                                await ref.read(apiClientProvider).post(
+                                  '/api/v1/social-media/notifications/read',
+                                  body: {
+                                    'all': true,
+                                    if (activeProjectId != null && activeProjectId.isNotEmpty) 'projectId': activeProjectId,
+                                  },
+                                );
+                                ref.read(serverNotificationsProvider.notifier).state = [
+                                  for (final n in allNotifications)
+                                    ServerNotificationItem(
+                                      id: n.id,
+                                      type: n.type,
+                                      title: n.title,
+                                      message: n.message,
+                                      isRead: true,
+                                      createdAt: n.createdAt,
+                                      projectId: n.projectId,
+                                      link: n.link,
+                                    ),
+                                ];
+                              } catch (_) {}
+                            },
+                            child: const Text('Mark read'),
+                          ),
+                        if (hasReadNotifications)
+                          TextButton(
+                            style: TextButton.styleFrom(
+                              visualDensity: VisualDensity.compact,
+                              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                              minimumSize: Size.zero,
+                              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                            ),
+                            onPressed: () async {
+                              try {
+                                await ref.read(apiClientProvider).post(
+                                  '/api/v1/social-media/notifications/clear',
+                                  body: {
+                                    if (activeProjectId != null && activeProjectId.isNotEmpty) 'projectId': activeProjectId,
+                                  },
+                                );
+                                ref.read(serverNotificationsProvider.notifier).state = [
+                                  for (final n in allNotifications)
+                                    if (!n.isRead) n,
+                                ];
+                              } catch (_) {}
+                            },
+                            child: const Text('Clear read'),
+                          ),
+                        if (hasFinished)
+                          TextButton(
+                            style: TextButton.styleFrom(
+                              visualDensity: VisualDensity.compact,
+                              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                              minimumSize: Size.zero,
+                              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                            ),
+                            onPressed: () => ref.read(activeTasksProvider.notifier).clearFinished(),
+                            child: const Text('Clear tasks'),
+                          ),
+                      ],
+                    ),
                   ),
-                if (hasReadNotifications)
-                  TextButton(
-                    onPressed: () async {
-                      try {
-                        await ref.read(apiClientProvider).post(
-                          '/api/v1/social-media/notifications/clear',
-                          body: {
-                            if (activeProjectId != null && activeProjectId.isNotEmpty) 'projectId': activeProjectId,
-                          },
-                        );
-                        ref.read(serverNotificationsProvider.notifier).state = [
-                          for (final n in allNotifications)
-                            if (!n.isRead) n,
-                        ];
-                      } catch (_) {}
-                    },
-                    child: const Text('Clear read'),
-                  ),
-                if (hasFinished)
-                  TextButton(
-                    onPressed: () => ref.read(activeTasksProvider.notifier).clearFinished(),
-                    child: const Text('Clear tasks'),
-                  ),
-                IconButton(
-                  tooltip: 'Notification settings',
-                  icon: Icon(Icons.tune_rounded, size: 20, color: AppTheme.textSecondary),
-                  onPressed: () => showNotificationPreferencesSheet(context),
-                ),
               ],
             ),
             const SizedBox(height: 8),

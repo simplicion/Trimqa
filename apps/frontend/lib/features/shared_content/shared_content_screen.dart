@@ -293,31 +293,27 @@ class _SharedContentTabState extends ConsumerState<SharedContentTab> {
                       ),
                       child: Row(
                         children: [
-                          Flexible(
-                            child: TextButton(
-                              key: const Key('shared.selectAllBtn'),
-                              style: TextButton.styleFrom(
-                                visualDensity: VisualDensity.compact,
-                                minimumSize: Size.zero,
-                                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
-                              ),
-                              onPressed: _deleting
-                                  ? null
-                                  : () => setState(() {
-                                        if (allSelected) {
-                                          _selectedIds.removeAll(selectableIds);
-                                        } else {
-                                          _selectedIds.addAll(selectableIds);
-                                        }
-                                      }),
-                              child: Text(
-                                allSelected
-                                    ? 'Deselect All'
-                                    : 'Select All (${selectableIds.length})',
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                              ),
+                          TextButton(
+                            key: const Key('shared.selectAllBtn'),
+                            style: TextButton.styleFrom(
+                              visualDensity: VisualDensity.compact,
+                              minimumSize: Size.zero,
+                              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+                            ),
+                            onPressed: _deleting
+                                ? null
+                                : () => setState(() {
+                                      if (allSelected) {
+                                        _selectedIds.removeAll(selectableIds);
+                                      } else {
+                                        _selectedIds.addAll(selectableIds);
+                                      }
+                                    }),
+                            child: Text(
+                              allSelected ? 'Deselect' : 'All (${selectableIds.length})',
+                              maxLines: 1,
+                              style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600),
                             ),
                           ),
                           TextButton(
@@ -333,7 +329,7 @@ class _SharedContentTabState extends ConsumerState<SharedContentTab> {
                                       _selectMode = false;
                                       _selectedIds.clear();
                                     }),
-                            child: const Text('Cancel'),
+                            child: const Text('Cancel', style: TextStyle(fontSize: 12.5)),
                           ),
                           const Spacer(),
                           FilledButton.icon(
@@ -571,12 +567,13 @@ class _SharedItemCard extends StatelessWidget {
                       overflow: TextOverflow.ellipsis,
                       style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 14.5),
                     ),
-                    const SizedBox(height: 4),
-                    Wrap(
-                      spacing: 6,
-                      runSpacing: 4,
+                    const SizedBox(height: 6),
+                    Row(
                       children: [
-                        _Tag(label: '${item.platformLabel} · ${item.formatLabel}', color: AppTheme.textMuted),
+                        Flexible(
+                          child: _Tag(label: '${item.platformLabel} · ${item.formatLabel}', color: AppTheme.textMuted),
+                        ),
+                        const SizedBox(width: 6),
                         _Tag(label: statusLabel, color: statusColor),
                       ],
                     ),
@@ -604,7 +601,12 @@ class _Tag extends StatelessWidget {
           color: color.withValues(alpha: 0.12),
           borderRadius: BorderRadius.circular(999),
         ),
-        child: Text(label, style: TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: color)),
+        child: Text(
+          label,
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          style: TextStyle(fontSize: 10.5, fontWeight: FontWeight.w600, color: color),
+        ),
       );
 }
 

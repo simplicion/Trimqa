@@ -220,6 +220,39 @@ void main() {
     expect(tester.getSize(folderSelect).height, 26);
     expect(tester.getSize(itemSelect).height, 26);
   });
+
+  testWidgets('VaultItem shows raw -> optimized MB savings once compressed', (tester) async {
+    final optimizedVideo = VaultItem(
+      id: 'v_opt_1',
+      name: 'VID-WA0039.mp4',
+      type: VaultItemType.video,
+      r2Key: 'library-media/u1/v_opt_1/VID-WA0039.mp4',
+      r2Url: 'https://r2.example/VID-WA0039.mp4',
+      compressionStatus: 'ready',
+      rawSizeBytes: 14365491, // 13.7 MB
+      compressedSizeBytes: 5662310, // 5.4 MB
+      fileSizeBytes: 5662310,
+    );
+
+    expect(optimizedVideo.formattedSizeWithSavings, '13.7 MB → 5.4 MB');
+
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          vaultFoldersProvider.overrideWith(() => _FakeFoldersNotifier(const [])),
+          vaultItemsProvider.overrideWith(() => _FakeItemsNotifier([optimizedVideo])),
+        ],
+        child: MaterialApp(
+          theme: AppTheme.darkTheme,
+          home: const LibraryScreen(),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.textContaining('13.7 MB → 5.4 MB'), findsOneWidget);
+    expect(find.textContaining('Video · Cloud'), findsOneWidget);
+  });
 }
 
 class _FakeFoldersNotifier extends VaultFoldersNotifier {

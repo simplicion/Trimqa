@@ -77,7 +77,7 @@ export async function replyToComment(platform: string, account: ActionAccount, c
         case 'tiktok':
             return;
         case 'linkedin':
-            await LinkedInAdapter.replyToComment(commentId, account.platformAccountId, text, token);
+            await LinkedInAdapter.replyToComment(commentId, account.platformAccountId, text, token, mediaId);
             return;
         default:
             throw unsupported(platform, 'Replying to comments');

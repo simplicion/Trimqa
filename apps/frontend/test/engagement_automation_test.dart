@@ -5,7 +5,7 @@ import 'support/app_harness.dart';
 import 'support/fixtures.dart';
 
 void main() {
-  appTest('Engage expandable + FAB reveals Existing Post, Comment Funnel, and DM Keyword with mode-specific UI', (tester) async {
+  appTest('Engage animated + FAB reveals Existing Post & Comment Funnel (no DM Keyword) and saves simplified funnel', (tester) async {
     final b = seededBackend()
       ..json('GET', '$sm/accounts', {
         'success': true,
@@ -38,10 +38,11 @@ void main() {
           'status': 'active',
           'triggerType': 'comment_keyword',
           'triggerKeywords': ['LINK'],
-          'actionAutoLike': false,
+          'actionAutoLike': true,
           'actionPublicReplies': ['Check DM @{handle}', 'Sent!'],
           'actionAiPublicReply': false,
           'actionSendDm': true,
+          'actionDmDeliverableUrl': 'https://trimqa.com/app',
           'actionEnableAiAgent': true,
         },
       }, status: 201);
@@ -49,41 +50,40 @@ void main() {
     await pumpApp(tester, b, location: '/projects/p1/engagement');
     expect(find.text('AI Inbox Reply'), findsOneWidget);
 
-    // 1. Expandable + FAB reveals the 3 clear entry options
+    // 1. Expandable animated + FAB reveals Existing Post & Comment Funnel (DM Keyword removed)
     await tapVisible(tester, find.byKey(const Key('engagement.fab.main')));
+    await settle(tester);
     expect(find.byKey(const Key('engagement.fab.existingPost')), findsOneWidget);
     expect(find.byKey(const Key('engagement.fab.commentFunnel')), findsOneWidget);
-    expect(find.byKey(const Key('engagement.fab.dmKeyword')), findsOneWidget);
+    expect(find.byKey(const Key('engagement.fab.dmKeyword')), findsNothing);
+    expect(find.text('DM Keyword'), findsNothing);
 
-    // 2. DM Keyword mode hides comment-only and follow-gate fields completely
-    await tapVisible(tester, find.byKey(const Key('engagement.fab.dmKeyword')));
-    expect(find.text('DM Keyword Funnel'), findsOneWidget);
-    expect(find.text('Comment Actions'), findsNothing);
-    expect(find.text('Required Follow'), findsNothing);
-    expect(find.text('Auto-Like Comment'), findsNothing);
-    expect(find.text('Universal (All)'), findsOneWidget);
-
-    // Close sheet cleanly via route pop (drag-to-dismiss sheet) and test Existing Post -> Choose Channel
-    Navigator.of(tester.element(find.text('DM Keyword Funnel'))).pop();
-    await settle(tester);
-    await tapVisible(tester, find.byKey(const Key('engagement.fab.main')));
+    // 2. Existing Post -> Choose Channel -> YouTube hides Auto-Like & Private DM sections automatically
     await tapVisible(tester, find.byKey(const Key('engagement.fab.existingPost')));
+    await settle(tester);
     expect(find.text('Choose Channel'), findsOneWidget);
     await tapVisible(tester, find.text('YouTube'));
     await tapVisible(tester, find.text('My 2D AI Workflow Video'));
+    await settle(tester);
     expect(find.text('Existing Post Funnel'), findsOneWidget);
     expect(find.text('Existing Video'), findsOneWidget);
-    // YouTube-specific post hides Auto-Like & DM sections automatically
-    expect(find.text('Auto-Like Comment'), findsNothing);
-    expect(find.text('Private DM Delivery'), findsNothing);
+    expect(find.text('Auto-Like'), findsNothing);
+    expect(find.byKey(const Key('engagement.sendDmSwitch')), findsNothing);
 
     Navigator.of(tester.element(find.text('Existing Post Funnel'))).pop();
     await settle(tester);
 
-    // 3. Comment Funnel supports Universal targeting, rotating reply variations, and explicit Off/Custom/AI control
+    // 3. Comment Funnel: compact Universal scope dropdown beside Where It Runs, compressed When Someone Comments actions row,
+    // Private DM OFF by default -> toggling ON reveals clean Required Follow + unified DM Message & Link
     await tapVisible(tester, find.byKey(const Key('engagement.fab.main')));
     await tapVisible(tester, find.byKey(const Key('engagement.fab.commentFunnel')));
+    await settle(tester);
     expect(find.text('Comment Funnel'), findsOneWidget);
+    expect(find.byKey(const Key('engagement.scopeDropdown')), findsOneWidget);
+    expect(find.text('Account Scope'), findsNothing);
+    expect(find.text('Comment Actions'), findsNothing);
+    expect(find.byKey(const Key('engagement.commentActionsRow')), findsOneWidget);
+
     await tester.enterText(find.widgetWithText(TextField, 'Automation Name *'), 'Universal Comment Funnel');
     await tester.enterText(find.widgetWithText(TextField, 'Trigger Keywords *'), 'LINK, PROMPT');
 
@@ -95,19 +95,27 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(addVarBtn);
     await settle(tester);
-    await tester.enterText(find.widgetWithText(TextField, 'Reply Variation 1'), 'Check DM @{handle}');
-    await tester.enterText(find.widgetWithText(TextField, 'Reply Variation 2'), 'Sent!');
+    await tester.enterText(find.widgetWithText(TextField, 'Reply 1'), 'Check DM @{handle}');
+    await tester.enterText(find.widgetWithText(TextField, 'Reply 2'), 'Sent!');
 
-    // Toggle Required Follow to reveal 2-step stepper
+    // Enable Send Private DM (starts OFF) then toggle Required Follow (no old subtitle or handle tags)
     await tester.drag(find.byType(SingleChildScrollView).last, const Offset(0, -300));
     await tester.pumpAndSettle();
-    final reqFollow = find.text('Required Follow');
-    await tester.ensureVisible(reqFollow);
-    await tester.pumpAndSettle();
-    await tester.tap(reqFollow);
+    await tapVisible(tester, find.byKey(const Key('engagement.sendDmSwitch')));
     await settle(tester);
-    expect(find.text('Step 1 · Ask Them to Follow'), findsOneWidget);
-    expect(find.text('Step 2 · Send Link After Follow Verified'), findsOneWidget);
+    expect(find.text('Verify Instagram follow before sending link'), findsNothing);
+
+    await tapVisible(tester, find.byKey(const Key('engagement.requireFollowCheckbox')));
+    await settle(tester);
+    expect(find.text("I've Followed"), findsNothing);
+    expect(find.text('Step 2 · Send Link After Follow Verified'), findsNothing);
+    expect(find.byKey(const Key('engagement.beforeFollowField')), findsOneWidget);
+
+    await tester.enterText(
+      find.byKey(const Key('engagement.dmMessageLinkField')),
+      'Unlocked! Tap here: https://trimqa.com/app',
+    );
+    await settle(tester);
 
     final saveBtn = find.text('Save Automation');
     await tester.drag(find.byType(SingleChildScrollView).last, const Offset(0, -600));
@@ -122,7 +130,10 @@ void main() {
     expect(sent['triggerKeywords'], ['LINK', 'PROMPT']);
     expect(sent['actionPublicReplies'], ['Check DM @{handle}', 'Sent!']);
     expect(sent['actionAiPublicReply'], isFalse);
+    expect(sent['actionSendDm'], isTrue);
+    expect(sent['actionDmDeliverableUrl'], 'https://trimqa.com/app');
     expect(sent['requireFollow'], isTrue);
+    expect(sent['actionEnableAiAgent'], isTrue);
   });
 
   appTest('Engage rule cards display Universal (All Channels) & DM Keyword pills cleanly', (tester) async {

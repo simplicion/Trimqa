@@ -138,6 +138,9 @@ class SocialApi {
         },
       );
 
+  Future<Json> discardIncompleteProject(String id) =>
+      _api.post('$base/projects/$id/discard');
+
   Future<ProjectDashboard> projectDashboard(String id, {String? range}) async {
     final r = await _api.get(
       '$base/projects/$id/dashboard',

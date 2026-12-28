@@ -7,7 +7,6 @@ import 'package:social_studio_mobile/features/dashboard/studio_dashboard_screen.
 import 'package:social_studio_mobile/features/library/vault_provider.dart';
 import 'package:social_studio_mobile/features/posts/post_composer_screen.dart';
 import 'package:social_studio_mobile/features/posts/post_detail_screen.dart';
-import 'package:social_studio_mobile/features/projects/create_project_screen.dart';
 import 'package:social_studio_mobile/features/workspace/project_workspace_screen.dart';
 
 import '../support/app_harness.dart';
@@ -33,8 +32,10 @@ void main() {
     expect(find.text('Posted this month'), findsNothing, reason: 'Redundant KPI box removed');
     expect(find.text('Scheduled & Runway'), findsNothing, reason: 'Redundant KPI box removed');
     expect(find.byKey(const Key('home.cadenceStrip')), findsOneWidget);
-    expect(find.byKey(const Key('home.platformUsageSection')), findsOneWidget);
+    expect(find.byKey(const Key('home.platformUsageSection')), findsNothing);
+    expect(find.text('Platform Activity & Usage'), findsNothing);
     expect(find.textContaining('This week: 2'), findsOneWidget);
+    expect(find.textContaining('AI engines'), findsOneWidget);
     expect(find.text('Overview'), findsNothing);
     expect(find.text('In progress'), findsNothing);
     expect(find.textContaining('days left'), findsNothing);
@@ -421,19 +422,14 @@ void main() {
     await settle(tester);
 
     expect(find.byKey(const Key('home.cadenceStrip')), findsOneWidget);
+    expect(find.byKey(const Key('home.platformUsageSection')), findsNothing);
+    expect(find.text('Platform Activity & Usage'), findsNothing);
     expect(find.textContaining('4 delivered · 6 in queue'), findsOneWidget);
-    expect(find.text('AI Production'), findsOneWidget);
-    expect(find.text('7 AI videos'), findsOneWidget);
-    expect(find.text('1 live'), findsOneWidget);
-    expect(find.text('Engage & Auto-DM'), findsOneWidget);
-    expect(find.text('19 DMs · 12 replies'), findsOneWidget);
-    expect(find.text('Leads & Inbox'), findsOneWidget);
-    expect(find.text('9 leads'), findsOneWidget);
-    expect(find.text('3 auto · 1 manual'), findsOneWidget);
-    expect(find.text('8R · 6C · 6T planned'), findsOneWidget);
-    expect(find.textContaining('11 files · 500 MB / 2.0 GB'), findsOneWidget);
-    expect(find.text('3/9 connected'), findsOneWidget);
-    expect(find.text('6 rules · 2 trends · 4 links'), findsOneWidget);
+    expect(find.textContaining('7 AI videos (1 rendering)'), findsOneWidget);
+    expect(find.textContaining('4 engage rules (19 DMs, 12 replies)'), findsOneWidget);
+    expect(find.textContaining('9 leads · 5 unread DMs'), findsOneWidget);
+    expect(find.textContaining('11 library files'), findsOneWidget);
+    expect(find.textContaining('3/9 AI engines'), findsOneWidget);
 
     await tester.tap(find.byKey(const Key('home.analyticsRangeFilter')));
     await settle(tester);
@@ -442,20 +438,9 @@ void main() {
 
     final dashCalls = b.calls('GET', '$sm/projects/p1/dashboard');
     expect(dashCalls.any((r) => r.query['range'] == 'all'), isTrue);
-
-    // Interactive taps: AI Engines opens CLI Agents sheet, Leads & Inbox opens LeadsScreen
-    await tapVisible(tester, find.byKey(const Key('home.usage.engines')));
-    await settle(tester);
-    expect(find.text('Configure CLI Agents'), findsOneWidget);
-    Navigator.of(tester.element(find.text('Configure CLI Agents'))).pop();
-    await settle(tester);
-
-    await tapVisible(tester, find.byKey(const Key('home.usage.leads')));
-    await settle(tester);
-    expect(find.textContaining('Leads'), findsWidgets);
   });
 
-  appTest('Home Platform Activity & Usage fits narrow 320px width without RenderFlex overflow', (tester) async {
+  appTest('Home compact strip fits narrow 320px width without RenderFlex overflow', (tester) async {
     tester.view.physicalSize = const Size(320, 760);
     tester.view.devicePixelRatio = 1.0;
     addTearDown(() {
@@ -536,8 +521,8 @@ void main() {
 
     expect(tester.takeException(), isNull);
     expect(find.byKey(const Key('home.cadenceStrip')), findsOneWidget);
-    expect(find.text('2 failed'), findsOneWidget);
-    expect(find.textContaining('Jan 20'), findsOneWidget);
-    expect(find.textContaining('1.5 GB / 2.0 GB'), findsOneWidget);
+    expect(find.byKey(const Key('home.platformUsageSection')), findsNothing);
+    expect(find.textContaining('12 AI videos'), findsOneWidget);
+    expect(find.textContaining('4/9 AI engines'), findsOneWidget);
   });
 }

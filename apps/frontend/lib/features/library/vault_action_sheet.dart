@@ -152,7 +152,19 @@ Future<List<VaultItem>> importAllFilesToLibrary(
     final targetFolderId = folderId ?? ref.read(activeFolderIdProvider);
     final itemsNotifier = ref.read(vaultItemsProvider.notifier);
     final online = ref.read(outboxProvider).online;
-    final detectedTypes = [for (final f in picked) classifyLibraryFileType(f.name)];
+    final seenPickedKeys = <String>{};
+    final uniquePicked = <PlatformFile>[];
+    final uniqueLengths = <int>[];
+    for (final file in picked) {
+      final length = await file.length() ?? 0;
+      final dedupKey = '${file.name.trim().toLowerCase()}:$length:${file.path}';
+      if (seenPickedKeys.add(dedupKey)) {
+        uniquePicked.add(file);
+        uniqueLengths.add(length);
+      }
+    }
+
+    final detectedTypes = [for (final f in uniquePicked) classifyLibraryFileType(f.name)];
     var summary = LibraryImportDetectionSummary.fromTypes(detectedTypes, completed: 0, active: true);
     ref.read(libraryImportBatchProvider.notifier).state = summary;
 
@@ -162,11 +174,11 @@ Future<List<VaultItem>> importAllFilesToLibrary(
 
     final added = <VaultItem>[];
     final failedNames = <String>[];
-    for (var i = 0; i < picked.length; i++) {
-      final file = picked[i];
+    for (var i = 0; i < uniquePicked.length; i++) {
+      final file = uniquePicked[i];
       final type = detectedTypes[i];
       try {
-        final length = await file.length() ?? 0;
+        final length = uniqueLengths[i];
         final path = file.path;
         if (path != null && path.isNotEmpty && length > 0 && online) {
           final uploaded = await itemsNotifier.addAndUploadCloudFile(
@@ -202,7 +214,7 @@ Future<List<VaultItem>> importAllFilesToLibrary(
       summary = LibraryImportDetectionSummary.fromTypes(
         detectedTypes,
         completed: i + 1,
-        active: i + 1 < picked.length,
+        active: i + 1 < uniquePicked.length,
       );
       ref.read(libraryImportBatchProvider.notifier).state = summary;
     }
