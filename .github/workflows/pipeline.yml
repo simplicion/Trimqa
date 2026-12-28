@@ -234,8 +234,9 @@ jobs:
             apps/backend/src/api/v1/social-media/billing/social-billing.test.ts \
             packages/domains/social-media/test/social-post-list.test.ts \
             packages/domains/social-media/test/required-assets-lock.test.ts \
-            apps/backend/src/services/notifications/notification-service.test.ts \
+            apps/backend/src/api/v1/social-media/notifications/notifications.routes.test.ts \
             apps/backend/src/api/v1/video-agent/video-agent-edge-cases.test.ts \
+            apps/backend/src/api/v1/video-agent/video-agent-project-isolation.test.ts \
             apps/backend/src/api/v1/video-agent/video-agent-decider-and-tools.test.ts \
             services/render-worker/src/isolation-simulation.test.ts
 
