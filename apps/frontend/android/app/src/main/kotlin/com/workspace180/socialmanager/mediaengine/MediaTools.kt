@@ -961,9 +961,9 @@ object MediaTools {
         val videoExtractor = MediaExtractor()
         val audioExtractor = MediaExtractor()
         val formatFlag = if (useWebm && android.os.Build.VERSION.SDK_INT >= 21) {
-            MediaMuxer.OutputFormat.MUXER_OUTPUT_FORMAT_WEBM
+            MediaMuxer.OutputFormat.MUXER_OUTPUT_WEBM
         } else {
-            MediaMuxer.OutputFormat.MUXER_OUTPUT_FORMAT_MPEG_4
+            MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4
         }
         val muxer = MediaMuxer(destPath, formatFlag)
 
