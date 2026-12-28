@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
 
 import '../../core/providers.dart';
 import '../../core/theme/app_theme.dart';
@@ -10,7 +11,10 @@ import '../../data/models/platform.dart';
 import '../../data/models/vault_item.dart';
 import '../command_center/cc_widgets.dart';
 import '../library/save_to_folder_sheet.dart';
+import '../planner/carousel_sheet.dart';
 import '../shared_content/carousel_slide_renderer.dart' show saveCarouselSlidesToGallery;
+import '../studio/teleprompter_setup_sheet.dart';
+import '../video_agent/providers/video_agent_providers.dart';
 import 'repurpose_ideas_sheet.dart';
 
 /// Choice bottom sheet shown when tapping "Draft from Idea" in Trend Lab.
@@ -671,7 +675,10 @@ class _DraftPostSheetState extends ConsumerState<DraftPostSheet> {
                   ),
                 ),
               _GeneratedDraftView(
+                projectId: widget.projectId,
                 platform: activeKey,
+                format: _format,
+                ideaTitle: jStrOr(activeDraft['title'], _ideaCtl.text.trim()),
                 draft: activeDraft,
                 onSave: () {
                   final rawIdea = _ideaCtl.text.trim();
@@ -736,19 +743,25 @@ class _DraftPostSheetState extends ConsumerState<DraftPostSheet> {
   }
 }
 
-class _GeneratedDraftView extends StatelessWidget {
+class _GeneratedDraftView extends ConsumerWidget {
   const _GeneratedDraftView({
+    required this.projectId,
     required this.platform,
+    required this.format,
+    required this.ideaTitle,
     required this.draft,
     required this.onSave,
   });
 
+  final String projectId;
   final String platform;
+  final String format;
+  final String ideaTitle;
   final Json draft;
   final VoidCallback onSave;
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
     final hooks = jList(draft['hooks'], (m) => m);
     final script = jMap(draft['script']);
     final beats = jList(script['beats'], (m) => m);
@@ -857,6 +870,98 @@ class _GeneratedDraftView extends StatelessWidget {
             ],
           ],
           const SizedBox(height: 12),
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: [
+              if (format == 'video' || teleprompter.isNotEmpty || beats.isNotEmpty) ...[
+                FilledButton.icon(
+                  key: const Key('draftPost.make2dBtn'),
+                  onPressed: () {
+                    final hostCtx = Navigator.of(context, rootNavigator: true).context;
+                    final hookText = hooks.isNotEmpty ? jStrOr(hooks.first['hook'], '') : '';
+                    final body = teleprompter.isNotEmpty
+                        ? teleprompter
+                        : beats.map((b) => jStrOr(b['spokenWords'], '')).where((s) => s.isNotEmpty).join('\n');
+                    Navigator.of(context).pop();
+                    if (hostCtx.mounted) {
+                      open2dAnimationFlow(
+                        hostCtx,
+                        ref,
+                        projectId: projectId,
+                        initialPrompt: [
+                          if (ideaTitle.isNotEmpty) ideaTitle,
+                          if (hookText.isNotEmpty) 'Hook: $hookText',
+                          if (body.isNotEmpty) body,
+                        ].join('\n\n'),
+                      );
+                    }
+                  },
+                  icon: const Icon(Icons.auto_awesome_motion_rounded, size: 16),
+                  label: const Text('Make 2D Video'),
+                ),
+                FilledButton.tonalIcon(
+                  key: const Key('draftPost.shootBtn'),
+                  onPressed: () {
+                    final hostCtx = Navigator.of(context, rootNavigator: true).context;
+                    final hookText = hooks.isNotEmpty ? jStrOr(hooks.first['hook'], '') : ideaTitle;
+                    final body = teleprompter.isNotEmpty
+                        ? teleprompter
+                        : beats.map((b) => jStrOr(b['spokenWords'], '')).where((s) => s.isNotEmpty).join('\n');
+                    Navigator.of(context).pop();
+                    if (hostCtx.mounted) {
+                      showTeleprompterSetupSheet(
+                        hostCtx,
+                        projectId: projectId,
+                        prefillHook: hookText,
+                        prefillScript: body,
+                      );
+                    }
+                  },
+                  icon: const Icon(Icons.videocam_rounded, size: 16),
+                  label: const Text('Shoot'),
+                ),
+              ],
+              if (format == 'carousel' || slides.isNotEmpty)
+                FilledButton.icon(
+                  key: const Key('draftPost.carouselBtn'),
+                  onPressed: () {
+                    final hostCtx = Navigator.of(context, rootNavigator: true).context;
+                    Navigator.of(context).pop();
+                    if (hostCtx.mounted) {
+                      showCarouselSheet(
+                        hostCtx,
+                        projectId: projectId,
+                        title: ideaTitle.isNotEmpty ? ideaTitle : 'Carousel Post',
+                      );
+                    }
+                  },
+                  icon: const Icon(Icons.view_carousel_rounded, size: 16),
+                  label: const Text('Design Real Carousel'),
+                ),
+              FilledButton.tonalIcon(
+                key: const Key('draftPost.createPostBtn'),
+                onPressed: () {
+                  final router = GoRouter.maybeOf(context);
+                  final hookText = hooks.isNotEmpty ? jStrOr(hooks.first['hook'], '') : '';
+                  final fullCaption = hashtags.isEmpty ? caption : '$caption\n\n${hashtags.join(' ')}';
+                  Navigator.of(context).pop();
+                  router?.push(
+                    '/posts/new?projectId=$projectId',
+                    extra: {
+                      'title': ideaTitle.isNotEmpty ? ideaTitle : 'Draft Post',
+                      if (hookText.isNotEmpty) 'hook': hookText,
+                      'content': fullCaption,
+                      'platforms': [platform],
+                    },
+                  );
+                },
+                icon: const Icon(Icons.send_rounded, size: 16),
+                label: const Text('Create Post'),
+              ),
+            ],
+          ),
+          const SizedBox(height: 10),
           if (slides.isNotEmpty) ...[
             FilledButton.tonalIcon(
               onPressed: () async {

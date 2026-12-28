@@ -1,10 +1,14 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
 
 import '../../core/providers.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/util/json.dart';
 import '../../core/widgets/common.dart';
+import '../planner/carousel_sheet.dart';
+import '../studio/teleprompter_setup_sheet.dart';
+import '../video_agent/providers/video_agent_providers.dart';
 import 'cc_widgets.dart';
 
 /// AI drafting for one platform: an idea becomes a native post (ranked hooks, timed script or slides, caption),
@@ -85,7 +89,17 @@ class _CreateTabState extends ConsumerState<CreateTab> with AutomaticKeepAliveCl
             SizedBox(height: 12),
             TextField(controller: _keywords, decoration: fieldDecoration('Search keywords (optional)', hint: 'comma separated')),
             SizedBox(height: 12),
-            ToolRunner(label: 'Write it', icon: Icons.auto_awesome_rounded, ai: true, run: _draft, result: (context, d) => _DraftResult(draft: d)),
+            ToolRunner(
+              label: 'Write it',
+              icon: Icons.auto_awesome_rounded,
+              ai: true,
+              run: _draft,
+              result: (context, d) => _DraftResult(
+                draft: d,
+                projectId: widget.projectId,
+                platform: widget.platform,
+              ),
+            ),
           ],
         ),
         ToolCard(
@@ -108,12 +122,18 @@ class _CreateTabState extends ConsumerState<CreateTab> with AutomaticKeepAliveCl
   }
 }
 
-class _DraftResult extends StatelessWidget {
-  const _DraftResult({required this.draft});
+class _DraftResult extends ConsumerWidget {
+  const _DraftResult({
+    required this.draft,
+    required this.platform,
+    this.projectId,
+  });
   final Json draft;
+  final String platform;
+  final String? projectId;
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
     final hooks = jList(draft['hooks'], (m) => m);
     final script = jMap(draft['script']);
     final beats = jList(script['beats'], (m) => m);
@@ -211,6 +231,67 @@ class _DraftResult extends StatelessWidget {
         ScoreBadge(score: jInt(lint['score']) ?? 0, label: 'copy'),
         if (jInt(voice['overallScore']) case final v?) ScoreBadge(score: v, label: 'human voice'),
       ]),
+      const SizedBox(height: 12),
+      Wrap(
+        spacing: 8,
+        runSpacing: 8,
+        children: [
+          if (beats.isNotEmpty || jStrOr(script['teleprompterText'], '').isNotEmpty) ...[
+            FilledButton.icon(
+              onPressed: () {
+                final scriptBody = jStrOr(script['teleprompterText'], '');
+                final hookText = hooks.isNotEmpty ? jStrOr(hooks.first['hook'], '') : '';
+                open2dAnimationFlow(
+                  context,
+                  ref,
+                  projectId: projectId,
+                  initialPrompt: [
+                    if (title != null && title.isNotEmpty) title,
+                    if (hookText.isNotEmpty) 'Hook: $hookText',
+                    if (scriptBody.isNotEmpty) scriptBody,
+                  ].join('\n\n'),
+                );
+              },
+              icon: const Icon(Icons.auto_awesome_motion_rounded, size: 16),
+              label: const Text('Make 2D Video'),
+            ),
+            FilledButton.tonalIcon(
+              onPressed: () => showTeleprompterSetupSheet(
+                context,
+                projectId: projectId,
+                prefillHook: hooks.isNotEmpty ? jStrOr(hooks.first['hook'], '') : title,
+                prefillScript: jStrOr(script['teleprompterText'], ''),
+              ),
+              icon: const Icon(Icons.videocam_rounded, size: 16),
+              label: const Text('Shoot'),
+            ),
+          ],
+          if (slides.isNotEmpty && projectId != null)
+            FilledButton.icon(
+              onPressed: () => showCarouselSheet(
+                context,
+                projectId: projectId!,
+                title: title?.isNotEmpty == true ? title! : 'Carousel Post',
+              ),
+              icon: const Icon(Icons.view_carousel_rounded, size: 16),
+              label: const Text('Design Real Carousel'),
+            ),
+          if (projectId != null)
+            OutlinedButton.icon(
+              onPressed: () => context.push(
+                '/posts/new?projectId=$projectId',
+                extra: {
+                  if (title != null && title.isNotEmpty) 'title': title,
+                  if (hooks.isNotEmpty) 'hook': jStrOr(hooks.first['hook'], ''),
+                  'content': hashtags.isEmpty ? caption : '$caption\n\n${hashtags.join(' ')}',
+                  'platforms': [platform],
+                },
+              ),
+              icon: const Icon(Icons.send_rounded, size: 16),
+              label: const Text('Create Post'),
+            ),
+        ],
+      ),
       SizedBox(height: 8),
       CheckList(checks: jList(lint['checks'], (m) => m).where((c) => jStr(c['status']) != 'PASS').toList()),
     ]);

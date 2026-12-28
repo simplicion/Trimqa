@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
 
 import '../../core/providers.dart';
 import '../../core/theme/app_theme.dart';
@@ -9,7 +10,10 @@ import '../../core/widgets/common.dart';
 import '../../data/models/vault_item.dart';
 import '../command_center/cc_widgets.dart';
 import '../library/save_to_folder_sheet.dart';
+import '../planner/carousel_sheet.dart';
 import '../shared_content/carousel_slide_renderer.dart' show saveCarouselSlidesToGallery;
+import '../studio/teleprompter_setup_sheet.dart';
+import '../video_agent/providers/video_agent_providers.dart';
 
 void showRepurposeIdeasSheet(BuildContext context, {required String projectId}) {
   showModalBottomSheet<void>(
@@ -94,6 +98,9 @@ class _RepurposeIdeasSheetState extends ConsumerState<RepurposeIdeasSheet> {
         promptIdea: promptIdea,
         format: format,
         videoForm: videoForm,
+        onCloseParent: () {
+          if (mounted) Navigator.of(context).pop();
+        },
       ),
     );
   }
@@ -234,6 +241,7 @@ class _IdeaGeneratedOutputSheet extends ConsumerStatefulWidget {
     required this.promptIdea,
     required this.format,
     required this.videoForm,
+    this.onCloseParent,
   });
 
   final String projectId;
@@ -241,6 +249,7 @@ class _IdeaGeneratedOutputSheet extends ConsumerStatefulWidget {
   final String promptIdea;
   final String format;
   final String videoForm;
+  final VoidCallback? onCloseParent;
 
   @override
   ConsumerState<_IdeaGeneratedOutputSheet> createState() => _IdeaGeneratedOutputSheetState();
@@ -446,6 +455,95 @@ class _IdeaGeneratedOutputSheetState extends ConsumerState<_IdeaGeneratedOutputS
                     label: Text('Save Carousel PNGs to Phone (${jList(d['slides'], (m) => m).length})'),
                   ),
                 ],
+                const SizedBox(height: 10),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: [
+                    if (widget.format == 'video' ||
+                        jStrOr(jMap(d['script'])['teleprompterText'], '').isNotEmpty) ...[
+                      FilledButton.icon(
+                        key: const Key('repurposeIdea.make2dBtn'),
+                        onPressed: () {
+                          final hostCtx = Navigator.of(context, rootNavigator: true).context;
+                          final scriptText = jStrOr(jMap(d['script'])['teleprompterText'], '');
+                          Navigator.of(context).pop();
+                          widget.onCloseParent?.call();
+                          if (hostCtx.mounted) {
+                            open2dAnimationFlow(
+                              hostCtx,
+                              ref,
+                              projectId: widget.projectId,
+                              initialPrompt:
+                                  '${widget.ideaTitle}\n\n${scriptText.isNotEmpty ? scriptText : widget.promptIdea}',
+                              initialDurationSec: widget.videoForm == 'long' ? 180 : 45,
+                            );
+                          }
+                        },
+                        icon: const Icon(Icons.auto_awesome_motion_rounded, size: 17),
+                        label: const Text('Make 2D Video'),
+                      ),
+                      FilledButton.tonalIcon(
+                        key: const Key('repurposeIdea.shootBtn'),
+                        onPressed: () {
+                          final hostCtx = Navigator.of(context, rootNavigator: true).context;
+                          final scriptText = jStrOr(jMap(d['script'])['teleprompterText'], '');
+                          Navigator.of(context).pop();
+                          widget.onCloseParent?.call();
+                          if (hostCtx.mounted) {
+                            showTeleprompterSetupSheet(
+                              hostCtx,
+                              projectId: widget.projectId,
+                              prefillHook: widget.ideaTitle,
+                              prefillScript: scriptText.isNotEmpty ? scriptText : widget.promptIdea,
+                            );
+                          }
+                        },
+                        icon: const Icon(Icons.videocam_rounded, size: 17),
+                        label: const Text('Shoot'),
+                      ),
+                    ],
+                    if (widget.format == 'carousel' || jList(d['slides'], (m) => m).isNotEmpty)
+                      FilledButton.icon(
+                        key: const Key('repurposeIdea.carouselBtn'),
+                        onPressed: () {
+                          final hostCtx = Navigator.of(context, rootNavigator: true).context;
+                          Navigator.of(context).pop();
+                          widget.onCloseParent?.call();
+                          if (hostCtx.mounted) {
+                            showCarouselSheet(
+                              hostCtx,
+                              projectId: widget.projectId,
+                              title: widget.ideaTitle,
+                            );
+                          }
+                        },
+                        icon: const Icon(Icons.view_carousel_rounded, size: 17),
+                        label: const Text('Design Real Carousel'),
+                      ),
+                    OutlinedButton.icon(
+                      key: const Key('repurposeIdea.createPostBtn'),
+                      onPressed: () {
+                        final router = GoRouter.maybeOf(context);
+                        final caption = jStrOr(d['caption'], '');
+                        final tags = jStrList(d['hashtags']);
+                        final content = tags.isEmpty ? caption : '$caption\n\n${tags.join(' ')}';
+                        Navigator.of(context).pop();
+                        widget.onCloseParent?.call();
+                        router?.push(
+                          '/posts/new?projectId=${widget.projectId}',
+                          extra: {
+                            'title': widget.ideaTitle,
+                            'content': content.trim().isNotEmpty ? content : widget.promptIdea,
+                            'mediaType': widget.format == 'carousel' ? 'carousel' : 'video',
+                          },
+                        );
+                      },
+                      icon: const Icon(Icons.send_rounded, size: 16),
+                      label: const Text('Create Post'),
+                    ),
+                  ],
+                ),
                 const SizedBox(height: 12),
                 Row(
                   children: [

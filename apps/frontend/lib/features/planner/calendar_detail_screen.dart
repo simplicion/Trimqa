@@ -2164,7 +2164,11 @@ class _PieceSheetState extends ConsumerState<PieceSheet> {
               foregroundColor: AppTheme.success,
               padding: const EdgeInsets.symmetric(vertical: 12),
             ),
-            onPressed: () => showCarouselSheet(context, projectId: projectId, pieceId: p.id, title: p.headline),
+            onPressed: () {
+              final hostCtx = Navigator.of(context, rootNavigator: true).context;
+              Navigator.pop(context);
+              showCarouselSheet(hostCtx, projectId: projectId, pieceId: p.id, title: p.headline);
+            },
             icon: const Icon(Icons.view_carousel_rounded, size: 18),
             label: const Text('Design carousel slides'),
           ),

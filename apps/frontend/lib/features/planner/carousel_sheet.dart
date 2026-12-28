@@ -2,14 +2,17 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../../core/network/api_exception.dart';
 import '../../core/providers.dart';
+import '../../core/routing/app_navigation.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/util/poll_backoff.dart';
 import '../../core/widgets/common.dart';
 import '../../data/models/autopilot.dart';
+import '../library/vault_provider.dart';
 import '../shared_content/carousel_jobs_provider.dart';
 import '../shared_content/carousel_template_picker_sheet.dart';
 import '../shared_content/carousel_v2_models.dart';
@@ -415,6 +418,28 @@ class _CarouselSheetState extends ConsumerState<CarouselSheet> {
           textAlign: TextAlign.center,
           style: Theme.of(context).textTheme.bodySmall,
         ),
+        const SizedBox(height: 16),
+        FilledButton.tonalIcon(
+          key: const Key('carouselSheet.trackInLibraryBtn'),
+          onPressed: () {
+            final router = GoRouter.maybeOf(context);
+            final messenger = ScaffoldMessenger.maybeOf(context);
+            Navigator.of(context).pop();
+            navigateToLibraryFolder(
+              context,
+              ref,
+              folderId: s?.libraryFolderId,
+              router: router,
+            );
+            messenger?.showSnackBar(
+              const SnackBar(
+                content: Text('Designing carousel in background — slides will appear in Library.'),
+              ),
+            );
+          },
+          icon: const Icon(Icons.folder_open_rounded, size: 18),
+          label: const Text('Continue in Background · Open Library'),
+        ),
       ]),
     );
   }
@@ -511,10 +536,57 @@ class _CarouselSheetState extends ConsumerState<CarouselSheet> {
       ),
       const SizedBox(height: 12),
       Text(
-        'Saved to a timestamped Library folder (${s?.libraryFolderId != null ? "open in Library" : "saved to this piece"}). You can publish directly from Posts or Library.',
+        'Saved to a timestamped Library folder (${s?.libraryFolderId != null ? "ready in Library" : "saved to this piece"}).',
         textAlign: TextAlign.center,
         style: Theme.of(context).textTheme.bodySmall,
       ),
+      const SizedBox(height: 12),
+      Row(
+        children: [
+          Expanded(
+            child: FilledButton.tonalIcon(
+              key: const Key('carouselSheet.openLibraryBtn'),
+              onPressed: () {
+                final router = GoRouter.maybeOf(context);
+                ref.invalidate(vaultFoldersProvider);
+                ref.invalidate(vaultItemsProvider);
+                Navigator.of(context).pop();
+                navigateToLibraryFolder(
+                  context,
+                  ref,
+                  folderId: s?.libraryFolderId,
+                  router: router,
+                );
+              },
+              icon: const Icon(Icons.folder_open_rounded, size: 18),
+              label: const Text('Open Library'),
+            ),
+          ),
+          if (urls.isNotEmpty) ...[
+            const SizedBox(width: 10),
+            Expanded(
+              child: FilledButton.icon(
+                key: const Key('carouselSheet.createPostBtn'),
+                onPressed: () {
+                  final router = GoRouter.maybeOf(context);
+                  Navigator.of(context).pop();
+                  router?.push(
+                    '/posts/new?projectId=${widget.projectId}',
+                    extra: {
+                      'title': widget.title?.isNotEmpty == true ? widget.title! : 'Carousel Post',
+                      'mediaType': 'carousel',
+                      'mediaUrls': urls,
+                    },
+                  );
+                },
+                icon: const Icon(Icons.send_rounded, size: 17),
+                label: const Text('Create Post'),
+              ),
+            ),
+          ],
+        ],
+      ),
+      const SizedBox(height: 6),
       TextButton(
         onPressed: () => setState(() {
           _session = null;

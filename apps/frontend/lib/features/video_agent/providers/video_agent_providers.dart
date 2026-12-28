@@ -5,9 +5,11 @@ import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../../core/providers.dart';
+import '../../../core/routing/app_navigation.dart';
 import '../../../core/services/active_tasks_service.dart';
 import '../../../core/services/media_upload_service.dart';
 import '../../../core/state/optimistic_ui.dart';
@@ -369,7 +371,9 @@ Future<VideoRenderJob?> open2dAnimationFlow(
   String? initialVoiceMode,
   int? initialDurationSec,
   Create2dInputMode? initialInputMode,
+  bool navigateToStudioOnSubmit = true,
 }) async {
+  final router = GoRouter.maybeOf(context);
   final effectiveProjectId = projectId ?? ref.read(activeVideoAgentProjectIdProvider);
   final VideoAgentAccountsSnapshot? cached =
       ref.read(videoAgentAccountsProvider).valueOrNull;
@@ -450,7 +454,7 @@ Future<VideoRenderJob?> open2dAnimationFlow(
     if (!context.mounted || !snapshot.hasConnectedAgent) return null;
   }
 
-  return Create2dVideoSheet.show(
+  final job = await Create2dVideoSheet.show(
     context,
     snapshot: snapshot,
     projectId: effectiveProjectId,
@@ -461,6 +465,13 @@ Future<VideoRenderJob?> open2dAnimationFlow(
     initialDurationSec: initialDurationSec,
     initialInputMode: initialInputMode,
   );
+  if (job != null && navigateToStudioOnSubmit && router != null) {
+    final currentPath = router.routerDelegate.currentConfiguration.uri.path;
+    if (currentPath != '/studio') {
+      navigateToRouter(router, '/studio');
+    }
+  }
+  return job;
 }
 
 final Set<String> _cancelledOptimisticSubmissions = <String>{};

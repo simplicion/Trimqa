@@ -7,7 +7,9 @@ import 'package:go_router/go_router.dart';
 import '../../features/auth/auth_provider.dart';
 import '../../features/planner/planner_providers.dart';
 import '../../features/projects/project_provider.dart';
+import '../../features/shared_content/carousel_jobs_provider.dart';
 import '../providers.dart';
+import '../routing/app_navigation.dart';
 import 'push_notifications.dart';
 import '../theme/app_theme.dart';
 import '../widgets/common.dart';
@@ -944,8 +946,9 @@ class ActiveTasksSheet extends ConsumerWidget {
                                 onTap: () {
                                   final link = n.link;
                                   if (link != null && link.startsWith('/')) {
+                                    final router = GoRouter.maybeOf(context);
                                     Navigator.of(context).pop();
-                                    context.push(link);
+                                    navigateToAppRoute(context, link, router: router);
                                   }
                                 },
                                 child: Container(
@@ -1010,8 +1013,16 @@ class ActiveTasksSheet extends ConsumerWidget {
                         onTap: t.route == null
                             ? null
                             : () {
+                                final router = GoRouter.maybeOf(context);
+                                final carouselFolderId = t.kind == 'carousel_render' && t.id.startsWith('carousel:')
+                                    ? ref.read(carouselJobsProvider)[t.id.substring('carousel:'.length)]?.session.libraryFolderId
+                                    : null;
                                 Navigator.of(context).pop();
-                                context.push(t.route!);
+                                if (t.route == '/library' && carouselFolderId != null) {
+                                  navigateToLibraryFolder(context, ref, folderId: carouselFolderId, router: router);
+                                } else {
+                                  navigateToAppRoute(context, t.route!, router: router);
+                                }
                               },
                         child: Container(
                           padding: const EdgeInsets.all(12),
@@ -1100,8 +1111,9 @@ class ActiveTasksSheet extends ConsumerWidget {
                                           if (context.mounted) showError(context, 'Could not retry: ${errorText(e)}');
                                         }
                                       } else {
+                                        final router = GoRouter.maybeOf(context);
                                         Navigator.of(context).pop();
-                                        context.push(t.route ?? '/planner/new');
+                                        navigateToAppRoute(context, t.route ?? '/planner/new', router: router);
                                       }
                                     },
                                     icon: const Icon(Icons.refresh_rounded, size: 15),

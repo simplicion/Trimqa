@@ -9,6 +9,7 @@ import 'package:image_picker/image_picker.dart';
 import '../../core/native_engine/media_engine_service.dart';
 import '../../core/network/api_client.dart';
 import '../../core/providers.dart';
+import '../../core/routing/app_navigation.dart';
 import '../../core/storage/key_value_store.dart';
 import '../../core/theme/app_theme.dart';
 import '../../data/models/vault_item.dart';
@@ -645,8 +646,9 @@ class _AutoClipperStudioSheetState extends ConsumerState<AutoClipperStudioSheet>
   }
 
   void _openInVideoStudio(Map<String, dynamic> short) {
+    final router = GoRouter.maybeOf(context);
     Navigator.of(context).pop();
-    context.push('/studio');
+    navigateToAppRoute(context, '/studio', router: router);
   }
 
   @override

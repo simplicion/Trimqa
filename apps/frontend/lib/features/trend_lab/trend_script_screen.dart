@@ -12,15 +12,24 @@ import '../../data/models/vault_item.dart';
 import '../command_center/cc_widgets.dart';
 import '../library/save_to_folder_sheet.dart';
 import '../planner/calendar_detail_screen.dart' show TrendEvidenceCard;
+import '../planner/carousel_sheet.dart';
 import '../studio/teleprompter_setup_sheet.dart';
+import '../video_agent/providers/video_agent_providers.dart';
 import 'trend_lab_providers.dart';
 
 /// A Trend Lab script: generating -> ready, with Save to Library, Shoot with teleprompter and the full shooting plan.
 class TrendScriptScreen extends ConsumerStatefulWidget {
-  const TrendScriptScreen({super.key, required this.projectId, required this.pieceId, this.pollInterval});
+  const TrendScriptScreen({
+    super.key,
+    required this.projectId,
+    required this.pieceId,
+    this.pollInterval,
+    this.inBottomSheet = false,
+  });
   final String projectId;
   final String pieceId;
   final Duration? pollInterval;
+  final bool inBottomSheet;
 
   @override
   ConsumerState<TrendScriptScreen> createState() => _TrendScriptScreenState();
@@ -82,22 +91,37 @@ class _TrendScriptScreenState extends ConsumerState<TrendScriptScreen> with JobP
                       Text('Writer, Hook Lab, copywriter, platform craft and quality-review agents are working on it. About a minute.',
                           style: TextStyle(color: AppTheme.textSecondary)),
                     ])
-                  : _Ready(piece: j.piece!, saving: _saving, onSave: _save, projectId: widget.projectId),
+                  : _Ready(
+                      piece: j.piece!,
+                      saving: _saving,
+                      onSave: _save,
+                      projectId: widget.projectId,
+                      inBottomSheet: widget.inBottomSheet,
+                    ),
     );
   }
 }
 
-class _Ready extends StatelessWidget {
-  const _Ready({required this.piece, required this.saving, required this.onSave, required this.projectId});
+class _Ready extends ConsumerWidget {
+  const _Ready({
+    required this.piece,
+    required this.saving,
+    required this.onSave,
+    required this.projectId,
+    this.inBottomSheet = false,
+  });
   final CalendarPiece piece;
   final bool saving;
   final Future<void> Function(CalendarPiece, PieceBrief?) onSave;
   final String projectId;
+  final bool inBottomSheet;
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
     final b = PieceBrief.parse(piece.videoScriptOrHooks);
     final isVideo = b?.hasScript == true;
+    final isCarousel = piece.contentType.toLowerCase().contains('carousel') ||
+        (b?.carouselSlides.isNotEmpty == true);
     return ListView(padding: const EdgeInsets.fromLTRB(16, 8, 16, 32), children: [
       Text(piece.headline, style: Theme.of(context).textTheme.titleLarge),
       const SizedBox(height: 8),
@@ -144,12 +168,81 @@ class _Ready extends StatelessWidget {
       ],
       if (piece.trend != null) ...[const SizedBox(height: 12), TrendEvidenceCard(trend: piece.trend!)],
       const SizedBox(height: 20),
-      if (isVideo)
+      if (isVideo) ...[
         FilledButton.icon(
+          key: const Key('trendScript.make2dBtn'),
+          icon: const Icon(Icons.auto_awesome_motion_rounded),
+          label: const Text('Make 2D Video'),
+          onPressed: () {
+            final hostCtx = Navigator.of(context, rootNavigator: true).context;
+            if (inBottomSheet) Navigator.of(context).pop();
+            final targetCtx = (inBottomSheet && hostCtx.mounted) ? hostCtx : context;
+            open2dAnimationFlow(
+              targetCtx,
+              ref,
+              projectId: projectId,
+              calendarPieceId: piece.id,
+              initialPrompt: '${piece.headline}\n\n${b!.teleprompterText}',
+              initialDurationSec: b.durationSec,
+            );
+          },
+        ),
+        const SizedBox(height: 8),
+        FilledButton.tonalIcon(
+          key: const Key('trendScript.shootBtn'),
           icon: const Icon(Icons.videocam_rounded),
           label: const Text('Shoot with teleprompter'),
-          onPressed: () => showTeleprompterSetupSheet(context, projectId: projectId, prefillScript: b!.teleprompterText, prefillHook: b.spokenHook, pieceId: piece.id),
+          onPressed: () {
+            final hostCtx = Navigator.of(context, rootNavigator: true).context;
+            if (inBottomSheet) Navigator.of(context).pop();
+            final targetCtx = (inBottomSheet && hostCtx.mounted) ? hostCtx : context;
+            showTeleprompterSetupSheet(
+              targetCtx,
+              projectId: projectId,
+              prefillScript: b!.teleprompterText,
+              prefillHook: b.spokenHook,
+              pieceId: piece.id,
+            );
+          },
         ),
+      ],
+      if (!isVideo && isCarousel) ...[
+        FilledButton.icon(
+          key: const Key('trendScript.carouselBtn'),
+          icon: const Icon(Icons.view_carousel_rounded),
+          label: const Text('Design carousel slides'),
+          onPressed: () {
+            final hostCtx = Navigator.of(context, rootNavigator: true).context;
+            if (inBottomSheet) Navigator.of(context).pop();
+            final targetCtx = (inBottomSheet && hostCtx.mounted) ? hostCtx : context;
+            showCarouselSheet(
+              targetCtx,
+              projectId: projectId,
+              pieceId: piece.id,
+              title: piece.headline,
+            );
+          },
+        ),
+        const SizedBox(height: 8),
+      ],
+      FilledButton.tonalIcon(
+        key: const Key('trendScript.createPostBtn'),
+        icon: const Icon(Icons.send_rounded, size: 18),
+        label: const Text('Create Post'),
+        onPressed: () {
+          final router = GoRouter.maybeOf(context);
+          if (inBottomSheet) Navigator.of(context).pop();
+          router?.push(
+            '/posts/new?projectId=$projectId',
+            extra: {
+              'title': piece.headline,
+              'content': piece.adCopyFull,
+              if (b?.spokenHook != null) 'hook': b!.spokenHook,
+              'mediaType': isCarousel ? 'carousel' : 'video',
+            },
+          );
+        },
+      ),
       const SizedBox(height: 8),
       OutlinedButton.icon(
         icon: saving ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2)) : const Icon(Icons.bookmark_add_rounded),
@@ -161,10 +254,12 @@ class _Ready extends StatelessWidget {
         icon: const Icon(Icons.menu_book_rounded),
         label: Text(isVideo ? 'Full script & shooting plan' : 'Open in planner'),
         onPressed: () {
+          final router = GoRouter.maybeOf(context);
+          if (inBottomSheet) Navigator.of(context).pop();
           if (isVideo) {
-            context.push('/planner/script?calendarId=${piece.calendarId}&pieceId=${piece.id}', extra: {'piece': piece});
+            router?.push('/planner/script?calendarId=${piece.calendarId}&pieceId=${piece.id}', extra: {'piece': piece});
           } else {
-            context.push('/planner/${piece.calendarId}');
+            router?.push('/planner/${piece.calendarId}');
           }
         },
       ),

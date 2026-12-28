@@ -142,7 +142,11 @@ class _CreateScriptSheetState extends ConsumerState<CreateScriptSheet> {
             height: MediaQuery.of(ctx).size.height * 0.94,
             child: ClipRRect(
               borderRadius: const BorderRadius.vertical(top: Radius.circular(20)),
-              child: TrendScriptScreen(projectId: widget.projectId, pieceId: pieceId),
+              child: TrendScriptScreen(
+                projectId: widget.projectId,
+                pieceId: pieceId,
+                inBottomSheet: true,
+              ),
             ),
           ),
         );

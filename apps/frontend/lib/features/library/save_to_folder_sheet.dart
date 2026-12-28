@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
 
 import '../../core/theme/app_theme.dart';
 import '../../core/widgets/common.dart';
@@ -89,11 +90,29 @@ class _SaveToFolderSheetState extends ConsumerState<SaveToFolderSheet> {
             pieceId: widget.pieceId,
           );
       if (!mounted) return;
-      showSuccess(
-        context,
-        folder == null ? 'Saved "$itemTitle" to Library' : 'Saved "$itemTitle" in "${folder.name}"',
-      );
+      final router = GoRouter.maybeOf(context);
+      final messenger = ScaffoldMessenger.maybeOf(context);
+      final targetNotifier = ref.read(pendingLibraryTargetProvider.notifier);
+      final msg = folder == null ? 'Saved "$itemTitle" to Library' : 'Saved "$itemTitle" in "${folder.name}"';
       Navigator.of(context).pop(folder);
+      messenger?.hideCurrentSnackBar();
+      messenger?.showSnackBar(
+        SnackBar(
+          content: Text(msg),
+          behavior: SnackBarBehavior.floating,
+          action: router == null
+              ? null
+              : SnackBarAction(
+                  label: 'Open Library',
+                  onPressed: () {
+                    targetNotifier.state = folder != null
+                        ? LibraryNavigationTarget(folderId: folder.id)
+                        : null;
+                    router.go('/library');
+                  },
+                ),
+        ),
+      );
     } catch (e) {
       if (mounted) showError(context, e);
     } finally {
