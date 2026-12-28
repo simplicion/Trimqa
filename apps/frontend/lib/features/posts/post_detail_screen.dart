@@ -793,6 +793,10 @@ class _PostBodyState extends ConsumerState<_PostBody> {
         _refresh();
         if (!mounted) return;
         final assistedReady = result.readyToPublishPlatforms.map(SocialPlatform.parse).where((x) => x != SocialPlatform.unknown).toList();
+        if (assistedReady.length == 1 && result.publishedLinks.isEmpty && result.errors.isEmpty) {
+          await _handoffPlatformDirectly(assistedReady.first);
+          return;
+        }
 
         await AppBottomSheet.show<void>(
           context: context,

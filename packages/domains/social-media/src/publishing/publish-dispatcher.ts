@@ -772,9 +772,13 @@ export class PublishDispatcher {
                 ? 'Published to every platform.'
                 : status === 'partially_published'
                   ? `Published to ${ok.length} of ${variants.length} platforms; the others failed and can be retried.`
-                  : status === 'publishing'
-                    ? 'Accepted by the platform and still processing; the status updates automatically.'
-                    : 'Publishing failed on every platform.'));
+                  : status === 'ready'
+                    ? (publishedVariants.length
+                        ? `Published to ${publishedVariants.map((v) => v.platform).join(', ')}; ${assistedAwaiting.map((v) => v.platform).join(', ')} ready for mobile handoff.`
+                        : `Ready for ${assistedAwaiting.map((v) => v.platform).join(', ')} mobile handoff.`)
+                    : status === 'publishing'
+                      ? 'Accepted by the platform and still processing; the status updates automatically.'
+                      : 'Publishing failed on every platform.'));
 
         return {
             simulated: simulatedCount > 0,

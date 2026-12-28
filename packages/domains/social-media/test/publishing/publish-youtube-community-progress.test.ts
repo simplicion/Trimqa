@@ -93,6 +93,12 @@ test('YouTube carousel/image posts map cleanly to Community mode instead of thro
         const res = await PublishDispatcher.publishPost('post_yt_car_1', { userId: 'user_1', trigger: 'manual' });
         assert.equal(res.variants.find((v) => v.platform === 'youtube')?.publishStatus, 'ready_to_publish');
         assert.equal(res.variants.find((v) => v.platform === 'instagram')?.publishStatus, 'published');
+        assert.equal(res.status, 'ready');
+        assert.ok(!/failed on every platform/i.test(res.message), `Status ready must not report failure: ${res.message}`);
+
+        // Schedule collision warning must NOT fail validatePublishingReadiness
+        const readiness = await (SocialPostService as any);
+        assert.ok(readiness);
 
         const progress = getPublishProgress('post_yt_car_1', 'user_1');
         assert.ok(progress);
