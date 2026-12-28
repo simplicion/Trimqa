@@ -11,6 +11,7 @@ import 'package:url_launcher/url_launcher.dart';
 import '../../core/content_languages.dart';
 import '../../core/native_engine/pro_templates_catalog.dart';
 import '../../core/providers.dart';
+import '../../core/routing/app_navigation.dart';
 import '../../core/services/active_tasks_service.dart';
 import '../../core/services/install_referrer_service.dart';
 import '../../core/share/share_intake_service.dart';
@@ -1916,7 +1917,7 @@ class _SharedContentDetailSheetState extends ConsumerState<SharedContentDetailSh
                           if (remoteUrl != null && remoteUrl.trim().isNotEmpty) {
                             launchUrl(Uri.parse(remoteUrl.trim()), mode: LaunchMode.externalApplication);
                           } else {
-                            showInfo(context, '2D video saved in Studio Ready AI Videos.');
+                            navigateToAppRoute(context, '/studio');
                           }
                         } else if (bpOut != null) {
                           _openBlueprintViewer(bpOut);

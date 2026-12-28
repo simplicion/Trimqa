@@ -132,6 +132,7 @@ class _CreateScriptSheetState extends ConsumerState<CreateScriptSheet> {
       final hostCtx = Navigator.of(context, rootNavigator: true).context;
       Navigator.of(context).pop();
       if (widget.openScriptInBottomSheet) {
+        if (!hostCtx.mounted) return;
         showModalBottomSheet<void>(
           context: hostCtx,
           useRootNavigator: true,

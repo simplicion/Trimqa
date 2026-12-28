@@ -3,10 +3,12 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
 import 'package:video_player/video_player.dart';
 
 import '../../../core/config/app_config.dart';
 import '../../../core/providers.dart';
+import '../../../core/routing/app_navigation.dart';
 import '../../../core/services/install_referrer_service.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../../core/widgets/common.dart';
@@ -241,17 +243,19 @@ class _VideoRenderPlayerScreenState extends ConsumerState<VideoRenderPlayerScree
       projectId: widget.job.projectId ?? ref.read(activeVideoAgentProjectIdProvider),
     );
     if (created == null || !mounted) return;
+    final router = GoRouter.maybeOf(context);
+    final messenger = ScaffoldMessenger.maybeOf(context);
     ref.invalidate(videoRenderJobsProvider);
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text(
-          widget.job.hasSourceBundle
-              ? 'Fast delta revision queued! You will be notified when ready.'
-              : 'Revision queued! You will be notified when ready.',
-        ),
-      ),
-    );
-    Navigator.of(context).pop();
+    final msg = widget.job.hasSourceBundle
+        ? 'Fast delta revision queued! You will be notified when ready.'
+        : 'Revision queued! You will be notified when ready.';
+    if (Navigator.of(context).canPop()) {
+      Navigator.of(context).pop();
+    }
+    if (router != null && router.routerDelegate.currentConfiguration.uri.path != '/studio') {
+      navigateToRouter(router, '/studio');
+    }
+    messenger?.showSnackBar(SnackBar(content: Text(msg)));
   }
 
   Future<void> _delete() async {
