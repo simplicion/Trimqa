@@ -1,0 +1,193 @@
+import assert from 'node:assert/strict';
+import http from 'node:http';
+import test from 'node:test';
+import express from 'express';
+import { createCreativeRouter } from './creative.routes';
+
+async function startTestApp(userId: string, ownedProjectId: string) {
+    const customTemplates: any[] = [];
+    const sessions: any[] = [];
+    const memories: any[] = [];
+    const perfRecords: any[] = [];
+
+    const mockDb = {
+        project: {
+            findFirst: async ({ where }: any) =>
+                where.id === ownedProjectId && where.userId === userId
+                    ? { id: ownedProjectId, name: 'Creator Brand' }
+                    : null,
+        },
+        userVideoAgentAccount: {
+            findMany: async () => [
+                { id: 'cli_agy_1', userId, projectId: ownedProjectId, provider: 'ANTIGRAVITY', status: 'CONNECTED', isDefault: true },
+            ],
+        },
+        carouselTemplate: {
+            findMany: async ({ where }: any) =>
+                customTemplates.filter((t) => t.userId === where.userId && t.projectId === where.projectId),
+            findFirst: async ({ where }: any) =>
+                customTemplates.find((t) => t.id === where.id && t.userId === where.userId && t.projectId === where.projectId) || null,
+            create: async ({ data }: any) => {
+                const row = { id: `tpl_${customTemplates.length + 1}`, ...data, createdAt: new Date(), updatedAt: new Date() };
+                customTemplates.push(row);
+                return row;
+            },
+            updateMany: async ({ where, data }: any) => {
+                let count = 0;
+                for (const t of customTemplates) {
+                    if (t.id === where.id && t.userId === where.userId && t.projectId === where.projectId) {
+                        Object.assign(t, data);
+                        count++;
+                    }
+                }
+                return { count };
+            },
+            deleteMany: async ({ where }: any) => {
+                const before = customTemplates.length;
+                for (let i = customTemplates.length - 1; i >= 0; i--) {
+                    const t = customTemplates[i];
+                    if (t.id === where.id && t.userId === where.userId && t.projectId === where.projectId) {
+                        customTemplates.splice(i, 1);
+                    }
+                }
+                return { count: before - customTemplates.length };
+            },
+        },
+        carouselRenderSession: {
+            findMany: async ({ where }: any) => sessions.filter((s) => s.userId === where.userId && s.projectId === where.projectId),
+            findFirst: async ({ where }: any) =>
+                sessions.find((s) => s.id === where.id && s.userId === where.userId && s.projectId === where.projectId) || null,
+            create: async ({ data }: any) => {
+                const row = { id: `sess_${sessions.length + 1}`, ...data, slideUrlsJson: [], pdfUrl: null, createdAt: new Date() };
+                sessions.push(row);
+                return row;
+            },
+        },
+        carouselPerformanceRecord: {
+            findMany: async ({ where }: any) => perfRecords.filter((r) => r.userId === where.userId && r.projectId === where.projectId),
+            create: async ({ data }: any) => {
+                const row = { id: `perf_${perfRecords.length + 1}`, ...data };
+                perfRecords.push(row);
+                return row;
+            },
+        },
+        agentMemory: {
+            findMany: async ({ where }: any) =>
+                memories.filter((m) => m.userId === where.userId && m.projectId === where.projectId),
+            findFirst: async ({ where }: any) =>
+                memories.find((m) => m.userId === where.userId && m.projectId === where.projectId && m.key === where.key) || null,
+            create: async ({ data }: any) => {
+                const row = { id: `mem_${memories.length + 1}`, ...data };
+                memories.push(row);
+                return row;
+            },
+            updateMany: async ({ where, data }: any) => {
+                let count = 0;
+                for (const m of memories) {
+                    if (m.id === where.id && m.userId === where.userId) {
+                        Object.assign(m, data);
+                        count++;
+                    }
+                }
+                return { count };
+            },
+        },
+    };
+
+    const app = express();
+    app.use(express.json({ limit: '5mb' }));
+    app.use((req, _res, next) => {
+        (req as any).user = { id: req.headers['x-test-user'] || userId };
+        next();
+    });
+    app.use('/projects/:id/creative', createCreativeRouter(() => ({} as any), mockDb));
+
+    const server = await new Promise<http.Server>((resolve) => {
+        const s = app.listen(0, () => resolve(s));
+    });
+    const addr = server.address() as { port: number };
+    const base = `http://127.0.0.1:${addr.port}`;
+    return { server, base };
+}
+
+test('Carousel v2 routes isolate projects, list 10 flagship templates, favorite toggles, and session lifecycle', async () => {
+    const { server, base } = await startTestApp('u_owner', 'proj_alpha');
+    try {
+        // 1. List flagship templates for owned project
+        const listRes = await fetch(`${base}/projects/proj_alpha/creative/templates`);
+        assert.equal(listRes.status, 200);
+        const listJson: any = await listRes.json();
+        assert.equal(listJson.templates.length, 10);
+
+        // 2. Foreign project returns 404 (project isolation)
+        const foreignRes = await fetch(`${base}/projects/proj_foreign/creative/templates`);
+        assert.equal(foreignRes.status, 404);
+
+        // 3. Favorite toggle persists for project
+        const favRes = await fetch(`${base}/projects/proj_alpha/creative/templates/sys_scrapbook_collage_panoramic/favorite`, {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({ favorite: true }),
+        });
+        assert.equal(favRes.status, 200);
+        const favListRes = await fetch(`${base}/projects/proj_alpha/creative/templates?favorite=true`);
+        const favListJson: any = await favListRes.json();
+        assert.equal(favListJson.templates.length, 1);
+        assert.equal(favListJson.templates[0].id, 'sys_scrapbook_collage_panoramic');
+
+        // 4. Custom reference template builder enqueues build_template with user's connected CLI
+        const customRes = await fetch(`${base}/projects/proj_alpha/creative/templates/custom`, {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({
+                name: 'Lime Agency Style',
+                prompt: 'Bold purple and lime rounded cards',
+                referenceUrls: ['https://cdn.example.com/ref1.png'],
+            }),
+        });
+        assert.equal(customRes.status, 202);
+        const customJson: any = await customRes.json();
+        assert.equal(customJson.session.kind, 'build_template');
+        assert.equal(customJson.session.provider, 'ANTIGRAVITY');
+
+        // 5. Enqueue render_carousel session + single-slide redo
+        const sessRes = await fetch(`${base}/projects/proj_alpha/creative/sessions`, {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({
+                topicOrPrompt: 'Why Most Hooks Fail',
+                templateId: 'sys_business_colorblock_cutout',
+                format: 'portrait',
+                slideCount: 6,
+            }),
+        });
+        assert.equal(sessRes.status, 202);
+        const sessJson: any = await sessRes.json();
+        assert.equal(sessJson.session.kind, 'render_carousel');
+
+        const redoRes = await fetch(`${base}/projects/proj_alpha/creative/sessions/${sessJson.session.id}/slides/2/regenerate`, {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({ instruction: 'Shorten bullet points' }),
+        });
+        assert.equal(redoRes.status, 202);
+        const redoJson: any = await redoRes.json();
+        assert.equal(redoJson.session.kind, 'regenerate_slide');
+
+        // 6. Performance outcome logs score into learning table
+        const perfRes = await fetch(`${base}/projects/proj_alpha/creative/performance`, {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({
+                archetypeKey: 'business_colorblock_cutout',
+                metrics: { views: 1000, likes: 30, comments: 4, shares: 6, saves: 14 },
+            }),
+        });
+        assert.equal(perfRes.status, 201);
+        const perfJson: any = await perfRes.json();
+        assert.equal(perfJson.diagnosis, 'strong');
+    } finally {
+        server.closeAllConnections?.();
+        await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
+});

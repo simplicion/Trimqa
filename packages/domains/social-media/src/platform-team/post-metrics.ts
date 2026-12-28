@@ -18,6 +18,7 @@ import { linkedInApiVersion } from '../publishing/linkedin-version';
 import { expectOk, getDb, providerFetch } from '../publishing/http';
 import { SocialTokenVault } from '../publishing/token-vault';
 import { SocialDomainError, VAULT_ACCOUNT_SELECT, requireUserId } from '../tenant-scope';
+import { dispatchSocialNotification } from '../notifications/notification-dispatcher';
 
 export interface PostMetrics {
     views: number | null;
@@ -179,7 +180,7 @@ export async function checkAndRecordMilestones(params: {
         data: { platformMeta: { ...meta, metrics, milestones: updatedMilestones } },
     });
 
-    if (db.notification?.create && (post.createdById || post.userId)) {
+    if (post.createdById || post.userId) {
         const recipientId = post.createdById || post.userId;
         for (const m of newMilestones) {
             const platformName = String(variant.platform).toUpperCase();
@@ -188,15 +189,16 @@ export async function checkAndRecordMilestones(params: {
                 ? 'Your content is surging in the algorithm! Pin your top comments, reply to active viewers, and post a follow-up reel today to capture this viral wave.'
                 : 'Great momentum! Keep interacting with viewers to boost retention and reach the next milestone.';
 
-            await db.notification.create({
-                data: {
-                    userId: recipientId,
-                    projectId: post.projectId ?? null,
-                    type: 'social_post_milestone',
-                    title: `🚀 Milestone Hit: ${m.label} on ${platformName}!`,
-                    message: `"${postTitle}" just crossed ${m.label}. ${advice}`,
-                    link: post.projectId ? `/social-projects/${post.projectId}?post=${post.id}` : `/social-projects`,
-                },
+            await dispatchSocialNotification({
+                userId: recipientId,
+                projectId: post.projectId ?? null,
+                type: 'post_outlier',
+                category: 'calendarAndPosts',
+                title: `Milestone Hit: ${m.label} on ${platformName}!`,
+                message: `"${postTitle}" just crossed ${m.label}. ${advice}`,
+                route: `/posts/${post.id}`,
+                link: post.projectId ? `/social-projects/${post.projectId}?post=${post.id}` : `/social-projects`,
+                dedupeKey: `post_outlier:${post.id}:${m.threshold}`,
             }).catch((e: any) => console.warn('[post-metrics] milestone notification failed:', e?.message));
         }
     }
@@ -264,6 +266,25 @@ export async function refreshProjectPostMetrics(
                 const metrics = await fetchPostMetrics({ platform: v.platform, externalId: v.externalId, token, account, now }, deps.fetchJson);
                 await db.socialPostVariant.updateMany({ where: { id: v.id, postId: post.id }, data: { platformMeta: { ...meta, metrics } } });
                 await checkAndRecordMilestones({ post, variant: v, metrics, userId, db, now });
+                const postMeta = asObj(post.metadata);
+                if (post.mediaType === 'carousel' || postMeta.archetypeKey || postMeta.carouselSessionId) {
+                    const { CarouselLearningService } = require('../creative/carousel-learning.service');
+                    await CarouselLearningService.recordOutcome(db, {
+                        userId,
+                        projectId: String(post.projectId || ''),
+                        postId: post.id,
+                        templateId: postMeta.templateId ? String(postMeta.templateId) : null,
+                        archetypeKey: postMeta.archetypeKey ? String(postMeta.archetypeKey) : postMeta.creative?.archetypeKey || 'editorial_bold',
+                        metrics: {
+                            views: metrics.views ?? metrics.reach ?? 0,
+                            likes: metrics.likes ?? 0,
+                            comments: metrics.comments ?? 0,
+                            shares: metrics.shares ?? 0,
+                            saves: metrics.saves ?? 0,
+                        },
+                        publishedAt: post.publishedAt ? new Date(post.publishedAt) : now,
+                    }).catch(() => {});
+                }
                 outcome.updated += 1;
             } catch (err: any) {
                 outcome.failed.push({ postId: post.id, platform: v.platform, reason: String(err?.message || err).slice(0, 240) });

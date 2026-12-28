@@ -14,6 +14,7 @@ import { designCarousel, type CreativeLlm } from '../creative/carousel-design-ag
 import { MIN_SLIDES, MAX_SLIDES, normalizeSlides, type Slide } from '../creative/carousel-schema';
 import type { AssetStore } from '../creative/creative.service';
 import { getDb, timing } from '../publishing/http';
+import { dispatchSocialNotification } from '../notifications/notification-dispatcher';
 import {
     AUTOMATION_DESIGN_PRESETS,
     CONTENT_AUTOMATION_CAPABILITIES,
@@ -407,16 +408,16 @@ export class ContentAutomationRunner {
     }
 
     private async notify(userId: string | null | undefined, data: { projectId?: string | null; type: string; title: string; message: string; link?: string }) {
-        if (!userId || !this.db().notification?.create) return;
-        await this.db().notification.create({
-            data: {
-                userId,
-                projectId: data.projectId ?? null,
-                type: data.type,
-                title: data.title.slice(0, 180),
-                message: data.message.slice(0, 1000),
-                link: data.link ?? null,
-            },
+        if (!userId) return;
+        await dispatchSocialNotification({
+            userId,
+            projectId: data.projectId ?? null,
+            type: data.type,
+            category: 'calendarAndPosts',
+            title: data.title.slice(0, 180),
+            message: data.message.slice(0, 1000),
+            route: data.link ?? '/planner',
+            link: data.link ?? undefined,
         }).catch(() => null);
     }
 
@@ -595,7 +596,19 @@ export class ContentAutomationRunner {
 
         const loadBrand = this.deps.loadBrand ?? defaultLoadBrand;
         const brandRaw = await loadBrand(projectId, userId);
-        const brand = applyDesignPreset(brandRaw, config.carousel.designPresetId);
+        let learnedArchetypeId = config.carousel.designPresetId;
+        if (!learnedArchetypeId && kind === 'carousel') {
+            try {
+                const { CarouselLearningService } = require('../creative/carousel-learning.service');
+                const rec = await CarouselLearningService.getProjectRecommendations(db, userId, projectId);
+                if (rec?.bestPick?.archetypeKey) {
+                    learnedArchetypeId = rec.bestPick.archetypeKey;
+                }
+            } catch {
+                // Keep default preset
+            }
+        }
+        const brand = applyDesignPreset(brandRaw, learnedArchetypeId);
         const getLlm = this.deps.getLlm ?? defaultGetLlm;
 
         // 3. Resolve content & (for carousels) compile deterministic 1080×1350 4:5 JPEG slides

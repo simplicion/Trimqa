@@ -128,14 +128,37 @@ COPY whisper-transcribe.py /usr/local/bin/whisper-transcribe
 COPY enhance-media.py /usr/local/bin/enhance-media
 COPY sfx-synth.mjs /usr/local/bin/sfx-synth
 COPY render-final.mjs /usr/local/bin/render-final
+COPY carousel-cutout.py /usr/local/bin/carousel-cutout
+COPY render-carousel-deck.mjs /usr/local/bin/render-carousel-deck
 COPY run-job.sh /usr/local/bin/run-job.sh
 COPY video-skills /opt/video-skills
+COPY carousel-skills /opt/carousel-skills
+
+# Carousel Engine v2 stack: Playwright Core + MIT rembg (pre-cached u2netp) + variable web fonts
+ENV U2NET_HOME=/opt/carousel-u2net
+ENV NODE_PATH=/opt/carousel-tools/node_modules
+RUN mkdir -p /opt/carousel-tools /opt/carousel-fonts /opt/carousel-u2net \
+    && npm install --prefix /opt/carousel-tools --no-audit --no-fund playwright-core \
+    && python3 -m venv /opt/carousel-venv \
+    && /opt/carousel-venv/bin/pip install --no-cache-dir --upgrade pip \
+    && /opt/carousel-venv/bin/pip install --no-cache-dir "rembg[cpu]" pillow onnxruntime \
+    && /opt/carousel-venv/bin/python -c "from rembg import new_session; new_session('u2netp')" \
+    && (curl -fsSL "https://github.com/google/fonts/raw/main/ofl/inter/Inter%5Bopsz%2Cwght%5D.ttf" -o /opt/carousel-fonts/Inter-Variable.ttf || true) \
+    && (curl -fsSL "https://github.com/google/fonts/raw/main/ofl/playfairdisplay/PlayfairDisplay%5Bwght%5D.ttf" -o /opt/carousel-fonts/PlayfairDisplay-Variable.ttf || true) \
+    && (curl -fsSL "https://github.com/google/fonts/raw/main/ofl/caveat/Caveat%5Bwght%5D.ttf" -o /opt/carousel-fonts/Caveat-Variable.ttf || true) \
+    && (curl -fsSL "https://github.com/google/fonts/raw/main/ofl/spacegrotesk/SpaceGrotesk%5Bwght%5D.ttf" -o /opt/carousel-fonts/SpaceGrotesk-Variable.ttf || true) \
+    && (curl -fsSL "https://github.com/google/fonts/raw/main/ofl/plusjakartasans/PlusJakartaSans%5Bwght%5D.ttf" -o /opt/carousel-fonts/PlusJakartaSans-Variable.ttf || true) \
+    && printf '#!/bin/sh\nexec /opt/carousel-venv/bin/python /usr/local/bin/carousel-cutout.py "$@"\n' > /usr/local/bin/carousel-cutout-cli \
+    && mv /usr/local/bin/carousel-cutout /usr/local/bin/carousel-cutout.py \
+    && mv /usr/local/bin/carousel-cutout-cli /usr/local/bin/carousel-cutout \
+    && chmod -R a+rX /opt/carousel-tools /opt/carousel-venv /opt/carousel-fonts /opt/carousel-u2net /opt/carousel-skills
+
 RUN mkdir -p /opt/video-tools \
     && cp /opt/video-skills/CAPABILITIES.json /opt/video-tools/CAPABILITIES.json \
-    && sed -i 's/\r$//' /usr/local/bin/tts-generate /usr/local/bin/whisper-transcribe /usr/local/bin/enhance-media /usr/local/bin/sfx-synth /usr/local/bin/render-final /usr/local/bin/run-job.sh \
+    && sed -i 's/\r$//' /usr/local/bin/tts-generate /usr/local/bin/whisper-transcribe /usr/local/bin/enhance-media /usr/local/bin/sfx-synth /usr/local/bin/render-final /usr/local/bin/carousel-cutout.py /usr/local/bin/render-carousel-deck /usr/local/bin/run-job.sh \
     && printf '#!/bin/sh\nexec /opt/motion-venv/bin/manim "$@"\n' > /usr/local/bin/manim \
     && printf '#!/bin/sh\nexec /opt/motion-venv/bin/python "$@"\n' > /usr/local/bin/motion-python \
-    && chmod +x /usr/local/bin/tts-generate /usr/local/bin/whisper-transcribe /usr/local/bin/enhance-media /usr/local/bin/sfx-synth /usr/local/bin/render-final /usr/local/bin/run-job.sh /usr/local/bin/manim /usr/local/bin/motion-python \
+    && chmod +x /usr/local/bin/tts-generate /usr/local/bin/whisper-transcribe /usr/local/bin/enhance-media /usr/local/bin/sfx-synth /usr/local/bin/render-final /usr/local/bin/carousel-cutout /usr/local/bin/render-carousel-deck /usr/local/bin/run-job.sh /usr/local/bin/manim /usr/local/bin/motion-python \
     && chmod -R a+rX /opt/video-skills /opt/video-tools
 
 USER renderuser

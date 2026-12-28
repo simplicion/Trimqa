@@ -113,6 +113,8 @@ export async function destroyProjectCompletely(params: {
         jobs,
         styles,
         characters,
+        carouselTemplates,
+        carouselSessions,
         posts,
         calendars,
         sharedItems,
@@ -140,6 +142,14 @@ export async function destroyProjectCompletely(params: {
         db.videoAgentCharacter?.findMany?.({
             where: { projectId, userId },
             select: { id: true, previewImageKey: true, previewImageUrl: true },
+        }).catch(() => []) ?? [],
+        db.carouselTemplate?.findMany?.({
+            where: { projectId, userId },
+            select: { id: true, referenceImageUrlsJson: true, previewSlideUrlsJson: true },
+        }).catch(() => []) ?? [],
+        db.carouselRenderSession?.findMany?.({
+            where: { projectId, userId },
+            select: { id: true, pdfKey: true, pdfUrl: true, slideUrlsJson: true, referenceAssetUrlsJson: true, stockAssetsJson: true },
         }).catch(() => []) ?? [],
         db.socialPost?.findMany?.({
             where: { projectId, userId },
@@ -192,6 +202,17 @@ export async function destroyProjectCompletely(params: {
     for (const ch of characters) {
         if (ch.previewImageKey) r2Targets.add(String(ch.previewImageKey));
         collectR2CandidatesFromUnknown(ch.previewImageUrl, r2Targets);
+    }
+    for (const ct of carouselTemplates) {
+        collectR2CandidatesFromUnknown(ct.referenceImageUrlsJson, r2Targets);
+        collectR2CandidatesFromUnknown(ct.previewSlideUrlsJson, r2Targets);
+    }
+    for (const cs of carouselSessions) {
+        if (cs.pdfKey) r2Targets.add(String(cs.pdfKey));
+        collectR2CandidatesFromUnknown(cs.pdfUrl, r2Targets);
+        collectR2CandidatesFromUnknown(cs.slideUrlsJson, r2Targets);
+        collectR2CandidatesFromUnknown(cs.referenceAssetUrlsJson, r2Targets);
+        collectR2CandidatesFromUnknown(cs.stockAssetsJson, r2Targets);
     }
     for (const p of posts) {
         collectR2CandidatesFromUnknown(p.mediaUrls, r2Targets);
@@ -247,6 +268,9 @@ export async function destroyProjectCompletely(params: {
     const deletedRenderJobs = await safeDeleteMany(db.videoRenderJob, { projectId, userId });
     const deletedStyles = await safeDeleteMany(db.videoAgentStyle, { projectId, userId });
     await safeDeleteMany(db.videoAgentCharacter, { projectId, userId });
+    const deletedCarouselTemplates = await safeDeleteMany(db.carouselTemplate, { projectId, userId });
+    await safeDeleteMany(db.carouselRenderSession, { projectId, userId });
+    await safeDeleteMany(db.carouselPerformanceRecord, { projectId, userId });
     const deletedSkills = await safeDeleteMany(db.videoAgentSkill, { projectId, userId });
     const deletedAgentAccounts = await safeDeleteMany(db.userVideoAgentAccount, { projectId, userId });
 

@@ -8,6 +8,7 @@ import '../../core/util/json.dart';
 import '../../core/widgets/common.dart';
 import '../../core/widgets/platform_brand_icon.dart';
 import '../../data/models/platform.dart';
+import '../shared_content/carousel_template_picker_sheet.dart';
 
 /// Settings & activity screen for Automated Carousel & Text Post publishing.
 /// Every platform checkbox is strictly driven by `/api/v1/social-media/projects/:id/automation/capabilities`
@@ -424,8 +425,27 @@ class _ContentAutomationScreenState extends ConsumerState<ContentAutomationScree
                             onChanged: (v) => setState(() => _slideCount = v.round()),
                           ),
                           const SizedBox(height: 4),
-                          const Text('Design Theme', style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600)),
-                          const SizedBox(height: 6),
+                          Row(
+                            children: [
+                              const Expanded(
+                                child: Text('Design Theme', style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600)),
+                              ),
+                              TextButton.icon(
+                                onPressed: () async {
+                                  final picked = await showCarouselTemplatePickerV2(
+                                    context,
+                                    currentTemplateId: _designPresetId,
+                                  );
+                                  if (picked != null && mounted) {
+                                    setState(() => _designPresetId = picked.archetypeKey == 'custom_html' ? picked.id : picked.archetypeKey);
+                                  }
+                                },
+                                icon: const Icon(Icons.view_carousel_outlined, size: 16),
+                                label: const Text('Browse Gallery', style: TextStyle(fontSize: 12)),
+                              ),
+                            ],
+                          ),
+                          const SizedBox(height: 4),
                           Wrap(
                             spacing: 6,
                             runSpacing: 6,

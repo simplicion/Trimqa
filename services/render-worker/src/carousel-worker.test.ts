@@ -1,0 +1,112 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import test from 'node:test';
+import {
+    buildDeterministicFallbackDeck,
+    fetchHostStockAssets,
+    pickCarouselAccount,
+    processCarouselSession,
+} from './carousel-worker';
+
+test('pickCarouselAccount respects quota exclusion, isDefault, and providerPriorityRank', () => {
+    const now = new Date('2026-12-28T00:00:00Z');
+    const accounts = [
+        { id: 'acc_devin', provider: 'DEVIN', status: 'CONNECTED', isDefault: false, quotaExhaustedAt: null },
+        { id: 'acc_claude', provider: 'CLAUDE_CODE', status: 'CONNECTED', isDefault: false, quotaExhaustedAt: null },
+        {
+            id: 'acc_agy_exhausted',
+            provider: 'ANTIGRAVITY',
+            status: 'CONNECTED',
+            isDefault: true,
+            quotaExhaustedAt: new Date('2026-12-27T23:55:00Z'),
+            quotaResetAt: new Date('2026-12-28T01:00:00Z'),
+        },
+        { id: 'acc_kilo_default', provider: 'KILO_CODE', status: 'CONNECTED', isDefault: true, quotaExhaustedAt: null },
+    ];
+
+    const picked = pickCarouselAccount(accounts, new Set(), now);
+    assert.equal(picked?.id, 'acc_kilo_default');
+
+    const second = pickCarouselAccount(accounts, new Set(['acc_kilo_default']), now);
+    assert.equal(second?.id, 'acc_claude');
+
+    const none = pickCarouselAccount(accounts, new Set(['acc_kilo_default', 'acc_claude', 'acc_devin']), now);
+    assert.equal(none, null);
+});
+
+test('buildDeterministicFallbackDeck produces exact slide counts and XSS-escaped HTML for flagship archetypes', () => {
+    const colorBlock = buildDeterministicFallbackDeck({
+        topicOrPrompt: 'Market Value <script>alert(1)</script>',
+        archetypeKey: 'business_colorblock_cutout',
+        slideCount: 6,
+        format: 'portrait',
+        brandName: 'Sipaling',
+        handle: '@sipaling',
+        accentColor: '#311B92',
+        secondaryColor: '#B8EB48',
+        stockAssets: [],
+    });
+
+    assert.equal(colorBlock.slides.length, 6);
+    assert.ok(colorBlock.globalCss.includes('#311B92'));
+    assert.ok(colorBlock.slides[0].html.includes('&lt;script&gt;alert(1)&lt;/script&gt;'));
+    assert.ok(!colorBlock.slides[0].html.includes('<script>'));
+
+    const scrapbook = buildDeterministicFallbackDeck({
+        topicOrPrompt: 'Why You Should Start Journaling',
+        archetypeKey: 'scrapbook_collage_panoramic',
+        slideCount: 5,
+        format: 'square',
+        brandName: 'MindNotes',
+        handle: '@mindnotes',
+        accentColor: '#FDE047',
+        secondaryColor: '#0F766E',
+        stockAssets: [],
+    });
+
+    assert.equal(scrapbook.slides.length, 5);
+    assert.ok(scrapbook.slides[0].html.includes('clip'));
+    assert.ok(scrapbook.slides[0].html.includes('sheet'));
+});
+
+test('fetchHostStockAssets deduplicates avoidIds and handles missing keys gracefully', async () => {
+    const tmp = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'car-stock-test-'));
+    try {
+        const res = await fetchHostStockAssets({
+            query: 'studio desk',
+            count: 0,
+            orientation: 'portrait',
+            assetsDir: tmp,
+            referenceUrls: [],
+        });
+        assert.deepEqual(res.stockAssets, []);
+        assert.deepEqual(res.referenceAssets, []);
+    } finally {
+        await fs.promises.rm(tmp, { recursive: true, force: true });
+    }
+});
+
+test('processCarouselSession fails safely via updateMany without P2025 when project/session missing', async () => {
+    const updates: any[] = [];
+    const fakePrisma = {
+        carouselRenderSession: {
+            updateMany: async (args: any) => {
+                updates.push(args);
+                return { count: 0 };
+            },
+        },
+    };
+    await processCarouselSession(fakePrisma, {
+        id: 'missing-session',
+        userId: 'u_1',
+        projectId: 'p_1',
+        kind: 'render_carousel',
+        mode: 'topic',
+        topicOrPrompt: 'Test isolation',
+        format: 'portrait',
+        slideCount: 4,
+    });
+    assert.ok(updates.length >= 1);
+});

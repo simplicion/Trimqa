@@ -56,14 +56,73 @@ class SharedContentTab extends ConsumerStatefulWidget {
 }
 
 class _SharedContentTabState extends ConsumerState<SharedContentTab> {
+  final TextEditingController _searchCtl = TextEditingController();
+  String _search = '';
   String _platform = 'all';
   String _status = 'all';
+  bool _selectMode = false;
+  final Set<String> _selectedIds = {};
+  bool _deleting = false;
   Timer? _pollTimer;
 
   @override
   void dispose() {
     _pollTimer?.cancel();
+    _searchCtl.dispose();
     super.dispose();
+  }
+
+  InputDecoration _dropdownDecoration(String label) => InputDecoration(
+        labelText: label,
+        labelStyle: TextStyle(fontSize: 11.5, color: AppTheme.textMuted),
+        isDense: true,
+        contentPadding: const EdgeInsets.symmetric(horizontal: 10, vertical: 9),
+        filled: true,
+        fillColor: AppTheme.surfaceElevated,
+        border: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(10),
+          borderSide: BorderSide(color: AppTheme.borderSubtle),
+        ),
+        enabledBorder: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(10),
+          borderSide: BorderSide(color: AppTheme.borderSubtle),
+        ),
+        focusedBorder: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(10),
+          borderSide: BorderSide(color: AppTheme.primary.withValues(alpha: 0.7)),
+        ),
+      );
+
+  Future<void> _deleteSelectedItems() async {
+    if (_selectedIds.isEmpty) return;
+    final count = _selectedIds.length;
+    final ok = await confirm(
+      context,
+      title: 'Delete $count shared ${count == 1 ? 'item' : 'items'}?',
+      message: 'Selected shared links and repurposed outputs will be permanently deleted.',
+      action: 'Delete ($count)',
+      destructive: true,
+    );
+    if (!ok || !mounted) return;
+    setState(() => _deleting = true);
+    try {
+      final api = ref.read(apiClientProvider);
+      final ids = _selectedIds.toList();
+      final res = await api.post(
+        '/api/v1/social-media/shared-content/bulk-delete',
+        body: {'projectId': widget.projectId, 'ids': ids},
+      );
+      final deleted = (res['deletedCount'] as num?)?.toInt() ?? ids.length;
+      _selectedIds.clear();
+      _selectMode = false;
+      ref.invalidate(sharedContentListProvider(widget.projectId));
+      ref.invalidate(projectDashboardProvider(widget.projectId));
+      if (mounted) showSuccess(context, 'Deleted $deleted shared ${deleted == 1 ? 'item' : 'items'}');
+    } catch (e) {
+      if (mounted) showError(context, 'Could not delete selected items: ${errorText(e)}');
+    } finally {
+      if (mounted) setState(() => _deleting = false);
+    }
   }
 
   void _ensurePolling(List<SharedContentItem> items) {
@@ -152,54 +211,153 @@ class _SharedContentTabState extends ConsumerState<SharedContentTab> {
   @override
   Widget build(BuildContext context) {
     final asyncItems = ref.watch(sharedContentListProvider(widget.projectId));
+    final allItems = asyncItems.valueOrNull ?? const <SharedContentItem>[];
+    final filteredPreview = _filterItems(allItems);
+    final selectableIds = filteredPreview.map((i) => i.id).toList();
+    final allSelected =
+        selectableIds.isNotEmpty && selectableIds.every(_selectedIds.contains);
 
     return Stack(
       children: [
         Column(
           children: [
-            SingleChildScrollView(
-              scrollDirection: Axis.horizontal,
-              padding: const EdgeInsets.fromLTRB(16, 12, 16, 6),
-              child: Row(
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 10, 16, 8),
+              child: Column(
                 children: [
-                  for (final p in const [
-                    ('all', 'All'),
-                    ('youtube', 'YouTube'),
-                    ('instagram', 'Instagram'),
-                    ('facebook', 'Facebook'),
-                    ('linkedin', 'LinkedIn'),
-                  ])
-                    Padding(
-                      padding: const EdgeInsets.only(right: 8),
-                      child: ChoiceChip(
-                        label: Text(p.$2),
-                        selected: _platform == p.$1,
-                        onSelected: (_) => setState(() => _platform = p.$1),
+                  TextField(
+                    key: const Key('shared.searchInput'),
+                    controller: _searchCtl,
+                    style: const TextStyle(fontSize: 13.5),
+                    onChanged: (v) => setState(() => _search = v.trim().toLowerCase()),
+                    decoration: searchFieldDecoration(
+                      'Search shared content',
+                      showClear: _search.isNotEmpty,
+                      onClear: () {
+                        _searchCtl.clear();
+                        setState(() => _search = '');
+                      },
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: DropdownButtonFormField<String>(
+                          key: const Key('shared.platformDropdown'),
+                          initialValue: _platform,
+                          isExpanded: true,
+                          style: TextStyle(fontSize: 12.5, color: AppTheme.textPrimary),
+                          decoration: _dropdownDecoration('Platform'),
+                          items: const [
+                            DropdownMenuItem(value: 'all', child: Text('All Platforms')),
+                            DropdownMenuItem(value: 'youtube', child: Text('YouTube')),
+                            DropdownMenuItem(value: 'instagram', child: Text('Instagram')),
+                            DropdownMenuItem(value: 'facebook', child: Text('Facebook')),
+                            DropdownMenuItem(value: 'linkedin', child: Text('LinkedIn')),
+                          ],
+                          onChanged: (v) => setState(() => _platform = v ?? 'all'),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: DropdownButtonFormField<String>(
+                          key: const Key('shared.statusDropdown'),
+                          initialValue: _status,
+                          isExpanded: true,
+                          style: TextStyle(fontSize: 12.5, color: AppTheme.textPrimary),
+                          decoration: _dropdownDecoration('Status'),
+                          items: const [
+                            DropdownMenuItem(value: 'all', child: Text('All Status')),
+                            DropdownMenuItem(value: 'processing', child: Text('Processing')),
+                            DropdownMenuItem(value: 'ready', child: Text('Ready')),
+                            DropdownMenuItem(value: 'repurposed', child: Text('Repurposed')),
+                            DropdownMenuItem(value: 'awaiting_vision_bridge', child: Text('Bridge')),
+                            DropdownMenuItem(value: 'failed', child: Text('Failed')),
+                          ],
+                          onChanged: (v) => setState(() => _status = v ?? 'all'),
+                        ),
+                      ),
+                    ],
+                  ),
+                  if (_selectMode) ...[
+                    const SizedBox(height: 8),
+                    Container(
+                      key: const Key('shared.selectionBar'),
+                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                      decoration: BoxDecoration(
+                        color: AppTheme.surfaceElevated,
+                        borderRadius: BorderRadius.circular(10),
+                        border: Border.all(color: AppTheme.borderSubtle),
+                      ),
+                      child: Row(
+                        children: [
+                          Flexible(
+                            child: TextButton(
+                              key: const Key('shared.selectAllBtn'),
+                              style: TextButton.styleFrom(
+                                visualDensity: VisualDensity.compact,
+                                minimumSize: Size.zero,
+                                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+                              ),
+                              onPressed: _deleting
+                                  ? null
+                                  : () => setState(() {
+                                        if (allSelected) {
+                                          _selectedIds.removeAll(selectableIds);
+                                        } else {
+                                          _selectedIds.addAll(selectableIds);
+                                        }
+                                      }),
+                              child: Text(
+                                allSelected
+                                    ? 'Deselect All'
+                                    : 'Select All (${selectableIds.length})',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                              ),
+                            ),
+                          ),
+                          TextButton(
+                            style: TextButton.styleFrom(
+                              visualDensity: VisualDensity.compact,
+                              minimumSize: Size.zero,
+                              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+                            ),
+                            onPressed: _deleting
+                                ? null
+                                : () => setState(() {
+                                      _selectMode = false;
+                                      _selectedIds.clear();
+                                    }),
+                            child: const Text('Cancel'),
+                          ),
+                          const Spacer(),
+                          FilledButton.icon(
+                            key: const Key('shared.bulkDeleteBtn'),
+                            onPressed: (_selectedIds.isEmpty || _deleting)
+                                ? null
+                                : _deleteSelectedItems,
+                            style: FilledButton.styleFrom(
+                              backgroundColor: AppTheme.error,
+                              foregroundColor: Colors.white,
+                              visualDensity: VisualDensity.compact,
+                              minimumSize: Size.zero,
+                              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                            ),
+                            icon: const Icon(Icons.delete_outline_rounded, size: 15),
+                            label: Text(
+                              _deleting ? 'Deleting...' : 'Delete (${_selectedIds.length})',
+                              style: const TextStyle(fontSize: 12),
+                            ),
+                          ),
+                        ],
                       ),
                     ),
-                ],
-              ),
-            ),
-            SingleChildScrollView(
-              scrollDirection: Axis.horizontal,
-              padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
-              child: Row(
-                children: [
-                  for (final s in const [
-                    ('all', 'Any status'),
-                    ('processing', 'Processing'),
-                    ('ready', 'Ready'),
-                    ('repurposed', 'Repurposed'),
-                    ('awaiting_vision_bridge', 'Bridge'),
-                  ])
-                    Padding(
-                      padding: const EdgeInsets.only(right: 8),
-                      child: FilterChip(
-                        label: Text(s.$2),
-                        selected: _status == s.$1,
-                        onSelected: (_) => setState(() => _status = s.$1),
-                      ),
-                    ),
+                  ],
                 ],
               ),
             ),
@@ -234,27 +392,21 @@ class _SharedContentTabState extends ConsumerState<SharedContentTab> {
                       }
                     }
                   });
-                  final filtered = items.where((i) {
-                    if (_platform != 'all' && i.sourcePlatform != _platform) return false;
-                    if (_status == 'processing' && !i.isProcessing) return false;
-                    if (_status == 'repurposed' && i.outputs.isEmpty) return false;
-                    if (_status != 'all' && _status != 'processing' && _status != 'repurposed' && i.status != _status) {
-                      return false;
-                    }
-                    return true;
-                  }).toList();
+                  final filtered = _filterItems(items);
 
                   if (filtered.isEmpty) {
                     return RefreshIndicator(
                       onRefresh: () async => ref.invalidate(sharedContentListProvider(widget.projectId)),
                       child: ListView(
                         padding: const EdgeInsets.all(24),
-                        children: const [
-                          SizedBox(height: 48),
+                        children: [
+                          const SizedBox(height: 48),
                           EmptyView(
                             icon: Icons.share_rounded,
-                            title: 'No shared content yet',
-                            message: 'Tap Share inside LinkedIn, Instagram, YouTube, or Facebook and choose Trimqa — or tap + Add Link below.',
+                            title: items.isEmpty ? 'No shared content yet' : 'No matching shared content',
+                            message: items.isEmpty
+                                ? 'Tap Share inside LinkedIn, Instagram, YouTube, or Facebook and choose Trimqa — or tap + Add Link below.'
+                                : 'Try clearing your search or changing Platform / Status filters.',
                           ),
                         ],
                       ),
@@ -271,6 +423,19 @@ class _SharedContentTabState extends ConsumerState<SharedContentTab> {
                         final item = filtered[idx];
                         return _SharedItemCard(
                           item: item,
+                          selectable: _selectMode,
+                          selected: _selectedIds.contains(item.id),
+                          onSelectedChanged: (sel) => setState(() {
+                            if (sel) {
+                              _selectedIds.add(item.id);
+                            } else {
+                              _selectedIds.remove(item.id);
+                            }
+                          }),
+                          onLongPress: () => setState(() {
+                            _selectMode = true;
+                            _selectedIds.add(item.id);
+                          }),
                           onTap: () => showSharedContentDetailSheet(
                             ctx,
                             item: item,
@@ -298,12 +463,42 @@ class _SharedContentTabState extends ConsumerState<SharedContentTab> {
       ],
     );
   }
+
+  List<SharedContentItem> _filterItems(List<SharedContentItem> items) => items.where((i) {
+        if (_platform != 'all' && i.sourcePlatform != _platform) return false;
+        if (_status == 'processing' && !i.isProcessing) return false;
+        if (_status == 'repurposed' && i.outputs.isEmpty) return false;
+        if (_status != 'all' &&
+            _status != 'processing' &&
+            _status != 'repurposed' &&
+            i.status != _status) {
+          return false;
+        }
+        if (_search.isNotEmpty) {
+          final haystack =
+              '${i.title ?? ''} ${i.authorHandle ?? ''} ${i.rawSharedText ?? ''} ${i.sourceUrl ?? ''} ${i.platformLabel} ${i.formatLabel}'
+                  .toLowerCase();
+          if (!haystack.contains(_search)) return false;
+        }
+        return true;
+      }).toList();
 }
 
 class _SharedItemCard extends StatelessWidget {
-  const _SharedItemCard({required this.item, required this.onTap});
+  const _SharedItemCard({
+    required this.item,
+    required this.onTap,
+    this.selectable = false,
+    this.selected = false,
+    this.onSelectedChanged,
+    this.onLongPress,
+  });
   final SharedContentItem item;
   final VoidCallback onTap;
+  final bool selectable;
+  final bool selected;
+  final ValueChanged<bool>? onSelectedChanged;
+  final VoidCallback? onLongPress;
 
   @override
   Widget build(BuildContext context) {
@@ -322,13 +517,30 @@ class _SharedItemCard extends StatelessWidget {
 
     return Card(
       margin: EdgeInsets.zero,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(14),
+        side: BorderSide(
+          color: selected ? AppTheme.primary : AppTheme.borderSubtle,
+          width: selected ? 1.5 : 1,
+        ),
+      ),
       child: InkWell(
         borderRadius: BorderRadius.circular(14),
-        onTap: onTap,
+        onTap: selectable ? () => onSelectedChanged?.call(!selected) : onTap,
+        onLongPress: onLongPress,
         child: Padding(
           padding: const EdgeInsets.all(14),
           child: Row(
             children: [
+              if (selectable) ...[
+                Checkbox(
+                  value: selected,
+                  onChanged: (v) => onSelectedChanged?.call(v == true),
+                  visualDensity: VisualDensity.compact,
+                  materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                ),
+                const SizedBox(width: 6),
+              ],
               Container(
                 width: 48,
                 height: 48,
@@ -1467,7 +1679,9 @@ class _SharedContentDetailSheetState extends ConsumerState<SharedContentDetailSh
                                   } catch (e) {
                                     if (mounted) {
                                       setState(() => _item = prevItem);
-                                      showError(context, 'Retry failed: $e');
+                                      if (context.mounted) {
+                                        showError(context, 'Retry failed: $e');
+                                      }
                                     } else {
                                       showGlobalError('Retry failed: ${errorText(e)}');
                                     }

@@ -15,7 +15,7 @@ import { fenceUntrusted, sanitizeInlineUntrusted } from '@workspace/ai/agent-run
 
 export const MEMORY_KINDS = ['preference', 'proposal_accepted', 'proposal_rejected', 'performance'] as const;
 export type MemoryKind = (typeof MEMORY_KINDS)[number];
-export type MemoryScope = 'director' | 'strategist' | 'all';
+export type MemoryScope = 'director' | 'strategist' | 'creative' | 'all';
 
 export class AgentOsError extends Error {
     constructor(public statusCode: number, public code: string, message: string, public details?: unknown) {
@@ -198,7 +198,7 @@ export class AgentMemoryService {
         if (!r.count) throw new AgentOsError(404, 'MEMORY_NOT_FOUND', 'Memory item not found');
     }
 
-    async buildMemoryContext(projectId: string, userId: string, audience: 'director' | 'strategist', opts: { maxChars?: number } = {}): Promise<string[]> {
+    async buildMemoryContext(projectId: string, userId: string, audience: 'director' | 'strategist' | 'creative', opts: { maxChars?: number } = {}): Promise<string[]> {
         if (!projectId || !userId) return [];
         const rows: AgentMemoryRow[] = await this.db.agentMemory.findMany({
             where: { ...this.scope(projectId, userId) },
@@ -210,7 +210,7 @@ export class AgentMemoryService {
 }
 
 /** Pure formatter (exported for tests). */
-export function formatMemoryContext(rows: AgentMemoryRow[], audience: 'director' | 'strategist', maxChars = 1200): string[] {
+export function formatMemoryContext(rows: AgentMemoryRow[], audience: 'director' | 'strategist' | 'creative', maxChars = 1200): string[] {
     const lines: string[] = [];
     const relevant = (r: AgentMemoryRow) => r.scope === 'all' || r.scope === audience;
     const prefs = rows.filter((r) => r.kind === 'preference' && relevant(r));

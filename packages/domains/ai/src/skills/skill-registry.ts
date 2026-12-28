@@ -86,6 +86,26 @@ const COMPACT_DIRECTIVES: Record<string, { domains: string[]; compact: string }>
         domains: ['carousel'],
         compact: 'Strict carousel flow: Slide 1 hook (<=10w) -> Slide 2 reveal -> Value slides (1 idea/slide) -> Proof -> Single CTA CTA slide matching exact requested slideCount.',
     },
+    'carousel-hook-psychology': {
+        domains: ['carousel'],
+        compact: 'Slide 1 <=10w stopping hook with 1-2 highlight accents + swipe cue; Slide 2 validates promise immediately without fluff.',
+    },
+    'carousel-layout-grammar': {
+        domains: ['carousel', 'static'],
+        compact: 'Safe 64px perimeter margins, >=58px H1, >=26px body, <=45 words/slide, 60/30/10 palette, alternate layout per slide.',
+    },
+    'carousel-stock-cutouts': {
+        domains: ['carousel', 'static'],
+        compact: 'Use zero AI image gen; source deduplicated Pexels/Pixabay/Openverse/Library assets + MIT rembg transparent cutouts with object-fit contain.',
+    },
+    'carousel-qa-critique': {
+        domains: ['carousel'],
+        compact: 'Audit DOM scrollHeight/Width <= canvas, >=4.5:1 contrast, zero edge clipping, zero box overlap before shipping PNG + PDF.',
+    },
+    'carousel-cta-conversion': {
+        domains: ['carousel'],
+        compact: 'Final slide has 1 recap question, 1 primary conversion action aligned with connected platforms, and clean bottom safe padding.',
+    },
     'trend-angle-mining': {
         domains: ['trend', 'reel', 'carousel', 'text'],
         compact: 'Convert signals/notes into audience tension + contrarian insight + actionable payoff without fabricating facts.',
@@ -211,7 +231,7 @@ class SkillRegistryService {
                 if (goal.includes('educat') && s.id === 'plain-script') score += 3;
                 if ((goal.includes('sales') || goal.includes('lead') || brandType === 'company') && s.id === 'pitch') score += 3;
             }
-            if (query.format === 'carousel' && s.id === 'carousel-storytelling') score += 6;
+            if (query.format === 'carousel' && s.id.startsWith('carousel-')) score += 6;
             if (query.format === 'trend' && s.id === 'trend-angle-mining') score += 6;
             if (query.compact && s.id === 'local-slm-json-prompting') score += 5;
             if (plat === 'youtube' && s.id === 'youtube-seo-discovery') score += 6;

@@ -6,6 +6,7 @@ import { SandboxRenderError, runIsolatedRenderJob } from './sandbox-runner';
 import { checkWorkerResources, reportWorkerHeartbeat } from './health-check';
 import { startAuthSessionWorker } from './auth-sessions';
 import { startCharacterGenerationWorker } from './character-generator';
+import { startCarouselWorker } from './carousel-worker';
 import { startLibraryCompressionWorker } from './library-compressor';
 import { parseWorkerQuotaError } from './quota-parser';
 import { getProviderDisplayName, providerPriorityRank } from './adapters/types';
@@ -650,6 +651,7 @@ async function main() {
     void tick();
     const authInterval = startAuthSessionWorker(prisma);
     const characterGenInterval = startCharacterGenerationWorker(prisma);
+    const carouselInterval = startCarouselWorker(prisma);
     const libraryCompInterval = startLibraryCompressionWorker(prisma);
 
     const runHealthCheck = async () => {
@@ -672,6 +674,7 @@ async function main() {
         clearInterval(orphanInterval);
         clearInterval(authInterval);
         clearInterval(characterGenInterval);
+        clearInterval(carouselInterval);
         clearInterval(libraryCompInterval);
         clearInterval(healthInterval);
         if (redisPubClient) {

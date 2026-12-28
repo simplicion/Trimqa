@@ -1,0 +1,117 @@
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:social_studio_mobile/features/shared_content/carousel_slide_renderer.dart';
+import 'package:social_studio_mobile/features/shared_content/carousel_template_detail_sheet.dart';
+import 'package:social_studio_mobile/features/shared_content/carousel_template_picker_sheet.dart';
+import 'package:social_studio_mobile/features/shared_content/carousel_v2_models.dart';
+
+void main() {
+  test('buildOfflineFlagshipTemplatesV2 provides 10 archetypes including screenshot styles with 5-6 slides each', () {
+    final list = buildOfflineFlagshipTemplatesV2();
+    expect(list.length, 10);
+
+    final keys = list.map((e) => e.archetypeKey).toSet();
+    expect(keys.contains('business_colorblock_cutout'), isTrue);
+    expect(keys.contains('scrapbook_collage_panoramic'), isTrue);
+
+    for (final tpl in list) {
+      expect(tpl.sampleSlides.length, greaterThanOrEqualTo(5));
+    }
+  });
+
+  testWidgets('CarouselTemplateDetailSheet supports horizontal 5-6 slide PageView swipe, Favorite star, and Use action', (tester) async {
+    final tpl = buildOfflineFlagshipTemplatesV2().firstWhere(
+      (t) => t.archetypeKey == 'business_colorblock_cutout',
+    );
+    bool? favReturned;
+    CarouselTemplateDetailResult? popped;
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Builder(
+          builder: (ctx) => Scaffold(
+            body: ElevatedButton(
+              onPressed: () async {
+                popped = await showCarouselTemplateDetailSheet(
+                  ctx,
+                  template: tpl,
+                  onToggleFavorite: (next) async {
+                    favReturned = next;
+                    return next;
+                  },
+                );
+              },
+              child: const Text('Open Detail'),
+            ),
+          ),
+        ),
+      ),
+    );
+
+    await tester.tap(find.text('Open Detail'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Swipe to preview slides (1 / 6)'), findsOneWidget);
+    expect(find.text('Do You Know Your Market Value?'), findsOneWidget);
+
+    await tester.drag(find.byKey(const Key('carouselDetail.slidePageView')), const Offset(-320, 0));
+    await tester.pumpAndSettle();
+    expect(find.text('Swipe to preview slides (2 / 6)'), findsOneWidget);
+
+    await tester.tap(find.byKey(const Key('carouselDetail.favoriteBtn')));
+    await tester.pumpAndSettle();
+    expect(favReturned, isTrue);
+
+    await tester.tap(find.byKey(const Key('carouselDetail.useTemplateBtn')));
+    await tester.pumpAndSettle();
+
+    expect(popped?.action, CarouselDetailActionType.useTemplate);
+    expect(popped?.isFavorite, isTrue);
+  });
+
+  testWidgets('CarouselTemplatePickerSheet filters categories, searches, and toggles Custom Reference Builder', (tester) async {
+    await tester.pumpWidget(
+      ProviderScope(
+        child: MaterialApp(
+          home: Builder(
+            builder: (ctx) => Scaffold(
+              body: ElevatedButton(
+                onPressed: () {
+                  showCarouselTemplatePickerV2(ctx, currentTemplateId: 'sys_editorial_bold');
+                },
+                child: const Text('Open Picker'),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+
+    await tester.tap(find.text('Open Picker'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Carousel Templates'), findsOneWidget);
+    expect(find.byKey(const Key('carouselPicker.cat.All')), findsOneWidget);
+    expect(find.byKey(const Key('carouselPicker.cat.Favorites')), findsOneWidget);
+
+    await tester.drag(find.byKey(const Key('carouselPicker.cat.All')), const Offset(-450, 0));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('carouselPicker.cat.Scrapbook')), findsOneWidget);
+
+    await tester.enterText(find.byKey(const Key('carouselPicker.searchField')), 'Journal');
+    await tester.pumpAndSettle();
+    expect(find.text('Journal Scrapbook'), findsOneWidget);
+    expect(find.text('Market Value Cutout'), findsNothing);
+
+    await tester.tap(find.byKey(const Key('carouselPicker.customBtn')));
+    await tester.pumpAndSettle();
+    expect(find.text('Create Custom Template From References'), findsOneWidget);
+    expect(find.byKey(const Key('carouselCustom.galleryBtn')), findsOneWidget);
+    expect(find.byKey(const Key('carouselCustom.libraryBtn')), findsOneWidget);
+
+    // Clear spec verification
+    final spec = CarouselDesignSpec.presets.first;
+    expect(spec.presetId, isNotEmpty);
+  });
+}

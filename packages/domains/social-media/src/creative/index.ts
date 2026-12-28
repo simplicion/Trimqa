@@ -12,3 +12,6 @@ export * from './carousel-compiler';
 export * from './creative.service';
 export * from './thumbnail-compiler';
 export * from './thumbnail-agent';
+export * from './flagship-templates';
+export * from './stock-cutout.service';
+export * from './carousel-learning.service';

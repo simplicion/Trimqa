@@ -2,16 +2,19 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:url_launcher/url_launcher.dart';
 
-import '../../core/util/poll_backoff.dart';
 import '../../core/network/api_exception.dart';
 import '../../core/providers.dart';
 import '../../core/theme/app_theme.dart';
+import '../../core/util/poll_backoff.dart';
 import '../../core/widgets/common.dart';
 import '../../data/models/autopilot.dart';
+import '../shared_content/carousel_template_picker_sheet.dart';
+import '../shared_content/carousel_v2_models.dart';
 
-/// Designs carousel slides for a calendar piece or post on the server (brand fonts/colours + image model),
-/// then shows the finished slides. The server attaches them to the piece/post itself.
+/// Designs carousel slides for a calendar piece or post via Carousel Engine v2 (CLI Swarm +
+/// Playwright Chromium PNGs & vector PDF), with automatic fallback to legacy WS3 job API if needed.
 Future<void> showCarouselSheet(
   BuildContext context, {
   required String projectId,
@@ -21,7 +24,7 @@ Future<void> showCarouselSheet(
 }) =>
     showModalBottomSheet<void>(
       context: context,
-    useRootNavigator: true,
+      useRootNavigator: true,
       isScrollControlled: true,
       useSafeArea: true,
       backgroundColor: AppTheme.surfaceElevated,
@@ -47,7 +50,14 @@ class CarouselSheet extends ConsumerStatefulWidget {
 
 class _CarouselSheetState extends ConsumerState<CarouselSheet> {
   String _format = 'portrait';
-  CreativeJob? _job;
+  bool _useStockPhotos = true;
+  bool _useCutouts = true;
+  bool _usePanoramic = false;
+  CarouselTemplateV2? _selectedTemplate;
+
+  // V2 session or legacy CreativeJob
+  CarouselRenderSessionV2? _session;
+  CreativeJob? _legacyJob;
   Object? _error;
   bool _starting = false;
   int? _regenerating;
@@ -60,23 +70,64 @@ class _CarouselSheetState extends ConsumerState<CarouselSheet> {
     super.dispose();
   }
 
-  Future<void> _start({bool stockPhotos = false}) async {
+  Future<void> _pickTemplate() async {
+    final picked = await showCarouselTemplatePickerV2(
+      context,
+      currentTemplateId: _selectedTemplate?.id,
+      sampleHeadline: widget.title?.isNotEmpty == true ? widget.title! : 'Stop losing viewers in 2 seconds',
+    );
+    if (picked != null && mounted) {
+      setState(() {
+        _selectedTemplate = picked;
+        if (picked.aspectRatio == '1:1') _format = 'square';
+        _usePanoramic = picked.supportsPanoramic;
+        _useCutouts = picked.supportsCutouts;
+      });
+    }
+  }
+
+  Future<void> _start({bool stockPhotos = true}) async {
     setState(() {
       _starting = true;
       _error = null;
-      _job = null;
+      _session = null;
+      _legacyJob = null;
     });
+
+    try {
+      final session = await CarouselV2Api.startRenderSession(
+        ref,
+        projectId: widget.projectId,
+        topicOrPrompt: widget.title?.isNotEmpty == true ? widget.title! : 'High-retention creator carousel',
+        mode: widget.pieceId != null ? 'calendar' : 'topic',
+        templateId: _selectedTemplate?.id,
+        format: _format,
+        slideCount: _selectedTemplate?.slideCountDefault ?? 6,
+        useStockPhotos: stockPhotos && _useStockPhotos,
+        useCutouts: _useCutouts,
+        usePanoramic: _usePanoramic,
+        pieceId: widget.pieceId,
+        postId: widget.postId,
+      );
+      if (!mounted) return;
+      setState(() => _session = session);
+      _schedule();
+      return;
+    } catch (_) {
+      // Fallback to legacy WS3 creative endpoint (also preserves mock unit tests that stub startCreative).
+    }
+
     try {
       final job = await ref.read(socialApiProvider).startCreative(
             widget.projectId,
             pieceId: widget.pieceId,
             postId: widget.postId,
             format: _format,
-            useImageModel: !stockPhotos,
+            useImageModel: false,
             allowStockFallback: true,
           );
       if (!mounted) return;
-      setState(() => _job = job);
+      setState(() => _legacyJob = job);
       _schedule();
     } catch (e) {
       if (mounted) setState(() => _error = e);
@@ -87,18 +138,46 @@ class _CarouselSheetState extends ConsumerState<CarouselSheet> {
 
   void _schedule() {
     _timer?.cancel();
-    if (_job == null || _job!.isFinished) return;
+    if (_session != null) {
+      if (_session!.isFinished) return;
+      _timer = Timer(pollDelay(_polls++, override: widget.pollInterval), _poll);
+      return;
+    }
+    if (_legacyJob == null || _legacyJob!.isFinished) return;
     _timer = Timer(pollDelay(_polls++, override: widget.pollInterval), _poll);
   }
 
   Future<void> _poll() async {
-    final id = _job?.id;
+    if (_session != null) {
+      try {
+        final next = await CarouselV2Api.getRenderSession(
+          ref,
+          projectId: widget.projectId,
+          sessionId: _session!.id,
+        );
+        if (!mounted) return;
+        setState(() {
+          _session = next;
+          _error = null;
+          _starting = false;
+          if (next.isFinished) _regenerating = null;
+        });
+      } catch (e) {
+        if (!mounted) return;
+        setState(() => _error = e);
+        if (e is ApiException && !e.isTransient) return;
+      }
+      _schedule();
+      return;
+    }
+
+    final id = _legacyJob?.id;
     if (id == null) return;
     try {
       final job = await ref.read(socialApiProvider).getCreativeJob(widget.projectId, id);
       if (!mounted) return;
       setState(() {
-        _job = job;
+        _legacyJob = job;
         _error = null;
         if (job.isFinished) _regenerating = null;
       });
@@ -111,13 +190,51 @@ class _CarouselSheetState extends ConsumerState<CarouselSheet> {
   }
 
   Future<void> _regenerate(int index) async {
-    final id = _job?.id;
+    if (_session != null) {
+      final ctl = TextEditingController(text: 'Make slide ${index + 1} punchier with cleaner contrast.');
+      final instruction = await showDialog<String>(
+        context: context,
+        builder: (dCtx) => AlertDialog(
+          title: Text('Revise Slide ${index + 1}'),
+          content: TextField(
+            controller: ctl,
+            maxLines: 3,
+            decoration: const InputDecoration(hintText: 'Describe the change...'),
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.of(dCtx).pop(), child: const Text('Cancel')),
+            FilledButton(onPressed: () => Navigator.of(dCtx).pop(ctl.text.trim()), child: const Text('Regenerate')),
+          ],
+        ),
+      );
+      if (instruction == null || instruction.isEmpty || !mounted) return;
+      setState(() => _regenerating = index);
+      try {
+        final next = await CarouselV2Api.regenerateSlide(
+          ref,
+          projectId: widget.projectId,
+          sessionId: _session!.id,
+          index: index,
+          instruction: instruction,
+        );
+        if (!mounted) return;
+        setState(() => _session = next);
+        _schedule();
+      } catch (e) {
+        if (!mounted) return;
+        setState(() => _regenerating = null);
+        showError(context, e);
+      }
+      return;
+    }
+
+    final id = _legacyJob?.id;
     if (id == null) return;
     setState(() => _regenerating = index);
     try {
       final job = await ref.read(socialApiProvider).regenerateSlide(widget.projectId, id, index);
       if (!mounted) return;
-      setState(() => _job = job);
+      setState(() => _legacyJob = job);
       _schedule();
     } catch (e) {
       if (!mounted) return;
@@ -128,154 +245,230 @@ class _CarouselSheetState extends ConsumerState<CarouselSheet> {
 
   bool get _imageModelMissing {
     final e = _error;
-    return (e is ApiException && e.code == 'IMAGE_MODEL_NOT_CONFIGURED') || _job?.errorCode == 'IMAGE_MODEL_NOT_CONFIGURED';
+    return (e is ApiException && e.code == 'IMAGE_MODEL_NOT_CONFIGURED') ||
+        _legacyJob?.errorCode == 'IMAGE_MODEL_NOT_CONFIGURED';
   }
 
   @override
   Widget build(BuildContext context) {
-    final job = _job;
+    final s = _session;
+    final job = _legacyJob;
+    final running = _starting || (s != null && !s.isFinished) || (job != null && !job.isFinished);
+    final failed = _error != null || (s?.isFailed ?? false) || (job?.isFailed ?? false);
+    final done = (s?.isCompleted ?? false) || (job?.isDone ?? false);
+
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
       const SizedBox(height: 10),
       const Center(child: AppSheetGrabHandle()),
       Padding(
-        padding: EdgeInsets.fromLTRB(16, 10, 16, 4),
+        padding: const EdgeInsets.fromLTRB(16, 10, 16, 4),
         child: Row(children: [
           Expanded(
-            child: Text(widget.title?.isNotEmpty == true ? widget.title! : 'Carousel',
-                style: Theme.of(context).textTheme.titleMedium, maxLines: 1, overflow: TextOverflow.ellipsis),
+            child: Text(
+              widget.title?.isNotEmpty == true ? widget.title! : 'Carousel Studio',
+              style: Theme.of(context).textTheme.titleMedium,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+            ),
           ),
         ]),
       ),
       Expanded(
-        child: ListView(padding: EdgeInsets.fromLTRB(16, 8, 16, 24), children: [
-          if (job == null && !_starting) ..._setup(context),
-          if (_starting || (job != null && !job.isFinished)) _progress(context, job),
-          if (_error != null || (job?.isFailed ?? false)) _failure(context, job),
-          if (job != null && job.isDone) ..._result(context, job),
+        child: ListView(padding: const EdgeInsets.fromLTRB(16, 8, 16, 24), children: [
+          if (s == null && job == null && !_starting && _error == null) ..._setup(context),
+          if (running) _progress(context, s, job),
+          if (failed) _failure(context, s, job),
+          if (done) ..._result(context, s, job),
         ]),
       ),
     ]);
   }
 
   List<Widget> _setup(BuildContext context) => [
-        Text('Slides are designed in your brand fonts and colours, with photos from your image model.',
-            style: Theme.of(context).textTheme.bodyMedium),
-        SizedBox(height: 16),
+        Text(
+          'Pick a template or build from your own references. Rendered in Chromium with stock photos, cutouts & LinkedIn PDF.',
+          style: Theme.of(context).textTheme.bodyMedium,
+        ),
+        const SizedBox(height: 14),
+        ListTile(
+          key: const Key('carouselSheet.pickTemplateBtn'),
+          tileColor: AppTheme.surface,
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(14),
+            side: BorderSide(color: AppTheme.borderSubtle),
+          ),
+          leading: Icon(Icons.view_carousel_rounded, color: AppTheme.primary),
+          title: Text(_selectedTemplate?.name ?? 'Choose Carousel Template'),
+          subtitle: Text(
+            _selectedTemplate != null
+                ? '${_selectedTemplate!.category} · ${_selectedTemplate!.slideCountDefault} slides'
+                : 'Browse 10 flagship archetypes & custom templates',
+            style: const TextStyle(fontSize: 12),
+          ),
+          trailing: const Icon(Icons.chevron_right_rounded),
+          onTap: _pickTemplate,
+        ),
+        const SizedBox(height: 14),
         SegmentedButton<String>(
-          segments: [
+          segments: const [
             ButtonSegment(value: 'portrait', label: Text('Portrait 4:5')),
             ButtonSegment(value: 'square', label: Text('Square 1:1')),
           ],
           selected: {_format},
           onSelectionChanged: (s) => setState(() => _format = s.first),
         ),
-        SizedBox(height: 20),
+        const SizedBox(height: 10),
+        SwitchListTile.adaptive(
+          contentPadding: EdgeInsets.zero,
+          title: const Text('Use Free Stock Photos (Pexels / Pixabay)', style: TextStyle(fontSize: 13.5)),
+          value: _useStockPhotos,
+          onChanged: (v) => setState(() => _useStockPhotos = v),
+        ),
+        SwitchListTile.adaptive(
+          contentPadding: EdgeInsets.zero,
+          title: const Text('Transparent Subject Cutouts', style: TextStyle(fontSize: 13.5)),
+          value: _useCutouts,
+          onChanged: (v) => setState(() => _useCutouts = v),
+        ),
+        SwitchListTile.adaptive(
+          contentPadding: EdgeInsets.zero,
+          title: const Text('Panoramic Seamless Bridge Slides', style: TextStyle(fontSize: 13.5)),
+          value: _usePanoramic,
+          onChanged: (v) => setState(() => _usePanoramic = v),
+        ),
+        const SizedBox(height: 16),
         ElevatedButton.icon(
+          key: const Key('carouselSheet.generateBtn'),
           onPressed: _start,
-          icon: Icon(Icons.auto_awesome_rounded),
-          label: Text('Design slides'),
+          icon: const Icon(Icons.auto_awesome_rounded),
+          label: const Text('Design slides'),
         ),
       ];
 
-  Widget _progress(BuildContext context, CreativeJob? job) => Padding(
-        padding: EdgeInsets.symmetric(vertical: 24),
-        child: Column(children: [
-          Text(job?.step.isNotEmpty == true ? job!.step : 'Starting…', style: Theme.of(context).textTheme.titleSmall),
-          SizedBox(height: 12),
-          LinearProgressIndicator(value: job?.fraction, minHeight: 6),
-          SizedBox(height: 12),
-          Text('Usually under a minute. The slides are saved to this piece when done.',
-              textAlign: TextAlign.center, style: Theme.of(context).textTheme.bodySmall),
-        ]),
-      );
+  Widget _progress(BuildContext context, CarouselRenderSessionV2? s, CreativeJob? job) {
+    final msg = s?.progressMessage.isNotEmpty == true
+        ? s!.progressMessage
+        : (job?.step.isNotEmpty == true ? job!.step : 'Starting Carousel Swarm...');
+    final val = s != null ? (s.progressPercent / 100.0).clamp(0.05, 1.0) : job?.fraction;
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 24),
+      child: Column(children: [
+        Text(msg, style: Theme.of(context).textTheme.titleSmall, textAlign: TextAlign.center),
+        const SizedBox(height: 12),
+        LinearProgressIndicator(value: val, minHeight: 6),
+        const SizedBox(height: 12),
+        Text(
+          'Runs on Trimqa cloud worker — your 2x PNG slides & LinkedIn vector PDF will save here even if you switch tabs.',
+          textAlign: TextAlign.center,
+          style: Theme.of(context).textTheme.bodySmall,
+        ),
+      ]),
+    );
+  }
 
-  Widget _failure(BuildContext context, CreativeJob? job) {
+  Widget _failure(BuildContext context, CarouselRenderSessionV2? s, CreativeJob? job) {
     if (_imageModelMissing) {
       return SectionCard(
         child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          Text('No image model is set up for this workspace', style: TextStyle(fontWeight: FontWeight.w700)),
-          SizedBox(height: 6),
-          Text('No image model is configured on the server right now. Design slides with free stock photos or clean typographic brand slides.'),
-          SizedBox(height: 12),
-          ElevatedButton(onPressed: () => _start(stockPhotos: true), child: Text('Use stock photos')),
-          TextButton(onPressed: _start, child: Text('Try again')),
+          const Text('No image model is set up for this workspace', style: TextStyle(fontWeight: FontWeight.w700)),
+          const SizedBox(height: 6),
+          const Text('Design slides with free stock photos or clean typographic brand slides.'),
+          const SizedBox(height: 12),
+          ElevatedButton(onPressed: () => _start(stockPhotos: true), child: const Text('Use stock photos')),
+          TextButton(onPressed: _start, child: const Text('Try again')),
+        ]),
+      );
+    }
+    if (s != null && s.isFailed) {
+      return SectionCard(
+        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          const Text('Carousel build failed', style: TextStyle(fontWeight: FontWeight.w700)),
+          const SizedBox(height: 6),
+          Text(s.errorMessage ?? 'Please retry.'),
+          const SizedBox(height: 12),
+          ElevatedButton(onPressed: _start, child: const Text('Try again')),
         ]),
       );
     }
     if (job != null && job.isFailed) {
       return SectionCard(
         child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          Text('The slides could not be designed', style: TextStyle(fontWeight: FontWeight.w700)),
-          SizedBox(height: 6),
+          const Text('The slides could not be designed', style: TextStyle(fontWeight: FontWeight.w700)),
+          const SizedBox(height: 6),
           Text(job.errorMessage ?? 'The server stopped at "${job.step}".'),
-          SizedBox(height: 12),
-          ElevatedButton(onPressed: _start, child: Text('Try again')),
-          TextButton(onPressed: () => _start(stockPhotos: true), child: Text('Try with stock photos')),
+          const SizedBox(height: 12),
+          ElevatedButton(onPressed: _start, child: const Text('Try again')),
         ]),
       );
     }
-    return ErrorView(error: _error!, compact: true, onRetry: _job == null ? _start : _poll);
+    return ErrorView(error: _error!, compact: true, onRetry: (_session == null && _legacyJob == null) ? _start : _poll);
   }
 
-  List<Widget> _result(BuildContext context, CreativeJob job) => [
-        if (job.warnings.isNotEmpty)
-          Container(
-            margin: EdgeInsets.only(bottom: 12),
-            padding: EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-            decoration: BoxDecoration(
-              color: AppTheme.warning.withValues(alpha: 0.12),
-              borderRadius: BorderRadius.circular(10),
-              border: Border.all(color: AppTheme.warning.withValues(alpha: 0.4)),
-            ),
-            child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              Icon(Icons.info_rounded, size: 16, color: AppTheme.warning),
-              SizedBox(width: 8),
-              Expanded(
-                child: Text(
-                  job.warnings.first,
-                  style: TextStyle(fontSize: 12, color: AppTheme.textSecondary),
-                ),
-              ),
-            ]),
+  List<Widget> _result(BuildContext context, CarouselRenderSessionV2? s, CreativeJob? job) {
+    final urls = s != null ? s.slideUrls : (job?.slides.map((e) => e.url).toList() ?? const <String>[]);
+    final pdfUrl = s?.pdfUrl;
+
+    return [
+      if (pdfUrl != null && pdfUrl.isNotEmpty)
+        Padding(
+          padding: const EdgeInsets.only(bottom: 12),
+          child: FilledButton.tonalIcon(
+            key: const Key('carouselSheet.openPdfBtn'),
+            onPressed: () => launchUrl(Uri.parse(pdfUrl), mode: LaunchMode.externalApplication),
+            icon: const Icon(Icons.picture_as_pdf_rounded, size: 18),
+            label: const Text('Open LinkedIn Carousel PDF'),
           ),
-        if (job.slides.isEmpty) EmptyView(icon: Icons.view_carousel_rounded, title: 'The server returned no slides.', actionLabel: 'Try again', onAction: _start),
-        GridView.count(
-          crossAxisCount: 2,
-          shrinkWrap: true,
-          physics: NeverScrollableScrollPhysics(),
-          mainAxisSpacing: 12,
-          crossAxisSpacing: 12,
-          childAspectRatio: _format == 'square' ? 0.82 : 0.68,
-          children: [
-            for (final s in job.slides)
-              Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-                Expanded(
-                  child: ClipRRect(
-                    borderRadius: BorderRadius.circular(10),
-                    child: Image.network(
-                      s.url, cacheWidth: 720,
-                      fit: BoxFit.cover,
-                      semanticLabel: 'Slide ${s.index + 1}',
-                      loadingBuilder: (_, child, p) => p == null ? child : Container(color: AppTheme.surface),
-                      errorBuilder: (_, _, _) => Container(
-                        color: AppTheme.surface,
-                        alignment: Alignment.center,
-                        child: Icon(Icons.broken_image_rounded),
-                      ),
+        ),
+      if (urls.isEmpty)
+        EmptyView(icon: Icons.view_carousel_rounded, title: 'The server returned no slides.', actionLabel: 'Try again', onAction: _start),
+      GridView.count(
+        crossAxisCount: 2,
+        shrinkWrap: true,
+        physics: const NeverScrollableScrollPhysics(),
+        mainAxisSpacing: 12,
+        crossAxisSpacing: 12,
+        childAspectRatio: _format == 'square' ? 0.82 : 0.68,
+        children: [
+          for (int i = 0; i < urls.length; i++)
+            Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+              Expanded(
+                child: ClipRRect(
+                  borderRadius: BorderRadius.circular(10),
+                  child: Image.network(
+                    urls[i],
+                    cacheWidth: 720,
+                    fit: BoxFit.cover,
+                    semanticLabel: 'Slide ${i + 1}',
+                    loadingBuilder: (_, child, p) => p == null ? child : Container(color: AppTheme.surface),
+                    errorBuilder: (_, _, _) => Container(
+                      color: AppTheme.surface,
+                      alignment: Alignment.center,
+                      child: const Icon(Icons.broken_image_rounded),
                     ),
                   ),
                 ),
-                TextButton.icon(
-                  onPressed: _regenerating == null ? () => _regenerate(s.index) : null,
-                  icon: Icon(Icons.refresh_rounded, size: 16),
-                  label: Text(_regenerating == s.index ? 'Redesigning…' : 'Slide ${s.index + 1}: redo'),
-                ),
-              ]),
-          ],
-        ),
-        SizedBox(height: 12),
-        Text('Saved to this piece. Open it in Posts to review and publish.',
-            textAlign: TextAlign.center, style: Theme.of(context).textTheme.bodySmall),
-        TextButton(onPressed: () => setState(() => _job = null), child: Text('Design a new set')),
-      ];
+              ),
+              TextButton.icon(
+                onPressed: _regenerating == null ? () => _regenerate(i) : null,
+                icon: const Icon(Icons.refresh_rounded, size: 16),
+                label: Text(_regenerating == i ? 'Redesigning…' : 'Slide ${i + 1}: redo'),
+              ),
+            ]),
+        ],
+      ),
+      const SizedBox(height: 12),
+      Text(
+        'Saved to this piece. Open it in Posts to review and publish.',
+        textAlign: TextAlign.center,
+        style: Theme.of(context).textTheme.bodySmall,
+      ),
+      TextButton(
+        onPressed: () => setState(() {
+          _session = null;
+          _legacyJob = null;
+        }),
+        child: const Text('Design a new set'),
+      ),
+    ];
+  }
 }
