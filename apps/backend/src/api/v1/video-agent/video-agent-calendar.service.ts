@@ -957,7 +957,7 @@ async function queueVideoAutomationRender(
                         ],
                     },
                 },
-                orderBy: { createdAt: 'desc' },
+                orderBy: { queuedAt: 'desc' },
             })
             .catch(() => null);
 

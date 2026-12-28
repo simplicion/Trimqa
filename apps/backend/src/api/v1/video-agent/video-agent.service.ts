@@ -1306,7 +1306,7 @@ export async function createRenderJob(params: {
                         calendarPieceId: params.calendarPieceId,
                         status: { in: [...ACTIVE_JOB_STATUSES, 'COMPLETED'] },
                     },
-                    orderBy: { createdAt: 'desc' },
+                    orderBy: { queuedAt: 'desc' },
                     select: { id: true, status: true, outputVideoUrl: true },
                 })
                 .catch(() => null);
@@ -1330,7 +1330,7 @@ export async function createRenderJob(params: {
                         ...(scopedProjectId ? { projectId: scopedProjectId } : {}),
                         status: { in: [...ACTIVE_JOB_STATUSES, 'COMPLETED'] },
                     },
-                    orderBy: { createdAt: 'desc' },
+                    orderBy: { queuedAt: 'desc' },
                     take: 40,
                     select: { id: true, status: true, prompt: true, sourceAssetUrls: true, instructions: true, projectId: true },
                 })
