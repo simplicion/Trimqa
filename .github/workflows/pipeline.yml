@@ -13,8 +13,10 @@ on:
       - main
       - master
   schedule:
-    # Daily 02:30 UTC (08:00 IST): Marketing SEO verify + AI Director live nightly eval
+    # Daily 02:30 UTC (08:00 IST): AI Director live nightly eval
     - cron: '30 2 * * *'
+    # Daily 03:30 UTC (09:00 IST): Marketing SEO & AI Discovery check
+    - cron: '30 3 * * *'
   workflow_dispatch:
     inputs:
       deploy_target:
@@ -87,8 +89,11 @@ jobs:
           DIR_SCHED=false
 
           if [ "$EVENT" = "schedule" ]; then
-            SEO_SCHED=true
-            DIR_SCHED=true
+            if [ "${{ github.event.schedule }}" = "30 3 * * *" ]; then
+              SEO_SCHED=true
+            else
+              DIR_SCHED=true
+            fi
           elif [ "$EVENT" = "workflow_dispatch" ] && [ "$TARGET" != "auto" ]; then
             case "$TARGET" in
               all)
@@ -276,8 +281,7 @@ jobs:
       always() && !cancelled() &&
       needs.changes.outputs.backend == 'true' &&
       (needs.ci.result == 'success' || needs.ci.result == 'skipped') &&
-      github.ref == 'refs/heads/production' &&
-      (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+      ((github.event_name == 'push' && github.ref == 'refs/heads/production') || github.event_name == 'workflow_dispatch')
     runs-on: ubuntu-latest
     timeout-minutes: 20
 
@@ -347,7 +351,7 @@ jobs:
             fi
 
             if [ ! -d "/home/ubuntu/180socialstudio/.git" ]; then
-              git clone https://github.com/simplicion/Trimqa.git /home/ubuntu/180socialstudio
+              git -c "http.extraheader=AUTHORIZATION: basic ${GH_AUTH_B64}" clone https://github.com/simplicion/Trimqa.git /home/ubuntu/180socialstudio
             fi
             cd /home/ubuntu/180socialstudio
             git -c "http.extraheader=AUTHORIZATION: basic ${GH_AUTH_B64}" fetch origin production
@@ -394,6 +398,16 @@ jobs:
               services/trend-worker/.venv/bin/pip install --quiet "youtube-transcript-api>=0.6.3,<2" || echo "::warning::trend-worker pip update failed"
             fi
 
+            if [ -d "services/diarize-worker" ] && [ ! -f "services/diarize-worker/.venv/bin/uvicorn" ] && command -v ffmpeg >/dev/null \
+               && grep -q '^HF_TOKEN=' apps/backend/.env 2>/dev/null; then
+              bash services/diarize-worker/setup.sh || echo "::warning::diarize-worker setup failed"
+            fi
+
+            if [ -d "services/align-worker" ] && [ ! -f "services/align-worker/.venv/bin/uvicorn" ] && command -v ffmpeg >/dev/null \
+               && grep -q '^ALIGN_WORKER_URL=' apps/backend/.env 2>/dev/null; then
+              bash services/align-worker/setup.sh || echo "::warning::align-worker setup failed"
+            fi
+
             pm2 startOrReload ecosystem.config.cjs --only 180socialstudio-backend || pm2 start ecosystem.config.cjs --only 180socialstudio-backend
             [ -f "services/trend-worker/.venv/bin/uvicorn" ] && (pm2 startOrReload ecosystem.config.cjs --only 180socialstudio-trend-worker || echo "::warning::trend-worker reload failed")
             [ -f "services/diarize-worker/.venv/bin/uvicorn" ] && (pm2 startOrReload ecosystem.config.cjs --only 180socialstudio-diarize-worker || echo "::warning::diarize-worker reload failed")
@@ -424,8 +438,7 @@ jobs:
       always() && !cancelled() &&
       needs.changes.outputs.render_worker == 'true' &&
       (needs.ci.result == 'success' || needs.ci.result == 'skipped') &&
-      github.ref == 'refs/heads/production' &&
-      (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+      ((github.event_name == 'push' && github.ref == 'refs/heads/production') || github.event_name == 'workflow_dispatch')
     runs-on: ubuntu-latest
     timeout-minutes: 30
 
@@ -518,8 +531,7 @@ jobs:
       - name: Deploy Static Assets to Cloudflare Workers
         if: >-
           needs.changes.outputs.marketing == 'true' &&
-          github.ref == 'refs/heads/production' &&
-          (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+          ((github.event_name == 'push' && github.ref == 'refs/heads/production') || github.event_name == 'workflow_dispatch')
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
@@ -539,8 +551,7 @@ jobs:
     needs: changes
     if: >-
       needs.changes.outputs.android == 'true' &&
-      github.ref == 'refs/heads/production' &&
-      (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+      ((github.event_name == 'push' && github.ref == 'refs/heads/production') || github.event_name == 'workflow_dispatch')
     runs-on: ubuntu-latest
     timeout-minutes: 45
 
