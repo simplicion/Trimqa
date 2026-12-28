@@ -182,6 +182,17 @@ RUN mkdir -p /opt/video-tools \
     && chmod +x /usr/local/bin/tts-generate /usr/local/bin/whisper-transcribe /usr/local/bin/enhance-media /usr/local/bin/sfx-synth /usr/local/bin/hyperframe-render /usr/local/bin/openverse-fetch /usr/local/bin/render-final /usr/local/bin/carousel-cutout /usr/local/bin/render-carousel-deck /usr/local/bin/run-agent-cli /usr/local/bin/run-job.sh /usr/local/bin/manim /usr/local/bin/auto-editor /usr/local/bin/motion-python \
     && chmod -R a+rX /opt/video-skills /opt/video-tools
 
+# Ensure bzip2 + unzip + Block Goose + AWS Kiro CLI (non-root accessible under /usr/local/bin)
+RUN apt-get update && apt-get install -y --no-install-recommends bzip2 unzip \
+    && rm -rf /var/lib/apt/lists/* \
+    && curl -fsSL https://github.com/aaif-goose/goose/releases/download/stable/download_cli.sh | CONFIGURE=false GOOSE_BIN_DIR=/usr/local/bin bash \
+    && (HOME=/root bash -c "curl -fsSL https://cli.kiro.dev/install | bash" </dev/null) \
+    && mv /root/.local/bin/kiro-cli* /usr/local/bin/ \
+    && chmod 755 /usr/local/bin/goose /usr/local/bin/kiro-cli* \
+    && rm -rf /goose-*.tar.bz2 /tmp/* \
+    && goose --version \
+    && kiro-cli --version
+
 USER renderuser
 WORKDIR /workspace/project
 ENTRYPOINT ["/usr/local/bin/run-job.sh"]

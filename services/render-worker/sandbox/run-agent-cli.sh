@@ -80,9 +80,9 @@ case "$PROVIDER" in
   KILO_CODE)
     if command -v kilo >/dev/null 2>&1; then
       if [ -n "${TRIMQA_AGENT_MODEL:-}" ]; then
-        kilo run --standalone --auto --model "$TRIMQA_AGENT_MODEL" "$PROMPT_TEXT" </dev/null
+        kilo run --auto --model "$TRIMQA_AGENT_MODEL" "$PROMPT_TEXT" </dev/null
       else
-        kilo run --standalone --auto "$PROMPT_TEXT" </dev/null
+        kilo run --auto "$PROMPT_TEXT" </dev/null
       fi
       exit $?
     fi
@@ -109,9 +109,9 @@ case "$PROVIDER" in
   OPENCODE)
     if command -v opencode >/dev/null 2>&1; then
       if [ -n "${TRIMQA_AGENT_MODEL:-}" ]; then
-        opencode run --standalone --auto --model "$TRIMQA_AGENT_MODEL" "$PROMPT_TEXT" </dev/null
+        opencode run --auto --model "$TRIMQA_AGENT_MODEL" "$PROMPT_TEXT" </dev/null
       else
-        opencode run --standalone --auto "$PROMPT_TEXT" </dev/null
+        opencode run --auto "$PROMPT_TEXT" </dev/null
       fi
       exit $?
     fi
@@ -137,7 +137,7 @@ case "$PROVIDER" in
     ;;
   MISTRAL_VIBE)
     if command -v vibe >/dev/null 2>&1; then
-      vibe --prompt "$PROMPT_TEXT" --yolo </dev/null
+      vibe --auto-approve --prompt-file "$PROMPT_FILE" </dev/null
       exit $?
     fi
     echo "ERROR: vibe CLI is not installed in sandbox image." >&2; exit 127

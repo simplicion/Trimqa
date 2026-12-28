@@ -415,9 +415,27 @@ test('all 6 expanded free-tier CLI adapters isolate credentials and OpenCode $0 
         assert.equal(vibeMat.env.HOME, '/home/renderuser');
         assert.equal(vibeMat.env.MISTRAL_API_KEY, 'mistral_key_test');
 
-        // Verify Kilo anonymous free sets kilo-auto/free default model cleanly
+        // Verify Kilo anonymous free sets kilo/kilo-auto/free default model cleanly
         const kiloFree = await kiloCodeAdapter.prepareCredentials(tmpRoot, { mode: 'free_tier' }, 'free_tier');
-        assert.equal(kiloFree.env.TRIMQA_AGENT_MODEL, 'kilo-auto/free');
+        assert.equal(kiloFree.env.TRIMQA_AGENT_MODEL, 'kilo/kilo-auto/free');
+
+        // Verify Kilo BYOK OpenRouter seeds ~/.config/kilo/kilo.json & custom/<model>
+        const kiloCustomHome = path.join(tmpRoot, 'kilo_custom_home');
+        const kiloCustomOr = await kiloCodeAdapter.prepareCredentials(
+            kiloCustomHome,
+            {
+                apiKey: 'sk-or-v1-test123456',
+                gatewayId: 'openrouter_free',
+                baseUrl: 'https://openrouter.ai/api/v1',
+                model: 'openrouter/free',
+            },
+            'api_key'
+        );
+        assert.equal(kiloCustomOr.env.TRIMQA_AGENT_MODEL, 'custom/openrouter/free');
+        const kiloCfg = JSON.parse(
+            fs.readFileSync(path.join(kiloCustomHome, '.config', 'kilo', 'kilo.json'), 'utf8')
+        );
+        assert.equal(kiloCfg.provider.custom.options.apiKey, '{env:OPENAI_API_KEY}');
 
         // Verify new BYOK CLI adapters & gateway presets inject isolated envs + seed configs cleanly
         const clineHome = path.join(tmpRoot, 'cline_home');
@@ -464,8 +482,11 @@ test('all 6 expanded free-tier CLI adapters isolate credentials and OpenCode $0 
             'utf8'
         );
         assert.ok(runAgentCliSrc.includes('kiro-cli chat --no-interactive --trust-all-tools'));
-        assert.ok(runAgentCliSrc.includes('kilo run --standalone --auto'));
-        assert.ok(runAgentCliSrc.includes('opencode run --standalone --auto'));
+        assert.ok(runAgentCliSrc.includes('kilo run --auto'));
+        assert.ok(!runAgentCliSrc.includes('kilo run --standalone'));
+        assert.ok(runAgentCliSrc.includes('opencode run --auto'));
+        assert.ok(!runAgentCliSrc.includes('opencode run --standalone'));
+        assert.ok(runAgentCliSrc.includes('vibe --auto-approve --prompt-file'));
 
         const gooseHome = path.join(tmpRoot, 'goose_home');
         const gooseNim = await gooseCliAdapter.prepareCredentials(

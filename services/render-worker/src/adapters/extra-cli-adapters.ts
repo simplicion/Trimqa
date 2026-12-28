@@ -242,8 +242,43 @@ export const kiloCodeAdapter = createCliAdapter({
     tarPrefix: 'kilo',
     apiKeyEnvNames: ['KILOCODE_API_KEY', 'KILO_API_KEY'],
     allowFreeTierWithoutSecret: true,
-    freeTierDefaultModel: 'kilo-auto/free',
+    freeTierDefaultModel: 'kilo/kilo-auto/free',
     captureTarOnHomeAuth: true,
+    resolveExtraEnv: (_apiKey, bundle): Record<string, string> => {
+        const model = typeof bundle.model === 'string' ? bundle.model.trim() : '';
+        const baseUrl = typeof bundle.baseUrl === 'string' ? bundle.baseUrl.trim() : '';
+        if (baseUrl && model) {
+            return { TRIMQA_AGENT_MODEL: model.startsWith('custom/') ? model : `custom/${model}` };
+        }
+        return {};
+    },
+    seedHomeFiles: (homeDir, bundle, authMode) => {
+        const model = typeof bundle.model === 'string' ? bundle.model.trim() : '';
+        const baseUrl = typeof bundle.baseUrl === 'string' ? bundle.baseUrl.trim() : '';
+        if (authMode === 'api_key' && baseUrl && model) {
+            const cfgDir = path.join(homeDir, '.config', 'kilo');
+            fs.mkdirSync(cfgDir, { recursive: true });
+            fs.writeFileSync(
+                path.join(cfgDir, 'kilo.json'),
+                JSON.stringify(
+                    {
+                        $schema: 'https://app.kilo.ai/config.json',
+                        provider: {
+                            custom: {
+                                npm: '@ai-sdk/openai-compatible',
+                                options: { baseURL: baseUrl, apiKey: '{env:OPENAI_API_KEY}' },
+                                models: { [model]: { name: model } },
+                            },
+                        },
+                        model: model.startsWith('custom/') ? model : `custom/${model}`,
+                    },
+                    null,
+                    2
+                ),
+                { mode: 0o600 }
+            );
+        }
+    },
 });
 
 export const githubCopilotAdapter = createCliAdapter({
