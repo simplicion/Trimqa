@@ -2,7 +2,7 @@
 set -euo pipefail
 
 # Expected environment (passed strictly per-job by host render-worker):
-#   AGENT_PROVIDER   = ANTIGRAVITY | CLAUDE_CODE | DEVIN | CODEX_CLI | KILO_CODE | GITHUB_COPILOT | GEMINI_CLI | OPENCODE | MISTRAL_VIBE
+#   AGENT_PROVIDER   = ANTIGRAVITY | CLAUDE_CODE | DEVIN | CODEX_CLI | KIRO_CLI | CLINE_CLI | GOOSE_CLI | KILO_CODE | GITHUB_COPILOT | GEMINI_CLI | OPENCODE | QWEN_CODE | AIDER_CLI | MISTRAL_VIBE | ROVO_DEV
 #   JOB_ID           = uuid
 #   REQUEST_JSON     = /workspace/REQUEST.json
 #   OUT_DIR          = /workspace/out

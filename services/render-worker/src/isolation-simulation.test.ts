@@ -694,3 +694,16 @@ test('tryReuseCachedPreEnhancedAssets reuses restored checkpoint cache and inval
         await fs.promises.rm(tmp, { recursive: true, force: true });
     }
 });
+
+test('parseWorkerQuotaError catches OpenCode/Kilo/BYOK 429 & Free usage limit errors and ISO reset timestamps', () => {
+    const q429 = parseWorkerQuotaError('OpenRouter Error: HTTP 429 Too Many Requests');
+    assert.equal(q429.isQuotaError, true);
+
+    const qZen = parseWorkerQuotaError('OpenCode Zen: Free usage limit reached (per-IP rate limit)');
+    assert.equal(qZen.isQuotaError, true);
+
+    const now = new Date('2026-12-28T10:00:00.000Z');
+    const qIso = parseWorkerQuotaError('QUOTA_EXHAUSTED resets at 2026-12-28T12:30:00.000Z', now);
+    assert.equal(qIso.isQuotaError, true);
+    assert.equal(qIso.humanWaitLabel, '2h 30m');
+});

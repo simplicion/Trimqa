@@ -34,6 +34,7 @@ export function parseQuotaResetInfo(rawMessage: string, now: Date = new Date()):
     const isQuotaError =
         lower.includes('quota reached') ||
         lower.includes('quota exceeded') ||
+        lower.includes('quota_exhausted') ||
         lower.includes('resource_exhausted') ||
         lower.includes('insufficient_quota') ||
         lower.includes('insufficient acu') ||

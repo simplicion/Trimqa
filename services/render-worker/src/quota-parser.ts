@@ -27,6 +27,7 @@ export function parseWorkerQuotaError(rawMessage: string, now: Date = new Date()
     const isQuotaError =
         lower.includes('quota reached') ||
         lower.includes('quota exceeded') ||
+        lower.includes('quota_exhausted') ||
         lower.includes('exceeded your current quota') ||
         lower.includes('resource_exhausted') ||
         lower.includes('insufficient_quota') ||
@@ -36,8 +37,13 @@ export function parseWorkerQuotaError(rawMessage: string, now: Date = new Date()
         lower.includes('out of credits') ||
         lower.includes('billing hard limit') ||
         lower.includes('rate limit') ||
+        lower.includes('per-ip rate limit') ||
+        lower.includes('too many requests') ||
+        lower.includes('http 429') ||
+        lower.includes('status 429') ||
         lower.includes('credit balance is too low') ||
         lower.includes('credits exhausted') ||
+        lower.includes('free usage limit reached') ||
         lower.includes('usage limit reached') ||
         lower.includes('usage_limit_reached') ||
         lower.includes('free limit reached') ||
@@ -80,6 +86,20 @@ export function parseWorkerQuotaError(rawMessage: string, now: Date = new Date()
                 isQuotaError: true,
                 resetInMs,
                 resetAt: new Date(now.getTime() + resetInMs),
+                humanWaitLabel: formatQuotaWaitLabel(resetInMs),
+            };
+        }
+    }
+
+    const isoMatch = text.match(/resets?\s+at\s+(\d{4}-\d{2}-\d{2}T[\d:.]+Z)/i);
+    if (isoMatch) {
+        const parsed = new Date(isoMatch[1]);
+        if (!Number.isNaN(parsed.getTime()) && parsed.getTime() > now.getTime()) {
+            const resetInMs = parsed.getTime() - now.getTime();
+            return {
+                isQuotaError: true,
+                resetInMs,
+                resetAt: parsed,
                 humanWaitLabel: formatQuotaWaitLabel(resetInMs),
             };
         }

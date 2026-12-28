@@ -18,11 +18,17 @@ export interface WorkerHealthSnapshot {
         claude: boolean;
         agy: boolean;
         devin: boolean;
+        codex: boolean;
+        kilo: boolean;
+        copilot: boolean;
+        gemini: boolean;
+        opencode: boolean;
         cline: boolean;
         goose: boolean;
         kiro: boolean;
         qwen: boolean;
         aider: boolean;
+        vibe: boolean;
         acli: boolean;
         runAgentCli: boolean;
         piperTts: boolean;
@@ -80,11 +86,17 @@ export async function checkWorkerResources(activeJobs: number, maxConcurrency: n
         claude: false,
         agy: false,
         devin: false,
+        codex: false,
+        kilo: false,
+        copilot: false,
+        gemini: false,
+        opencode: false,
         cline: false,
         goose: false,
         kiro: false,
         qwen: false,
         aider: false,
+        vibe: false,
         acli: false,
         runAgentCli: false,
         piperTts: false,
@@ -121,11 +133,17 @@ export async function checkWorkerResources(activeJobs: number, maxConcurrency: n
                 'command -v claude >/dev/null && echo claude',
                 'command -v agy >/dev/null && echo agy',
                 'command -v devin >/dev/null && echo devin',
+                'command -v codex >/dev/null && echo codex',
+                'command -v kilo >/dev/null && echo kilo',
+                'command -v copilot >/dev/null && echo copilot',
+                'command -v gemini >/dev/null && echo gemini',
+                'command -v opencode >/dev/null && echo opencode',
                 'command -v cline >/dev/null && echo cline',
                 'command -v goose >/dev/null && echo goose',
                 'command -v kiro-cli >/dev/null && echo kiro',
                 'command -v qwen >/dev/null && echo qwen',
                 'command -v aider >/dev/null && echo aider',
+                'command -v vibe >/dev/null && echo vibe',
                 'command -v acli >/dev/null && echo acli',
                 'command -v run-agent-cli >/dev/null && echo runAgentCli',
                 'command -v tts-generate >/dev/null && echo piperTts',
@@ -159,11 +177,17 @@ export async function checkWorkerResources(activeJobs: number, maxConcurrency: n
             binaries.claude = lines.has('claude');
             binaries.agy = lines.has('agy');
             binaries.devin = lines.has('devin');
+            binaries.codex = lines.has('codex');
+            binaries.kilo = lines.has('kilo');
+            binaries.copilot = lines.has('copilot');
+            binaries.gemini = lines.has('gemini');
+            binaries.opencode = lines.has('opencode');
             binaries.cline = lines.has('cline');
             binaries.goose = lines.has('goose');
             binaries.kiro = lines.has('kiro');
             binaries.qwen = lines.has('qwen');
             binaries.aider = lines.has('aider');
+            binaries.vibe = lines.has('vibe');
             binaries.acli = lines.has('acli');
             binaries.runAgentCli = lines.has('runAgentCli');
             binaries.piperTts = lines.has('piperTts');
