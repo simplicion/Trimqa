@@ -27,6 +27,7 @@ import { ALLOWED_VOICE_IDS } from './video-agent-guard';
 import { getAccountQuotaStatus } from './video-agent-quota';
 import { resolveSkillsForJob } from './video-agent-skills.service';
 import { resolveEditingStyleForJob } from './video-agent-styles.service';
+import { decideToolsForVideoJob } from './video-agent-tool-decider';
 import {
     CalendarContentKind,
     buildCalendarPieceRenderPrompt,
@@ -75,6 +76,7 @@ export interface CalendarEngineDeps {
     loadBrandFn?: (projectId: string, userId: string) => Promise<any>;
     createRenderJobFn?: typeof createRenderJob;
     checkBillingFn?: (userId: string) => Promise<{ canAccess: boolean; message?: string }>;
+    decideToolsFn?: typeof decideToolsForVideoJob;
 }
 
 function asObj(val: unknown): Record<string, any> {
@@ -912,12 +914,8 @@ async function queueVideoAutomationRender(
     }
 
     const prompt = buildCalendarPieceRenderPrompt(piece, Number(row.durationSec || 60));
-    const resolvedSkills = await resolveSkillsForJob({
-        userId: row.userId,
-        projectId: row.projectId || null,
-        skillIds: Array.isArray(row.skillIds) ? row.skillIds : [],
-        prompt,
-    });
+    const sourceAssetUrls = Array.isArray(piece.rawMediaUrls) ? piece.rawMediaUrls : [];
+    const inputMode = sourceAssetUrls.length > 0 ? 'video' : 'script';
     let editingStyle = null;
     if (row.styleId) {
         editingStyle = await resolveEditingStyleForJob({
@@ -927,6 +925,29 @@ async function queueVideoAutomationRender(
         }).catch(() => null);
     }
 
+    const decideTools = deps.decideToolsFn ?? decideToolsForVideoJob;
+    const toolPlan = await decideTools({
+        prompt,
+        inputMode,
+        stylePreset: editingStyle ? editingStyle.name : undefined,
+        clipCount: sourceAssetUrls.length,
+        useStockImages: false,
+        useBackgroundMusic: false,
+        useSoundEffects: false,
+        useVideoEffects: false,
+        enhanceMedia: true,
+        voiceMode: row.voiceMode || 'ai_voice',
+        hasSpeakingCharacter: false,
+    });
+
+    const resolvedSkills = await resolveSkillsForJob({
+        userId: row.userId,
+        projectId: row.projectId || null,
+        skillIds: Array.isArray(row.skillIds) ? row.skillIds : [],
+        prompt,
+        extraSkillSlugs: toolPlan.skillSlugs,
+    });
+
     const job = await createJob({
         userId: row.userId,
         provider,
@@ -935,15 +956,17 @@ async function queueVideoAutomationRender(
         calendarPieceId: piece.id,
         styleId: editingStyle ? editingStyle.id : null,
         instructions: {
+            inputMode,
             aspectRatio: row.aspectRatio || '9:16',
             durationSec: Number(row.durationSec || 60),
             voiceMode: row.voiceMode || 'ai_voice',
             voiceId: row.voiceId || 'ryan',
             selectedSkills: resolvedSkills,
+            toolPlan,
             ...(editingStyle ? { editingStyle, style: editingStyle.name } : {}),
             autoCalendarPost: true,
         },
-        sourceAssetUrls: Array.isArray(piece.rawMediaUrls) ? piece.rawMediaUrls : [],
+        sourceAssetUrls,
     });
 
     await db.videoCalendarAutomation.update({

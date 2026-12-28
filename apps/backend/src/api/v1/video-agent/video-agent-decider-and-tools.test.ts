@@ -274,4 +274,119 @@ test('Sandbox simulation: Remotion templates, Dockerfile.sandbox wrappers, & run
     ]) {
         assert.ok(runJob.includes(ref), `run-job.sh missing reference to ${ref}`);
     }
+
+    // Verify GSAP timeline helper enforces deterministic frame-locked seeking without wall-clock RAF
+    const gsapHelper = fs.readFileSync(
+        path.join(sandboxDir, 'template-remotion', 'src', 'lib', 'gsapTimeline.ts'),
+        'utf8'
+    );
+    assert.match(gsapHelper, /gsap\.timeline\(\{\s*paused:\s*true\s*\}\)/);
+    assert.match(gsapHelper, /tl\.totalTime\(/);
+    assert.match(gsapHelper, /tl\.kill\(\)/);
+
+    // Verify sandbox video-skills/INDEX.md & video-skills/CAPABILITIES.json include all newly integrated tools & skills
+    const skillsIndex = fs.readFileSync(path.join(sandboxDir, 'video-skills', 'INDEX.md'), 'utf8');
+    const capsJson = JSON.parse(
+        fs.readFileSync(path.join(sandboxDir, 'video-skills', 'CAPABILITIES.json'), 'utf8')
+    );
+    const capIds = new Set((capsJson.tools || []).map((t: any) => t.id));
+    for (const capId of [
+        'remotion',
+        'ffmpeg',
+        'tts_whisper',
+        'auto_editor',
+        'hyperframes',
+        'openverse',
+        'gsap',
+        'shortcraft',
+        'motionmaxxing',
+    ]) {
+        assert.ok(capIds.has(capId), `CAPABILITIES.json missing tool ${capId}`);
+    }
+    for (const skillSlug of [
+        'base-autonomous-skill-router',
+        'base-shortcraft-retention',
+        'motionmaxxing-kinetic-polish',
+        'gsap-deterministic-timelines',
+        'hyperframes-callout-cards',
+        'reel-silence-trim',
+    ]) {
+        assert.ok(skillsIndex.includes(skillSlug), `video-skills/INDEX.md missing ${skillSlug}`);
+        assert.ok(
+            fs.existsSync(path.join(sandboxDir, 'video-skills', `${skillSlug}.md`)),
+            `Missing sandbox skill file ${skillSlug}.md`
+        );
+    }
+});
+
+test('Sandbox simulation: sfx-synth generates real 48kHz stereo WAV & HyperFrames overlay passes FFmpeg execution when installed', async () => {
+    const repoRoot = findRepoRoot();
+    const sfxCli = path.join(repoRoot, 'services', 'render-worker', 'sandbox', 'sfx-synth.mjs');
+    const hfCli = path.join(repoRoot, 'services', 'render-worker', 'sandbox', 'hyperframes-cli.mjs');
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'trimqa_media_sim_'));
+
+    try {
+        // 1. Real sfx-synth WAV generation
+        const wavPath = path.join(tmpDir, 'whoosh.wav');
+        await execFileAsync('node', [sfxCli, '--preset', 'whoosh', '--duration', '0.6', '--out', wavPath]);
+        assert.ok(fs.existsSync(wavPath), 'sfx-synth must write WAV file');
+        const wavBuf = fs.readFileSync(wavPath);
+        assert.equal(wavBuf.subarray(0, 4).toString('ascii'), 'RIFF');
+        assert.equal(wavBuf.subarray(8, 12).toString('ascii'), 'WAVE');
+        assert.ok(wavBuf.length > 100_000, 'Expected 48kHz stereo PCM WAV payload');
+
+        // 2. Real HyperFrames PNG + FFmpeg overlay composition (runs when ffmpeg binary exists in PATH)
+        const hfOut = await execFileAsync('node', [
+            hfCli,
+            '--template',
+            'saas-callout',
+            '--title',
+            'Pipeline Verified',
+            '--metric-value',
+            '100%',
+            '--out-dir',
+            tmpDir,
+            '--start',
+            '0.1',
+            '--duration',
+            '0.8',
+        ]);
+        const card = JSON.parse(hfOut.stdout);
+        assert.ok(card.pngPath && fs.existsSync(card.pngPath), 'HyperFrames CLI must rasterize companion PNG');
+        assert.ok(card.filterComplexString.includes('.png'), 'filterComplexString should reference rasterized PNG');
+
+        try {
+            await execFileAsync('ffmpeg', ['-version']);
+            const outMp4 = path.join(tmpDir, 'composed.mp4');
+            const filter = String(card.filterComplexString)
+                .replace('[in]', '[0:v]')
+                .replace('[out]', '[vout]');
+            await execFileAsync('ffmpeg', [
+                '-y',
+                '-f',
+                'lavfi',
+                '-i',
+                'color=c=#FFFFFF:s=1080x1920:d=1.0:r=30',
+                '-filter_complex',
+                filter,
+                '-map',
+                '[vout]',
+                '-c:v',
+                'libx264',
+                '-pix_fmt',
+                'yuv420p',
+                outMp4,
+            ]);
+            assert.ok(fs.existsSync(outMp4), 'FFmpeg must compose HyperFrames PNG overlay to MP4');
+            assert.ok(fs.statSync(outMp4).size > 2000, 'Composed MP4 must be non-empty');
+        } catch (err: any) {
+            if (err?.code === 'ENOENT') {
+                // Local environment without ffmpeg skips only the binary invocation while card assertions already ran
+                return;
+            }
+            throw err;
+        }
+    } finally {
+        fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
 });

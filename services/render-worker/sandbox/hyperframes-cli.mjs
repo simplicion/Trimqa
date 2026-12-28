@@ -6,9 +6,13 @@
  * Usage:
  *   hyperframe-render --template hormozi-counter --title "Revenue" --metric-value "10X" --out-dir /workspace/project/public/cards --start 2.0 --duration 3.5
  */
+import { execFileSync } from 'node:child_process';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
+import { createRequire } from 'node:module';
 import path from 'node:path';
+
+const require = createRequire(import.meta.url);
 
 export const HYPERFRAMES_TEMPLATES = [
   'explainer-card',
@@ -120,6 +124,68 @@ export function buildHyperFramesSvg(templateId, props = {}) {
   }
 }
 
+function buildOverlayFilter(mediaPath, cardId, xExpr, yExpr, timelineStartSec, endSec) {
+  const normalizedPath = mediaPath.replace(/\\/g, '/').replace(/:/g, '\\:');
+  return `movie='${normalizedPath}'[card_${cardId}];[in][card_${cardId}]overlay=x='${xExpr}':y='${yExpr}':enable='between(t,${timelineStartSec},${endSec})'[out]`;
+}
+
+function tryRsvgConvertSync(svgPath, pngPath) {
+  try {
+    execFileSync('rsvg-convert', ['-o', pngPath, svgPath], { stdio: 'ignore', timeout: 10000 });
+    return fs.existsSync(pngPath) && fs.statSync(pngPath).size > 0;
+  } catch {
+    return false;
+  }
+}
+
+async function rasterizeSvgToPngAsync(svgText, width, height, svgPath, pngPath) {
+  if (fs.existsSync(pngPath) && fs.statSync(pngPath).size > 0) return true;
+  if (tryRsvgConvertSync(svgPath, pngPath)) return true;
+
+  // Fallback 1: Headless Chromium via Playwright (preinstalled in sandbox /opt/carousel-tools)
+  try {
+    let chromium;
+    try {
+      ({ chromium } = require('playwright-core'));
+    } catch {
+      ({ chromium } = require('/opt/carousel-tools/node_modules/playwright-core'));
+    }
+    const browser = await chromium.launch({
+      executablePath: process.env.CHROME_PATH || '/usr/bin/chromium',
+      headless: true,
+      args: ['--no-sandbox', '--disable-setuid-sandbox', '--disable-dev-shm-usage'],
+    });
+    try {
+      const page = await browser.newPage({ viewport: { width, height } });
+      await page.setContent(
+        `<!doctype html><html><body style="margin:0;background:transparent;">${svgText}</body></html>`,
+        { waitUntil: 'load' }
+      );
+      await page.screenshot({ path: pngPath, omitBackground: true });
+      if (fs.existsSync(pngPath) && fs.statSync(pngPath).size > 0) return true;
+    } finally {
+      await browser.close();
+    }
+  } catch {
+    // Ignore when playwright-core/chromium isn't installed locally
+  }
+
+  // Fallback 2: @napi-rs/canvas (available in monorepo root / backend)
+  for (const modPath of ['@napi-rs/canvas', path.resolve(process.cwd(), 'node_modules/@napi-rs/canvas')]) {
+    try {
+      const { createCanvas, loadImage } = await import(modPath.startsWith('@') ? modPath : `file://${modPath.replace(/\\/g, '/')}/index.js`);
+      const img = await loadImage(Buffer.from(svgText, 'utf8'));
+      const canvas = createCanvas(width, height);
+      canvas.getContext('2d').drawImage(img, 0, 0, width, height);
+      fs.writeFileSync(pngPath, canvas.toBuffer('image/png'));
+      if (fs.existsSync(pngPath) && fs.statSync(pngPath).size > 0) return true;
+    } catch {
+      // Try next resolver path
+    }
+  }
+  return false;
+}
+
 export function generateHyperFrameCard(opts) {
   const outDir = path.resolve(opts.outDir || '/workspace/project/public/cards');
   fs.mkdirSync(outDir, { recursive: true });
@@ -146,7 +212,10 @@ export function generateHyperFrameCard(opts) {
   const cardId = crypto.randomUUID().slice(0, 8);
   const fileName = `hyperframe_${templateId}_${cardId}.svg`;
   const svgPath = path.join(outDir, fileName);
+  const pngFileName = `hyperframe_${templateId}_${cardId}.png`;
+  const pngPath = path.join(outDir, pngFileName);
   fs.writeFileSync(svgPath, built.svg, 'utf8');
+  const hasPng = tryRsvgConvertSync(svgPath, pngPath);
 
   const endSec = timelineStartSec + durationSec;
   let xExpr = '(W-w)/2';
@@ -161,19 +230,54 @@ export function generateHyperFrameCard(opts) {
     targetY = canvasHeight - built.height - 140;
   }
   const yExpr = `if(lte(t,${timelineStartSec}+0.25), ${targetY}+60*(1-(t-${timelineStartSec})/0.25), ${targetY})`;
-  const normalizedPath = svgPath.replace(/\\/g, '/').replace(/:/g, '\\:');
-  const filterComplexString = `movie='${normalizedPath}'[card_${cardId}];[in][card_${cardId}]overlay=x='${xExpr}':y='${yExpr}':enable='between(t,${timelineStartSec},${endSec})'[out]`;
+  const filterComplexString = buildOverlayFilter(
+    hasPng ? pngPath : svgPath,
+    cardId,
+    xExpr,
+    yExpr,
+    timelineStartSec,
+    endSec
+  );
 
   return {
     templateId,
     svgPath,
+    pngPath: hasPng ? pngPath : null,
     fileName,
     width: built.width,
     height: built.height,
     timelineStartSec,
     durationSec,
     filterComplexString,
+    _meta: { cardId, xExpr, yExpr, endSec, svgText: built.svg, candidatePngPath: pngPath },
   };
+}
+
+export async function generateHyperFrameCardWithPng(opts) {
+  const card = generateHyperFrameCard(opts);
+  const meta = card._meta;
+  delete card._meta;
+  if (!card.pngPath && meta) {
+    const ok = await rasterizeSvgToPngAsync(
+      meta.svgText,
+      card.width,
+      card.height,
+      card.svgPath,
+      meta.candidatePngPath
+    );
+    if (ok) {
+      card.pngPath = meta.candidatePngPath;
+      card.filterComplexString = buildOverlayFilter(
+        meta.candidatePngPath,
+        meta.cardId,
+        meta.xExpr,
+        meta.yExpr,
+        card.timelineStartSec,
+        meta.endSec
+      );
+    }
+  }
+  return card;
 }
 
 function argVal(args, name, fallback = '') {
@@ -187,7 +291,7 @@ if (import.meta.url === `file://${process.argv[1]}` || process.argv[1]?.endsWith
     console.log('Usage: hyperframe-render --template <id> --title <text> [--subtitle <text>] [--metric-value <val>] [--tag <tag>] [--accent <#hex>] [--out-dir <dir>] [--start <sec>] [--duration <sec>] [--position bottom|center|top_right|bottom_left]');
     process.exit(0);
   }
-  const result = generateHyperFrameCard({
+  const result = await generateHyperFrameCardWithPng({
     template: argVal(args, 'template', 'explainer-card'),
     title: argVal(args, 'title', 'Key Takeaway'),
     subtitle: argVal(args, 'subtitle', ''),

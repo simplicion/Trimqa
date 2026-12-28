@@ -728,7 +728,7 @@ export const BUILT_IN_VIDEO_SKILLS: BuiltInVideoSkill[] = [
         instructionsMd: [
             '# HyperFrames Kinetic SVG Callout Cards',
             '- Run `/usr/local/bin/hyperframe-render --template <hormozi-counter|vox-explainer|saas-callout|quote-reveal|split-comparison|explainer-card> --title "..." --metric-value "10X" --out-dir /workspace/project/public/cards --start 2.0 --duration 3.5`.',
-            '- Use the generated SVG path via `<Img src={staticFile("cards/...")} />` in Remotion OR apply the returned `filterComplexString` inside direct FFmpeg overlay pipelines for fast B-roll / talking-head callout passes.',
+            '- Renders BOTH `<id>.svg` (for Remotion `<Img src={staticFile("cards/...")} />`) AND transparent `<id>.png` (`pngPath` wired automatically into `filterComplexString` so direct FFmpeg `-filter_complex` overlays work reliably without `--enable-librsvg`).',
         ].join('\n'),
     },
     {

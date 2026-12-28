@@ -431,6 +431,7 @@ test('producePendingCalendarItems pauses automation without burning AI compute w
     const fakeDb: any = {
         videoCalendarAutomation: {
             findMany: async ({ where }: any) => (where?.status === 'SCHEDULED' ? [row] : []),
+            updateMany: async () => ({ count: 1 }),
             update: async ({ data }: any) => Object.assign(row, data),
         },
     };
@@ -448,4 +449,88 @@ test('producePendingCalendarItems pauses automation without burning AI compute w
     assert.equal(res.billingPaused, 1);
     assert.equal(row.status, 'PAUSED_BILLING');
     assert.equal(renderCalled, false);
+});
+
+test('producePendingCalendarItems attaches Decider toolPlan, inputMode, and auto-selected skills to render jobs', async () => {
+    const { producePendingCalendarItems } = await import('./video-agent-calendar.service');
+    const now = new Date('2026-12-27T11:30:00.000Z');
+    const piece = {
+        id: 'p_decider',
+        contentType: 'video',
+        headline: 'SaaS Dashboard Launch Walkthrough',
+        adCopyFull: 'Stop guessing retention drops. Use automated hook callouts.',
+        callToAction: 'Comment LAUNCH',
+        rawMediaUrls: [],
+        videoScriptOrHooks: JSON.stringify({
+            spokenHook: 'Stop losing 80% of viewers in the first 3 seconds.',
+            timedBeats: [{ time: '0-5s', spoken: 'Watch this metric surge 10X.', visual: 'SaaS dashboard card' }],
+        }),
+    };
+    const row = {
+        id: 'auto_decider_1',
+        userId: 'u_dec',
+        projectId: 'proj_1',
+        calendarId: 'cal_1',
+        calendarPieceId: piece.id,
+        enabled: true,
+        contentType: 'video',
+        priorityOrder: 3,
+        provider: 'ANTIGRAVITY',
+        durationSec: 45,
+        aspectRatio: '9:16',
+        voiceMode: 'ai_voice',
+        voiceId: 'ryan',
+        socialAccountIds: { instagram: 'sa_ig' },
+        scheduledPostAt: new Date('2026-12-27T12:00:00.000Z'),
+        triggerAt: new Date('2026-12-27T11:25:00.000Z'),
+        status: 'SCHEDULED',
+        calendarPiece: piece,
+    };
+
+    const capturedJobs: any[] = [];
+    const fakeDb: any = {
+        videoCalendarAutomation: {
+            findMany: async ({ where }: any) => (where?.status === 'SCHEDULED' ? [row] : []),
+            updateMany: async () => ({ count: 1 }),
+            update: async ({ data }: any) => Object.assign(row, data),
+        },
+        socialAccount: {
+            findMany: async () => [{ id: 'sa_ig' }],
+        },
+        videoRenderJob: {
+            count: async () => 0,
+        },
+        userVideoAgentAccount: {
+            findFirst: async () => ({
+                id: 'acc_1',
+                provider: 'ANTIGRAVITY',
+                status: 'CONNECTED',
+                quotaExhaustedAt: null,
+                quotaResetAt: null,
+                lastQuotaMessage: null,
+            }),
+        },
+        appNotification: {
+            create: async () => ({}),
+        },
+    };
+
+    const res = await producePendingCalendarItems({
+        db: fakeDb,
+        now: () => now,
+        checkBillingFn: async () => ({ canAccess: true }),
+        createRenderJobFn: async (params: any) => {
+            capturedJobs.push(params);
+            return { id: 'rjob_decider' } as any;
+        },
+    });
+
+    assert.equal(res.queuedVideo, 1);
+    assert.equal(capturedJobs.length, 1);
+    const ins = capturedJobs[0].instructions;
+    assert.equal(ins.inputMode, 'script');
+    assert.ok(ins.toolPlan && Array.isArray(ins.toolPlan.selectedTools));
+    assert.ok(ins.toolPlan.selectedTools.includes('remotion'));
+    assert.ok(ins.toolPlan.selectedTools.includes('shortcraft'));
+    assert.ok(Array.isArray(ins.selectedSkills) && ins.selectedSkills.length > 0);
 });
