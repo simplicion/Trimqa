@@ -10,6 +10,7 @@ import '../../features/auth/setup_password_screen.dart';
 import '../../features/auth/signup_screen.dart';
 import '../../features/common/feature_lock_view.dart';
 import '../../features/dashboard/studio_dashboard_screen.dart';
+import '../../features/share/shared_showcase_screen.dart';
 import '../../features/shell/app_shell.dart';
 import '../../features/shell/extra_routes.dart';
 import '../../features/video_agent/providers/video_agent_providers.dart';
@@ -17,6 +18,10 @@ import '../../features/video_agent/widgets/video_render_player_screen.dart';
 import '../widgets/common.dart';
 
 final _rootKey = GlobalKey<NavigatorState>();
+
+/// Holds a deep-link or push notification destination captured while logged out or onboarding,
+/// so the user lands directly on that screen once authentication/onboarding completes.
+final pendingDeepLinkProvider = StateProvider<String?>((ref) => null);
 
 /// Bridges the Riverpod session into go_router's refresh mechanism.
 class _SessionListenable extends ChangeNotifier {
@@ -46,6 +51,13 @@ final routerProvider = Provider<GoRouter>((ref) {
       }
 
       final loc = state.matchedLocation;
+      if (loc.startsWith('/s/')) {
+        final code = state.pathParameters['code'] ?? loc.substring(3);
+        return '/watch/$code';
+      }
+      if (loc.startsWith('/watch/')) {
+        return null; // Public / guest-accessible showcase player for shared viral links
+      }
       if (loc == '/oauth-callback' || loc.startsWith('/oauth-callback') || loc.startsWith('/oauth/callback') || loc.startsWith('/callback')) {
         return null; // OAuth callback processing
       }
@@ -91,6 +103,14 @@ final routerProvider = Provider<GoRouter>((ref) {
       GoRoute(path: '/setup-password', builder: (_, _) => const SetupPasswordScreen()),
       GoRoute(path: '/onboarding', builder: (_, _) => const OnboardingScreen()),
       GoRoute(path: '/locked', builder: (_, _) => FeatureLockView()),
+      GoRoute(
+        path: '/watch/:code',
+        builder: (_, state) => SharedShowcaseViewerScreen(code: state.pathParameters['code'] ?? ''),
+      ),
+      GoRoute(
+        path: '/s/:code',
+        redirect: (_, state) => '/watch/${state.pathParameters['code'] ?? ''}',
+      ),
       GoRoute(
         path: '/video-agent/:jobId',
         builder: (_, state) => _VideoAgentJobLoader(jobId: state.pathParameters['jobId'] ?? ''),

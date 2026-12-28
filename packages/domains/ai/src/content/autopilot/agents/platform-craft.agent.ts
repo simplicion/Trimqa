@@ -15,6 +15,7 @@ import { AGENT_TOKEN_CAPS, optionalAgentLimits } from '../budget';
 import { runJsonAgent } from '../json-agent';
 import { AutopilotLLM, UsageMeter } from '../llm';
 import { AUTOPILOT_PLATFORMS, AutopilotPlatform } from '../schemas';
+import { buildLanguageDirective } from '../../multilingual';
 import type { AutopilotBrandContext, AutopilotPiece, PieceCopy } from '../types';
 
 const CraftFixSchema = z.object({
@@ -83,46 +84,60 @@ export async function runPlatformCraftAgent(params: {
     if (!failing.length) return outcome;
 
     try {
-        for (let i = 0; i < failing.length; i += MAX_FIXES_PER_CALL) {
-            const chunk = failing.slice(i, i + MAX_FIXES_PER_CALL);
-            const key = (slotId: string, platform: string) => `${slotId}|${platform}`;
-            const wanted = new Map(chunk.map((f) => [key(f.piece.slotId, f.platform), f]));
-            const platforms = Array.from(new Set(chunk.map((f) => f.platform)));
-            const { value } = await runJsonAgent({
-                llm: params.llm,
-                role: 'craft',
-                meter: params.meter,
-                log: params.log,
-                maxTokens: Math.min(AGENT_TOKEN_CAPS.craftMax, AGENT_TOKEN_CAPS.craftBase + chunk.length * AGENT_TOKEN_CAPS.craftPerFix),
-                schema: CraftFixSchema,
-                system: 'You are a platform-native social copy editor. You fix captions so they follow each platform\'s feed mechanics. You change as little as needed and never invent facts.',
-                prompt: [
-                    params.brand.promptContext,
-                    '',
-                    'Platform rules:',
-                    ...platforms.map((p) => {
-                        const s = PLATFORM_CRAFT[toCraftPlatform(p)!];
-                        return `- ${s.label}: ${s.playbook.join(' ')}`;
-                    }),
-                    '',
-                    'Fix each caption below so every listed problem is gone. Keep the meaning, the offer and the facts.',
-                    'Do not put hashtags in the caption (they are stored separately). Do not add numbers, results or stories that are not already in the caption.',
-                    params.brand.forbiddenWords.length ? `Never use: ${params.brand.forbiddenWords.join(', ')}` : '',
-                    '',
-                    'Captions:',
-                    JSON.stringify(chunk.map((f) => ({ slotId: f.piece.slotId, platform: f.platform, hook: f.piece.spokenHook, caption: f.copy.caption, problems: f.problems }))),
-                    '',
-                    'Return JSON only: {"items":[{"slotId":"","platform":"instagram","caption":""}]}',
-                ].filter((l) => l !== '').join('\n'),
-            });
-            for (const item of value.items) {
-                const f = wanted.get(key(item.slotId, item.platform));
-                if (!f) continue;
-                if (inventedFigures(item.caption, `${f.copy.caption}\n${params.brand.promptContext}\n${f.piece.topic}\n${f.piece.angle}`).length) continue;
-                const after = lintCopy(f.platform, { ...f.copy, caption: item.caption });
-                if (after && after.score > f.lint.score) {
-                    f.copy.caption = item.caption;
-                    outcome.rewritten += 1;
+        const langKeyOf = (p: AutopilotPiece): 'carousel' | 'textPost' =>
+            p.format === 'carousel' || p.format === 'static' ? 'carousel' : 'textPost';
+        const byLang = new Map<'carousel' | 'textPost', typeof failing>();
+        for (const f of failing) {
+            const k = langKeyOf(f.piece);
+            byLang.set(k, [...(byLang.get(k) || []), f]);
+        }
+        for (const [langKey, group] of byLang) {
+            for (let i = 0; i < group.length; i += MAX_FIXES_PER_CALL) {
+                const chunk = group.slice(i, i + MAX_FIXES_PER_CALL);
+                const key = (slotId: string, platform: string) => `${slotId}|${platform}`;
+                const wanted = new Map(chunk.map((f) => [key(f.piece.slotId, f.platform), f]));
+                const platforms = Array.from(new Set(chunk.map((f) => f.platform)));
+                const langSpec =
+                    langKey === 'carousel'
+                        ? (params.brand.contentLanguages?.carousel ?? params.brand.contentLanguages?.textPost)
+                        : params.brand.contentLanguages?.textPost;
+                const { value } = await runJsonAgent({
+                    llm: params.llm,
+                    role: 'craft',
+                    meter: params.meter,
+                    log: params.log,
+                    maxTokens: Math.min(AGENT_TOKEN_CAPS.craftMax, AGENT_TOKEN_CAPS.craftBase + chunk.length * AGENT_TOKEN_CAPS.craftPerFix),
+                    schema: CraftFixSchema,
+                    system: 'You are a platform-native social copy editor. You fix captions so they follow each platform\'s feed mechanics. You change as little as needed and never invent facts.',
+                    prompt: [
+                        params.brand.promptContext,
+                        buildLanguageDirective(langSpec, langKey),
+                        '',
+                        'Platform rules:',
+                        ...platforms.map((p) => {
+                            const s = PLATFORM_CRAFT[toCraftPlatform(p)!];
+                            return `- ${s.label}: ${s.playbook.join(' ')}`;
+                        }),
+                        '',
+                        'Fix each caption below so every listed problem is gone. Keep the meaning, the offer, the output language, and the facts.',
+                        'Do not put hashtags in the caption (they are stored separately). Do not add numbers, results or stories that are not already in the caption.',
+                        params.brand.forbiddenWords.length ? `Never use: ${params.brand.forbiddenWords.join(', ')}` : '',
+                        '',
+                        'Captions:',
+                        JSON.stringify(chunk.map((f) => ({ slotId: f.piece.slotId, platform: f.platform, hook: f.piece.spokenHook, caption: f.copy.caption, problems: f.problems }))),
+                        '',
+                        'Return JSON only: {"items":[{"slotId":"","platform":"instagram","caption":""}]}',
+                    ].filter((l) => l !== '').join('\n'),
+                });
+                for (const item of value.items) {
+                    const f = wanted.get(key(item.slotId, item.platform));
+                    if (!f) continue;
+                    if (inventedFigures(item.caption, `${f.copy.caption}\n${params.brand.promptContext}\n${f.piece.topic}\n${f.piece.angle}`).length) continue;
+                    const after = lintCopy(f.platform, { ...f.copy, caption: item.caption });
+                    if (after && after.score > f.lint.score) {
+                        f.copy.caption = item.caption;
+                        outcome.rewritten += 1;
+                    }
                 }
             }
         }

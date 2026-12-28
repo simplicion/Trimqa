@@ -30,16 +30,15 @@ void main() {
     await settle(tester);
     expect(find.byType(UniversalSkeleton), findsNothing);
     expect(find.text('Acme Launch'), findsOneWidget);
-    expect(find.text('Scheduled & Runway'), findsOneWidget);
-    expect(find.textContaining('This week:'), findsOneWidget);
+    expect(find.text('Posted this month'), findsNothing, reason: 'Redundant KPI box removed');
+    expect(find.text('Scheduled & Runway'), findsNothing, reason: 'Redundant KPI box removed');
+    expect(find.byKey(const Key('home.cadenceStrip')), findsOneWidget);
+    expect(find.byKey(const Key('home.platformUsageSection')), findsOneWidget);
+    expect(find.textContaining('This week: 2'), findsOneWidget);
     expect(find.text('Overview'), findsNothing);
     expect(find.text('In progress'), findsNothing);
     expect(find.textContaining('days left'), findsNothing);
     expect(find.text('Created (30-Day)'), findsNothing);
-    expect(
-      find.textContaining('This week: 2'),
-      findsOneWidget,
-    ); // postsScheduledThisWeek from the dashboard payload
     expect(b.last('GET', '$sm/projects/p1/dashboard'), isNotNull);
   });
 
@@ -49,7 +48,8 @@ void main() {
     expect(find.text('Create your first project'), findsOneWidget);
     await tester.tap(find.text('New project'));
     await settle(tester);
-    expect(find.byType(CreateProjectScreen), findsOneWidget);
+    expect(find.text('Create New Project'), findsOneWidget);
+    expect(find.byKey(const Key('newProject.nameField')), findsOneWidget);
   });
 
   appTest('Home: load error offers retry and a second recovery path, retry recovers', (tester) async {
@@ -342,5 +342,202 @@ void main() {
     await tapVisible(tester, find.text('Retention Hook Breakdown'));
     await settle(tester);
     expect(find.byType(PostDetailScreen), findsOneWidget);
+  });
+
+  appTest('Home shows real Trimqa Platform Activity & Usage cards and syncs timeframe changes to /dashboard', (
+    tester,
+  ) async {
+    final b = seededBackend()
+      ..json('GET', '$sm/projects/:id/dashboard', {
+        'success': true,
+        'dashboard': {
+          'range': 'current_month',
+          'metrics': {
+            'postsScheduledThisWeek': 3,
+            'postsScheduledThisMonth': 6,
+            'postsPublishedThisMonth': 4,
+            'postsDraftCount': 2,
+            'publishingFailures': 0,
+            'unreadInboxCount': 5,
+            'autoPostedCount': 3,
+            'manualPostsCount': 1,
+          },
+          'platformUsage': {
+            'range': 'current_month',
+            'aiProduction': {
+              'videosRendered': 7,
+              'activeRenders': 1,
+              'failedRenders': 0,
+              'calendarTotalPieces': 20,
+              'calendarReadyPieces': 14,
+              'calendarReelsCount': 8,
+              'calendarCarouselsCount': 6,
+              'calendarTextCount': 6,
+              'autoPostActiveCount': 5,
+              'autoPostReadyCount': 3,
+              'autoPostReviewCount': 0,
+              'autoPostFailedCount': 0,
+            },
+            'engagement': {
+              'activeRules': 4,
+              'dmsSent': 19,
+              'publicRepliesSent': 12,
+              'commentsLiked': 31,
+              'failedOrSkipped': 0,
+            },
+            'leadsAndInbox': {
+              'leadsCaptured': 9,
+              'leadsQualifiedOrConverted': 4,
+              'unreadConversations': 5,
+            },
+            'library': {
+              'projectFiles': 11,
+              'projectUsedBytes': 262144000,
+              'projectVideos': 4,
+              'projectImages': 3,
+              'projectAudio': 2,
+              'projectNotesScripts': 2,
+              'indexedEntries': 18,
+              'accountUsedBytes': 524288000,
+              'accountQuotaBytes': 2147483648,
+            },
+            'aiEngines': {
+              'totalProviders': 9,
+              'connectedCount': 3,
+              'cooldownCount': 0,
+            },
+            'intelligence': {
+              'brandRulesLearned': 6,
+              'trendReportsCompleted': 2,
+              'sharedLinksWaiting': 4,
+            },
+          },
+          'attentionItems': [],
+          'upcomingContent': [],
+        },
+      });
+
+    await pumpApp(tester, b, location: '/home');
+    await settle(tester);
+
+    expect(find.byKey(const Key('home.cadenceStrip')), findsOneWidget);
+    expect(find.textContaining('4 delivered · 6 in queue'), findsOneWidget);
+    expect(find.text('AI Production'), findsOneWidget);
+    expect(find.text('7 AI videos'), findsOneWidget);
+    expect(find.text('1 live'), findsOneWidget);
+    expect(find.text('Engage & Auto-DM'), findsOneWidget);
+    expect(find.text('19 DMs · 12 replies'), findsOneWidget);
+    expect(find.text('Leads & Inbox'), findsOneWidget);
+    expect(find.text('9 leads'), findsOneWidget);
+    expect(find.text('3 auto · 1 manual'), findsOneWidget);
+    expect(find.text('8R · 6C · 6T planned'), findsOneWidget);
+    expect(find.textContaining('11 files · 500 MB / 2.0 GB'), findsOneWidget);
+    expect(find.text('3/9 connected'), findsOneWidget);
+    expect(find.text('6 rules · 2 trends · 4 links'), findsOneWidget);
+
+    await tester.tap(find.byKey(const Key('home.analyticsRangeFilter')));
+    await settle(tester);
+    await tester.tap(find.text('All Time').last);
+    await settle(tester);
+
+    final dashCalls = b.calls('GET', '$sm/projects/p1/dashboard');
+    expect(dashCalls.any((r) => r.query['range'] == 'all'), isTrue);
+
+    // Interactive taps: AI Engines opens CLI Agents sheet, Leads & Inbox opens LeadsScreen
+    await tapVisible(tester, find.byKey(const Key('home.usage.engines')));
+    await settle(tester);
+    expect(find.text('Configure CLI Agents'), findsOneWidget);
+    Navigator.of(tester.element(find.text('Configure CLI Agents'))).pop();
+    await settle(tester);
+
+    await tapVisible(tester, find.byKey(const Key('home.usage.leads')));
+    await settle(tester);
+    expect(find.textContaining('Leads'), findsWidgets);
+  });
+
+  appTest('Home Platform Activity & Usage fits narrow 320px width without RenderFlex overflow', (tester) async {
+    tester.view.physicalSize = const Size(320, 760);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(() {
+      tester.view.resetPhysicalSize();
+      tester.view.resetDevicePixelRatio();
+    });
+
+    final b = seededBackend()
+      ..json('GET', '$sm/projects/:id/dashboard', {
+        'success': true,
+        'dashboard': {
+          'range': 'current_month',
+          'metrics': {
+            'postsScheduledThisWeek': 4,
+            'postsScheduledThisMonth': 12,
+            'postsPublishedThisMonth': 18,
+            'postsDraftCount': 3,
+            'publishingFailures': 1,
+            'unreadInboxCount': 7,
+            'autoPostedCount': 14,
+            'manualPostsCount': 4,
+          },
+          'platformUsage': {
+            'range': 'current_month',
+            'aiProduction': {
+              'videosRendered': 12,
+              'activeRenders': 0,
+              'failedRenders': 2,
+              'calendarTotalPieces': 30,
+              'calendarReadyPieces': 24,
+              'calendarReelsCount': 12,
+              'calendarCarouselsCount': 10,
+              'calendarTextCount': 8,
+              'calendarCoverageEndIso': '2027-01-20T10:00:00.000Z',
+              'autoPostActiveCount': 9,
+            },
+            'engagement': {
+              'activeRules': 6,
+              'dmsSent': 42,
+              'publicRepliesSent': 28,
+              'commentsLiked': 105,
+              'failedOrSkipped': 2,
+            },
+            'leadsAndInbox': {
+              'leadsCaptured': 15,
+              'leadsQualifiedOrConverted': 6,
+              'unreadConversations': 7,
+            },
+            'library': {
+              'projectFiles': 34,
+              'projectUsedBytes': 940000000,
+              'projectVideos': 10,
+              'projectImages': 14,
+              'projectAudio': 4,
+              'projectNotesScripts': 6,
+              'indexedEntries': 22,
+              'accountUsedBytes': 1610612736,
+              'accountQuotaBytes': 2147483648,
+            },
+            'aiEngines': {
+              'totalProviders': 9,
+              'connectedCount': 4,
+              'cooldownCount': 1,
+            },
+            'intelligence': {
+              'brandRulesLearned': 11,
+              'trendReportsCompleted': 3,
+              'sharedLinksWaiting': 5,
+            },
+          },
+          'attentionItems': [],
+          'upcomingContent': [],
+        },
+      });
+
+    await pumpApp(tester, b, location: '/home');
+    await settle(tester);
+
+    expect(tester.takeException(), isNull);
+    expect(find.byKey(const Key('home.cadenceStrip')), findsOneWidget);
+    expect(find.text('2 failed'), findsOneWidget);
+    expect(find.textContaining('Jan 20'), findsOneWidget);
+    expect(find.textContaining('1.5 GB / 2.0 GB'), findsOneWidget);
   });
 }

@@ -80,6 +80,7 @@ class _AutopilotGeneratorState extends ConsumerState<AutopilotGenerator> with Wi
 
   int _customReels = 1;
   int _customCarousels = 1;
+  int _customTextPosts = 0;
 
   bool _starting = false;
   String? _jobId;
@@ -122,14 +123,21 @@ class _AutopilotGeneratorState extends ConsumerState<AutopilotGenerator> with Wi
         'mode': 'custom',
         'dailyReels': _customReels,
         'dailyCarousels': _customCarousels,
+        'dailyTextPosts': _customTextPosts,
       };
 
   Future<void> _start_() async {
     if (_platforms.isEmpty) return showError(context, 'Choose at least one platform.');
-    if (_customReels + _customCarousels == 0) return showError(context, 'Choose at least one reel or carousel per day.');
+    if (_customReels + _customCarousels + _customTextPosts == 0) {
+      return showError(context, 'Choose at least one reel, carousel, or text post per day.');
+    }
     final supportsCarousel = _platforms.any((p) => p == 'instagram' || p == 'facebook' || p == 'linkedin');
     if (_customCarousels > 0 && !supportsCarousel) {
       return showError(context, 'None of the selected platforms publishes carousels. Adjust carousels per day to 0 or choose Instagram, Facebook, or LinkedIn.');
+    }
+    final supportsText = _platforms.any((p) => p == 'facebook' || p == 'linkedin');
+    if (_customTextPosts > 0 && !supportsText) {
+      return showError(context, 'None of the selected platforms publishes text posts. Adjust text posts per day to 0 or choose Facebook or LinkedIn.');
     }
     setState(() => _starting = true);
     try {
@@ -364,7 +372,7 @@ class _AutopilotGeneratorState extends ConsumerState<AutopilotGenerator> with Wi
                             border: Border.all(color: AppTheme.primary.withValues(alpha: 0.3)),
                           ),
                           child: Text(
-                            '${_customReels + _customCarousels} / day',
+                            '${_customReels + _customCarousels + _customTextPosts} / day',
                             style: TextStyle(fontSize: 10, color: AppTheme.primary, fontWeight: FontWeight.w700),
                           ),
                         ),
@@ -376,7 +384,7 @@ class _AutopilotGeneratorState extends ConsumerState<AutopilotGenerator> with Wi
                       Row(mainAxisSize: MainAxisSize.min, children: [
                         IconButton(
                           icon: const Icon(Icons.remove_circle_outline),
-                          onPressed: _customReels > 0 && (_customReels + _customCarousels > 1)
+                          onPressed: _customReels > 0 && (_customReels + _customCarousels + _customTextPosts > 1)
                               ? () => setState(() => _customReels--)
                               : null,
                         ),
@@ -396,7 +404,7 @@ class _AutopilotGeneratorState extends ConsumerState<AutopilotGenerator> with Wi
                       Row(mainAxisSize: MainAxisSize.min, children: [
                         IconButton(
                           icon: const Icon(Icons.remove_circle_outline),
-                          onPressed: _customCarousels > 0 && (_customReels + _customCarousels > 1)
+                          onPressed: _customCarousels > 0 && (_customReels + _customCarousels + _customTextPosts > 1)
                               ? () => setState(() => _customCarousels--)
                               : null,
                         ),
@@ -407,6 +415,28 @@ class _AutopilotGeneratorState extends ConsumerState<AutopilotGenerator> with Wi
                         IconButton(
                           icon: const Icon(Icons.add_circle_outline),
                           onPressed: _customCarousels < 5 ? () => setState(() => _customCarousels++) : null,
+                        ),
+                      ]),
+                    ]),
+                    const Divider(height: 8),
+                    Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [
+                      const Expanded(child: Text('Text posts per day:', style: TextStyle(fontWeight: FontWeight.w600))),
+                      Row(mainAxisSize: MainAxisSize.min, children: [
+                        IconButton(
+                          key: const Key('planner.textPostsMinus'),
+                          icon: const Icon(Icons.remove_circle_outline),
+                          onPressed: _customTextPosts > 0 && (_customReels + _customCarousels + _customTextPosts > 1)
+                              ? () => setState(() => _customTextPosts--)
+                              : null,
+                        ),
+                        SizedBox(
+                          width: 24,
+                          child: Text('$_customTextPosts', textAlign: TextAlign.center, style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 16)),
+                        ),
+                        IconButton(
+                          key: const Key('planner.textPostsPlus'),
+                          icon: const Icon(Icons.add_circle_outline),
+                          onPressed: _customTextPosts < 5 ? () => setState(() => _customTextPosts++) : null,
                         ),
                       ]),
                     ]),

@@ -18,6 +18,7 @@ import { PublishPlatform, intEnv, isPlatformConfigured, isSimulationMode, normal
 import { PublishError, isPublishError, toPublishError } from './errors';
 import { ProjectPausedBillingError, assertProjectActiveForBilling } from '../project-billing-entitlement';
 import { getDb, guessMime, isPdfUrl, isVideoUrl, timing } from './http';
+import { dispatchSocialNotification } from '../notifications/notification-dispatcher';
 import { hasPublishMediaUploader, normalizePublishInputMedia } from './social-media-normalizer';
 import { SocialTokenVault } from './token-vault';
 import { PrismaAgentEventStore, createAgentRunEmitter } from '@workspace/ai/agent-runs';
@@ -552,16 +553,18 @@ export class PublishDispatcher {
                             }).catch(() => null);
                         }
                     }
-                    if (post.createdById && db.notification?.create) {
-                        await db.notification.create({
-                            data: {
-                                userId: post.createdById,
-                                projectId: post.projectId ?? null,
-                                type: 'auto_post_failed',
-                                title: `Auto-Post paused: reconnect ${platform}`,
-                                message: `Your ${platform} connection expired. Reconnect it in Social Accounts and save Automation to resume.`,
-                                link: `/projects/${post.projectId}/accounts`,
-                            },
+                    if (post.createdById) {
+                        await dispatchSocialNotification({
+                            userId: post.createdById,
+                            projectId: post.projectId ?? null,
+                            type: 'account_reauth',
+                            category: 'billingAndSecurity',
+                            title: `Reconnect ${platform} account`,
+                            message: `Your ${platform} connection expired. Reconnect it in Social Accounts to resume publishing and automation.`,
+                            route: post.projectId ? `/projects/${post.projectId}/accounts` : '/projects',
+                            link: `/projects/${post.projectId}/accounts`,
+                            dedupeKey: `reauth:${account.id}`,
+                            skipPreferenceCheck: true,
                         }).catch(() => null);
                     }
                 }
@@ -709,22 +712,21 @@ export class PublishDispatcher {
 
     static async notifyAutoPostPublished(post: any, livePlatforms: string[], status: string) {
         if (!post.createdById) return;
-        const db = getDb();
-        if (!db.notification?.create) return;
         const meta = asObj(post.metadata);
         const kindLabel = meta.automationKind === 'carousel' || post.mediaType === 'carousel' ? 'Carousel' : 'Text Post';
         const label = post.title || String(post.content || '').slice(0, 60) || `Automated ${kindLabel}`;
-        await db.notification.create({
-            data: {
-                userId: post.createdById,
-                projectId: post.projectId ?? null,
-                type: 'auto_post_published',
-                title: status === 'published' ? `Auto-Posted ${kindLabel}: ${label}` : `Partly Auto-Posted ${kindLabel}: ${label}`,
-                message: livePlatforms.length
-                    ? `Published live to ${livePlatforms.map((p) => p[0].toUpperCase() + p.slice(1)).join(', ')}. Tap to view post & links.`
-                    : `Your automated ${kindLabel.toLowerCase()} has been published.`,
-                link: `/posts/${post.id}`,
-            },
+        await dispatchSocialNotification({
+            userId: post.createdById,
+            projectId: post.projectId ?? null,
+            type: 'auto_post_published',
+            category: 'calendarAndPosts',
+            title: status === 'published' ? `Auto-Posted ${kindLabel}: ${label}` : `Partly Auto-Posted ${kindLabel}: ${label}`,
+            message: livePlatforms.length
+                ? `Published live to ${livePlatforms.map((p) => p[0].toUpperCase() + p.slice(1)).join(', ')}. Tap to view post & links.`
+                : `Your automated ${kindLabel.toLowerCase()} has been published.`,
+            route: `/posts/${post.id}`,
+            link: `/posts/${post.id}`,
+            dedupeKey: `auto_post_pub:${post.id}:${status}`,
         });
     }
 
@@ -734,20 +736,20 @@ export class PublishDispatcher {
      */
     static async notifyPublishFailure(post: any, errors: Record<string, string>, status: string) {
         if (!post.createdById) return;
-        const db = getDb();
         const failed = Object.entries(errors).filter(([, e]) => e !== 'Not published yet');
         if (!failed.length) return;
         const label = post.title || String(post.content || '').slice(0, 60) || 'Scheduled post';
         const reasons = failed.map(([p, e]) => `${p}: ${String(e).slice(0, 200)}`).join('; ');
-        await db.notification.create({
-            data: {
-                userId: post.createdById,
-                projectId: post.projectId ?? null,
-                type: 'social_publish_failed',
-                title: status === 'partially_published' ? `Partly published: ${label}` : `Publishing failed: ${label}`,
-                message: `${reasons}. Open the post to fix it and retry.`.slice(0, 1000),
-                link: post.projectId ? `/social-projects/${post.projectId}?post=${post.id}` : `/social-projects`,
-            },
+        await dispatchSocialNotification({
+            userId: post.createdById,
+            projectId: post.projectId ?? null,
+            type: 'social_publish_failed',
+            category: 'calendarAndPosts',
+            title: status === 'partially_published' ? `Partly published: ${label}` : `Publishing failed: ${label}`,
+            message: `${reasons}. Open the post to fix it and retry.`.slice(0, 1000),
+            route: `/posts/${post.id}`,
+            link: post.projectId ? `/social-projects/${post.projectId}?post=${post.id}` : `/social-projects`,
+            dedupeKey: `pub_fail:${post.id}:${status}`,
         });
     }
 

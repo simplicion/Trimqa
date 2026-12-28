@@ -46,7 +46,7 @@ void main() {
     expect(find.byKey(const Key('workspace-tiles')), findsNothing);
 
     final destinations = <(Key, String)>[
-      (const Key('home.fab.content'), 'Content & Publishing'),
+      (const Key('home.fab.content'), 'Content'),
       (const Key('home.fab.sharedContent'), 'Shared Content'),
     ];
     for (final (key, title) in destinations) {

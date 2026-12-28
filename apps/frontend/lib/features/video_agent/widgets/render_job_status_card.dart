@@ -274,6 +274,7 @@ class RenderJobStatusCard extends ConsumerWidget {
                     ref: ref,
                     targetType: 'video_render',
                     targetId: job.id,
+                    projectId: job.projectId,
                     title: job.socialTitle ?? job.socialCaption ?? '2D Animation made with Trimqa',
                     subtitle: job.socialCaption ?? job.prompt,
                     previewImageUrl: job.outputThumbnailUrl,

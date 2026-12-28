@@ -129,6 +129,9 @@ jobs:
             if ! grep -q '^VIDEO_AGENT_VAULT_KEY_ID=' apps/backend/.env 2>/dev/null; then
               echo "VIDEO_AGENT_VAULT_KEY_ID=v1" >> apps/backend/.env
             fi
+            if ! grep -q '^ANDROID_APP_SHA256_FINGERPRINTS=' apps/backend/.env 2>/dev/null; then
+              echo "ANDROID_APP_SHA256_FINGERPRINTS=33:79:2E:54:8A:5D:29:03:9E:59:14:6F:16:2D:26:D8:6B:44:D9:8B:94:48:27:B2:75:3C:7E:DE:8D:A3:E8:EE" >> apps/backend/.env
+            fi
             unset OPENAI_B64 GEMINI_B64 GOOGLE_ID_B64 GOOGLE_SEC_B64 YT_ID_B64 YT_SEC_B64 VAULT_B64 WORKER_SEC_B64
             chmod 600 apps/backend/.env
 
@@ -137,6 +140,7 @@ jobs:
             pnpm db:generate
             if grep -q '^DATABASE_URL=' apps/backend/.env 2>/dev/null; then
               DB_URL=$(grep '^DATABASE_URL=' apps/backend/.env | head -n 1 | cut -d= -f2- | sed 's/^"//; s/"$//')
+              DATABASE_URL="$DB_URL" DIRECT_URL="$DB_URL" pnpm --filter @workspace/db exec prisma db push --accept-data-loss
               DATABASE_URL="$DB_URL" DIRECT_URL="$DB_URL" pnpm --filter @workspace/db-social-studio exec prisma db push --accept-data-loss
             fi
             # The backend runs from source (tsx) but loads @workspace/video-contracts from its compiled dist/

@@ -6,6 +6,7 @@ import '../../core/providers.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/widgets/common.dart';
 import '../../data/models/project.dart';
+import 'new_project_sheets.dart';
 import 'project_provider.dart';
 
 /// Persistent project switcher shown in every workspace app bar.
@@ -130,6 +131,17 @@ Future<void> showProjectSwitcherSheet(BuildContext context, WidgetRef ref) {
                       onTap: () {
                         ref.read(activeProjectIdProvider.notifier).select(p.id);
                         Navigator.pop(ctx);
+                        if (p.needsSetupCompletion) {
+                          WidgetsBinding.instance.addPostFrameCallback((_) {
+                            if (context.mounted) {
+                              ProjectSetupCompletionSheet.ensureShownIfNeeded(
+                                context,
+                                ref,
+                                p,
+                              );
+                            }
+                          });
+                        }
                       },
                     ),
                 ]),
@@ -147,7 +159,7 @@ Future<void> showProjectSwitcherSheet(BuildContext context, WidgetRef ref) {
                   title: Text(needsExtra ? 'Add Extra Project (₹$kExtraProjectPriceInr/mo)' : 'New project'),
                   onTap: () {
                     Navigator.pop(ctx);
-                    context.push('/projects/new');
+                    ProjectCreationSheetFlow.show(context, ref);
                   },
                 );
               },

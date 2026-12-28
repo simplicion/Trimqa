@@ -97,3 +97,17 @@ export const deleteCalendarPiece = async (req: Request, res: Response) => {
         res.json(result);
     } catch (err) { sendRouteError(res, err, 'content-calendar.delete-piece'); }
 };
+
+export const bulkDeleteCalendarPieces = async (req: Request, res: Response) => {
+    const userId = requireUser(req, res);
+    if (!userId) return;
+    try {
+        const rawIds = Array.isArray(req.body?.pieceIds) ? req.body.pieceIds : [];
+        const result = await ContentCalendarService.bulkDeleteCalendarPieces(
+            String(req.params.id),
+            rawIds.map((v: unknown) => String(v ?? '')),
+            userId,
+        );
+        res.json(result);
+    } catch (err) { sendRouteError(res, err, 'content-calendar.bulk-delete-pieces'); }
+};

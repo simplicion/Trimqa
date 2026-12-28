@@ -516,6 +516,44 @@ InputDecoration fieldDecoration(String label, {String? hint, Widget? prefix, Wid
           OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: BorderSide(color: AppTheme.primary)),
     );
 
+/// Compact, sleek single-row search bar decoration shared across list filters.
+InputDecoration searchFieldDecoration(
+  String hint, {
+  bool showClear = false,
+  VoidCallback? onClear,
+}) =>
+    InputDecoration(
+      hintText: hint,
+      hintStyle: TextStyle(fontSize: 13, color: AppTheme.textMuted),
+      isDense: true,
+      contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+      prefixIcon: Icon(Icons.search_rounded, size: 18, color: AppTheme.textMuted),
+      prefixIconConstraints: const BoxConstraints(minWidth: 38, minHeight: 38),
+      suffixIcon: showClear && onClear != null
+          ? IconButton(
+              tooltip: 'Clear search',
+              icon: Icon(Icons.close_rounded, size: 16, color: AppTheme.textMuted),
+              onPressed: onClear,
+              visualDensity: VisualDensity.compact,
+            )
+          : null,
+      suffixIconConstraints: const BoxConstraints(minWidth: 34, minHeight: 34),
+      filled: true,
+      fillColor: AppTheme.surfaceElevated,
+      border: OutlineInputBorder(
+        borderRadius: BorderRadius.circular(10),
+        borderSide: BorderSide(color: AppTheme.borderSubtle),
+      ),
+      enabledBorder: OutlineInputBorder(
+        borderRadius: BorderRadius.circular(10),
+        borderSide: BorderSide(color: AppTheme.borderSubtle),
+      ),
+      focusedBorder: OutlineInputBorder(
+        borderRadius: BorderRadius.circular(10),
+        borderSide: BorderSide(color: AppTheme.primary.withValues(alpha: 0.7)),
+      ),
+    );
+
 /// Parses a comma/newline separated list typed by the user.
 List<String> splitList(String raw) =>
     raw.split(RegExp(r'[,\n]')).map((s) => s.trim()).where((s) => s.isNotEmpty).toList();

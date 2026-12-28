@@ -11,6 +11,7 @@ router.delete('/:id', contentCalendarController.deleteCalendar);
 
 router.get('/:id/pieces', contentCalendarController.getCalendarPieces);
 router.post('/:id/pieces', contentCalendarController.createCalendarPiece);
+router.post('/:id/pieces/bulk-delete', contentCalendarController.bulkDeleteCalendarPieces);
 router.put('/:id/pieces/:pieceId', contentCalendarController.updateCalendarPiece);
 router.delete('/:id/pieces/:pieceId', contentCalendarController.deleteCalendarPiece);
 

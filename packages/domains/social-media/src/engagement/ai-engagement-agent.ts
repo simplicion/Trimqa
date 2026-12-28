@@ -1,4 +1,5 @@
 import { getDb } from '../publishing/http';
+import { dispatchSocialNotification } from '../notifications/notification-dispatcher';
 import { SocialInboxService } from '../social-inbox.service';
 import { generateWithTimeout, findForbiddenWords, loadBrandForReplies, parseLlmJson, requireEngagementLlm } from './engagement-ai';
 import { sendToConversation } from './conversation-sender';
@@ -223,16 +224,16 @@ Return ONLY JSON: {"reply": "...", "intent": "lead|question|support|praise|compl
         const project = await db.project.findFirst({ where: { id: conversation.projectId, userId: ownerUserId }, select: { ownerId: true, userId: true } });
         const notifyUserId = project?.ownerId || project?.userId || ownerUserId;
         if (!notifyUserId) return;
-        await db.notification
-            .create({
-                data: {
-                    userId: notifyUserId,
-                    type: 'social_lead_qualified',
-                    title: q.stage === 'handoff' ? `@${conversation.participantHandle} wants to talk to you` : `Qualified lead: @${conversation.participantHandle}`,
-                    message: `${q.need ? `Needs: ${q.need}. ` : ''}${q.budget ? `Budget: ${q.budget}. ` : ''}${q.timeline ? `Timeline: ${q.timeline}. ` : ''}Score ${q.score}/100 on ${conversation.platform}.`.slice(0, 1000),
-                    link: `/inbox?conversationId=${conversation.id}`,
-                },
-            })
-            .catch((err: any) => console.warn(`[AiEngagementAgent] lead notification failed: ${err?.message}`));
+        const route = `/inbox?conversationId=${conversation.id}`;
+        await dispatchSocialNotification({
+            userId: notifyUserId,
+            projectId: conversation.projectId,
+            type: 'social_lead_qualified',
+            title: q.stage === 'handoff' ? `@${conversation.participantHandle} wants to talk to you` : `Qualified lead: @${conversation.participantHandle}`,
+            message: `${q.need ? `Needs: ${q.need}. ` : ''}${q.budget ? `Budget: ${q.budget}. ` : ''}${q.timeline ? `Timeline: ${q.timeline}. ` : ''}Score ${q.score}/100 on ${conversation.platform}.`.slice(0, 1000),
+            route,
+            link: route,
+            data: { conversationId: String(conversation.id), stage: q.stage },
+        }).catch((err: any) => console.warn(`[AiEngagementAgent] lead notification failed: ${err?.message}`));
     }
 }

@@ -138,9 +138,13 @@ class SocialApi {
         },
       );
 
-  Future<ProjectDashboard> projectDashboard(String id) async {
-    final r = await _api.get('$base/projects/$id/dashboard');
-    return ProjectDashboard.fromJson(jMap(r['dashboard']));
+  Future<ProjectDashboard> projectDashboard(String id, {String? range}) async {
+    final r = await _api.get(
+      '$base/projects/$id/dashboard',
+      query: {if (range != null && range.isNotEmpty) 'range': range},
+    );
+    final dash = jMap(r['dashboard']);
+    return ProjectDashboard.fromJson(dash.isNotEmpty ? dash : r);
   }
 
   Future<List<ActivityItem>> projectActivity(String id, {int limit = 10}) async {
@@ -168,6 +172,19 @@ class SocialApi {
 
   Future<MutationOutcome> saveBrandVoice(String projectId, BrandVoice voice) =>
       _mutate('POST', '$base/brand-voice/$projectId', body: voice.toJson(), label: 'Save brand voice');
+
+  Future<MutationOutcome> saveBrandVoiceSetup(
+    String projectId,
+    BrandVoice voice, {
+    required bool completeSetup,
+    required int setupStep,
+  }) =>
+      _mutate(
+        'POST',
+        '$base/brand-voice/$projectId',
+        body: voice.toSetupJson(completeSetup: completeSetup, setupStep: setupStep),
+        label: completeSetup ? 'Complete project setup' : 'Save project setup progress',
+      );
 
   /// Proposed endpoint (FEATURE_PARITY B4 has no backend). Errors are surfaced as-is.
   Future<List<ContentIdea>> generateIdeas(String projectId, {int count = 3}) async {
@@ -261,6 +278,20 @@ class SocialApi {
 
   Future<void> deletePiece(String calendarId, String pieceId) =>
       _api.delete('$base/content-calendar/$calendarId/pieces/$pieceId');
+
+  Future<({int deletedCount, List<String> deletedIds})> bulkDeleteCalendarPieces(
+    String calendarId,
+    List<String> pieceIds,
+  ) async {
+    final r = await _api.post(
+      '$base/content-calendar/$calendarId/pieces/bulk-delete',
+      body: {'pieceIds': pieceIds},
+    );
+    return (
+      deletedCount: jInt(r['deletedCount']) ?? 0,
+      deletedIds: jStrList(r['deletedIds']),
+    );
+  }
 
   /// Autopilot regeneration of a single piece with an AI instruction (WS2).
   Future<CalendarPiece> regeneratePiece(String projectId, String pieceId, {String? instruction}) async {
@@ -1314,5 +1345,65 @@ class SocialApi {
       body: {'ids': ids, 'status': status},
     );
     return jInt(r['updated']) ?? 0;
+  }
+
+  // ── Viral Smart Share Links & Deferred Deep Linking ────────────────────────
+
+  Future<Json> createShareLink({
+    required String targetType,
+    required String targetId,
+    required String title,
+    String? projectId,
+    String? subtitle,
+    String? previewImageUrl,
+    String? mediaUrl,
+    Map<String, dynamic>? metadata,
+  }) async {
+    final r = await _api.post(
+      '$base/share',
+      body: compact({
+        'targetType': targetType,
+        'targetId': targetId,
+        'projectId': projectId,
+        'title': title,
+        'subtitle': subtitle,
+        'previewImageUrl': previewImageUrl,
+        'mediaUrl': mediaUrl,
+        'metadata': metadata,
+      }),
+    );
+    final share = jMap(r['share']);
+    return share.isNotEmpty ? share : jMap(r);
+  }
+
+  Future<void> revokeShareLink(String code) =>
+      _api.delete('$base/share/$code');
+
+  Future<Json> getPublicShare(String code) async {
+    final r = await _api.get('/api/v1/share/$code', auth: false);
+    final share = jMap(r['share']);
+    return share.isNotEmpty ? share : jMap(r);
+  }
+
+  // ── Notification Preferences ────────────────────────────────────────────────
+
+  Future<Json> getNotificationPreferences() async {
+    final r = await _api.get('$base/notifications/preferences');
+    return jMap(r['preferences']);
+  }
+
+  Future<Json> updateNotificationPreferences(Map<String, bool> patch) async {
+    final r = await _api.put('$base/notifications/preferences', body: patch);
+    return jMap(r['preferences']);
+  }
+
+  // ── First-Time Trial Welcome & Tour ────────────────────────────────────────
+
+  Future<Json> markWelcomeTourSeen(String action) async {
+    final r = await _api.post(
+      '$base/billing/welcome-seen',
+      body: {'action': action},
+    );
+    return jMap(r);
   }
 }

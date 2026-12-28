@@ -81,18 +81,26 @@ class ProjectSettings {
     this.defaultTimezone = 'UTC',
     this.storageRetentionDays = 30,
     this.defaultReviewerId,
+    this.projectSetupCompleted,
+    this.setupStep = 2,
   });
 
   final bool approvalRequired;
   final String defaultTimezone;
   final int storageRetentionDays;
   final String? defaultReviewerId;
+  /// `false` while Steps 2–3 of project onboarding are still pending; `null` on legacy projects.
+  final bool? projectSetupCompleted;
+  final int setupStep;
 
   factory ProjectSettings.fromJson(Json j) => ProjectSettings(
         approvalRequired: jBool(j['approvalRequired'], false),
         defaultTimezone: jStr(j['defaultTimezone']) ?? 'UTC',
         storageRetentionDays: jInt(j['storageRetentionDays']) ?? 30,
         defaultReviewerId: jStr(j['defaultReviewerId']),
+        projectSetupCompleted:
+            j['projectSetupCompleted'] is bool ? j['projectSetupCompleted'] as bool : null,
+        setupStep: jInt(j['setupStep']) ?? 2,
       );
 
   Json toJson() => compact({
@@ -100,6 +108,8 @@ class ProjectSettings {
         'defaultTimezone': defaultTimezone,
         'storageRetentionDays': storageRetentionDays,
         'defaultReviewerId': defaultReviewerId,
+        if (projectSetupCompleted != null) 'projectSetupCompleted': projectSetupCompleted,
+        if (projectSetupCompleted == false) 'setupStep': setupStep,
       });
 }
 
@@ -137,6 +147,8 @@ class Project {
   final DateTime? createdAt;
 
   bool get isBillingPaused => billingStatus?.isPaused ?? false;
+  bool get needsSetupCompletion => !isBillingPaused && settings.projectSetupCompleted == false;
+  int get pendingSetupStep => settings.setupStep.clamp(2, 3);
 
   factory Project.fromJson(Json j) {
     final bv = jMapOrNull(j['brandVoiceProfile']);
@@ -216,16 +228,146 @@ class AttentionItem {
       );
 }
 
+class PlatformUsageSummary {
+  const PlatformUsageSummary({
+    this.range = 'current_month',
+    this.videosRendered = 0,
+    this.activeRenders = 0,
+    this.failedRenders = 0,
+    this.calendarTotalPieces = 0,
+    this.calendarReadyPieces = 0,
+    this.calendarReelsCount = 0,
+    this.calendarCarouselsCount = 0,
+    this.calendarTextCount = 0,
+    this.calendarCoverageEnd,
+    this.autoPostActiveCount = 0,
+    this.autoPostReadyCount = 0,
+    this.autoPostReviewCount = 0,
+    this.autoPostFailedCount = 0,
+    this.activeRules = 0,
+    this.dmsSent = 0,
+    this.publicRepliesSent = 0,
+    this.commentsLiked = 0,
+    this.failedOrSkipped = 0,
+    this.leadsCaptured = 0,
+    this.leadsQualifiedOrConverted = 0,
+    this.unreadConversations = 0,
+    this.projectFiles = 0,
+    this.projectUsedBytes = 0,
+    this.projectVideos = 0,
+    this.projectImages = 0,
+    this.projectAudio = 0,
+    this.projectNotesScripts = 0,
+    this.indexedEntries = 0,
+    this.accountUsedBytes = 0,
+    this.accountQuotaBytes = 2147483648,
+    this.totalProviders = 9,
+    this.connectedEngines = 0,
+    this.cooldownEngines = 0,
+    this.brandRulesLearned = 0,
+    this.trendReportsCompleted = 0,
+    this.sharedLinksWaiting = 0,
+  });
+
+  final String range;
+  final int videosRendered;
+  final int activeRenders;
+  final int failedRenders;
+  final int calendarTotalPieces;
+  final int calendarReadyPieces;
+  final int calendarReelsCount;
+  final int calendarCarouselsCount;
+  final int calendarTextCount;
+  final DateTime? calendarCoverageEnd;
+  final int autoPostActiveCount;
+  final int autoPostReadyCount;
+  final int autoPostReviewCount;
+  final int autoPostFailedCount;
+  final int activeRules;
+  final int dmsSent;
+  final int publicRepliesSent;
+  final int commentsLiked;
+  final int failedOrSkipped;
+  final int leadsCaptured;
+  final int leadsQualifiedOrConverted;
+  final int unreadConversations;
+  final int projectFiles;
+  final int projectUsedBytes;
+  final int projectVideos;
+  final int projectImages;
+  final int projectAudio;
+  final int projectNotesScripts;
+  final int indexedEntries;
+  final int accountUsedBytes;
+  final int accountQuotaBytes;
+  final int totalProviders;
+  final int connectedEngines;
+  final int cooldownEngines;
+  final int brandRulesLearned;
+  final int trendReportsCompleted;
+  final int sharedLinksWaiting;
+
+  factory PlatformUsageSummary.fromJson(Json j) {
+    final ai = jMap(j['aiProduction']);
+    final eng = jMap(j['engagement']);
+    final leads = jMap(j['leadsAndInbox']);
+    final lib = jMap(j['library']);
+    final engines = jMap(j['aiEngines']);
+    final intel = jMap(j['intelligence']);
+    return PlatformUsageSummary(
+      range: jStr(j['range']) ?? 'current_month',
+      videosRendered: jInt(ai['videosRendered']) ?? 0,
+      activeRenders: jInt(ai['activeRenders']) ?? 0,
+      failedRenders: jInt(ai['failedRenders']) ?? 0,
+      calendarTotalPieces: jInt(ai['calendarTotalPieces']) ?? 0,
+      calendarReadyPieces: jInt(ai['calendarReadyPieces']) ?? 0,
+      calendarReelsCount: jInt(ai['calendarReelsCount']) ?? 0,
+      calendarCarouselsCount: jInt(ai['calendarCarouselsCount']) ?? 0,
+      calendarTextCount: jInt(ai['calendarTextCount']) ?? 0,
+      calendarCoverageEnd: jDate(ai['calendarCoverageEndIso']),
+      autoPostActiveCount: jInt(ai['autoPostActiveCount']) ?? 0,
+      autoPostReadyCount: jInt(ai['autoPostReadyCount']) ?? 0,
+      autoPostReviewCount: jInt(ai['autoPostReviewCount']) ?? 0,
+      autoPostFailedCount: jInt(ai['autoPostFailedCount']) ?? 0,
+      activeRules: jInt(eng['activeRules']) ?? 0,
+      dmsSent: jInt(eng['dmsSent']) ?? 0,
+      publicRepliesSent: jInt(eng['publicRepliesSent']) ?? 0,
+      commentsLiked: jInt(eng['commentsLiked']) ?? 0,
+      failedOrSkipped: jInt(eng['failedOrSkipped']) ?? 0,
+      leadsCaptured: jInt(leads['leadsCaptured']) ?? 0,
+      leadsQualifiedOrConverted: jInt(leads['leadsQualifiedOrConverted']) ?? 0,
+      unreadConversations: jInt(leads['unreadConversations']) ?? 0,
+      projectFiles: jInt(lib['projectFiles']) ?? 0,
+      projectUsedBytes: jInt(lib['projectUsedBytes']) ?? 0,
+      projectVideos: jInt(lib['projectVideos']) ?? 0,
+      projectImages: jInt(lib['projectImages']) ?? 0,
+      projectAudio: jInt(lib['projectAudio']) ?? 0,
+      projectNotesScripts: jInt(lib['projectNotesScripts']) ?? 0,
+      indexedEntries: jInt(lib['indexedEntries']) ?? 0,
+      accountUsedBytes: jInt(lib['accountUsedBytes']) ?? 0,
+      accountQuotaBytes: jInt(lib['accountQuotaBytes']) ?? 2147483648,
+      totalProviders: jInt(engines['totalProviders']) ?? 9,
+      connectedEngines: jInt(engines['connectedCount']) ?? 0,
+      cooldownEngines: jInt(engines['cooldownCount']) ?? 0,
+      brandRulesLearned: jInt(intel['brandRulesLearned']) ?? 0,
+      trendReportsCompleted: jInt(intel['trendReportsCompleted']) ?? 0,
+      sharedLinksWaiting: jInt(intel['sharedLinksWaiting']) ?? 0,
+    );
+  }
+}
+
 class ProjectDashboard {
   ProjectDashboard({
     required this.metrics,
     required this.attentionItems,
     required this.upcomingContent,
+    this.platformUsage = const PlatformUsageSummary(),
   });
 
   final Map<String, int> metrics;
   final List<AttentionItem> attentionItems;
   final List<SocialPost> upcomingContent;
+  final PlatformUsageSummary platformUsage;
 
   int metric(String key) => metrics[key] ?? 0;
 
@@ -233,6 +375,7 @@ class ProjectDashboard {
         metrics: jMap(j['metrics']).map((k, v) => MapEntry(k, jInt(v) ?? 0)),
         attentionItems: jList(j['attentionItems'], AttentionItem.fromJson),
         upcomingContent: jList(j['upcomingContent'], SocialPost.fromJson),
+        platformUsage: PlatformUsageSummary.fromJson(jMap(j['platformUsage'])),
       );
 }
 

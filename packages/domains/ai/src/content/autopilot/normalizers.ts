@@ -83,8 +83,12 @@ export function normaliseStrategy(raw: any, ctx: StrategyNormaliseCtx): any {
                 let platforms = strList(s.platforms, 6).filter((p) => ctx.platforms.includes(p as AutopilotPlatform)) as AutopilotPlatform[];
                 if (!platforms.length) platforms = [...ctx.platforms];
                 let format = (CONTENT_FORMATS as readonly string[]).includes(s.format) ? s.format : undefined;
-                const supported = (f: string) => platforms.some((p) => (PLATFORM_RULES[p].formats as readonly string[]).includes(f));
-                if (!format || !supported(format)) format = PLATFORM_RULES[platforms[0]].formats[0];
+                const supported = (f: string, list: AutopilotPlatform[]) => list.some((p) => (PLATFORM_RULES[p].formats as readonly string[]).includes(f));
+                if (format && !supported(format, platforms)) {
+                    const compatible = ctx.platforms.filter((p) => (PLATFORM_RULES[p].formats as readonly string[]).includes(format!));
+                    if (compatible.length) platforms = compatible;
+                }
+                if (!format || !supported(format, platforms)) format = PLATFORM_RULES[platforms[0]].formats[0];
                 const pillarMatch = pillarNames.find((n) => n.toLowerCase() === String(s.pillar || '').toLowerCase());
                 return {
                     day,

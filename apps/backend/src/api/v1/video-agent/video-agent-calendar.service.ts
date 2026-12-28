@@ -13,6 +13,7 @@ import {
     type Slide,
 } from '@workspace/social-media';
 import { sendPushToUser } from '../../../services/push/fcm.service';
+import { NotificationService } from '../../../services/notifications/notification.service';
 import { SocialBillingService } from '../social-media/billing/social-billing.service';
 import { isR2Configured, uploadBufferToR2 } from '../../../services/storage/r2-storage';
 import {
@@ -165,9 +166,26 @@ async function defaultLoadBrand(projectId: string | null | undefined, userId: st
 
 async function writeNotification(
     db: any,
-    pushFn: typeof sendPushToUser,
+    pushFn: typeof sendPushToUser | undefined,
     opts: { userId: string; projectId?: string | null; type: string; title: string; message: string; link?: string; pushData?: Record<string, string> }
 ) {
+    if (!pushFn) {
+        const fallbackRoute = opts.pushData?.postId
+            ? `/posts/${opts.pushData.postId}`
+            : '/planner';
+        await NotificationService.dispatch({
+            userId: opts.userId,
+            projectId: opts.projectId ?? null,
+            type: opts.type,
+            title: opts.title,
+            message: opts.message,
+            link: opts.link ?? fallbackRoute,
+            route: fallbackRoute,
+            data: opts.pushData,
+        }).catch(() => null);
+        return;
+    }
+
     await db.notification
         ?.create({
             data: {
@@ -723,10 +741,26 @@ async function produceNonVideoAutomation(
             const getLlm = deps.getLlmFn ?? defaultGetLlm;
             const llm = await getLlm(row.userId);
             if (llm) {
+                let textLangDirective = '';
+                try {
+                    // eslint-disable-next-line @typescript-eslint/no-var-requires
+                    const { buildLanguageDirective, getProjectContentLanguages } = require('@workspace/ai/content/multilingual');
+                    // eslint-disable-next-line @typescript-eslint/no-var-requires
+                    const { getProjectBrandConsciousness } = require('@workspace/social-media');
+                    const profile = row.projectId
+                        ? await getProjectBrandConsciousness(row.projectId, row.userId).catch(() => null)
+                        : null;
+                    textLangDirective = buildLanguageDirective(getProjectContentLanguages(profile).textPost, 'textPost');
+                } catch {
+                    // Ignore optional language lookup failure
+                }
                 const limitInstruction = maxTextLen > 0 ? `Keep the entire post under ${maxTextLen} characters.` : '';
                 const textRes = await llm
                     .generate(
-                        `Write one high-retention social media text post for LinkedIn/Facebook based on:\nTitle: ${piece.headline || piece.pillar}\nCTA: ${piece.callToAction || ''}\n${toneNote}${limitInstruction}\nPlain text only, clean short paragraphs, no markdown headers.`,
+                        [
+                            textLangDirective,
+                            `Write one high-retention social media text post for LinkedIn/Facebook based on:\nTitle: ${piece.headline || piece.pillar}\nCTA: ${piece.callToAction || ''}\n${toneNote}${limitInstruction}\nPlain text only, clean short paragraphs, no markdown headers.`,
+                        ].filter(Boolean).join('\n\n'),
                         { maxTokens: 600 }
                     )
                     .catch(() => '');
@@ -804,7 +838,7 @@ async function queueVideoAutomationRender(
 ): Promise<{ queued: boolean; quotaPaused: boolean; deferredConcurrency: boolean }> {
     const db = deps.db ?? (prisma as any);
     const now = deps.now ? deps.now() : new Date();
-    const pushFn = deps.pushFn ?? sendPushToUser;
+    const pushFn = deps.pushFn;
     const createJob = deps.createRenderJobFn ?? createRenderJob;
 
     // 1. Check active concurrency for this user (max 2 concurrent AI video renders per user)
@@ -934,7 +968,7 @@ async function queueVideoAutomationRender(
 export async function producePendingCalendarItems(deps: CalendarEngineDeps = {}) {
     const db = deps.db ?? (prisma as any);
     const now = deps.now ? deps.now() : new Date();
-    const pushFn = deps.pushFn ?? sendPushToUser;
+    const pushFn = deps.pushFn;
     const checkBilling =
         deps.checkBillingFn ??
         (deps.db ? async () => ({ canAccess: true }) : (uid: string) => SocialBillingService.checkAccess(uid));
@@ -1161,7 +1195,7 @@ export async function handleCalendarVideoOutcome(
     if (!job.calendarPieceId) return null;
     const db = deps.db ?? (prisma as any);
     const now = deps.now ? deps.now() : new Date();
-    const pushFn = deps.pushFn ?? sendPushToUser;
+    const pushFn = deps.pushFn;
 
     const automation = await db.videoCalendarAutomation.findFirst({
         where: { calendarPieceId: job.calendarPieceId, userId: job.userId, enabled: true },
@@ -1254,7 +1288,7 @@ export async function handleCalendarVideoOutcome(
 export async function publishDueCalendarPosts(deps: CalendarEngineDeps = {}) {
     const db = deps.db ?? (prisma as any);
     const now = deps.now ? deps.now() : new Date();
-    const pushFn = deps.pushFn ?? sendPushToUser;
+    const pushFn = deps.pushFn;
     const publishFn = deps.publishFn ?? ((postId, opts) => PublishDispatcher.publishPost(postId, opts));
 
     const summary = {
@@ -1479,7 +1513,7 @@ export async function triggerCalendarAutomationNow(
  */
 export async function reconcileReadyToPostAutomations(deps: CalendarEngineDeps = {}) {
     const db = deps.db ?? (prisma as any);
-    const pushFn = deps.pushFn ?? sendPushToUser;
+    const pushFn = deps.pushFn;
 
     const readyRows: any[] = await db.videoCalendarAutomation.findMany({
         where: {

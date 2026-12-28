@@ -8,6 +8,7 @@ import '../../features/auth/auth_provider.dart';
 import '../../features/planner/planner_providers.dart';
 import '../../features/projects/project_provider.dart';
 import '../providers.dart';
+import 'push_notifications.dart';
 import '../theme/app_theme.dart';
 import '../widgets/common.dart';
 
@@ -89,12 +90,21 @@ class ActiveTasksNotifier extends StateNotifier<List<ActiveTaskItem>> {
       if (_notifiedTransitions.add(token)) {
         if (item.status == ActiveTaskStatus.completed) {
           showGlobalSuccess('${item.title} is ready');
+          unawaited(PushNotificationService.showLocalNotification(
+            title: '${item.title} is ready',
+            body: item.stage,
+            route: item.route,
+          ));
         } else if (item.status == ActiveTaskStatus.failed) {
-          showGlobalError(
-            item.errorMessage?.isNotEmpty == true
-                ? '${item.title}: ${errorText(item.errorMessage!)}'
-                : '${item.title} failed',
-          );
+          final errMsg = item.errorMessage?.isNotEmpty == true
+              ? '${item.title}: ${errorText(item.errorMessage!)}'
+              : '${item.title} failed';
+          showGlobalError(errMsg);
+          unawaited(PushNotificationService.showLocalNotification(
+            title: '${item.title} failed',
+            body: errMsg,
+            route: item.route,
+          ));
         }
       }
     }
@@ -146,8 +156,12 @@ class ActiveTasksNotifier extends StateNotifier<List<ActiveTaskItem>> {
 
 const Set<String> kAccountLevelNotificationTypes = {
   'trial_active',
+  'trial_expiring',
   'trial_expired',
   'billing_activated',
+  'billing_paused',
+  'billing_reactivated',
+  'extra_project_activated',
   'subscription_expired',
 };
 
@@ -200,8 +214,21 @@ class ServerNotificationItem {
         'auto_post_scheduled' => Icons.schedule_send_rounded,
         'auto_post_ready' => Icons.view_carousel_rounded,
         'auto_post_failed' || 'social_publish_failed' => Icons.error_outline_rounded,
-        'trial_active' => Icons.workspace_premium_rounded,
-        'trial_expired' => Icons.lock_clock_rounded,
+        'video_render_completed' => Icons.movie_creation_rounded,
+        'video_render_failed' => Icons.movie_filter_rounded,
+        'calendar_ready' => Icons.calendar_month_rounded,
+        'calendar_failed' => Icons.event_busy_rounded,
+        'trend_ready' => Icons.trending_up_rounded,
+        'trend_failed' => Icons.warning_amber_rounded,
+        'shared_content_ready' => Icons.share_rounded,
+        'shared_content_error' => Icons.broken_image_outlined,
+        'library_import' => Icons.folder_copy_rounded,
+        'lead_captured' || 'social_lead_qualified' => Icons.person_add_alt_1_rounded,
+        'post_outlier' => Icons.local_fire_department_rounded,
+        'account_reauth' => Icons.vpn_key_off_rounded,
+        'trial_active' || 'trial_expiring' => Icons.workspace_premium_rounded,
+        'trial_expired' || 'subscription_expired' || 'billing_paused' => Icons.lock_clock_rounded,
+        'billing_activated' || 'billing_reactivated' || 'extra_project_activated' => Icons.verified_rounded,
         _ => Icons.notifications_rounded,
       };
 }
@@ -519,6 +546,172 @@ Future<void> showActiveTasksSheet(BuildContext context) {
   );
 }
 
+Future<void> showNotificationPreferencesSheet(BuildContext context) {
+  return showModalBottomSheet<void>(
+    context: context,
+    useRootNavigator: true,
+    isScrollControlled: true,
+    showDragHandle: true,
+    builder: (_) => const NotificationPreferencesSheet(),
+  );
+}
+
+class NotificationPreferencesSheet extends ConsumerStatefulWidget {
+  const NotificationPreferencesSheet({super.key});
+
+  @override
+  ConsumerState<NotificationPreferencesSheet> createState() => _NotificationPreferencesSheetState();
+}
+
+class _NotificationPreferencesSheetState extends ConsumerState<NotificationPreferencesSheet> {
+  bool _loading = true;
+  bool _saving = false;
+  String? _error;
+  Map<String, bool> _prefs = {
+    'videoRenders': true,
+    'calendarAndPosts': true,
+    'trendsAndResearch': true,
+    'leadsAndEngagement': true,
+    'billingAndSecurity': true,
+  };
+
+  @override
+  void initState() {
+    super.initState();
+    unawaited(_load());
+  }
+
+  Future<void> _load() async {
+    try {
+      final res = await ref.read(socialApiProvider).getNotificationPreferences();
+      if (!mounted) return;
+      setState(() {
+        _prefs = {
+          'videoRenders': res['videoRenders'] != false,
+          'calendarAndPosts': res['calendarAndPosts'] != false,
+          'trendsAndResearch': res['trendsAndResearch'] != false,
+          'leadsAndEngagement': res['leadsAndEngagement'] != false,
+          'billingAndSecurity': true,
+        };
+        _loading = false;
+        _error = null;
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _loading = false;
+        _error = errorText(e);
+      });
+    }
+  }
+
+  Future<void> _toggle(String key, bool value) async {
+    final prev = Map<String, bool>.from(_prefs);
+    setState(() {
+      _prefs[key] = value;
+      _saving = true;
+      _error = null;
+    });
+    try {
+      final updated = await ref.read(socialApiProvider).updateNotificationPreferences({key: value});
+      if (!mounted) return;
+      setState(() {
+        _prefs = {
+          'videoRenders': updated['videoRenders'] != false,
+          'calendarAndPosts': updated['calendarAndPosts'] != false,
+          'trendsAndResearch': updated['trendsAndResearch'] != false,
+          'leadsAndEngagement': updated['leadsAndEngagement'] != false,
+          'billingAndSecurity': true,
+        };
+        _saving = false;
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _prefs = prev;
+        _saving = false;
+        _error = errorText(e);
+      });
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return SafeArea(
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(20, 4, 20, 20),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Row(
+              children: [
+                const Expanded(
+                  child: Text('Notification Preferences', style: TextStyle(fontSize: 17, fontWeight: FontWeight.w700)),
+                ),
+                if (_saving)
+                  const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2)),
+              ],
+            ),
+            const SizedBox(height: 6),
+            Text(
+              'Choose which alerts reach your phone. Billing and account security alerts stay enabled.',
+              style: TextStyle(fontSize: 12.5, color: AppTheme.textSecondary),
+            ),
+            if (_error != null) ...[
+              const SizedBox(height: 8),
+              Text(_error!, style: TextStyle(fontSize: 12, color: AppTheme.error)),
+            ],
+            const SizedBox(height: 12),
+            if (_loading)
+              const Padding(
+                padding: EdgeInsets.symmetric(vertical: 28),
+                child: Center(child: CircularProgressIndicator()),
+              )
+            else ...[
+              SwitchListTile.adaptive(
+                contentPadding: EdgeInsets.zero,
+                title: const Text('2D Studio & Renders', style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600)),
+                subtitle: const Text('Video ready, quota exhausted, and render failures', style: TextStyle(fontSize: 12)),
+                value: _prefs['videoRenders'] ?? true,
+                onChanged: (v) => _toggle('videoRenders', v),
+              ),
+              SwitchListTile.adaptive(
+                contentPadding: EdgeInsets.zero,
+                title: const Text('Calendar, Autopilot & Posts', style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600)),
+                subtitle: const Text('Calendar ready, scheduled auto-posts, viral milestones', style: TextStyle(fontSize: 12)),
+                value: _prefs['calendarAndPosts'] ?? true,
+                onChanged: (v) => _toggle('calendarAndPosts', v),
+              ),
+              SwitchListTile.adaptive(
+                contentPadding: EdgeInsets.zero,
+                title: const Text('Trends, Library & Shared Content', style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600)),
+                subtitle: const Text('Trend reports, URL imports, and shared post analysis', style: TextStyle(fontSize: 12)),
+                value: _prefs['trendsAndResearch'] ?? true,
+                onChanged: (v) => _toggle('trendsAndResearch', v),
+              ),
+              SwitchListTile.adaptive(
+                contentPadding: EdgeInsets.zero,
+                title: const Text('Leads & Engagement', style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600)),
+                subtitle: const Text('Captured leads, qualified handoffs, and inbox alerts', style: TextStyle(fontSize: 12)),
+                value: _prefs['leadsAndEngagement'] ?? true,
+                onChanged: (v) => _toggle('leadsAndEngagement', v),
+              ),
+              SwitchListTile.adaptive(
+                contentPadding: EdgeInsets.zero,
+                title: const Text('Billing & Account Security', style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600)),
+                subtitle: const Text('Trial expiry, paused projects, and token reconnects', style: TextStyle(fontSize: 12)),
+                value: true,
+                onChanged: null,
+              ),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+}
+
 class ActiveTasksSheet extends ConsumerWidget {
   const ActiveTasksSheet({super.key});
 
@@ -529,6 +722,7 @@ class ActiveTasksSheet extends ConsumerWidget {
     final allNotifications = ref.watch(serverNotificationsProvider);
     final notifications = filterNotificationsForProject(allNotifications, activeProjectId);
     final hasUnread = notifications.any((n) => !n.isRead);
+    final hasReadNotifications = notifications.any((n) => n.isRead);
     final hasFinished = tasks.any((t) => t.status != ActiveTaskStatus.running);
 
     return SafeArea(
@@ -571,11 +765,34 @@ class ActiveTasksSheet extends ConsumerWidget {
                     },
                     child: const Text('Mark read'),
                   ),
+                if (hasReadNotifications)
+                  TextButton(
+                    onPressed: () async {
+                      try {
+                        await ref.read(apiClientProvider).post(
+                          '/api/v1/social-media/notifications/clear',
+                          body: {
+                            if (activeProjectId != null && activeProjectId.isNotEmpty) 'projectId': activeProjectId,
+                          },
+                        );
+                        ref.read(serverNotificationsProvider.notifier).state = [
+                          for (final n in allNotifications)
+                            if (!n.isRead) n,
+                        ];
+                      } catch (_) {}
+                    },
+                    child: const Text('Clear read'),
+                  ),
                 if (hasFinished)
                   TextButton(
                     onPressed: () => ref.read(activeTasksProvider.notifier).clearFinished(),
                     child: const Text('Clear tasks'),
                   ),
+                IconButton(
+                  tooltip: 'Notification settings',
+                  icon: Icon(Icons.tune_rounded, size: 20, color: AppTheme.textSecondary),
+                  onPressed: () => showNotificationPreferencesSheet(context),
+                ),
               ],
             ),
             const SizedBox(height: 8),
@@ -602,22 +819,45 @@ class ActiveTasksSheet extends ConsumerWidget {
                         padding: const EdgeInsets.only(bottom: 6),
                         child: Text('Notifications', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: AppTheme.textSecondary)),
                       ),
-                      for (final n in notifications.take(10))
+                      for (final n in notifications.take(15))
                         Padding(
                           padding: const EdgeInsets.only(bottom: 8),
-                          child: Material(
-                            color: AppTheme.surfaceElevated,
-                            borderRadius: BorderRadius.circular(14),
-                            child: InkWell(
+                          child: Dismissible(
+                            key: ValueKey('notif_${n.id}'),
+                            direction: DismissDirection.endToStart,
+                            onDismissed: (_) {
+                              ref.read(serverNotificationsProvider.notifier).state = [
+                                for (final item in allNotifications)
+                                  if (item.id != n.id) item,
+                              ];
+                              if (!n.id.startsWith('local_')) {
+                                unawaited(
+                                  ref.read(apiClientProvider).delete('/api/v1/social-media/notifications/${n.id}').catchError((_) => <String, dynamic>{}),
+                                );
+                              }
+                            },
+                            background: Container(
+                              alignment: Alignment.centerRight,
+                              padding: const EdgeInsets.only(right: 16),
+                              decoration: BoxDecoration(
+                                color: AppTheme.error.withValues(alpha: 0.16),
+                                borderRadius: BorderRadius.circular(14),
+                              ),
+                              child: Icon(Icons.delete_outline_rounded, color: AppTheme.error, size: 20),
+                            ),
+                            child: Material(
+                              color: AppTheme.surfaceElevated,
                               borderRadius: BorderRadius.circular(14),
-                              onTap: () {
-                                final link = n.link;
-                                if (link != null && link.startsWith('/')) {
-                                  Navigator.of(context).pop();
-                                  context.push(link);
-                                }
-                              },
-                              child: Container(
+                              child: InkWell(
+                                borderRadius: BorderRadius.circular(14),
+                                onTap: () {
+                                  final link = n.link;
+                                  if (link != null && link.startsWith('/')) {
+                                    Navigator.of(context).pop();
+                                    context.push(link);
+                                  }
+                                },
+                                child: Container(
                                 padding: const EdgeInsets.all(12),
                                 decoration: BoxDecoration(
                                   borderRadius: BorderRadius.circular(14),
@@ -651,6 +891,7 @@ class ActiveTasksSheet extends ConsumerWidget {
                                   ],
                                 ),
                               ),
+                            ),
                             ),
                           ),
                         ),

@@ -43,7 +43,21 @@ class SyncIndicator extends ConsumerWidget {
 
 /// Inline sync status section shared inside the Profile bottom sheet and SyncIndicator fallback.
 class InlineSyncStatusSection extends ConsumerWidget {
-  const InlineSyncStatusSection({super.key});
+  const InlineSyncStatusSection({
+    super.key,
+    this.compactTextOnly = false,
+    this.cardColor,
+    this.borderColor,
+    this.textColor,
+    this.subColor,
+  });
+
+  /// Renders a clean, icon-free corporate layout when embedded inside the Profile sheet.
+  final bool compactTextOnly;
+  final Color? cardColor;
+  final Color? borderColor;
+  final Color? textColor;
+  final Color? subColor;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -58,49 +72,99 @@ class InlineSyncStatusSection extends ConsumerWidget {
       _ => items.isEmpty ? 'Everything is synced.' : '${items.length} change(s) waiting to sync.',
     };
 
+    final resolvedCard = cardColor ?? AppTheme.surface;
+    final resolvedBorder = borderColor ?? AppTheme.borderSubtle;
+    final resolvedText = textColor ?? AppTheme.textPrimary;
+    final resolvedSub = subColor ?? AppTheme.textSecondary;
+
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+      padding: compactTextOnly
+          ? const EdgeInsets.symmetric(horizontal: 12, vertical: 9)
+          : const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
       decoration: AppDecorations.card(
-        color: AppTheme.surface,
-        borderColor: AppTheme.borderSubtle,
-        radius: AppRadius.md,
+        color: resolvedCard,
+        borderColor: resolvedBorder,
+        radius: compactTextOnly ? 10 : AppRadius.md,
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           Row(
             children: [
-              Icon(statusIcon, color: statusColor, size: 19),
-              const SizedBox(width: 10),
+              if (compactTextOnly) ...[
+                Container(
+                  width: 6,
+                  height: 6,
+                  decoration: BoxDecoration(
+                    shape: BoxShape.circle,
+                    color: statusColor,
+                  ),
+                ),
+                const SizedBox(width: 8),
+              ] else ...[
+                Icon(statusIcon, color: statusColor, size: 19),
+                const SizedBox(width: 10),
+              ],
               Expanded(
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(
                       'Sync status · ${outbox.online ? 'Online' : 'Offline'}',
-                      style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: AppTheme.textPrimary),
+                      style: TextStyle(
+                        fontSize: compactTextOnly ? 12.5 : 13,
+                        fontWeight: FontWeight.w600,
+                        color: resolvedText,
+                      ),
                     ),
                     const SizedBox(height: 1),
                     Text(
                       statusText,
-                      style: TextStyle(fontSize: 11.5, color: AppTheme.textSecondary),
+                      style: TextStyle(
+                        fontSize: compactTextOnly ? 11 : 11.5,
+                        color: resolvedSub,
+                      ),
                     ),
                   ],
                 ),
               ),
-              IconButton(
-                tooltip: 'Sync now',
-                icon: Icon(Icons.sync_rounded, size: 19, color: AppTheme.primary),
-                visualDensity: VisualDensity.compact,
-                onPressed: () => outbox.drain(force: true),
-              ),
+              if (compactTextOnly)
+                Tooltip(
+                  message: 'Sync now',
+                  child: InkWell(
+                    borderRadius: BorderRadius.circular(6),
+                    onTap: () => outbox.drain(force: true),
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                      decoration: BoxDecoration(
+                        borderRadius: BorderRadius.circular(6),
+                        border: Border.all(color: resolvedBorder),
+                      ),
+                      child: Text(
+                        outbox.state == SyncState.syncing ? 'Syncing' : 'Sync',
+                        style: TextStyle(
+                          fontSize: 11,
+                          fontWeight: FontWeight.w600,
+                          color: resolvedText,
+                        ),
+                      ),
+                    ),
+                  ),
+                )
+              else
+                IconButton(
+                  tooltip: 'Sync now',
+                  icon: Icon(Icons.sync_rounded, size: 19, color: AppTheme.primary),
+                  visualDensity: VisualDensity.compact,
+                  onPressed: () => outbox.drain(force: true),
+                ),
             ],
           ),
           if (items.isNotEmpty) ...[
-            const Divider(height: 14),
+            const Divider(height: 12),
             for (final m in items)
               Padding(
-                padding: const EdgeInsets.only(bottom: 6),
+                padding: const EdgeInsets.only(bottom: 4),
                 child: Row(
                   children: [
                     Expanded(
@@ -111,25 +175,50 @@ class InlineSyncStatusSection extends ConsumerWidget {
                             m.label,
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
-                            style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600),
+                            style: TextStyle(
+                              fontSize: 12,
+                              fontWeight: FontWeight.w600,
+                              color: resolvedText,
+                            ),
                           ),
                           Text(
                             [m.status.name, if (m.lastError != null) errorText(m.lastError!)].join(' · '),
                             maxLines: 2,
                             overflow: TextOverflow.ellipsis,
-                            style: TextStyle(fontSize: 11, color: AppTheme.textMuted),
+                            style: TextStyle(fontSize: 10.5, color: resolvedSub),
                           ),
                         ],
                       ),
                     ),
-                    PopupMenuButton<String>(
-                      iconSize: 18,
-                      onSelected: (v) => v == 'retry' ? outbox.retry(m.id) : outbox.discard(m.id),
-                      itemBuilder: (_) => const [
-                        PopupMenuItem(value: 'retry', child: Text('Retry now')),
-                        PopupMenuItem(value: 'discard', child: Text('Discard')),
-                      ],
-                    ),
+                    if (compactTextOnly) ...[
+                      TextButton(
+                        style: TextButton.styleFrom(
+                          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                          minimumSize: Size.zero,
+                          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                        ),
+                        onPressed: () => outbox.retry(m.id),
+                        child: const Text('Retry', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w600)),
+                      ),
+                      TextButton(
+                        style: TextButton.styleFrom(
+                          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                          minimumSize: Size.zero,
+                          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                          foregroundColor: AppTheme.error,
+                        ),
+                        onPressed: () => outbox.discard(m.id),
+                        child: const Text('Discard', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w600)),
+                      ),
+                    ] else
+                      PopupMenuButton<String>(
+                        iconSize: 18,
+                        onSelected: (v) => v == 'retry' ? outbox.retry(m.id) : outbox.discard(m.id),
+                        itemBuilder: (_) => const [
+                          PopupMenuItem(value: 'retry', child: Text('Retry now')),
+                          PopupMenuItem(value: 'discard', child: Text('Discard')),
+                        ],
+                      ),
                   ],
                 ),
               ),

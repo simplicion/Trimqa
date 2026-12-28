@@ -7,6 +7,7 @@
 import { PublishPlatform, intEnv, normalizePlatform } from './config';
 import { PublishError, isPublishError } from './errors';
 import { getDb, timing } from './http';
+import { dispatchSocialNotification } from '../notifications/notification-dispatcher';
 import { getOAuthProvider, TokenSet } from './oauth-providers';
 import { currentKeyId, decryptSecret, encryptSecret } from './token-crypto';
 
@@ -49,7 +50,31 @@ export class SocialTokenVault {
     }
 
     static async markReauthRequired(accountId: string, reason: string) {
-        await getDb().socialAccount.update({ where: { id: accountId }, data: { reauthRequired: true, reauthReason: reason.slice(0, 1000) } });
+        const db = getDb();
+        let acct: any = null;
+        if (typeof db.socialAccount?.findUnique === 'function') {
+            acct = await db.socialAccount.findUnique({
+                where: { id: accountId },
+                select: { userId: true, projectId: true, platform: true, accountName: true, username: true },
+            }).catch(() => null);
+        }
+        await db.socialAccount.update({ where: { id: accountId }, data: { reauthRequired: true, reauthReason: reason.slice(0, 1000) } });
+        if (acct?.userId) {
+            const label = acct.accountName || acct.username || acct.platform || 'Social account';
+            const route = acct.projectId ? `/projects/${acct.projectId}/accounts` : '/projects';
+            await dispatchSocialNotification({
+                userId: String(acct.userId),
+                projectId: acct.projectId ? String(acct.projectId) : null,
+                type: 'account_reauth',
+                title: 'Reconnect social account',
+                message: `${label} (${acct.platform || 'social'}) needs reconnection: ${reason}`.slice(0, 300),
+                route,
+                link: route,
+                skipPreferenceCheck: true,
+                dedupeKey: `reauth:${accountId}`,
+                data: { accountId: String(accountId), platform: String(acct.platform || '') },
+            }).catch(() => {});
+        }
     }
 
     static async revoke(accountId: string) {

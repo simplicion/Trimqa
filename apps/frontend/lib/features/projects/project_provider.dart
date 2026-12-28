@@ -84,7 +84,8 @@ final projectDetailProvider = FutureProvider.autoDispose.family<ProjectDetail, S
 });
 
 final projectDashboardProvider = FutureProvider.autoDispose.family<ProjectDashboard, String>((ref, id) {
-  return ref.watch(socialApiProvider).projectDashboard(id);
+  final range = ref.watch(dashboardAnalyticsRangeProvider(id));
+  return ref.watch(socialApiProvider).projectDashboard(id, range: range);
 });
 
 final projectActivityProvider = FutureProvider.autoDispose.family<List<ActivityItem>, String>((ref, id) {

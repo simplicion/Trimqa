@@ -37,7 +37,7 @@ export async function ingestUploadHandler(req: Request, res: Response) {
 import { Request, Response } from "express";
 import { AICompanyConfigService, aiProviderService } from "@workspace/ai";
 import { YtDlpService, AutoClipperService, ProductionRenderQueue, type LlmHighlightRankerFn } from "@workspace/video-engine-runtime";
-import { sendPushToUser } from "../../../services/push/fcm.service";
+import { NotificationService } from "../../../services/notifications/notification.service";
 import path from "path";
 import fs from "fs";
 
@@ -269,27 +269,31 @@ export async function ingestAutoClipHandler(req: Request, res: Response) {
           updateProgress(100);
           if (callerUser?.id) {
             const count = Array.isArray((result as any)?.shorts) ? (result as any).shorts.length : 0;
-            void sendPushToUser({
+            const pid = typeof projectId === "string" && projectId.trim() ? projectId.trim() : null;
+            void NotificationService.dispatch({
               userId: String(callerUser.id),
+              projectId: pid,
+              type: "library_import",
               title: "Auto Clipper Complete",
-              body: count > 0 ? `${count} clip(s) ready in Library.` : "Your Auto Clipper job finished.",
-              data: {
-                kind: "auto_clipper",
-                ...(typeof projectId === "string" && projectId.trim() ? { projectId: projectId.trim() } : {}),
-              },
+              message: count > 0 ? `${count} clip(s) ready in Library.` : "Your Auto Clipper job finished.",
+              route: "/library",
+              link: "/library",
+              data: { kind: "auto_clipper" },
             }).catch(() => {});
           }
           return result;
         } catch (jobErr: any) {
           if (callerUser?.id) {
-            void sendPushToUser({
+            const pid = typeof projectId === "string" && projectId.trim() ? projectId.trim() : null;
+            void NotificationService.dispatch({
               userId: String(callerUser.id),
+              projectId: pid,
+              type: "library_import",
               title: "Auto Clipper Failed",
-              body: sanitizeMediaError(jobErr),
-              data: {
-                kind: "auto_clipper_error",
-                ...(typeof projectId === "string" && projectId.trim() ? { projectId: projectId.trim() } : {}),
-              },
+              message: sanitizeMediaError(jobErr),
+              route: "/library",
+              link: "/library",
+              data: { kind: "auto_clipper_error" },
             }).catch(() => {});
           }
           throw jobErr;

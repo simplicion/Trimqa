@@ -11,6 +11,7 @@
 import { randomUUID } from 'crypto';
 import { prisma } from '@workspace/db';
 import { assertProjectActiveForBilling } from './project-billing-entitlement';
+import { dispatchSocialNotification } from './notifications/notification-dispatcher';
 import {
     AutopilotError,
     ContentMixConfig,
@@ -526,6 +527,17 @@ export class AutopilotCalendarService {
             this.deps.log('autopilot_completed', { userId, calendarId, jobId: auto.jobId, pieces: result.pieces.length, usage: result.usage, extended: Boolean(ext) });
             events.emit('ToolCompleted', { tool: 'persist', final: true, pieces: result.pieces.length, draftsCreated });
             await events.flush();
+            await dispatchSocialNotification({
+                userId,
+                projectId: ctx.projectId,
+                type: 'calendar_ready',
+                category: 'calendarAndPosts',
+                title: ext ? 'Content Calendar Extended' : 'Your AI Content Calendar Is Ready',
+                message: `${result.pieces.length} new content pieces planned and scheduled cleanly. Tap to open your calendar.`,
+                route: `/planner/${calendarId}`,
+                link: `workspace180://planner/${calendarId}`,
+                dedupeKey: `calendar_ready:${auto.jobId}`,
+            }).catch(() => {});
         } catch (err: any) {
             const code = err?.name === 'AutopilotError' && err?.code ? err.code : 'AI_PROVIDER_ERROR';
             auto.status = 'failed';
@@ -535,6 +547,17 @@ export class AutopilotCalendarService {
             events.emit('AgentFailed', { agent: 'autopilot', code, message: String(auto.error.message).slice(0, 300) });
             await events.flush();
             try { await persist({ status: ctx.extendingFrom ? (ctx.extendingFrom.prevStatus || 'active') : 'failed' }); } catch (e: any) { console.error('[autopilot] could not persist failure', e?.message); }
+            await dispatchSocialNotification({
+                userId,
+                projectId: ctx.projectId,
+                type: 'calendar_failed',
+                category: 'calendarAndPosts',
+                title: 'Content Calendar Generation Failed',
+                message: String(auto.error.message || 'Could not generate calendar.').slice(0, 200),
+                route: '/planner',
+                link: 'workspace180://planner',
+                dedupeKey: `calendar_failed:${auto.jobId}`,
+            }).catch(() => {});
         }
     }
 

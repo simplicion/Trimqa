@@ -33,6 +33,7 @@ const videoAgentModule = require('./api/v1/video-agent/video-agent.routes');
 const videoAgentRoutes = videoAgentModule.default;
 const videoAgentInternalRouter = videoAgentModule.videoAgentInternalRouter;
 const { VideoAgentCalendarScheduler } = require('./api/v1/video-agent/video-agent-calendar.service');
+const { publicShareRouter } = require('./api/v1/social-media/share/share.routes');
 
 const app = express();
 const server = http.createServer(app);
@@ -231,7 +232,8 @@ app.get('/', (req: Request, res: Response) => {
     });
 });
 
-// ─── Public OAuth & Webhook Handlers ──────────────────────────────────────────
+// ─── Public OAuth, App Links, Smart Share & Webhook Handlers ─────────────────
+app.use('/', publicShareRouter);
 app.use('/v1/social-media/accounts/oauth', oauthCallbackRouter);
 app.use('/api/v1/social-media/accounts/oauth', oauthCallbackRouter);
 

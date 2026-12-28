@@ -40,8 +40,8 @@ enum PostStatus {
     }
   }
 
-  /// Statuses offered in the content list filter (parity with ContentListTab).
-  static const filterable = [draft, inEditing, scheduled, published];
+  /// Statuses offered in the unified content list filter.
+  static const filterable = [draft, scheduled, published, failed, inEditing];
 
   static PostStatus parse(Object? raw) =>
       PostStatus.values.firstWhere((s) => s.id == raw, orElse: () => PostStatus.unknown);

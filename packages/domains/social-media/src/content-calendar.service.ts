@@ -434,9 +434,75 @@ export class ContentCalendarService {
                 .catch(() => null);
         }
 
+        if (db.videoCalendarAutomation?.deleteMany) {
+            await db.videoCalendarAutomation
+                .deleteMany({
+                    where: {
+                        userId,
+                        calendarPieceId: existing.id,
+                    },
+                })
+                .catch(() => null);
+        }
+
         await db.calendarContentPiece.delete({ where: { id: existing.id } });
         await this.recalculateCalendarCounts(calendarId);
         return { deleted: true, id: existing.id };
+    }
+
+    static async bulkDeleteCalendarPieces(calendarId: string, pieceIds: string[], explicitUserId?: string) {
+        const userId = tenantOf(explicitUserId);
+        await this.ownedCalendar(calendarId, userId);
+        const ids = Array.from(new Set(pieceIds.map((id) => String(id || '').trim()).filter(Boolean)));
+        if (ids.length === 0) return { deletedCount: 0, deletedIds: [] as string[] };
+
+        const db = getDb();
+        const existingRows: Array<{ id: string }> = await db.calendarContentPiece.findMany({
+            where: { id: { in: ids }, userId, calendarId },
+            select: { id: true },
+        });
+        const ownedIds = existingRows.map((r) => r.id);
+        if (ownedIds.length === 0) return { deletedCount: 0, deletedIds: [] as string[] };
+
+        if (db.videoRenderJob?.updateMany) {
+            await db.videoRenderJob
+                .updateMany({
+                    where: {
+                        userId,
+                        calendarPieceId: { in: ownedIds },
+                        status: { in: ['QUEUED', 'PREPARING_SANDBOX', 'PLANNING', 'GENERATING_SCENES', 'RENDERING', 'UPLOADING'] },
+                    },
+                    data: { status: 'CANCELLED', progressMessage: 'Calendar pieces deleted by user.', completedAt: new Date() },
+                })
+                .catch(() => null);
+        }
+        if (db.socialPost?.deleteMany) {
+            await db.socialPost
+                .deleteMany({
+                    where: {
+                        userId,
+                        calendarPieceId: { in: ownedIds },
+                        status: { in: ['draft', 'scheduled', 'approved'] },
+                    },
+                })
+                .catch(() => null);
+        }
+        if (db.videoCalendarAutomation?.deleteMany) {
+            await db.videoCalendarAutomation
+                .deleteMany({
+                    where: {
+                        userId,
+                        calendarPieceId: { in: ownedIds },
+                    },
+                })
+                .catch(() => null);
+        }
+
+        await db.calendarContentPiece.deleteMany({
+            where: { id: { in: ownedIds }, userId, calendarId },
+        });
+        await this.recalculateCalendarCounts(calendarId);
+        return { deletedCount: ownedIds.length, deletedIds: ownedIds };
     }
 
     /**

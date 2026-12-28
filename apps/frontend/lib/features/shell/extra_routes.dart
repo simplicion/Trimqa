@@ -88,8 +88,14 @@ List<RouteBase> extraRoutes() => [
         path: '/inbox',
         redirect: (_, s) {
           final id = s.uri.queryParameters['conversationId'];
-          return id == null || id.isEmpty ? '/engagement' : '/inbox/${Uri.encodeComponent(id)}';
+          if (id != null && id.isNotEmpty) return '/inbox/${Uri.encodeComponent(id)}';
+          if (s.uri.queryParameters['tab'] == 'leads') return '/leads';
+          return '/engagement';
         },
+      ),
+      GoRoute(
+        path: '/review/:id',
+        redirect: (_, s) => '/posts/${s.pathParameters['id'] ?? ''}',
       ),
       GoRoute(path: '/more-info', builder: (_, s) => MoreInfoScreen(initialTopicId: _q(s, 'topic'))),
       // Trend Lab: the project comes from ?projectId= (deep links) or the active project.
@@ -113,6 +119,10 @@ List<RouteBase> extraRoutes() => [
           final projectId = _q(s, 'projectId') ?? ref.watch(activeProjectProvider).valueOrNull?.id;
           return projectId == null ? const Scaffold(body: LoadingView()) : CheckToolScreen(projectId: projectId, tool: s.pathParameters['tool']!);
         }),
+      ),
+      GoRoute(
+        path: '/trend-lab/report/:id',
+        redirect: (_, s) => '/trend-lab/reports/${s.pathParameters['id'] ?? ''}',
       ),
       GoRoute(
         path: '/trend-lab/reports/:id',

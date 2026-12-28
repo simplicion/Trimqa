@@ -11,6 +11,7 @@ import 'core/native_engine/media_engine_service.dart';
 import 'core/providers.dart';
 import 'core/routing/app_router.dart';
 import 'core/services/active_tasks_service.dart';
+import 'core/services/install_referrer_service.dart';
 import 'core/services/push_notifications.dart';
 import 'core/share/share_intake_service.dart';
 import 'core/widgets/common.dart';
@@ -77,22 +78,40 @@ class SocialStudioApp extends ConsumerStatefulWidget {
 }
 
 class _SocialStudioAppState extends ConsumerState<SocialStudioApp> with WidgetsBindingObserver {
+  void _navigateOrDefer(String location) {
+    final session = ref.read(sessionProvider).valueOrNull;
+    final isPublicWatch = location.startsWith('/watch/') || location.startsWith('/s/');
+    final isOAuth = location.startsWith('/oauth') || location.startsWith('/callback');
+    final isAuthUnlocked = session != null && !session.needsPasswordSetup && !session.needsOnboarding && session.entitlement.hasSocial;
+    if (!isPublicWatch && !isOAuth && !isAuthUnlocked) {
+      ref.read(pendingDeepLinkProvider.notifier).state = location;
+      return;
+    }
+    final router = ref.read(routerProvider);
+    if (location.startsWith('/oauth') || location.startsWith('/home') || location.startsWith('/login')) {
+      router.go(location);
+    } else {
+      router.push(location);
+    }
+  }
+
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      ref.read(deepLinksProvider).start((location) {
-        final router = ref.read(routerProvider);
-        if (location.startsWith('/oauth') || location.startsWith('/home') || location.startsWith('/login')) {
-          router.go(location);
-        } else {
-          router.push(location);
-        }
-      });
-      // Push: gated on Firebase config; a tapped notification opens the post.
-      unawaited(ref.read(pushServiceProvider.notifier).init(navigate: (location) => ref.read(routerProvider).push(location)).then((_) {
+      ref.read(deepLinksProvider).start(_navigateOrDefer);
+      // Push: gated on Firebase config; a tapped notification opens the destination screen.
+      unawaited(ref.read(pushServiceProvider.notifier).init(navigate: _navigateOrDefer).then((_) {
         if (ref.read(sessionProvider).valueOrNull != null) unawaited(ref.read(pushServiceProvider.notifier).enable());
+      }));
+      // Deferred Play Store install attribution (`trimqa_share=<code>`): opens shared video immediately on first install.
+      unawaited(InstallReferrerService.consumePendingRoute().then((route) {
+        if (route != null && mounted) {
+          WidgetsBinding.instance.addPostFrameCallback((_) {
+            if (mounted) _navigateOrDefer(route);
+          });
+        }
       }));
       // OS Share Sheet intake (LinkedIn, Instagram, YouTube, Facebook -> instant popup + Shared Content).
       unawaited(ref.read(shareIntakeProvider).start(
@@ -107,11 +126,21 @@ class _SocialStudioAppState extends ConsumerState<SocialStudioApp> with WidgetsB
         },
       ));
     });
-    // After each sign-in, ask for the notification permission (Android 13+) and register this device's token.
+    // After each sign-in/onboarding, register FCM, flush shared intakes, and replay any pending deep link.
     ref.listenManual(sessionProvider, (prev, next) {
-      if (prev?.valueOrNull == null && next.valueOrNull != null) {
+      final s = next.valueOrNull;
+      if (prev?.valueOrNull == null && s != null) {
         unawaited(ref.read(pushServiceProvider.notifier).enable());
         unawaited(ref.read(shareIntakeProvider).flushPending());
+      }
+      if (s != null && !s.needsPasswordSetup && !s.needsOnboarding && s.entitlement.hasSocial) {
+        final pending = ref.read(pendingDeepLinkProvider);
+        if (pending != null && pending.isNotEmpty) {
+          ref.read(pendingDeepLinkProvider.notifier).state = null;
+          WidgetsBinding.instance.addPostFrameCallback((_) {
+            if (mounted) ref.read(routerProvider).push(pending);
+          });
+        }
       }
     });
     ref.listenManual(activeProjectProvider, (prev, next) {

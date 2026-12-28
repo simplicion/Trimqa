@@ -21,7 +21,7 @@ import { extractSharedContent, type UploadedSharedFile } from "../../../../servi
 import { analyzeSharedPost } from "../../../../services/shared-content/post-analyst.service";
 import { repurposeSharedContent } from "../../../../services/shared-content/repurpose.service";
 import { reapExpiredBridgeDirs, resolveVisionMode } from "../../../../services/shared-content/visual-analyzer.service";
-import { sendPushToUser } from "../../../../services/push/fcm.service";
+import { NotificationService } from "../../../../services/notifications/notification.service";
 import { deleteObjectFromR2, isR2Configured, uploadBufferToR2 } from "../../../../services/storage/r2-storage";
 
 const router = Router();
@@ -255,11 +255,17 @@ async function processSharedItemAsync(params: {
       },
     });
     if (updatedItem?.userId) {
-      void sendPushToUser({
+      const route = `/projects/${params.projectId}/shared_content`;
+      void NotificationService.dispatch({
         userId: String(updatedItem.userId),
+        projectId: params.projectId,
+        type: "shared_content_ready",
         title: "Shared Content Ready",
-        body: `"${(extracted.title || "Post").slice(0, 70)}" is analyzed and ready to repurpose.`,
-        data: { kind: "shared_content_ready", itemId: params.itemId, projectId: params.projectId },
+        message: `"${(extracted.title || "Post").slice(0, 70)}" is analyzed and ready to repurpose.`,
+        route,
+        link: route,
+        dedupeKey: `shared_ready:${params.itemId}`,
+        data: { kind: "shared_content_ready", itemId: params.itemId },
       }).catch(() => {});
     }
   } catch (err: any) {
@@ -275,11 +281,17 @@ async function processSharedItemAsync(params: {
       })
       .catch(() => null);
     if (failedItem?.userId) {
-      void sendPushToUser({
+      const route = `/projects/${params.projectId}/shared_content`;
+      void NotificationService.dispatch({
         userId: String(failedItem.userId),
+        projectId: params.projectId,
+        type: "shared_content_error",
         title: "Shared Content Failed",
-        body: String(err?.message || "Could not analyze shared post.").slice(0, 120),
-        data: { kind: "shared_content_error", itemId: params.itemId, projectId: params.projectId },
+        message: String(err?.message || "Could not analyze shared post.").slice(0, 120),
+        route,
+        link: route,
+        dedupeKey: `shared_err:${params.itemId}`,
+        data: { kind: "shared_content_error", itemId: params.itemId },
       }).catch(() => {});
     }
   } finally {
@@ -855,6 +867,51 @@ router.patch("/:id/outputs/:outputId", async (req: Request, res: Response) => {
     return res.json({ success: true, output: updated });
   } catch (err) {
     return sendRouteError(res, err, "shared-content:patch-output");
+  }
+});
+
+// POST /api/v1/social-media/shared-content/bulk-delete
+router.post("/bulk-delete", async (req: Request, res: Response) => {
+  try {
+    const userId = userOfRequest(req);
+    if (!userId) return res.status(401).json({ success: false, code: "UNAUTHORIZED", error: "Authentication required" });
+
+    const scopeProjectId = requestedProjectId(req);
+    const rawIds = Array.isArray(req.body?.ids) ? req.body.ids : [];
+    const ids = Array.from(new Set(rawIds.map((v: unknown) => String(v || "").trim()).filter(Boolean)));
+    if (ids.length === 0) return res.json({ success: true, deletedCount: 0, deletedIds: [] });
+
+    const items = await db().sharedContentItem.findMany({
+      where: { id: { in: ids }, userId, ...(scopeProjectId ? { projectId: scopeProjectId } : {}) },
+    });
+    if (!Array.isArray(items) || items.length === 0) {
+      return res.json({ success: true, deletedCount: 0, deletedIds: [] });
+    }
+
+    const ownedIds: string[] = [];
+    const intelligenceIds: string[] = [];
+    for (const it of items) {
+      ownedIds.push(it.id);
+      if (it.intelligenceId) intelligenceIds.push(it.intelligenceId);
+      if (it.bridgeDir) {
+        try {
+          fs.rmSync(it.bridgeDir, { recursive: true, force: true });
+        } catch {}
+      }
+    }
+
+    if (intelligenceIds.length > 0) {
+      try {
+        await db().postVideoIntelligence?.deleteMany?.({ where: { id: { in: intelligenceIds }, userId } });
+      } catch {}
+    }
+
+    await db().sharedContentItem.deleteMany({
+      where: { id: { in: ownedIds }, userId },
+    });
+    return res.json({ success: true, deletedCount: ownedIds.length, deletedIds: ownedIds });
+  } catch (err) {
+    return sendRouteError(res, err, "shared-content:bulk-delete");
   }
 });
 

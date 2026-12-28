@@ -186,3 +186,160 @@ test('media index: validation, upsert by (asset, kind, startMs), BM25 ranking, p
     const s = bm25Rank('coffee', [{ text: 'coffee coffee' }, { text: 'tea' }]);
     assert.ok(s[0] > 0 && s[1] === 0);
 });
+
+// ─── Home dashboard platformUsage telemetry (real DB counts + range filtering) ──────────────────
+
+test('SocialProjectService.getProjectDashboardMetrics computes timeframe-scoped platformUsage without inflation', async () => {
+    const { SocialProjectService } = await import('../src/social-project.service');
+    const { setPublishingDb } = await import('../src/publishing/http');
+
+    const now = new Date();
+    const oldDate = new Date(Date.UTC(now.getUTCFullYear() - 1, 0, 15));
+    const recentDate = new Date(now.getTime() - 60_000);
+    const futureDate = new Date(now.getTime() + 48 * 3600_000);
+
+    const state = {
+        project: [{ id: 'p1', userId: 'u1', name: 'Acme', status: 'in_progress', projectType: 'social_media', socialSettings: {} }],
+        socialPost: [
+            { id: 'sp1', userId: 'u1', projectId: 'p1', status: 'published', publishedAt: recentDate, calendarPieceId: 'cp1', metadata: { source: 'content_automation', autoPosted: true } },
+            { id: 'sp2', userId: 'u1', projectId: 'p1', status: 'published', publishedAt: oldDate, calendarPieceId: null, metadata: {} },
+            { id: 'sp3', userId: 'u1', projectId: 'p1', status: 'scheduled', scheduledFor: futureDate, metadata: {} },
+            { id: 'sp4', userId: 'u1', projectId: 'p1', status: 'draft', metadata: {} },
+            { id: 'sp5', userId: 'u1', projectId: 'p2', status: 'published', publishedAt: recentDate, metadata: {} }, // foreign project
+        ],
+        socialConversation: [
+            { id: 'c1', userId: 'u1', projectId: 'p1', isRead: false, platformThreadId: 'dm:1' },
+            { id: 'c2', userId: 'u1', projectId: 'p1', isRead: false, platformThreadId: 'comment:1' }, // excluded
+        ],
+        videoRenderJob: [
+            { id: 'v1', userId: 'u1', projectId: 'p1', status: 'COMPLETED', completedAt: recentDate, updatedAt: recentDate },
+            { id: 'v2', userId: 'u1', projectId: 'p1', status: 'COMPLETED', completedAt: oldDate, updatedAt: oldDate },
+            { id: 'v3', userId: 'u1', projectId: 'p1', status: 'RENDERING', updatedAt: recentDate },
+        ],
+        calendarContentPiece: [
+            { id: 'cp1', userId: 'u1', calendarId: 'cal1', status: 'ready', contentType: 'Reel', dateScheduled: futureDate },
+            { id: 'cp2', userId: 'u1', calendarId: 'cal1', status: 'scheduled', contentType: 'Carousel', dateScheduled: futureDate },
+            { id: 'cp3', userId: 'u1', calendarId: 'cal1', status: 'published', contentType: 'Text', dateScheduled: recentDate },
+        ],
+        videoCalendarAutomation: [
+            { id: 'va1', userId: 'u1', projectId: 'p1', status: 'READY_TO_POST', enabled: true },
+            { id: 'va2', userId: 'u1', projectId: 'p1', status: 'WAITING_REVIEW', enabled: true },
+        ],
+        socialEngagementRule: [
+            { id: 'r1', userId: 'u1', projectId: 'p1', status: 'active' },
+            { id: 'r2', userId: 'u1', projectId: 'p1', status: 'paused' },
+        ],
+        socialInteractionLog: [
+            { id: 'l1', userId: 'u1', ruleId: 'r1', status: 'success', dmSent: 'Hi', publicReplySent: 'Check DM', commentLiked: true, createdAt: recentDate },
+            { id: 'l2', userId: 'u1', ruleId: 'r1', status: 'success', dmSent: 'Old', publicReplySent: null, commentLiked: false, createdAt: oldDate },
+            { id: 'l3', userId: 'u1', ruleId: 'r1', status: 'failed', dmSent: null, publicReplySent: null, commentLiked: false, createdAt: recentDate },
+        ],
+        lead: [
+            { id: 'ld1', userId: 'u1', projectId: 'p1', status: 'qualified', deletedAt: null, createdAt: recentDate },
+            { id: 'ld2', userId: 'u1', projectId: 'p1', status: 'new', deletedAt: null, createdAt: oldDate },
+        ],
+        studioMediaAsset: [
+            { id: 'a1', userId: 'u1', projectId: 'p1', type: 'video', r2Key: 'k1', fileSizeBytes: BigInt(10 * 1024 * 1024), rawSizeBytes: BigInt(0), deletedAt: null },
+            { id: 'a2', userId: 'u1', projectId: 'p1', type: 'note', r2Key: null, fileSizeBytes: BigInt(0), rawSizeBytes: BigInt(0), deletedAt: null },
+            { id: 'a3', userId: 'u1', projectId: 'p2', type: 'image', r2Key: 'k3', fileSizeBytes: BigInt(5 * 1024 * 1024), rawSizeBytes: BigInt(0), deletedAt: null },
+        ],
+        mediaIndexEntry: [
+            { id: 'm1', userId: 'u1', projectId: 'p1' },
+            { id: 'm2', userId: 'u1', projectId: 'p1' },
+        ],
+        userVideoAgentAccount: [
+            { id: 'e1', userId: 'u1', projectId: 'p1', status: 'CONNECTED', quotaResetAt: null },
+            { id: 'e2', userId: 'u1', projectId: 'p1', status: 'CONNECTED', quotaResetAt: futureDate },
+            { id: 'e3', userId: 'u1', projectId: 'p1', status: 'DISCONNECTED', quotaResetAt: null },
+        ],
+        agentMemory: [{ id: 'am1', userId: 'u1', projectId: 'p1' }],
+        trendReport: [
+            { id: 'tr1', userId: 'u1', projectId: 'p1', status: 'completed', createdAt: recentDate },
+            { id: 'tr2', userId: 'u1', projectId: 'p1', status: 'completed', createdAt: oldDate },
+        ],
+        sharedContentItem: [{ id: 'sh1', userId: 'u1', projectId: 'p1', status: 'ready' }],
+    };
+
+    const inWin = (val: any, w: any) => {
+        if (!w) return true;
+        const ms = val ? new Date(val).getTime() : 0;
+        if (w.gte && ms < new Date(w.gte).getTime()) return false;
+        if (w.lte && ms > new Date(w.lte).getTime()) return false;
+        return true;
+    };
+    const filterRows = (rows: any[], where: any) => rows.filter((r) => {
+        for (const [k, cond] of Object.entries(where || {})) {
+            if (k === 'calendar') continue;
+            if (k === 'NOT' && Array.isArray(cond)) {
+                for (const sub of cond) {
+                    const matched = Object.entries(sub).every(([sk, sv]: [string, any]) =>
+                        sv && typeof sv === 'object' && 'startsWith' in sv
+                            ? String(r[sk] || '').startsWith(String(sv.startsWith))
+                            : r[sk] === sv,
+                    );
+                    if (matched) return false;
+                }
+                continue;
+            }
+            if (cond === null) { if (r[k] != null) return false; continue; }
+            if (cond && typeof cond === 'object' && !Array.isArray(cond)) {
+                if ('in' in (cond as any)) { if (!(cond as any).in.includes(r[k])) return false; continue; }
+                if (!inWin(r[k], cond)) return false;
+                continue;
+            }
+            if (r[k] !== cond) return false;
+        }
+        return true;
+    });
+    const fakeDb: any = Object.fromEntries(Object.entries(state).map(([k, rows]) => [k, {
+        findFirst: async ({ where }: any) => filterRows(rows, where)[0] ?? null,
+        findMany: async ({ where }: any) => filterRows(rows, where),
+        count: async ({ where }: any) => filterRows(rows, where).length,
+    }]));
+
+    setPublishingDb(fakeDb);
+    try {
+        const monthDash = await SocialProjectService.getProjectDashboardMetrics('p1', 'u1', 'current_month');
+        assert.equal(monthDash.range, 'current_month');
+        assert.equal(monthDash.metrics.postsPublishedThisMonth, 1);
+        assert.equal(monthDash.metrics.autoPostedCount, 1);
+        assert.equal(monthDash.metrics.manualPostsCount, 0);
+        assert.equal(monthDash.metrics.postsDraftCount, 1);
+        assert.equal(monthDash.metrics.unreadInboxCount, 1);
+        assert.equal(monthDash.platformUsage.aiProduction.videosRendered, 1);
+        assert.equal(monthDash.platformUsage.aiProduction.activeRenders, 1);
+        assert.equal(monthDash.platformUsage.aiProduction.calendarReadyPieces, 2);
+        assert.equal(monthDash.platformUsage.aiProduction.calendarReelsCount, 1);
+        assert.equal(monthDash.platformUsage.aiProduction.calendarCarouselsCount, 1);
+        assert.equal(monthDash.platformUsage.aiProduction.calendarTextCount, 1);
+        assert.equal(monthDash.platformUsage.aiProduction.autoPostActiveCount, 1);
+        assert.equal(monthDash.platformUsage.aiProduction.autoPostReviewCount, 1);
+        assert.equal(monthDash.platformUsage.engagement.activeRules, 1);
+        assert.equal(monthDash.platformUsage.engagement.dmsSent, 1);
+        assert.equal(monthDash.platformUsage.engagement.publicRepliesSent, 1);
+        assert.equal(monthDash.platformUsage.engagement.commentsLiked, 1);
+        assert.equal(monthDash.platformUsage.engagement.failedOrSkipped, 1);
+        assert.equal(monthDash.platformUsage.leadsAndInbox.leadsCaptured, 1);
+        assert.equal(monthDash.platformUsage.leadsAndInbox.leadsQualifiedOrConverted, 1);
+        assert.equal(monthDash.platformUsage.library.projectFiles, 2);
+        assert.equal(monthDash.platformUsage.library.projectUsedBytes, 10 * 1024 * 1024);
+        assert.equal(monthDash.platformUsage.library.accountUsedBytes, 15 * 1024 * 1024);
+        assert.equal(monthDash.platformUsage.library.indexedEntries, 2);
+        assert.equal(monthDash.platformUsage.aiEngines.connectedCount, 2);
+        assert.equal(monthDash.platformUsage.aiEngines.cooldownCount, 1);
+        assert.equal(monthDash.platformUsage.intelligence.brandRulesLearned, 1);
+        assert.equal(monthDash.platformUsage.intelligence.trendReportsCompleted, 1);
+        assert.equal(monthDash.platformUsage.intelligence.sharedLinksWaiting, 1);
+
+        const allDash = await SocialProjectService.getProjectDashboardMetrics('p1', 'u1', 'all');
+        assert.equal(allDash.range, 'all');
+        assert.equal(allDash.metrics.postsPublishedThisMonth, 2);
+        assert.equal(allDash.metrics.manualPostsCount, 1);
+        assert.equal(allDash.platformUsage.aiProduction.videosRendered, 2);
+        assert.equal(allDash.platformUsage.engagement.dmsSent, 2);
+        assert.equal(allDash.platformUsage.leadsAndInbox.leadsCaptured, 2);
+        assert.equal(allDash.platformUsage.intelligence.trendReportsCompleted, 2);
+    } finally {
+        setPublishingDb(null);
+    }
+});

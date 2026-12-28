@@ -569,6 +569,7 @@ class _VideoRenderPlayerScreenState extends ConsumerState<VideoRenderPlayerScree
                                     ref: ref,
                                     targetType: 'video_render',
                                     targetId: widget.job.id,
+                                    projectId: widget.job.projectId,
                                     title: widget.job.socialTitle ??
                                         widget.job.socialCaption ??
                                         '2D Animation made with Trimqa',

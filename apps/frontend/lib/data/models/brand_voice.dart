@@ -21,6 +21,7 @@ class BrandVoice {
     this.hooks = const [],
     this.logoUrl,
     this.primaryColor,
+    this.secondaryColor,
     this.accentColor,
     this.font,
     this.captionStylePreset,
@@ -45,6 +46,7 @@ class BrandVoice {
   final List<String> hooks;
   final String? logoUrl;
   final String? primaryColor;
+  final String? secondaryColor;
   final String? accentColor;
   final String? font;
   final String? captionStylePreset;
@@ -58,11 +60,22 @@ class BrandVoice {
   /// True when the server returned its synthetic default (no row yet).
   bool get isUnsaved => id == null;
 
+  /// User-facing restricted words / guardrails text (`10–100` chars on new projects).
+  String get restrictedGuidelines {
+    final metaText = jStr(metadata['restrictedGuidelines']);
+    if (metaText != null && metaText.isNotEmpty) return metaText;
+    return forbiddenWords.join(', ');
+  }
+
+  /// Effective secondary color (prefers explicit `secondaryColor`, falls back to legacy `accentColor`).
+  String? get effectiveSecondaryColor => secondaryColor ?? accentColor;
+
   factory BrandVoice.fromJson(Json j, {String? projectId}) {
     final meta = jMap(j['metadata']);
     final brand = jMap(meta['brand']);
     final colors = jMap(j['colors'] ?? meta['colors'] ?? brand['colors']);
     final objectives = jMap(meta['objectives'] ?? brand['objectives']);
+    final secondaryHex = jStr(colors['secondary'] ?? meta['secondaryColor'] ?? colors['accent'] ?? meta['accentColor']);
     return BrandVoice(
       id: jStr(j['id']),
       projectId: jStr(j['projectId']) ?? projectId ?? '',
@@ -77,7 +90,8 @@ class BrandVoice {
       hooks: jStrList(meta['hooks']),
       logoUrl: jStr(j['logoUrl'] ?? meta['logoUrl'] ?? brand['logoUrl']),
       primaryColor: jStr(colors['primary'] ?? meta['primaryColor']),
-      accentColor: jStr(colors['accent'] ?? colors['secondary'] ?? meta['accentColor']),
+      secondaryColor: secondaryHex,
+      accentColor: jStr(colors['accent'] ?? meta['accentColor']) ?? secondaryHex,
       font: jStr(j['font'] ?? meta['font'] ?? brand['font']),
       captionStylePreset: jStr(j['captionStylePreset'] ?? meta['captionStylePreset'] ?? brand['captionStylePreset']),
       brandType: jStr(j['brandType'] ?? meta['brandType'] ?? brand['brandType']),
@@ -110,7 +124,8 @@ class BrandVoice {
           'objectives': {'primary': primaryGoal},
         'colors': {
           if (primaryColor != null) 'primary': primaryColor,
-          if (accentColor != null) 'accent': accentColor,
+          if (effectiveSecondaryColor != null) 'secondary': effectiveSecondaryColor,
+          'accent': ?(accentColor ?? secondaryColor),
         },
         'metadata': {
           ...metadata,
@@ -123,10 +138,23 @@ class BrandVoice {
           if (primaryGoal != null && primaryGoal!.isNotEmpty) 'primaryGoal': primaryGoal,
           if (logoUrl != null) 'logoUrl': logoUrl,
           if (primaryColor != null) 'primaryColor': primaryColor,
-          if (accentColor != null) 'accentColor': accentColor,
+          if (effectiveSecondaryColor != null) 'secondaryColor': effectiveSecondaryColor,
+          'accentColor': ?(accentColor ?? secondaryColor),
           if (font != null) 'font': font,
           if (captionStylePreset != null) 'captionStylePreset': captionStylePreset,
           'contentLanguages': contentLanguages.toJson(),
+        },
+      };
+
+  /// Body for multi-step setup persistence so `projectSetupCompleted` / `setupStep` update atomically.
+  Json toSetupJson({required bool completeSetup, required int setupStep}) => {
+        ...toJson(),
+        'completeSetup': completeSetup,
+        'setupStep': setupStep,
+        'metadata': {
+          ...toJson()['metadata'] as Json,
+          'projectSetupCompleted': completeSetup,
+          'setupStep': setupStep,
         },
       };
 
@@ -142,6 +170,7 @@ class BrandVoice {
     List<String>? hooks,
     Object? logoUrl = _keep,
     Object? primaryColor = _keep,
+    Object? secondaryColor = _keep,
     Object? accentColor = _keep,
     Object? font = _keep,
     Object? captionStylePreset = _keep,
@@ -150,6 +179,7 @@ class BrandVoice {
     Object? mission = _keep,
     Object? primaryGoal = _keep,
     ProjectContentLanguages? contentLanguages,
+    Json? metadata,
   }) =>
       BrandVoice(
         id: id,
@@ -165,6 +195,7 @@ class BrandVoice {
         hooks: hooks ?? this.hooks,
         logoUrl: identical(logoUrl, _keep) ? this.logoUrl : logoUrl as String?,
         primaryColor: identical(primaryColor, _keep) ? this.primaryColor : primaryColor as String?,
+        secondaryColor: identical(secondaryColor, _keep) ? this.secondaryColor : secondaryColor as String?,
         accentColor: identical(accentColor, _keep) ? this.accentColor : accentColor as String?,
         font: identical(font, _keep) ? this.font : font as String?,
         captionStylePreset: identical(captionStylePreset, _keep) ? this.captionStylePreset : captionStylePreset as String?,
@@ -173,7 +204,7 @@ class BrandVoice {
         mission: identical(mission, _keep) ? this.mission : mission as String?,
         primaryGoal: identical(primaryGoal, _keep) ? this.primaryGoal : primaryGoal as String?,
         contentLanguages: contentLanguages ?? this.contentLanguages,
-        metadata: metadata,
+        metadata: metadata ?? this.metadata,
       );
 
   static const tonePresets = [

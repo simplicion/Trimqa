@@ -5,6 +5,7 @@
  * `SocialConversation` so users can view, filter (Leads / Converted / All), and bulk-convert leads.
  */
 import { getDb } from '../publishing/http';
+import { dispatchSocialNotification } from '../notifications/notification-dispatcher';
 import { requireUserId } from '../tenant-scope';
 
 export interface LeadSignal {
@@ -323,6 +324,19 @@ export class LeadScannerService {
             } catch (platErr: any) {
                 result.errors.push(`${plat}: ${String(platErr?.message || platErr).slice(0, 140)}`);
             }
+        }
+
+        if (result.leadsFound > 0) {
+            await dispatchSocialNotification({
+                userId,
+                projectId: opts.projectId || null,
+                type: 'lead_captured',
+                title: result.leadsFound === 1 ? 'New lead captured' : `${result.leadsFound} new leads captured`,
+                message: `Lead scanner discovered ${result.leadsFound} new buying-intent contact(s) across ${result.platformsChecked.join(', ') || 'your channels'}.`,
+                route: '/inbox?tab=leads',
+                link: '/inbox?tab=leads',
+                dedupeKey: `lead_scan:${userId}:${opts.projectId || 'all'}`,
+            }).catch(() => {});
         }
 
         return result;

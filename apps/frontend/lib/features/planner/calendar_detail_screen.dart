@@ -62,28 +62,15 @@ class _CalendarDetailScreenState extends ConsumerState<CalendarDetailScreen> {
   }
 
   void _toggleDayPieces(List<CalendarPiece> piecesOnDay) {
-    final autoByPiece =
-        ref.read(optimisticCalendarAutomationsProvider(widget.calendarId)).valueOrNull?.byPieceId ??
-            const <String, VideoCalendarAutomation>{};
-    final eligibleIds = piecesOnDay
-        .where((p) {
-          if (p.id.isEmpty) return false;
-          final a = autoByPiece[p.id];
-          return a == null || !a.enabled || a.status == 'DISABLED';
-        })
-        .map((p) => p.id)
-        .toList();
-    if (eligibleIds.isEmpty) {
-      showInfo(context, 'Automation is already applied on this date.');
-      return;
-    }
+    final ids = piecesOnDay.where((p) => p.id.isNotEmpty).map((p) => p.id).toList();
+    if (ids.isEmpty) return;
     setState(() {
-      final anySelected = eligibleIds.any(_selectedPieceIds.contains);
+      final anySelected = ids.any(_selectedPieceIds.contains);
       if (anySelected) {
-        _selectedPieceIds.removeAll(eligibleIds);
+        _selectedPieceIds.removeAll(ids);
       } else {
         // Items are checked by default when selecting a date
-        _selectedPieceIds.addAll(eligibleIds);
+        _selectedPieceIds.addAll(ids);
       }
     });
   }
@@ -520,27 +507,8 @@ class _CalendarDetailScreenState extends ConsumerState<CalendarDetailScreen> {
   }
 
   void _selectAllPieces(ContentCalendar c) {
-    final now = DateTime.now();
-    final today = DateTime(now.year, now.month, now.day);
-    final autoByPiece =
-        ref.read(optimisticCalendarAutomationsProvider(c.id)).valueOrNull?.byPieceId ??
-            const <String, VideoCalendarAutomation>{};
-    final allIds = c.pieces
-        .where((p) {
-          if (p.id.isEmpty) return false;
-          if (p.dateScheduled != null) {
-            final d = DateTime(p.dateScheduled!.year, p.dateScheduled!.month, p.dateScheduled!.day);
-            if (d.isBefore(today)) return false;
-          }
-          final a = autoByPiece[p.id];
-          return a == null || !a.enabled || a.status == 'DISABLED';
-        })
-        .map((p) => p.id)
-        .toSet();
-    if (allIds.isEmpty) {
-      showInfo(context, 'All upcoming dates already have automation applied.');
-      return;
-    }
+    final allIds = c.pieces.where((p) => p.id.isNotEmpty).map((p) => p.id).toSet();
+    if (allIds.isEmpty) return;
     setState(() {
       if (allIds.every(_selectedPieceIds.contains)) {
         _selectedPieceIds.clear();
@@ -552,13 +520,65 @@ class _CalendarDetailScreenState extends ConsumerState<CalendarDetailScreen> {
     });
   }
 
+  Future<void> _deleteSelectedPieces(ContentCalendar c) async {
+    final ids = _selectedPieceIds.where((id) => c.pieces.any((p) => p.id == id)).toList();
+    if (ids.isEmpty) return;
+    final ok = await confirm(
+      context,
+      title: 'Delete ${ids.length} item${ids.length == 1 ? '' : 's'}?',
+      message: 'Selected calendar item(s) and any pending un-published automations for them will be deleted.',
+      action: 'Delete',
+      destructive: true,
+    );
+    if (!ok || !mounted) return;
+    await ref.read(inFlightActionsProvider.notifier).runExclusive(
+      'calendar:bulk-delete:${c.id}',
+      () async {
+        try {
+          final res = await ref.read(socialApiProvider).bulkDeleteCalendarPieces(c.id, ids);
+          if (!mounted) return;
+          setState(() {
+            _aiMultiSelectMode = false;
+            _selectedPieceIds.clear();
+          });
+          ref.invalidate(calendarDetailProvider(c.id));
+          ref.invalidate(calendarsProvider);
+          ref.invalidate(videoAgentCalendarAutomationsProvider(c.id));
+          if (c.projectId != null) {
+            ref.invalidate(masterCalendarProvider(c.projectId!));
+          }
+          showSuccess(
+            context,
+            'Deleted ${res.deletedCount} item${res.deletedCount == 1 ? '' : 's'}.',
+          );
+        } catch (e) {
+          if (mounted) showError(context, e);
+        }
+      },
+    );
+  }
+
   Future<void> _openAiAutomationSheet(ContentCalendar c, CalendarAutomationOverview? overview) async {
+    final now = DateTime.now();
+    final today = DateTime(now.year, now.month, now.day);
+    final autoByPiece = overview?.byPieceId ?? const <String, VideoCalendarAutomation>{};
     final selectedPieces = c.pieces.where((p) => _selectedPieceIds.contains(p.id)).toList();
-    if (selectedPieces.isEmpty) return;
+    final eligiblePieces = selectedPieces.where((p) {
+      if (p.dateScheduled != null) {
+        final d = DateTime(p.dateScheduled!.year, p.dateScheduled!.month, p.dateScheduled!.day);
+        if (d.isBefore(today)) return false;
+      }
+      final a = autoByPiece[p.id];
+      return a == null || !a.enabled || a.status == 'DISABLED';
+    }).toList();
+    if (eligiblePieces.isEmpty) {
+      showInfo(context, 'Selected dates are either in the past or already automated.');
+      return;
+    }
     final saved = await CalendarAiAutomationSheet.show(
       context,
       calendarId: c.id,
-      pieces: selectedPieces,
+      pieces: eligiblePieces,
       overview: overview,
     );
     if (saved == true && mounted) {
@@ -568,7 +588,7 @@ class _CalendarDetailScreenState extends ConsumerState<CalendarDetailScreen> {
       });
       ref.invalidate(videoAgentCalendarAutomationsProvider(c.id));
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('AI Auto Post enabled for ${selectedPieces.length} item(s).')),
+        SnackBar(content: Text('AI Auto Post enabled for ${eligiblePieces.length} item(s).')),
       );
     }
   }
@@ -670,10 +690,12 @@ class _CalendarDetailScreenState extends ConsumerState<CalendarDetailScreen> {
                 Row(
                   crossAxisAlignment: CrossAxisAlignment.center,
                   children: [
+                    Icon(Icons.calendar_month_rounded, color: AppTheme.primary, size: 19),
+                    const SizedBox(width: 8),
                     Expanded(
                       child: Text(
-                        c.displayName,
-                        maxLines: 2,
+                        'Content Calendar',
+                        maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: Theme.of(context).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w700),
                       ),
@@ -693,12 +715,11 @@ class _CalendarDetailScreenState extends ConsumerState<CalendarDetailScreen> {
                 const SizedBox(height: 6),
                 Text(
                   [
-                    if (c.calendarDuration != null) c.calendarDuration!,
-                    if (c.frequency != null) c.frequency!,
                     '${c.totalPieces} pieces',
                     if (c.reelsCount > 0) '${c.reelsCount} reels',
-                    if (c.postsCount > 0) '${c.postsCount} posts',
                     if (c.carouselsCount > 0) '${c.carouselsCount} carousels',
+                    if (c.postsCount > 0) '${c.postsCount} posts',
+                    if (c.calendarDuration != null) c.calendarDuration!,
                   ].join(' · '),
                   style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w500, color: AppTheme.textSecondary),
                 ),
@@ -737,6 +758,7 @@ class _CalendarDetailScreenState extends ConsumerState<CalendarDetailScreen> {
                 onToggleSelectMode: _toggleAiSelectMode,
                 onToggleSelectAll: () => _selectAllPieces(c),
                 onConfigureAutomation: () => _openAiAutomationSheet(c, autoOverview),
+                onDeleteSelected: () => _deleteSelectedPieces(c),
                 onInspectDateMore: (date, _) => _showDateItemsSheet(date, c.pieces, autoOverview),
                 onOpenOverview: autoOverview != null ? () => _showAutomationOverviewSheet(c, autoOverview) : null,
               ),
@@ -955,11 +977,7 @@ class _CalendarDateGrid extends StatelessWidget {
               onLongPress: hasPieces ? () => onOpenMoreForDate?.call(date, piecesOnDay) : null,
               onTap: () {
                 if (aiSelectMode) {
-                  if (isPast) {
-                    showInfo(context, 'Past dates cannot be automated');
-                  } else if (allAutomated) {
-                    showInfo(context, 'Automation is already applied on ${fmtDate(date)}');
-                  } else if (hasPieces) {
+                  if (hasPieces) {
                     onToggleDayPieces?.call(piecesOnDay);
                   } else {
                     showInfo(context, 'No items scheduled on ${fmtDate(date)}');
@@ -1619,6 +1637,7 @@ class _AiCalendarToolbar extends StatelessWidget {
     required this.onToggleSelectMode,
     required this.onToggleSelectAll,
     required this.onConfigureAutomation,
+    required this.onDeleteSelected,
     required this.onInspectDateMore,
     this.onOpenOverview,
   });
@@ -1630,6 +1649,7 @@ class _AiCalendarToolbar extends StatelessWidget {
   final VoidCallback onToggleSelectMode;
   final VoidCallback onToggleSelectAll;
   final VoidCallback onConfigureAutomation;
+  final VoidCallback onDeleteSelected;
   final void Function(DateTime date, List<CalendarPiece> pieces) onInspectDateMore;
   final VoidCallback? onOpenOverview;
 
@@ -1767,7 +1787,7 @@ class _AiCalendarToolbar extends StatelessWidget {
                   label: Text(selectedPieces.length == allPieces.length ? 'Clear All' : 'Select All (${allPieces.length})'),
                   onPressed: onToggleSelectAll,
                 ),
-                if (selectedPieces.isNotEmpty)
+                if (selectedPieces.isNotEmpty) ...[
                   ElevatedButton.icon(
                     onPressed: onConfigureAutomation,
                     icon: const Icon(Icons.schedule_send_rounded, size: 16),
@@ -1778,6 +1798,17 @@ class _AiCalendarToolbar extends StatelessWidget {
                       padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 9),
                     ),
                   ),
+                  OutlinedButton.icon(
+                    key: const Key('calendar.deleteSelectedBtn'),
+                    onPressed: onDeleteSelected,
+                    icon: Icon(Icons.delete_outline_rounded, size: 16, color: AppTheme.error),
+                    label: Text('Delete (${selectedPieces.length})', style: TextStyle(color: AppTheme.error)),
+                    style: OutlinedButton.styleFrom(
+                      side: BorderSide(color: AppTheme.error.withValues(alpha: 0.45)),
+                      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
+                    ),
+                  ),
+                ],
                 TextButton(
                   onPressed: onToggleSelectMode,
                   child: const Text('Done'),

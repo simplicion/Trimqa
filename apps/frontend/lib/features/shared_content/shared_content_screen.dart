@@ -12,6 +12,7 @@ import '../../core/content_languages.dart';
 import '../../core/native_engine/pro_templates_catalog.dart';
 import '../../core/providers.dart';
 import '../../core/services/active_tasks_service.dart';
+import '../../core/services/install_referrer_service.dart';
 import '../../core/share/share_intake_service.dart';
 import '../../core/state/optimistic_ui.dart';
 import '../../core/theme/app_theme.dart';
@@ -1614,6 +1615,20 @@ class _SharedContentDetailSheetState extends ConsumerState<SharedContentDetailSh
                     onPressed: () => launchUrl(Uri.parse(_item.sourceUrl!), mode: LaunchMode.externalApplication),
                     icon: const Icon(Icons.open_in_new_rounded, size: 19),
                   ),
+                IconButton(
+                  tooltip: 'Share smart link',
+                  onPressed: () => ShareLinkHelper.shareTarget(
+                    context: context,
+                    ref: ref,
+                    targetType: 'shared_content',
+                    targetId: _item.id,
+                    title: _item.title ?? 'Shared ${_item.platformLabel} breakdown',
+                    subtitle: '${_item.platformLabel} · ${_item.formatLabel}',
+                    previewImageUrl: _item.thumbnailUrl,
+                    fallbackShareText: _item.sourceUrl,
+                  ),
+                  icon: const Icon(Icons.share_rounded, size: 19),
+                ),
                 IconButton(
                   key: const Key('shared.delete'),
                   tooltip: 'Delete Item',

@@ -621,3 +621,312 @@ test('generates calendar cleanly even with 0 connected social accounts and no ta
     assert.equal(job.status, 'completed');
     assert.equal(job.totalPieces, 7);
 });
+
+test('dailyTextPosts cadence + per-format language isolation (video Hindi, carousel English, textPost Hinglish)', async () => {
+    const { planCadence } = await import('@workspace/ai/content/autopilot');
+    const { buildLanguageDirectiveText } = await import('@workspace/video-contracts');
+
+    // Hinglish alias must enforce Roman/Latin mix even when scriptMode defaulted to native
+    const hinglishDirective = buildLanguageDirectiveText({ code: 'hi-Latn', scriptMode: 'native', englishMixLevel: 'balanced' }, { format: 'textPost' });
+    assert.match(hinglishDirective, /OUTPUT LANGUAGE: Hinglish/);
+    assert.match(hinglishDirective, /ASCII Latin\/Roman letters ONLY/);
+
+    const slots = planCadence(7, { mode: 'custom', dailyReels: 1, dailyCarousels: 1, dailyTextPosts: 1, targetReelDurationSec: 45, carouselSlideCount: 5 }, ['instagram', 'linkedin', 'facebook']);
+    assert.equal(slots?.length, 21);
+    assert.equal(slots?.filter((s) => s.format === 'text').length, 7);
+
+    const { db, tables } = fakeDb({
+        projects: [{ id: 'p_lang', userId: 'co-1', projectType: 'social_media', name: 'Dr Abhishek' }],
+    });
+    const hookPrompts: Array<{ formats: string[]; prompt: string }> = [];
+    const copyPrompts: Array<{ formats: string[]; prompt: string }> = [];
+
+    const capturingLlm: AutopilotLLM = {
+        provider: 'fake',
+        complete: async (req) => {
+            if (req.role === 'strategist') {
+                return {
+                    text: JSON.stringify({
+                        audiencePsychology: { coreDesires: ['Evidence-based care'], corePains: ['Misinformation'], objections: ['Cost'], triggers: ['Clear breakdown'] },
+                        positioningAngle: 'Trusted preventive care explained clearly',
+                        pillars: [
+                            { name: 'Myths', percent: 50, purpose: 'Correct viral health myths' },
+                            { name: 'Habits', percent: 50, purpose: 'Simple daily routines' },
+                        ],
+                        cadence: [{ platform: 'instagram', postsPerWeek: 7, bestFormats: ['reel', 'carousel'] }],
+                        contentMix: { reel: 34, carousel: 33, static: 0, text: 33 },
+                        slots: Array.from({ length: 7 }, (_, i) => i + 1).flatMap((d) => [
+                            { day: d, platforms: ['instagram'], format: 'reel', pillar: 'Myths', topic: `Reel myth ${d}`, angle: `Doctor truth ${d}`, hookType: HOOK_TYPES[d % 5] },
+                            { day: d, platforms: ['instagram', 'linkedin'], format: 'carousel', pillar: 'Habits', topic: `Carousel habit ${d}`, angle: `Step guide ${d}`, hookType: HOOK_TYPES[(d + 1) % 5] },
+                            { day: d, platforms: ['linkedin', 'facebook'], format: 'text', pillar: 'Myths', topic: `Text note ${d}`, angle: `Short myth check ${d}`, hookType: HOOK_TYPES[(d + 2) % 5] },
+                        ]),
+                    }),
+                    usage: { inputTokens: 200, outputTokens: 200 },
+                };
+            }
+            if (req.role === 'hook_script') {
+                const m = req.prompt.match(/Slots:\n(\[[\s\S]*?\])\n\nReturn JSON/);
+                const slotList = m ? JSON.parse(m[1]) : [];
+                hookPrompts.push({ formats: slotList.map((s: any) => s.format), prompt: req.prompt });
+                return {
+                    text: JSON.stringify({
+                        items: slotList.map((s: any) => ({
+                            slotId: s.slotId,
+                            headline: `Headline ${s.slotId}`,
+                            hookType: s.hookType,
+                            spokenHook: 'Stop ignoring morning blood pressure signs',
+                            onScreenHook: 'BP Warning',
+                            ...(s.format === 'reel' ? {
+                                script: {
+                                    hook: 'Stop ignoring morning blood pressure signs',
+                                    body: [{ beat: 'Check at rest' }, { beat: 'Log for 7 days' }, { beat: 'Share with your doctor' }],
+                                    retentionLoop: 'Notice the third check',
+                                    cta: 'Save this checklist',
+                                    estimatedDurationSec: 45,
+                                },
+                                shotNotes: ['Eye level A-roll', 'Monitor b-roll', 'Summary frame'],
+                            } : {}),
+                            ...(s.format === 'carousel' ? {
+                                carouselBrief: {
+                                    title: `Carousel ${s.slotId}`,
+                                    slides: [
+                                        { role: 'hook', headline: 'Slide 1', body: 'Wait', visualIdea: 'Clean' },
+                                        { role: 'reveal', headline: 'Slide 2', body: 'Fact', visualIdea: 'Clean' },
+                                        { role: 'value', headline: 'Slide 3', body: 'Step', visualIdea: 'Clean' },
+                                        { role: 'cta', headline: 'Save this', body: 'Follow', visualIdea: 'Clean' },
+                                    ],
+                                },
+                            } : {}),
+                            ...(s.format === 'text' ? { visualBrief: 'Concise myth-busting text post' } : {}),
+                        })),
+                    }),
+                    usage: { inputTokens: 150, outputTokens: 150 },
+                };
+            }
+            if (req.role === 'copy') {
+                const m = req.prompt.match(/Pieces:\n(\[[\s\S]*?\])\n/);
+                const pcs = m ? JSON.parse(m[1]) : [];
+                copyPrompts.push({ formats: pcs.map((p: any) => p.format), prompt: req.prompt });
+                return {
+                    text: JSON.stringify({
+                        items: pcs.map((p: any) => ({
+                            slotId: p.slotId,
+                            copies: p.platforms.map((platform: string) => ({
+                                platform,
+                                caption: `Clear evidence breakdown for ${p.slotId}.`,
+                                cta: 'Save this post',
+                                hashtags: ['#health', '#tips'],
+                                postingTime: '18:30',
+                            })),
+                        })),
+                    }),
+                    usage: { inputTokens: 150, outputTokens: 150 },
+                };
+            }
+            if (req.role === 'critic') {
+                const m = req.prompt.match(/Pieces:\n(\[[\s\S]*?\])/);
+                const pcs = m ? JSON.parse(m[1]) : [];
+                return {
+                    text: JSON.stringify({
+                        items: pcs.map((p: any) => ({ slotId: p.slotId, verdict: 'ok', issues: [], fixes: [] })),
+                    }),
+                    usage: { inputTokens: 50, outputTokens: 50 },
+                };
+            }
+            return { text: '{"items":[]}', usage: { inputTokens: 50, outputTokens: 20 } };
+        },
+    };
+
+    const jobs: Promise<void>[] = [];
+    const service = new AutopilotCalendarService({
+        db,
+        createLLM: async () => capturingLlm,
+        loadBrand: async () => ({
+            profile: {
+                ...BRAND,
+                metadata: {
+                    contentLanguages: {
+                        video: { code: 'hi', scriptMode: 'native', englishMixLevel: 'balanced' },
+                        carousel: { code: 'en', scriptMode: 'native', englishMixLevel: 'balanced' },
+                        textPost: { code: 'hi', scriptMode: 'roman_mix', englishMixLevel: 'balanced' },
+                    },
+                },
+            },
+        }),
+        search: null,
+        schedule: (job) => { jobs.push(job()); },
+        now: () => new Date('2026-12-27T12:00:00Z'),
+        log: () => {},
+    });
+
+    const { jobId, calendarId } = await service.start({
+        userId: 'co-1',
+        projectId: 'p_lang',
+        body: {
+            days: 7,
+            startDate: '2026-12-28',
+            platforms: ['instagram', 'facebook', 'linkedin'],
+            contentMix: { mode: 'custom', dailyReels: 1, dailyCarousels: 1, dailyTextPosts: 1 },
+        },
+    });
+    await Promise.all(jobs);
+    const job = await service.getJob({ userId: 'co-1', projectId: 'p_lang', jobId });
+    assert.equal(job.status, 'completed', JSON.stringify(job.error));
+    assert.equal(job.totalPieces, 21);
+
+    const cal = tables.contentCalendar.find((c) => c.id === calendarId);
+    assert.equal(cal.reelsCount, 7);
+    assert.equal(cal.carouselsCount, 7);
+    assert.equal(cal.postsCount, 7);
+
+    // Every hook_script batch must be single-format so Hindi video never bleeds into English carousel or Hinglish textPost
+    for (const call of hookPrompts) {
+        assert.equal(new Set(call.formats).size, 1, `hook_script mixed formats in one batch: ${call.formats.join(',')}`);
+        if (call.formats[0] === 'reel') assert.match(call.prompt, /OUTPUT LANGUAGE: Hindi/);
+        if (call.formats[0] === 'carousel') assert.match(call.prompt, /OUTPUT LANGUAGE: Write naturally in clear English/);
+        if (call.formats[0] === 'text') assert.match(call.prompt, /OUTPUT LANGUAGE: Hinglish/);
+    }
+    // Copy batches must separate carousel (English) from textPost/reel social captions (Hinglish)
+    for (const call of copyPrompts) {
+        const keys = new Set(call.formats.map((f) => (f === 'carousel' ? 'carousel' : 'textPost')));
+        assert.equal(keys.size, 1, `copy mixed carousel & textPost languages: ${call.formats.join(',')}`);
+        if (keys.has('carousel')) assert.match(call.prompt, /OUTPUT LANGUAGE: Write naturally in clear English/);
+        if (keys.has('textPost')) assert.match(call.prompt, /OUTPUT LANGUAGE: Hinglish/);
+    }
+});
+
+test('worst-case edge cases: normaliseStrategy aligns incompatible instagram-only text slot & bulkDeleteCalendarPieces cascades cleanly with IDOR isolation', async () => {
+    const { normaliseStrategy } = await import('../../../../../../../packages/domains/ai/src/content/autopilot/normalizers');
+    const normalised = normaliseStrategy(
+        {
+            audiencePsychology: { coreDesires: ['clarity'], corePains: ['noise'] },
+            positioningAngle: 'Direct tips',
+            pillars: [
+                { name: 'Education', percent: 50, purpose: 'Teach' },
+                { name: 'Proof', percent: 50, purpose: 'Show' },
+            ],
+            cadence: [{ platform: 'instagram', postsPerWeek: 3, bestFormats: ['reel'] }],
+            contentMix: { reel: 50, carousel: 0, static: 0, text: 50 },
+            slots: [
+                {
+                    day: 1,
+                    // LLM mistakenly puts instagram on a text slot even though facebook & linkedin are enabled
+                    platforms: ['instagram'],
+                    format: 'text',
+                    pillar: 'Education',
+                    topic: 'Short founder note',
+                    angle: 'Why daily shipping wins',
+                },
+            ],
+        },
+        {
+            days: 7,
+            platforms: ['instagram', 'facebook', 'linkedin'],
+            allowedUrls: new Set(),
+        },
+    );
+    assert.equal(normalised.slots[0].format, 'text', 'text format must NOT be overwritten to reel when facebook/linkedin are in plan');
+    assert.deepEqual(normalised.slots[0].platforms, ['facebook', 'linkedin']);
+
+    // bulkDeleteCalendarPieces: removes only user-owned pieces, cancels active render jobs, deletes draft/scheduled posts & automations, preserves published posts & foreign tenant pieces
+    const { ContentCalendarService } = await import('../../../../../../../packages/domains/social-media/src/content-calendar.service');
+    const { setPublishingDb } = await import('../../../../../../../packages/domains/social-media/src/publishing/http');
+    const state = {
+        contentCalendar: [
+            { id: 'cal-1', userId: 'u-1', totalPieces: 3, reelsCount: 1, carouselsCount: 1, postsCount: 1 },
+        ],
+        calendarContentPiece: [
+            { id: 'pc-1', calendarId: 'cal-1', userId: 'u-1', contentType: 'Reel' },
+            { id: 'pc-2', calendarId: 'cal-1', userId: 'u-1', contentType: 'Text' },
+            { id: 'pc-3', calendarId: 'cal-1', userId: 'u-1', contentType: 'Carousel' },
+            { id: 'pc-foreign', calendarId: 'cal-2', userId: 'u-2', contentType: 'Reel' },
+        ],
+        videoRenderJob: [
+            { id: 'rj-1', userId: 'u-1', calendarPieceId: 'pc-1', status: 'RENDERING' },
+            { id: 'rj-done', userId: 'u-1', calendarPieceId: 'pc-1', status: 'COMPLETED' },
+        ],
+        socialPost: [
+            { id: 'sp-draft', userId: 'u-1', calendarPieceId: 'pc-2', status: 'scheduled' },
+            { id: 'sp-pub', userId: 'u-1', calendarPieceId: 'pc-1', status: 'published' },
+        ],
+        videoCalendarAutomation: [
+            { id: 'va-1', userId: 'u-1', calendarPieceId: 'pc-1' },
+            { id: 'va-3', userId: 'u-1', calendarPieceId: 'pc-3' },
+        ],
+    };
+    const fake = {
+        contentCalendar: {
+            findFirst: async ({ where }: any) => state.contentCalendar.find((c) => c.id === where.id && c.userId === where.userId) || null,
+            update: async ({ where, data }: any) => {
+                const c = state.contentCalendar.find((x) => x.id === where.id);
+                if (c) Object.assign(c, data);
+                return c;
+            },
+        },
+        calendarContentPiece: {
+            findMany: async ({ where }: any) => {
+                if (where.id?.in) {
+                    return state.calendarContentPiece.filter(
+                        (p) => where.id.in.includes(p.id) && p.userId === where.userId && p.calendarId === where.calendarId,
+                    );
+                }
+                return state.calendarContentPiece.filter((p) => p.calendarId === where.calendarId);
+            },
+            deleteMany: async ({ where }: any) => {
+                const before = state.calendarContentPiece.length;
+                state.calendarContentPiece = state.calendarContentPiece.filter(
+                    (p) => !(where.id.in.includes(p.id) && p.userId === where.userId && p.calendarId === where.calendarId),
+                );
+                return { count: before - state.calendarContentPiece.length };
+            },
+        },
+        videoRenderJob: {
+            updateMany: async ({ where, data }: any) => {
+                for (const j of state.videoRenderJob) {
+                    if (j.userId === where.userId && where.calendarPieceId.in.includes(j.calendarPieceId) && where.status.in.includes(j.status)) {
+                        Object.assign(j, data);
+                    }
+                }
+            },
+        },
+        socialPost: {
+            deleteMany: async ({ where }: any) => {
+                state.socialPost = state.socialPost.filter(
+                    (p) => !(p.userId === where.userId && where.calendarPieceId.in.includes(p.calendarPieceId) && where.status.in.includes(p.status)),
+                );
+            },
+        },
+        videoCalendarAutomation: {
+            deleteMany: async ({ where }: any) => {
+                state.videoCalendarAutomation = state.videoCalendarAutomation.filter(
+                    (a) => !(a.userId === where.userId && where.calendarPieceId.in.includes(a.calendarPieceId)),
+                );
+            },
+        },
+    };
+    setPublishingDb(fake as any);
+    try {
+        const res = await ContentCalendarService.bulkDeleteCalendarPieces('cal-1', ['pc-1', 'pc-2', 'pc-foreign'], 'u-1');
+        assert.equal(res.deletedCount, 2);
+        assert.deepEqual(res.deletedIds.sort(), ['pc-1', 'pc-2']);
+        // Remaining pieces: pc-3 (u-1) + pc-foreign (u-2 untouched!)
+        assert.equal(state.calendarContentPiece.length, 2);
+        assert.ok(state.calendarContentPiece.some((p) => p.id === 'pc-foreign'));
+        // Active render cancelled, completed render kept
+        assert.equal(state.videoRenderJob.find((j) => j.id === 'rj-1')?.status, 'CANCELLED');
+        assert.equal(state.videoRenderJob.find((j) => j.id === 'rj-done')?.status, 'COMPLETED');
+        // Scheduled post deleted, published post kept
+        assert.equal(state.socialPost.some((p) => p.id === 'sp-draft'), false);
+        assert.equal(state.socialPost.some((p) => p.id === 'sp-pub'), true);
+        // Deleted automation removed, untouched automation preserved
+        assert.equal(state.videoCalendarAutomation.some((a) => a.id === 'va-1'), false);
+        assert.equal(state.videoCalendarAutomation.some((a) => a.id === 'va-3'), true);
+        // Calendar counts recalculated to 1 remaining Carousel
+        assert.equal(state.contentCalendar[0].totalPieces, 1);
+        assert.equal(state.contentCalendar[0].carouselsCount, 1);
+        assert.equal(state.contentCalendar[0].reelsCount, 0);
+        assert.equal(state.contentCalendar[0].postsCount, 0);
+    } finally {
+        setPublishingDb(null);
+    }
+});

@@ -70,6 +70,7 @@ class CreatorBillingStatus {
     this.activeExtraProjectsCount = 0,
     this.totalReactivateAllInr = 0,
     this.projectsBilling = const [],
+    this.welcomeTourSeen = false,
     this.cancelAtPeriodEnd = false,
     this.cancelledAt,
     this.lockReason,
@@ -95,6 +96,7 @@ class CreatorBillingStatus {
   final int activeExtraProjectsCount;
   final int totalReactivateAllInr;
   final List<ProjectBillingInfo> projectsBilling;
+  final bool welcomeTourSeen;
   final bool cancelAtPeriodEnd;
   final DateTime? cancelledAt;
   final String? lockReason;
@@ -123,6 +125,7 @@ class CreatorBillingStatus {
       activeExtraProjectsCount: jInt(j['activeExtraProjectsCount']) ?? 0,
       totalReactivateAllInr: jInt(j['totalReactivateAllInr']) ?? 0,
       projectsBilling: jList(j['projectsBilling'], ProjectBillingInfo.fromJson),
+      welcomeTourSeen: jBool(j['welcomeTourSeen']),
       cancelAtPeriodEnd: jBool(j['cancelAtPeriodEnd']),
       cancelledAt: jDate(j['cancelledAt']),
       lockReason: jStr(j['lockReason']),
@@ -134,6 +137,7 @@ class CreatorBillingStatus {
     canAccess: true,
     isTrial: true,
     trialDaysRemaining: 3,
+    welcomeTourSeen: false,
     hasActiveSubscription: false,
     hasActivePass: false,
     passDaysRemaining: 0,

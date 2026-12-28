@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -6,8 +8,12 @@ import '../../core/offline/outbox.dart';
 import '../../core/providers.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/theme/theme_provider.dart';
+import '../projects/new_project_sheets.dart';
 import '../projects/project_provider.dart';
 import '../video_agent/providers/video_agent_providers.dart';
+import '../welcome_tour/cloud_callout_tour_overlay.dart';
+import '../welcome_tour/confetti_celebration_modal.dart';
+import '../welcome_tour/welcome_tour_controller.dart';
 
 /// Bottom navigation: Home (active project), Calendar (AI calendars), Engage (Auto-DM & Automations), Library, Studio.
 class AppShell extends ConsumerStatefulWidget {
@@ -38,10 +44,53 @@ class _AppShellState extends ConsumerState<AppShell> {
     final selectedAccent = isLight ? AppTheme.primary : const Color(0xFFFAFAFA);
     final selectedPill = AppTheme.primary.withValues(alpha: isLight ? 0.12 : 0.22);
     final outbox = ref.watch(outboxProvider);
+    final tour = ref.watch(welcomeTourProvider);
+    final anchors = ref.watch(tourAnchorsProvider);
     final isOffline = !outbox.online || outbox.state == SyncState.offline;
     final pendingSync = outbox.pendingCount;
+    final allProjects = ref.watch(allProjectsProvider);
+    final activeState = ref.watch(activeProjectProvider);
+    final projectsList = allProjects.valueOrNull;
+    final incompleteProject = (!allProjects.isLoading && projectsList != null)
+        ? projectsList.where((p) => p.needsSetupCompletion).firstOrNull
+        : null;
+    final guardTarget = incompleteProject ??
+        ((!activeState.isLoading && (activeState.valueOrNull?.needsSetupCompletion ?? false))
+            ? activeState.valueOrNull
+            : null);
+    if (guardTarget != null && !tour.isVisible) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!context.mounted) return;
+        final isTourShowing = ref.read(welcomeTourProvider).isVisible;
+        if (isTourShowing) return;
+        if (incompleteProject != null &&
+            ref.read(activeProjectIdProvider) != incompleteProject.id) {
+          ref.read(activeProjectIdProvider.notifier).select(incompleteProject.id);
+        }
+        unawaited(
+          ProjectSetupCompletionSheet.ensureShownIfNeeded(
+            context,
+            ref,
+            guardTarget,
+            tourActive: isTourShowing,
+          ),
+        );
+      });
+    }
 
-    return Scaffold(
+    GlobalKey? keyForNavIndex(int idx) => !tour.isVisible
+        ? null
+        : switch (idx) {
+            1 => anchors.calendarNavKey,
+            2 => anchors.engageNavKey,
+            3 => anchors.libraryNavKey,
+            4 => anchors.studioNavKey,
+            _ => null,
+          };
+
+    return Stack(
+      children: [
+        Scaffold(
       body: Column(
         children: [
           if (isOffline)
@@ -151,17 +200,46 @@ class _AppShellState extends ConsumerState<AppShell> {
               onDestinationSelected: (i) =>
                   shell.goBranch(i, initialLocation: i == shell.currentIndex),
               destinations: [
-                for (final (icon, activeIcon, label) in _destinations)
-                  NavigationDestination(
-                    icon: Icon(icon),
-                    selectedIcon: Icon(activeIcon),
-                    label: label,
-                  ),
+                for (var i = 0; i < _destinations.length; i++)
+                  () {
+                    final (icon, activeIcon, label) = _destinations[i];
+                    final tourKey = shell.currentIndex == 0 ? keyForNavIndex(i) : null;
+                    final isSelected = shell.currentIndex == i;
+                    return NavigationDestination(
+                      icon: !isSelected && tourKey != null
+                          ? KeyedSubtree(key: tourKey, child: Icon(icon))
+                          : Icon(icon),
+                      selectedIcon: isSelected && tourKey != null
+                          ? KeyedSubtree(key: tourKey, child: Icon(activeIcon))
+                          : Icon(activeIcon),
+                      label: label,
+                    );
+                  }(),
               ],
             ),
           ),
         ),
       ),
+        ),
+        if (tour.phase == WelcomeTourPhase.celebration && shell.currentIndex == 0)
+          Positioned.fill(
+            child: ConfettiCelebrationModal(
+              trialDaysRemaining: tour.trialDaysRemaining,
+              onClaimAndTour: () => ref.read(welcomeTourProvider.notifier).claimAndStartTour(),
+              onClaimOnly: () => ref.read(welcomeTourProvider.notifier).claimWithoutTour(),
+            ),
+          ),
+        if (tour.phase == WelcomeTourPhase.guided && shell.currentIndex == 0)
+          Positioned.fill(
+            child: CloudCalloutTourOverlay(
+              stepIndex: tour.stepIndex,
+              steps: buildWelcomeTourSteps(anchors),
+              onNext: () => ref.read(welcomeTourProvider.notifier).nextStep(),
+              onPrev: () => ref.read(welcomeTourProvider.notifier).prevStep(),
+              onSkip: () => ref.read(welcomeTourProvider.notifier).skipTour(),
+            ),
+          ),
+      ],
     );
   }
 }

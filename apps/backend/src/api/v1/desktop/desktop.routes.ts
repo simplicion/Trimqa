@@ -1,5 +1,6 @@
 import { Router, Request, Response } from 'express';
 import { isFcmConfigured, sendPushToUser } from '../../../services/push/fcm.service';
+import { installSocialNotificationDispatcher } from '../../../services/notifications/notification.service';
 const pushRoutes = Router();
 pushRoutes.get('/status', (_req, res) => {
   const configured = isFcmConfigured();
@@ -27,7 +28,11 @@ pushRoutes.post('/test', async (req: Request, res: Response) => {
   }
   return res.json({ success: true, sent: result.sent, targetDevices: result.targetDevices });
 });
-const installSocialPushHooks = () => {};
+// Hooks notification dispatcher into @workspace/social-media at startup so every domain worker
+// writes persistent in-app Notification rows AND dispatches FCM push through NotificationService.
+const installSocialPushHooks = () => {
+  installSocialNotificationDispatcher();
+};
 import { DeviceLimitError, DeviceRecord, listDevices, registerDevice, requestDeviceId, revokeDevice, setDevicePushToken } from './desktop-device';
 
 /**

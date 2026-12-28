@@ -10,12 +10,11 @@ import '../dashboard/studio_dashboard_screen.dart';
 import '../posts/post_providers.dart';
 import '../projects/project_provider.dart';
 
-/// Which sub-view is active inside the unified Content & Publishing screen.
+/// Initial preset section when navigated from `/projects/:id/content` or `/projects/:id/publishing`.
 enum ContentSection { all, publishing }
 
-/// Unified Content & Publishing workspace screen:
-/// - **Content**: search, status filter chips, and post list.
-/// - **Publishing**: live queue grouped by attention needed, active, ready, scheduled, and published.
+/// Unified Content workspace screen: sleek search bar, status filter chips (All, Draft, Scheduled,
+/// Published, Failed, In editing), and long-press multi-select with Select All + Bulk Delete.
 class ContentTab extends ConsumerStatefulWidget {
   const ContentTab({
     super.key,
@@ -31,26 +30,26 @@ class ContentTab extends ConsumerStatefulWidget {
 }
 
 class _ContentTabState extends ConsumerState<ContentTab> {
-  late ContentSection _section = widget.initialSection;
-  PostStatus? _status;
+  final TextEditingController _searchCtl = TextEditingController();
+  late PostStatus? _status =
+      widget.initialSection == ContentSection.publishing ? PostStatus.scheduled : null;
   String _search = '';
   bool _selectMode = false;
   final Set<String> _selectedIds = {};
   bool _deleting = false;
 
-  static final _publishingGroups = [
-    ('Needs attention', [PostStatus.failed, PostStatus.partiallyPublished], AppTheme.error),
-    ('Publishing now', [PostStatus.publishing], AppTheme.accentBlue),
-    ('Ready to publish', [PostStatus.approved, PostStatus.ready], AppTheme.success),
-    ('Scheduled', [PostStatus.scheduled], AppTheme.accentBlue),
-    ('Published', [PostStatus.published], AppTheme.textSecondary),
-  ];
+  @override
+  void dispose() {
+    _searchCtl.dispose();
+    super.dispose();
+  }
 
   @override
   void didUpdateWidget(covariant ContentTab oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.initialSection != widget.initialSection) {
-      _section = widget.initialSection;
+      _status =
+          widget.initialSection == ContentSection.publishing ? PostStatus.scheduled : null;
     }
   }
 
@@ -58,59 +57,10 @@ class _ContentTabState extends ConsumerState<ContentTab> {
   Widget build(BuildContext context) {
     final q = PostQuery(
       projectId: widget.project.id,
-      status: _section == ContentSection.all ? _status?.id : null,
+      status: _status?.id,
     );
     final posts = ref.watch(projectPostsProvider(q));
-    final allPosts = posts.valueOrNull ?? const <SocialPost>[];
-    final queueCount = allPosts
-        .where((p) => _publishingGroups.any((g) => g.$2.contains(p.status)))
-        .length;
-    final hasAttention =
-        allPosts.any((p) => p.status == PostStatus.failed || p.status == PostStatus.partiallyPublished) ||
-        widget.project.socialAccounts.any((a) => a.needsAttention);
-
-    return Column(
-      children: [
-        Padding(
-          padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
-          child: Container(
-            padding: const EdgeInsets.all(4),
-            decoration: BoxDecoration(
-              color: AppTheme.surfaceElevated,
-              borderRadius: BorderRadius.circular(12),
-              border: Border.all(color: AppTheme.borderSubtle),
-            ),
-            child: Row(
-              children: [
-                Expanded(
-                  child: _SegmentButton(
-                    label: 'Content',
-                    icon: Icons.view_list_rounded,
-                    selected: _section == ContentSection.all,
-                    onTap: () => setState(() => _section = ContentSection.all),
-                  ),
-                ),
-                const SizedBox(width: 4),
-                Expanded(
-                  child: _SegmentButton(
-                    label: queueCount > 0 ? 'Publishing ($queueCount)' : 'Publishing',
-                    icon: Icons.send_rounded,
-                    selected: _section == ContentSection.publishing,
-                    showAlertDot: hasAttention,
-                    onTap: () => setState(() => _section = ContentSection.publishing),
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ),
-        Expanded(
-          child: _section == ContentSection.all
-              ? _buildContentView(context, q, posts)
-              : _buildPublishingView(context, q, posts),
-        ),
-      ],
-    );
+    return _buildContentView(context, q, posts);
   }
 
   void _toggleSelect(String postId, bool selected) {
@@ -190,40 +140,44 @@ class _ContentTabState extends ConsumerState<ContentTab> {
         .map((p) => p.id)
         .toList();
     final allSelected = deletableIds.isNotEmpty && deletableIds.every(_selectedIds.contains);
+    final reauth = widget.project.socialAccounts.where((a) => a.needsAttention).toList();
 
     return Column(
       children: [
-        Padding(
-          padding: const EdgeInsets.fromLTRB(16, 2, 16, 0),
-          child: Row(
-            children: [
-              Expanded(
-                child: TextField(
-                  onChanged: (v) => setState(() => _search = v.trim().toLowerCase()),
-                  decoration: fieldDecoration('Search content', suffix: const Icon(Icons.search_rounded)),
-                ),
+        if (reauth.isNotEmpty)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 10, 16, 0),
+            child: SectionCard(
+              borderColor: AppTheme.error.withValues(alpha: 0.5),
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+              child: Text(
+                '${reauth.map((a) => a.accountName).join(', ')} must be re-authorized before posts to them can publish.',
+                style: const TextStyle(fontSize: 12),
               ),
-              if (deletableIds.isNotEmpty) ...[
-                const SizedBox(width: 8),
-                IconButton.filledTonal(
-                  key: const Key('content.selectModeBtn'),
-                  tooltip: _selectMode ? 'Cancel selection' : 'Select multiple to delete',
-                  onPressed: _deleting
-                      ? null
-                      : () => setState(() {
-                            _selectMode = !_selectMode;
-                            if (!_selectMode) _selectedIds.clear();
-                          }),
-                  icon: Icon(_selectMode ? Icons.close_rounded : Icons.checklist_rounded),
-                ),
-              ],
-            ],
+            ),
+          ),
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 10, 16, 0),
+          child: TextField(
+            key: const Key('content.searchInput'),
+            controller: _searchCtl,
+            style: const TextStyle(fontSize: 13.5),
+            onChanged: (v) => setState(() => _search = v.trim().toLowerCase()),
+            decoration: searchFieldDecoration(
+              'Search content',
+              showClear: _search.isNotEmpty,
+              onClear: () {
+                _searchCtl.clear();
+                setState(() => _search = '');
+              },
+            ),
           ),
         ),
         if (_selectMode)
           Padding(
             padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
             child: Container(
+              key: const Key('content.selectionBar'),
               padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
               decoration: BoxDecoration(
                 color: AppTheme.surfaceElevated,
@@ -232,17 +186,45 @@ class _ContentTabState extends ConsumerState<ContentTab> {
               ),
               child: Row(
                 children: [
+                  Flexible(
+                    child: TextButton(
+                      key: const Key('content.selectAllBtn'),
+                      style: TextButton.styleFrom(
+                        visualDensity: VisualDensity.compact,
+                        minimumSize: Size.zero,
+                        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+                      ),
+                      onPressed: _deleting
+                          ? null
+                          : () => setState(() {
+                                if (allSelected) {
+                                  _selectedIds.removeAll(deletableIds);
+                                } else {
+                                  _selectedIds.addAll(deletableIds);
+                                }
+                              }),
+                      child: Text(
+                        allSelected ? 'Deselect All' : 'Select All (${deletableIds.length})',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ),
+                  ),
                   TextButton(
+                    style: TextButton.styleFrom(
+                      visualDensity: VisualDensity.compact,
+                      minimumSize: Size.zero,
+                      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+                    ),
                     onPressed: _deleting
                         ? null
                         : () => setState(() {
-                              if (allSelected) {
-                                _selectedIds.removeAll(deletableIds);
-                              } else {
-                                _selectedIds.addAll(deletableIds);
-                              }
+                              _selectMode = false;
+                              _selectedIds.clear();
                             }),
-                    child: Text(allSelected ? 'Deselect All' : 'Select All (${deletableIds.length})'),
+                    child: const Text('Cancel'),
                   ),
                   const Spacer(),
                   FilledButton.icon(
@@ -252,16 +234,22 @@ class _ContentTabState extends ConsumerState<ContentTab> {
                       backgroundColor: AppTheme.error,
                       foregroundColor: Colors.white,
                       visualDensity: VisualDensity.compact,
+                      minimumSize: Size.zero,
+                      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
                     ),
-                    icon: const Icon(Icons.delete_outline_rounded, size: 16),
-                    label: Text(_deleting ? 'Deleting...' : 'Delete (${_selectedIds.length})'),
+                    icon: const Icon(Icons.delete_outline_rounded, size: 15),
+                    label: Text(
+                      _deleting ? 'Deleting...' : 'Delete (${_selectedIds.length})',
+                      style: const TextStyle(fontSize: 12),
+                    ),
                   ),
                 ],
               ),
             ),
           ),
         SizedBox(
-          height: 52,
+          height: 50,
           child: ListView(
             scrollDirection: Axis.horizontal,
             padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
@@ -327,125 +315,6 @@ class _ContentTabState extends ConsumerState<ContentTab> {
           ),
         ),
       ],
-    );
-  }
-
-  Widget _buildPublishingView(
-    BuildContext context,
-    PostQuery q,
-    AsyncValue<List<SocialPost>> posts,
-  ) {
-    final reauth = widget.project.socialAccounts.where((a) => a.needsAttention).toList();
-    return AsyncBody<List<SocialPost>>(
-      value: posts,
-      onRetry: () => ref.invalidate(projectPostsProvider(q)),
-      builder: (all) => RefreshIndicator(
-        onRefresh: () async => ref.invalidate(projectPostsProvider(q)),
-        child: ListView(
-          padding: const EdgeInsets.fromLTRB(16, 4, 16, 96),
-          children: [
-            if (reauth.isNotEmpty)
-              SectionCard(
-                borderColor: AppTheme.error.withValues(alpha: 0.5),
-                child: Text(
-                  '${reauth.map((a) => a.accountName).join(', ')} must be re-authorized before posts to them can publish.',
-                ),
-              ),
-            for (final (label, statuses, color) in _publishingGroups) ...() {
-              final items = all.where((p) => statuses.contains(p.status)).toList()
-                ..sort(
-                  (a, b) => (a.scheduledFor ?? a.updatedAt ?? DateTime(0))
-                      .compareTo(b.scheduledFor ?? b.updatedAt ?? DateTime(0)),
-                );
-              if (items.isEmpty) return const <Widget>[];
-              return [
-                SectionHeader('$label (${items.length})', trailing: Icon(Icons.circle, size: 10, color: color)),
-                for (final p in label == 'Published' ? items.reversed.take(10) : items)
-                  PostTile(
-                    post: p,
-                    onDelete: p.status == PostStatus.publishing
-                        ? null
-                        : () => _deleteSinglePost(q, p),
-                  ),
-              ];
-            }(),
-            if (all.every((p) => !_publishingGroups.any((g) => g.$2.contains(p.status))))
-              Padding(
-                padding: const EdgeInsets.only(top: 48),
-                child: EmptyView(
-                  icon: Icons.send_rounded,
-                  title: 'Nothing in the publishing queue',
-                  message: 'Approved and scheduled posts appear here.',
-                  actionLabel: 'Open content',
-                  onAction: () => setState(() => _section = ContentSection.all),
-                ),
-              ),
-          ],
-        ),
-      ),
-    );
-  }
-}
-
-class _SegmentButton extends StatelessWidget {
-  const _SegmentButton({
-    required this.label,
-    required this.icon,
-    required this.selected,
-    required this.onTap,
-    this.showAlertDot = false,
-  });
-
-  final String label;
-  final IconData icon;
-  final bool selected;
-  final VoidCallback onTap;
-  final bool showAlertDot;
-
-  @override
-  Widget build(BuildContext context) {
-    final color = selected ? Colors.white : AppTheme.textSecondary;
-    return Material(
-      color: selected ? AppTheme.primary : Colors.transparent,
-      borderRadius: BorderRadius.circular(9),
-      child: InkWell(
-        onTap: onTap,
-        borderRadius: BorderRadius.circular(9),
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 9),
-          child: Row(
-            mainAxisAlignment: MainAxisAlignment.center,
-            children: [
-              Icon(icon, size: 15, color: color),
-              const SizedBox(width: 6),
-              Flexible(
-                child: Text(
-                  label,
-                  maxLines: 1,
-                  softWrap: false,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    fontSize: 12.5,
-                    fontWeight: FontWeight.w700,
-                    color: color,
-                  ),
-                ),
-              ),
-              if (showAlertDot) ...[
-                const SizedBox(width: 5),
-                Container(
-                  width: 7,
-                  height: 7,
-                  decoration: BoxDecoration(
-                    color: selected ? Colors.white : AppTheme.error,
-                    shape: BoxShape.circle,
-                  ),
-                ),
-              ],
-            ],
-          ),
-        ),
-      ),
     );
   }
 }

@@ -1,8 +1,14 @@
 package com.workspace180.socialmanager
 
 import android.annotation.SuppressLint
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
 import android.provider.Settings
+import androidx.core.app.NotificationCompat
 import androidx.media3.common.util.UnstableApi
+import com.android.installreferrer.api.InstallReferrerClient
+import com.android.installreferrer.api.InstallReferrerStateListener
 import com.workspace180.socialmanager.mediaengine.MediaEnginePlugin
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
@@ -41,8 +47,22 @@ import kotlin.math.roundToInt
 @UnstableApi
 class MainActivity : FlutterActivity() {
     private var shareChannel: MethodChannel? = null
+    private var localNotificationChannel: MethodChannel? = null
     private var initialSharePayload: Map<String, Any?>? = null
     private var initialPreparingPayload: Map<String, Any?>? = null
+    private var initialNotificationRoute: String? = null
+
+    private fun handleNotificationTapIntent(intent: Intent?) {
+        val route = intent?.getStringExtra("trimqa_notification_route")?.trim()
+        if (route.isNullOrEmpty() || !route.startsWith("/")) return
+        intent.removeExtra("trimqa_notification_route")
+        val ch = localNotificationChannel
+        if (ch != null) {
+            runOnUiThread { ch.invokeMethod("onNotificationTap", mapOf("route" to route)) }
+        } else {
+            initialNotificationRoute = route
+        }
+    }
 
     private fun dispatchShareIntentAsync(intent: Intent) {
         val meta = ShareIntakeHelper.extractFastMeta(intent) ?: return
@@ -93,6 +113,7 @@ class MainActivity : FlutterActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
+        handleNotificationTapIntent(intent)
         if (ShareIntakeHelper.isShareIntent(intent)) {
             dispatchShareIntentAsync(intent)
         }
@@ -101,6 +122,7 @@ class MainActivity : FlutterActivity() {
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
         flutterEngine.plugins.add(MediaEnginePlugin())
+        handleNotificationTapIntent(intent)
         // OS Share Sheet intake (LinkedIn, Instagram, YouTube, Facebook -> Trimqa).
         if (ShareIntakeHelper.isShareIntent(intent)) {
             dispatchShareIntentAsync(intent)
@@ -458,6 +480,127 @@ class MainActivity : FlutterActivity() {
                     else -> result.notImplemented()
                 }
             }
+
+        // Play Install Referrer Channel: resolves deferred deep links after Play Store installation (`trimqa_share=<code>`).
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "com.workspace180.socialmanager/install_referrer")
+            .setMethodCallHandler { call, result ->
+                when (call.method) {
+                    "getInstallReferrer" -> {
+                        val prefs = getSharedPreferences("trimqa_prefs", Context.MODE_PRIVATE)
+                        if (prefs.getBoolean("install_referrer_consumed", false)) {
+                            result.success(null)
+                            return@setMethodCallHandler
+                        }
+                        try {
+                            val client = InstallReferrerClient.newBuilder(applicationContext).build()
+                            var completed = false
+                            client.startConnection(object : InstallReferrerStateListener {
+                                override fun onInstallReferrerSetupFinished(responseCode: Int) {
+                                    if (completed) return
+                                    completed = true
+                                    var refString: String? = null
+                                    try {
+                                        if (responseCode == InstallReferrerClient.InstallReferrerResponse.OK) {
+                                            refString = client.installReferrer?.installReferrer
+                                        }
+                                    } catch (_: Throwable) {
+                                    } finally {
+                                        try {
+                                            client.endConnection()
+                                        } catch (_: Throwable) {}
+                                    }
+                                    prefs.edit().putBoolean("install_referrer_consumed", true).apply()
+                                    runOnUiThread { result.success(refString) }
+                                }
+
+                                override fun onInstallReferrerServiceDisconnected() {
+                                    if (!completed) {
+                                        completed = true
+                                        runOnUiThread { result.success(null) }
+                                    }
+                                }
+                            })
+                        } catch (_: Throwable) {
+                            prefs.edit().putBoolean("install_referrer_consumed", true).apply()
+                            result.success(null)
+                        }
+                    }
+                    else -> result.notImplemented()
+                }
+            }
+
+        // Native Foreground Local Notifications (used when FCM arrives while app is foregrounded).
+        localNotificationChannel = MethodChannel(
+            flutterEngine.dartExecutor.binaryMessenger,
+            "com.workspace180.socialmanager/local_notifications",
+        ).also { ch ->
+            ch.setMethodCallHandler { call, result ->
+                when (call.method) {
+                    "getInitialNotificationRoute" -> {
+                        val out = initialNotificationRoute
+                        initialNotificationRoute = null
+                        result.success(out)
+                    }
+                    "showNotification" -> {
+                        val title = call.argument<String>("title")?.trim().orEmpty()
+                        val body = call.argument<String>("body")?.trim().orEmpty()
+                        val route = call.argument<String>("route")?.trim().orEmpty()
+                        val id = call.argument<Int>("id") ?: (System.currentTimeMillis() % 100000).toInt()
+                        if (title.isEmpty() && body.isEmpty()) {
+                            result.success(false)
+                            return@setMethodCallHandler
+                        }
+                        try {
+                            val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+                            val channelId = "trimqa_tasks"
+                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                                val existing = nm.getNotificationChannel(channelId)
+                                if (existing == null) {
+                                    val channel = NotificationChannel(
+                                        channelId,
+                                        "Trimqa Updates & Tasks",
+                                        NotificationManager.IMPORTANCE_HIGH,
+                                    ).apply {
+                                        description = "Render completions, autopilots, leads, and account alerts."
+                                    }
+                                    nm.createNotificationChannel(channel)
+                                }
+                            }
+                            val launchIntent = Intent(applicationContext, MainActivity::class.java).apply {
+                                flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+                                if (route.startsWith("/")) {
+                                    putExtra("trimqa_notification_route", route)
+                                }
+                            }
+                            val pendingFlags = PendingIntent.FLAG_UPDATE_CURRENT or
+                                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) PendingIntent.FLAG_IMMUTABLE else 0
+                            val pendingIntent = PendingIntent.getActivity(
+                                applicationContext,
+                                id,
+                                launchIntent,
+                                pendingFlags,
+                            )
+                            val iconRes = resources.getIdentifier("ic_stat_render", "drawable", packageName)
+                                .let { if (it != 0) it else applicationInfo.icon }
+                            val notification = NotificationCompat.Builder(applicationContext, channelId)
+                                .setSmallIcon(iconRes)
+                                .setContentTitle(if (title.isNotEmpty()) title else "Trimqa")
+                                .setContentText(body)
+                                .setStyle(NotificationCompat.BigTextStyle().bigText(body))
+                                .setPriority(NotificationCompat.PRIORITY_HIGH)
+                                .setAutoCancel(true)
+                                .setContentIntent(pendingIntent)
+                                .build()
+                            nm.notify(id, notification)
+                            result.success(true)
+                        } catch (_: Throwable) {
+                            result.success(false)
+                        }
+                    }
+                    else -> result.notImplemented()
+                }
+            }
+        }
     }
 
     private fun checkDeviceNetworkConnected(): Boolean {

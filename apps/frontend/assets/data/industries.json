@@ -1,0 +1,249 @@
+{
+  "categories": [
+    {
+      "name": "Featured Niches",
+      "items": [
+        "Tech & AI",
+        "Fitness & Health",
+        "E-Commerce & DTC",
+        "Finance & Investing",
+        "Real Estate",
+        "Marketing & Agency"
+      ]
+    },
+    {
+      "name": "Tech & AI Software",
+      "items": [
+        "AI & Machine Learning Tools",
+        "B2B SaaS",
+        "Developer Tools & APIs",
+        "No-Code & Automation Platforms",
+        "Cybersecurity & Privacy",
+        "Cloud Infrastructure & DevOps",
+        "Mobile App Development",
+        "Productivity & Workspace Software",
+        "Data Analytics & BI",
+        "Web Design & UI/UX",
+        "AR / VR & Spatial Computing",
+        "IT Managed Services (MSP)",
+        "CRM & Sales Tech",
+        "HR Tech & Recruiting Software"
+      ]
+    },
+    {
+      "name": "Creators, Media & Entertainment",
+      "items": [
+        "Personal Brand & Thought Leadership",
+        "YouTube Educator & Explainer",
+        "Short-Form Video Creator",
+        "Podcasting & Audio Shows",
+        "Newsletter & Digital Publishing",
+        "Filmmaking & Video Production",
+        "Photography & Visual Arts",
+        "Graphic Design & Branding",
+        "Gaming & Esports",
+        "Music Production & Independent Artists",
+        "Animation & Motion Graphics",
+        "Book Authors & Indie Publishers",
+        "Comedy & Entertainment Sketches",
+        "Tech Reviews & Gadget Channels"
+      ]
+    },
+    {
+      "name": "E-Commerce & Retail",
+      "items": [
+        "DTC Skincare & Beauty",
+        "Fashion & Apparel Brands",
+        "Streetwear & Sneakers",
+        "Jewelry & Watches",
+        "Home Decor & Furniture",
+        "Consumer Electronics & Gadgets",
+        "Pet Supplies & Pet Care",
+        "Baby, Kids & Parenting Gear",
+        "Specialty Coffee & Tea",
+        "Healthy Snacks & Craft Food",
+        "Supplements & Nutraceuticals",
+        "Print-on-Demand & Merch",
+        "Luxury & Artisanal Goods",
+        "Zero-Waste & Eco Products",
+        "Outdoor & Camping Gear"
+      ]
+    },
+    {
+      "name": "Marketing, Agencies & Freelancers",
+      "items": [
+        "Social Media Marketing Agency",
+        "Performance Ads & Growth Agency",
+        "SEO & Content Marketing",
+        "PR & Communications",
+        "Video Editing & Creative Studio",
+        "Branding & Identity Studio",
+        "Copywriting & Ghostwriting",
+        "Influencer & Creator Management",
+        "Email & Lifecycle Marketing",
+        "Conversion Rate Optimization (CRO)",
+        "Event Production & Experiential Marketing",
+        "Webflow & Shopify Agency"
+      ]
+    },
+    {
+      "name": "Health, Fitness & Wellness",
+      "items": [
+        "Personal Training & Strength Coaching",
+        "Yoga, Pilates & Mobility",
+        "Nutrition & Weight Management",
+        "Mental Health & Mindfulness",
+        "Running, Cycling & Endurance Sports",
+        "CrossFit & Functional Fitness",
+        "Biohacking & Longevity",
+        "Sleep Optimization & Recovery",
+        "Physical Therapy & Rehabilitation",
+        "Gym & Boutique Fitness Studios",
+        "Holistic Wellness & Ayurveda",
+        "Pre-Natal & Post-Natal Fitness"
+      ]
+    },
+    {
+      "name": "Finance, Investing & Crypto",
+      "items": [
+        "Personal Finance & Budgeting",
+        "Stock Market & Equity Investing",
+        "Real Estate Investing & REITs",
+        "Wealth Management & Financial Advisory",
+        "Tax Planning & CPA Services",
+        "Bookkeeping & Fractional CFO",
+        "Startup Venture Capital & Angel Investing",
+        "Insurance & Retirement Planning",
+        "Fintech & Neo-Banking",
+        "Web3, DeFi & Crypto Education",
+        "Business Credit & Funding",
+        "Financial Independence (FIRE)"
+      ]
+    },
+    {
+      "name": "Education, Coaching & Career",
+      "items": [
+        "Online Courses & Infoproducts",
+        "Business & Executive Coaching",
+        "Career Coaching & Job Search",
+        "Tech Interview & Coding Bootcamps",
+        "Language Learning",
+        "Test Prep (SAT, IELTS, UPSC, GMAT)",
+        "K-12 Tutoring & STEM Education",
+        "Public Speaking & Communication Skills",
+        "Sales Coaching & High-Ticket Closing",
+        "Life & Mindset Coaching",
+        "Freelancing & Solo Business Skills",
+        "Parenting Education"
+      ]
+    },
+    {
+      "name": "Real Estate & Architecture",
+      "items": [
+        "Residential Real Estate Brokerage",
+        "Luxury Homes & Estates",
+        "Commercial Real Estate",
+        "Interior Design & Home Staging",
+        "Architecture & Urban Design",
+        "Short-Term Rentals (Airbnb / Vrbo)",
+        "Mortgage Lending & Home Loans",
+        "Property Management",
+        "Construction & Remodeling",
+        "Smart Home Integration"
+      ]
+    },
+    {
+      "name": "Healthcare & Medical",
+      "items": [
+        "Dentistry & Cosmetic Orthodontics",
+        "Dermatology & Aesthetics Clinics",
+        "Optometry & Eye Care",
+        "Chiropractic & Spine Care",
+        "Telehealth & Digital Clinics",
+        "Pediatrics & Family Medicine",
+        "Veterinary Clinics",
+        "Medical Devices & MedTech",
+        "Pharmacy & Compunding",
+        "Nutrition & Functional Medicine"
+      ]
+    },
+    {
+      "name": "Food, Beverage & Hospitality",
+      "items": [
+        "Restaurants, Bistros & Cafes",
+        "Bakeries & Artisan Patisseries",
+        "Recipe Creators & Home Cooking",
+        "Catering & Private Chef Services",
+        "Hotels, Resorts & Boutique Stays",
+        "Craft Breweries & Wineries",
+        "Cloud Kitchens & Meal Prep",
+        "Food Trucks & Pop-Ups"
+      ]
+    },
+    {
+      "name": "Beauty, Hair & Lifestyle",
+      "items": [
+        "Hair Salons & Barber Shops",
+        "Makeup Artists & Beauty Educators",
+        "Estheticians & MedSpas",
+        "Nail Art & Studios",
+        "Personal Styling & Capsule Wardrobes",
+        "Fragrance & Perfumery",
+        "Wedding Planning & Bridal Services",
+        "Travel Creators & Tour Agencies"
+      ]
+    },
+    {
+      "name": "Automotive, Home Services & Trades",
+      "items": [
+        "Automotive Dealerships & Reviews",
+        "Car Detailing & Ceramic Coating",
+        "EV & Clean Energy Solutions",
+        "Solar Installation & HVAC",
+        "Landscaping & Outdoor Living",
+        "Cleaning & Home Organization",
+        "Plumbing, Electrical & Contractors",
+        "Custom Woodworking & Furniture Makers"
+      ]
+    },
+    {
+      "name": "Legal, Consulting & B2B",
+      "items": [
+        "Law Firms & Legal Education",
+        "Immigration & Visa Advisory",
+        "Intellectual Property & Trademark Law",
+        "Management & Operations Consulting",
+        "Supply Chain & Logistics",
+        "Manufacturing & Industrial Hardware",
+        "Architecture & Engineering Consulting",
+        "Recruitment & Staffing Firms"
+      ]
+    },
+    {
+      "name": "Nonprofit, Community & Culture",
+      "items": [
+        "Climate Action & Sustainability",
+        "Charities & Fundraising Nonprofits",
+        "Animal Rescue & Welfare",
+        "Faith, Philosophy & Stoicism",
+        "Local Community Clubs & Meetups",
+        "Civic Journalism & Public Interest",
+        "Sports Teams, Martial Arts & Dojo Studios",
+        "Music Schools, Instrument Coaching & Choirs",
+        "Wedding Photography & Film Studios",
+        "Co-Working Spaces & Creator Hubs",
+        "Pet Grooming, Training & Boarding",
+        "Custom PC Builds & Gaming Peripherals",
+        "Biotech, MedDevices & CleanTech",
+        "Aviation, Boating & Marine Rentals",
+        "Print Shops, Signage & Custom Packaging",
+        "Art Galleries, Museums & Curators",
+        "Bookstores, Stationery & Journals",
+        "Event DJs, Live Bands & Entertainment",
+        "Podcast Production & Audio Agencies",
+        "Language Interpretation & Translation",
+        "Craft Coffee Roasters & Matcha Bars"
+      ]
+    }
+  ]
+}

@@ -134,12 +134,13 @@ router.get('/:id/master-calendar', async (req: Request, res: Response) => {
     }
 });
 
-// Get project dashboard metrics & attention items
+// Get project dashboard metrics, timeframe-scoped Trimqa platform usage & attention items
 router.get('/:id/dashboard', async (req: Request, res: Response) => {
     try {
         const userId = userOf(req);
         const service = getService();
-        const dashboard = await service.getProjectDashboardMetrics(String(req.params.id), userId);
+        const range = typeof req.query.range === 'string' ? req.query.range : undefined;
+        const dashboard = await service.getProjectDashboardMetrics(String(req.params.id), userId, range);
         res.json({ success: true, dashboard });
     } catch (error: any) {
         res.status(400).json({ success: false, error: error.message });

@@ -9,20 +9,32 @@ import '../support/app_harness.dart';
 import '../support/fixtures.dart';
 
 void main() {
-  appTest('Profile bottom sheet: user name, guide icon, active plan card, single theme toggle icon, Social Accounts count, inline Sync & Sign out (no Settings tile)', (tester) async {
+  appTest('Profile bottom sheet: icon-free compact corporate UI with text controls, plan card, workspace actions, inline Sync & Sign out', (tester) async {
     final b = seededBackend();
     final h = await pumpApp(tester, b, location: '/home');
 
     await tester.tap(find.byTooltip('Profile & Accounts'));
     await settle(tester);
 
+    expect(
+      find.descendant(of: find.byType(BottomSheet), matching: find.byType(Icon)),
+      findsNothing,
+      reason: 'Profile bottom sheet must be compact, text-based, and completely icon-free',
+    );
     expect(find.text('Riya Agent'), findsOneWidget);
     expect(find.text('Northwind Agency'), findsNothing, reason: 'studio badge must not appear beside user name');
     expect(find.text('Connected Channels'), findsNothing);
     expect(find.byKey(const Key('profile.moreInfo')), findsOneWidget);
+    expect(find.text('Guide'), findsOneWidget);
     expect(find.byKey(const Key('profile.planTile')), findsOneWidget);
+    expect(find.text('SUBSCRIPTION'), findsOneWidget);
+    expect(find.text('WORKSPACE'), findsOneWidget);
+    expect(find.text('SYSTEM'), findsOneWidget);
     expect(find.text('Settings'), findsNothing);
     expect(find.text('Social Accounts'), findsOneWidget);
+    expect(find.text('Identity'), findsOneWidget);
+    expect(find.text('Configure CLI Agents'), findsOneWidget);
+    expect(find.text('Recent Activity'), findsOneWidget);
     expect(find.text('1'), findsWidgets);
     expect(find.textContaining('Sync status'), findsOneWidget);
     expect(find.text('Everything is synced.'), findsOneWidget);

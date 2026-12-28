@@ -1,6 +1,7 @@
 import crypto from 'crypto';
 import { prisma } from '@workspace/db';
 import { resolveCanonicalUser } from '../../../../services/identity/canonical-user';
+import { NotificationService } from '../../../../services/notifications/notification.service';
 import {
     BASE_INCLUDED_PROJECTS,
     DAILY_BASE_DAYS,
@@ -50,6 +51,7 @@ export interface SocialBillingStatus {
     activeExtraProjectsCount: number;
     totalReactivateAllInr: number;
     projectsBilling: ProjectBillingSummary[];
+    welcomeTourSeen?: boolean;
     lockReason?: string;
     message?: string;
     cancelAtPeriodEnd?: boolean;
@@ -155,6 +157,19 @@ export class SocialBillingService {
                             },
                         })
                         .catch(() => {});
+                    if (shouldHavePausedAt && !raw.billingPausedAt && user?.id) {
+                        void NotificationService.dispatch({
+                            userId: String(user.id),
+                            projectId: summary.projectId,
+                            type: 'billing_paused',
+                            title: 'Extra project paused — payment required',
+                            message: `${summary.name || 'Your extra project'} is paused (${EXTRA_PROJECT_PRICE_INR} INR/mo). Tap to reactivate anytime.`,
+                            route: '/billing',
+                            link: '/billing',
+                            skipPreferenceCheck: true,
+                            dedupeKey: `paused:${summary.projectId}:${new Date(nowMs).toISOString().slice(0, 10)}`,
+                        }).catch(() => {});
+                    }
                 }
             }
         }
@@ -245,6 +260,7 @@ export class SocialBillingService {
                     planName: isMonthly ? 'Monthly Creator Subscription (₹1,499/mo)' : `Recharge Pass (${passDaysRemaining}d remaining)`,
                     dailyRate: DAILY_RATE_INR,
                     monthlyRate: MONTHLY_PRICE_INR,
+                    welcomeTourSeen: Boolean(metadata.welcomeTourSeenAt),
                     ...projectBillingFields,
                     cancelAtPeriodEnd: isCancelled,
                     cancelledAt: pass.cancelledAt || null,
@@ -279,6 +295,16 @@ export class SocialBillingService {
                             subscriptionStatus: 'expired',
                         },
                     });
+                    void NotificationService.dispatch({
+                        userId: String(user.id),
+                        type: 'subscription_expired',
+                        title: 'Plan expired — renew to resume automation',
+                        message: 'Your Trimqa pass has ended. Renew anytime to reactivate scheduled posts and studio renders.',
+                        route: '/billing',
+                        link: '/billing',
+                        skipPreferenceCheck: true,
+                        dedupeKey: `sub_exp:${String(expiredPass.expiredAt).slice(0, 10)}`,
+                    }).catch(() => {});
                 } catch (_) {}
             }
         }
@@ -292,6 +318,18 @@ export class SocialBillingService {
                 const msRemaining = trialEndMs - now;
                 const hoursRemaining = Math.max(0, Math.floor(msRemaining / (1000 * 60 * 60)));
                 const trialDaysRemaining = Math.max(1, Math.ceil(msRemaining / (1000 * 60 * 60 * 24)));
+                if (user?.id && hoursRemaining <= 24) {
+                    void NotificationService.dispatch({
+                        userId: String(user.id),
+                        type: 'trial_expiring',
+                        title: 'Free trial ends within 24 hours',
+                        message: 'Activate your Base Plan (₹1,499/mo or ₹54/day pass) so your autopilots keep running uninterrupted.',
+                        route: '/billing',
+                        link: '/billing',
+                        skipPreferenceCheck: true,
+                        dedupeKey: `trial_24h:${new Date(now).toISOString().slice(0, 10)}`,
+                    }).catch(() => {});
+                }
                 return {
                     canAccess: true,
                     isTrial: true,
@@ -305,6 +343,7 @@ export class SocialBillingService {
                     planName: '3-Day Free Trial Plan (All Features)',
                     dailyRate: DAILY_RATE_INR,
                     monthlyRate: MONTHLY_PRICE_INR,
+                    welcomeTourSeen: Boolean(metadata.welcomeTourSeenAt),
                     ...projectBillingFields,
                     message: `You are currently on the 3-day free trial plan with full access to all features (${trialDaysRemaining}d remaining).`,
                     passDetails: null,
@@ -317,6 +356,16 @@ export class SocialBillingService {
                         where: { id: user.id },
                         data: { subscriptionStatus: 'expired' },
                     });
+                    void NotificationService.dispatch({
+                        userId: String(user.id),
+                        type: 'trial_expired',
+                        title: 'Your 3-day free trial has ended',
+                        message: 'Unlock full access with a monthly plan (₹1,499) or daily pass (₹54/day). All projects remain safely saved.',
+                        route: '/billing',
+                        link: '/billing',
+                        skipPreferenceCheck: true,
+                        dedupeKey: `trial_exp:${new Date(trialEndMs).toISOString().slice(0, 10)}`,
+                    }).catch(() => {});
                 } catch (_) {}
             }
             return {
@@ -332,6 +381,7 @@ export class SocialBillingService {
                 planName: null,
                 dailyRate: DAILY_RATE_INR,
                 monthlyRate: MONTHLY_PRICE_INR,
+                welcomeTourSeen: Boolean(metadata.welcomeTourSeenAt),
                 ...projectBillingFields,
                 lockReason: 'subscriptionExpired',
                 message: 'Your 3-day free trial has expired. Subscribe or recharge to unlock Trimqa.',
@@ -352,6 +402,7 @@ export class SocialBillingService {
             planName: null,
             dailyRate: DAILY_RATE_INR,
             monthlyRate: MONTHLY_PRICE_INR,
+            welcomeTourSeen: Boolean(metadata.welcomeTourSeenAt),
             ...projectBillingFields,
             lockReason: 'subscriptionExpired',
             message: 'Your creator pass or subscription has ended. Slide to recharge or subscribe to unlock access.',
@@ -449,6 +500,16 @@ export class SocialBillingService {
                         subscriptionStatus: 'active',
                     },
                 });
+                void NotificationService.dispatch({
+                    userId: String(user.id),
+                    type: 'billing_activated',
+                    title: type === 'monthly' ? 'Base Plan activated' : `${days}-day Pass activated`,
+                    message: `Your Trimqa ${type === 'monthly' ? 'Monthly Plan (2 projects included)' : `${days}-day Recharge Pass`} is now active.`,
+                    route: '/billing',
+                    link: '/billing',
+                    skipPreferenceCheck: true,
+                    dedupeKey: options.sessionId ? `bill:${options.sessionId}` : undefined,
+                }).catch(() => {});
             } catch (dbErr) {
                 console.error('[SocialBillingService] Failed to update user billingMetadata:', dbErr);
             }
@@ -580,6 +641,26 @@ export class SocialBillingService {
                 await db.$transaction(async (tx: any) => applyDbUpdates(tx.user ? tx : db));
             } else {
                 await applyDbUpdates(db);
+            }
+
+            const slotDelta = Math.max(0, nextUnclaimedSlots.length - existingSlots.length);
+            if (activatedProjectIds.length > 0 || (options.checkoutKind === 'new_extra_slot' && slotDelta > 0)) {
+                const isSlot = options.checkoutKind === 'new_extra_slot';
+                void NotificationService.dispatch({
+                    userId: String(user.id),
+                    projectId: activatedProjectIds.length === 1 ? activatedProjectIds[0] : null,
+                    type: isSlot ? 'extra_project_activated' : 'billing_reactivated',
+                    title: isSlot
+                        ? 'New extra project slot ready'
+                        : `${activatedProjectIds.length} paused project${activatedProjectIds.length === 1 ? '' : 's'} reactivated`,
+                    message: isSlot
+                        ? `Your paid extra project slot (${slotDelta}) is ready — create your new project anytime.`
+                        : 'Selected project(s) unlocked for 30 days with scheduling, publishing, and AI Studio resumed.',
+                    route: '/billing',
+                    link: '/billing',
+                    skipPreferenceCheck: true,
+                    dedupeKey: options.sessionId ? `extra_bill:${options.sessionId}` : undefined,
+                }).catch(() => {});
             }
 
             return {
@@ -1222,5 +1303,46 @@ export class SocialBillingService {
                 ],
             },
         ];
+    }
+
+    static async markWelcomeTourSeen(
+        userId: string,
+        action: 'claimed' | 'completed' | 'skipped' = 'completed',
+        userEmail?: string
+    ) {
+        const lockKey = String(userId || userEmail || 'creator_user').trim().toLowerCase();
+        return withUserBillingLock(lockKey, async () => {
+            const db = prisma as any;
+            const user = await this.resolveUser(userId, userEmail);
+            const currentMeta = parseBillingMetadata(user?.billingMetadata);
+            const nowIso = new Date().toISOString();
+            const claimedAt = currentMeta.welcomeTourClaimedAt || nowIso;
+            const completedAt =
+                action === 'completed' || action === 'skipped'
+                    ? (currentMeta.welcomeTourSeenAt || nowIso)
+                    : currentMeta.welcomeTourSeenAt;
+
+            const updatedMeta = {
+                ...currentMeta,
+                welcomeTourClaimedAt: claimedAt,
+                ...(completedAt ? { welcomeTourSeenAt: completedAt } : {}),
+                welcomeTourLastAction: action,
+            };
+
+            if (user?.id && typeof db.user?.update === 'function') {
+                await db.user
+                    .update({
+                        where: { id: user.id },
+                        data: { billingMetadata: updatedMeta },
+                    })
+                    .catch(() => {});
+            }
+
+            return {
+                welcomeTourClaimedAt: claimedAt,
+                welcomeTourSeenAt: completedAt || null,
+                welcomeTourSeen: Boolean(completedAt),
+            };
+        });
     }
 }

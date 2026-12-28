@@ -19,6 +19,7 @@ import socialBillingRoutes from './billing/social-billing.routes';
 import platformTeamRoutes from './platform-team/platform-team.routes';
 import cloudAiRoutes from './ai/cloud-ai.routes';
 import sharedContentRoutes from './shared-content/shared-content.routes';
+import shareRoutes from './share/share.routes';
 import captionTemplatesRoutes from '../media-editor/caption-templates.routes';
 import authRoutes from '../../../routes/auth.routes';
 import { requireActiveSubscriptionOrPass } from '../../../middleware/creator-access-guard';
@@ -29,8 +30,9 @@ const router = Router();
 // Dedicated Auth routes for Social Studio
 router.use('/auth', authRoutes);
 
-// Creator billing & recharge routes (Unrestricted so locked creators can view status, plans, and subscribe)
+// Creator billing & notifications remain reachable even when subscription/projects are paused
 router.use('/billing', socialBillingRoutes);
+router.use('/notifications', notificationsRoutes);
 
 // ─────────────────────────────────────────────────────────────────────────────
 // STRICT ENFORCEMENT: All downstream creation, studio and publishing features
@@ -49,8 +51,6 @@ router.use('/projects/:id/trend-lab', requireActiveProjectBilling, trendLabRoute
 router.use('/projects/:id/creative', requireActiveProjectBilling, creativeRoutes);
 // Automated Carousel & Text Post publishing settings, capabilities, manual trigger & history.
 router.use('/projects/:id/automation', requireActiveProjectBilling, contentAutomationRoutes);
-// In-app Notification Center (auto-posted, ready-to-review, failed, scheduled alerts).
-router.use('/notifications', notificationsRoutes);
 // Social OS: run inspector, media index/search, agent memory (/projects/:id/agent-runs, /media-*, /agent-memory).
 router.use('/projects/:id', requireActiveProjectBilling, agentOsRoutes);
 router.use('/projects/:id/*', requireActiveProjectBilling);
@@ -65,6 +65,7 @@ router.use('/engagement', requireActiveProjectBilling, engagementRoutes);
 router.use('/manager', requireActiveProjectBilling, managerRoutes);
 router.use('/library', studioLibraryRoutes);
 router.use('/shared-content', requireActiveProjectBilling, sharedContentRoutes);
+router.use('/share', shareRoutes);
 router.use('/caption-templates', captionTemplatesRoutes);
 router.use('/ai', cloudAiRoutes);
 

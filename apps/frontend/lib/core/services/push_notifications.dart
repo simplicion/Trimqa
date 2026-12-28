@@ -3,10 +3,12 @@ import 'dart:async';
 import 'package:firebase_core/firebase_core.dart';
 import 'package:firebase_messaging/firebase_messaging.dart';
 import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../network/device_registration.dart';
 import '../providers.dart';
+import '../routing/deep_links.dart';
 
 /// Push notification status tracked in app state.
 enum PushState {
@@ -51,16 +53,32 @@ class PushStatus {
 class PushNotificationService extends StateNotifier<PushStatus> {
   PushNotificationService(this._device) : super(PushStatus(PushState.unknown));
 
+  static const MethodChannel _localNotifChannel = MethodChannel('com.workspace180.socialmanager/local_notifications');
+  static final RegExp _safeRouteRe = RegExp(r'^/[A-Za-z0-9\-_/?=&%.:]*$');
+
   final DeviceRegistration _device;
   StreamSubscription<String>? _refreshSub;
   StreamSubscription<RemoteMessage>? _openSub;
+  StreamSubscription<RemoteMessage>? _fgSub;
   bool _firebaseReady = false;
   Future<void>? _initFuture;
 
-  /// Starts Firebase and wires tap handling. Never throws.
+  /// Starts Firebase and wires tap + foreground banner handling. Never throws.
   Future<void> init({required void Function(String location) navigate}) => _initFuture ??= _init(navigate);
 
   Future<void> _init(void Function(String location) navigate) async {
+    try {
+      _localNotifChannel.setMethodCallHandler((call) async {
+        if (call.method == 'onNotificationTap' && call.arguments is Map) {
+          final rawRoute = (call.arguments as Map)['route']?.toString();
+          if (isSafeInAppRoute(rawRoute)) navigate(rawRoute!);
+        }
+      });
+      final initialLocalRoute = await _localNotifChannel.invokeMethod<String>('getInitialNotificationRoute');
+      if (isSafeInAppRoute(initialLocalRoute)) navigate(initialLocalRoute!);
+    } catch (_) {
+      // Safe no-op on non-Android or test bindings without platform plugins.
+    }
     try {
       if (Firebase.apps.isEmpty) await Firebase.initializeApp();
       _firebaseReady = true;
@@ -73,26 +91,94 @@ class PushNotificationService extends StateNotifier<PushStatus> {
       final initial = await FirebaseMessaging.instance.getInitialMessage();
       if (initial != null) _route(initial, navigate);
       _openSub = FirebaseMessaging.onMessageOpenedApp.listen((m) => _route(m, navigate));
+      _fgSub = FirebaseMessaging.onMessage.listen(_showForegroundNotification);
     } catch (e) {
       debugPrint('[Push] tap handling unavailable: $e');
     }
   }
 
+  static bool isSafeInAppRoute(String? route) {
+    if (route == null) return false;
+    final trimmed = route.trim();
+    if (trimmed.isEmpty || !trimmed.startsWith('/')) return false;
+    if (trimmed.startsWith('//') || trimmed.contains('..')) return false;
+    return _safeRouteRe.hasMatch(trimmed);
+  }
+
+  static Future<void> showLocalNotification({
+    required String title,
+    required String body,
+    String? route,
+  }) async {
+    if (kIsWeb) return;
+    if (title.trim().isEmpty && body.trim().isEmpty) return;
+    try {
+      await _localNotifChannel.invokeMethod('showNotification', {
+        'title': title.trim(),
+        'body': body.trim(),
+        'route': ?route,
+      });
+    } catch (_) {}
+  }
+
+  Future<void> _showForegroundNotification(RemoteMessage m) async {
+    final title = (m.notification?.title ?? m.data['title'] ?? '').toString().trim();
+    final body = (m.notification?.body ?? m.data['body'] ?? '').toString().trim();
+    await showLocalNotification(title: title, body: body, route: locationFor(m.data));
+  }
+
   static String? locationFor(Map<String, dynamic> data) {
-    final type = data['type']?.toString();
+    final directRoute = data['route']?.toString();
+    if (isSafeInAppRoute(directRoute)) return directRoute!.trim();
+
+    final link = data['link']?.toString().trim();
+    if (link != null && link.isNotEmpty) {
+      if (isSafeInAppRoute(link)) return link;
+      final uri = Uri.tryParse(link);
+      if (uri != null) {
+        final deepRoute = DeepLinkService().routeFor(uri);
+        if (deepRoute != null && isSafeInAppRoute(deepRoute)) return deepRoute;
+      }
+    }
+
+    final type = (data['type'] ?? data['kind'] ?? '').toString().toLowerCase();
     final jobId = data['jobId']?.toString();
-    if ((type == 'video_render_completed' || type == 'video_render_failed') &&
-        jobId != null &&
-        jobId.isNotEmpty) {
+    final projectId = data['projectId']?.toString();
+    final calendarId = data['calendarId']?.toString();
+    final reportId = data['reportId']?.toString();
+    final conversationId = data['conversationId']?.toString();
+    final postId = data['postId']?.toString();
+    final shareCode = data['shareCode']?.toString();
+
+    if (shareCode != null && shareCode.isNotEmpty) return '/watch/$shareCode';
+    if ((type == 'video_render_completed' || type == 'video_render_failed') && jobId != null && jobId.isNotEmpty) {
       return '/video-agent/$jobId';
     }
-    final link = data['link']?.toString();
-    if (link != null) {
-      final uri = Uri.tryParse(link);
-      if (uri != null && uri.host == 'posts' && uri.pathSegments.isNotEmpty) return '/posts/${uri.pathSegments.first}';
+    if (type.startsWith('calendar_')) {
+      return (calendarId != null && calendarId.isNotEmpty) ? '/planner/$calendarId' : '/planner';
     }
-    final postId = data['postId']?.toString();
-    return postId == null || postId.isEmpty ? null : '/posts/$postId';
+    if (type.startsWith('trend_')) {
+      return (reportId != null && reportId.isNotEmpty) ? '/trend-lab/reports/$reportId' : '/trend-lab';
+    }
+    if (type == 'library_import') return '/library';
+    if (type.startsWith('shared_content_')) {
+      return (projectId != null && projectId.isNotEmpty) ? '/projects/$projectId/shared_content' : '/projects';
+    }
+    if (type == 'lead_captured') {
+      return (projectId != null && projectId.isNotEmpty) ? '/projects/$projectId/leads' : '/leads';
+    }
+    if (type == 'social_lead_qualified' || type.startsWith('inbox_')) {
+      return (conversationId != null && conversationId.isNotEmpty) ? '/inbox?conversationId=$conversationId' : '/inbox';
+    }
+    if (type == 'account_reauth') {
+      return (projectId != null && projectId.isNotEmpty) ? '/projects/$projectId/accounts' : '/projects';
+    }
+    if (type.startsWith('trial_') || type.startsWith('billing_') || type.startsWith('subscription_') || type.startsWith('extra_project_')) {
+      return '/billing';
+    }
+    if (postId != null && postId.isNotEmpty) return '/posts/$postId';
+    if (projectId != null && projectId.isNotEmpty) return '/projects/$projectId/content';
+    return null;
   }
 
   void _route(RemoteMessage m, void Function(String) navigate) {
@@ -134,6 +220,7 @@ class PushNotificationService extends StateNotifier<PushStatus> {
   void dispose() {
     _refreshSub?.cancel();
     _openSub?.cancel();
+    _fgSub?.cancel();
     super.dispose();
   }
 }

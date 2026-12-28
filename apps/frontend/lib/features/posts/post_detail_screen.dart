@@ -7,6 +7,7 @@ import 'package:go_router/go_router.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../../core/providers.dart';
+import '../../core/services/install_referrer_service.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/util/poll_backoff.dart';
 import '../../core/widgets/common.dart';
@@ -108,6 +109,23 @@ class PostDetailScreen extends ConsumerWidget {
         title: Text(post.valueOrNull?.displayTitle ?? 'Post', overflow: TextOverflow.ellipsis),
         actions: [
           if (post.hasValue) ...[
+            IconButton(
+              tooltip: 'Share smart link',
+              icon: const Icon(Icons.share_rounded),
+              onPressed: () {
+                final p = post.value!;
+                ShareLinkHelper.shareTarget(
+                  context: context,
+                  ref: ref,
+                  targetType: 'post_preview',
+                  targetId: p.id,
+                  title: p.displayTitle,
+                  subtitle: p.content,
+                  previewImageUrl: p.thumbnailUrl ?? p.mediaUrls.firstOrNull,
+                  mediaUrl: p.finalVideoUrl,
+                );
+              },
+            ),
             IconButton(
               tooltip: 'Platform Preview',
               icon: Icon(Icons.remove_red_eye_rounded),

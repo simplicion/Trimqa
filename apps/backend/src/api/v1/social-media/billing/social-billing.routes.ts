@@ -376,6 +376,24 @@ router.get('/sessions/:sessionId/status', protect, async (req: Request, res: Res
 });
 
 /**
+ * POST /api/v1/social-media/billing/welcome-seen
+ * Marks the first-time 3-day free trial celebration claimed / welcome tour completed on the server.
+ */
+router.post('/welcome-seen', protect, async (req: Request, res: Response) => {
+    try {
+        const user = extractUserFromRequest(req);
+        const rawAction = String(req.body?.action || 'completed').trim().toLowerCase();
+        const action: 'claimed' | 'completed' | 'skipped' =
+            rawAction === 'claimed' || rawAction === 'skipped' ? rawAction : 'completed';
+        const result = await SocialBillingService.markWelcomeTourSeen(user.id, action, user.email);
+        return res.json({ success: true, ...result });
+    } catch (error: any) {
+        console.error('[SocialBillingRoutes] Error saving welcome-seen:', error);
+        return res.status(500).json({ success: false, error: 'WELCOME_SEEN_FAILED', message: 'Could not save welcome state.' });
+    }
+});
+
+/**
  * Public Webhook Handler for 180 Pay
  */
 export async function socialBillingWebhookHandler(req: Request, res: Response) {

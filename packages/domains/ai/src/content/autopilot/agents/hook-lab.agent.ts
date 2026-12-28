@@ -19,6 +19,7 @@ import { runJsonAgent } from '../json-agent';
 import { sanitizeInlineUntrusted } from '@workspace/video-contracts';
 import { AutopilotLLM, UsageMeter } from '../llm';
 import { skillRegistry } from '../../../skills/skill-registry';
+import { buildLanguageDirective } from '../../multilingual';
 import type { AutopilotBrandContext, AutopilotPiece } from '../types';
 
 const HookLabSchema = z.object({
@@ -69,10 +70,16 @@ function hookDetails(p: AutopilotPiece): { details: string[]; audienceAsks: stri
     return { details, audienceAsks };
 }
 
+function hookLangKey(p: AutopilotPiece): 'video' | 'carousel' | 'textPost' {
+    return p.format === 'reel' ? 'video' : p.format === 'carousel' || p.format === 'static' ? 'carousel' : 'textPost';
+}
+
 function hookLabPrompt(brand: AutopilotBrandContext, pending: AutopilotPiece[], evals: Map<string, HookEvaluation>, round: number): string {
-    const skillBlock = skillRegistry.buildSkillDirectives({ format: 'reel', maxSkills: 4 }).promptBlock;
+    const langKey = hookLangKey(pending[0]!);
+    const skillBlock = skillRegistry.buildSkillDirectives({ format: langKey === 'carousel' ? 'carousel' : 'reel', maxSkills: 4 }).promptBlock;
     return [
         brand.promptContext,
+        buildLanguageDirective(brand.contentLanguages?.[langKey], langKey),
         '',
         skillBlock,
         '',
@@ -134,41 +141,47 @@ export async function runHookLabAgent(params: {
         return outcome;
     }
 
-    // Round 1 rewrites every weak hook; round 2 retries only the ones still weak, told what their best candidate
-    // scored and why, so a thin brand profile does not end in the same generic lines (eval: restaurant hooks).
+    // Round 1 rewrites every weak hook; round 2 retries only the ones still weak, grouped strictly by format language.
     let pending = weak;
     for (let round = 1; round <= 2 && pending.length; round++) {
+        const byLang = new Map<'video' | 'carousel' | 'textPost', AutopilotPiece[]>();
+        for (const p of pending) {
+            const k = hookLangKey(p);
+            byLang.set(k, [...(byLang.get(k) || []), p]);
+        }
         try {
-            const { value } = await runJsonAgent({
-                llm: params.llm,
-                role: 'hook_lab',
-                meter: params.meter,
-                log: params.log,
-                maxTokens: Math.min(AGENT_TOKEN_CAPS.hookLabMax, AGENT_TOKEN_CAPS.hookLabBase + pending.length * AGENT_TOKEN_CAPS.hookLabPerHook),
-                schema: HookLabSchema,
-                system: 'You are a hook editor for short-form video and social posts. You rewrite weak opening lines so a stranger stops scrolling. You never invent facts.',
-                prompt: hookLabPrompt(brand, pending, evals, round),
-            });
+            for (const group of byLang.values()) {
+                const { value } = await runJsonAgent({
+                    llm: params.llm,
+                    role: 'hook_lab',
+                    meter: params.meter,
+                    log: params.log,
+                    maxTokens: Math.min(AGENT_TOKEN_CAPS.hookLabMax, AGENT_TOKEN_CAPS.hookLabBase + group.length * AGENT_TOKEN_CAPS.hookLabPerHook),
+                    schema: HookLabSchema,
+                    system: 'You are a hook editor for short-form video and social posts. You rewrite weak opening lines so a stranger stops scrolling. You never invent facts.',
+                    prompt: hookLabPrompt(brand, group, evals, round),
+                });
 
-            const byId = new Map(pending.map((p) => [p.slotId, p]));
-            for (const item of value.items) {
-                const p = byId.get(item.slotId);
-                if (!p) continue;
-                const before = evals.get(p.slotId)!;
-                const context = pieceContext(p, brand);
-                const best = item.candidates
-                    .filter((c) => inventedFigures(c, context).length === 0)
-                    .map((c) => scorePieceHook(p, c))
-                    .filter((e) => !e.dealbreaker)
-                    .sort((a, b) => b.totalScore - a.totalScore)[0];
-                if (best && best.totalScore > before.totalScore) {
-                    if (!rewrittenIds.has(p.slotId)) outcome.rewritten += 1;
-                    rewrittenIds.add(p.slotId);
-                    p.spokenHook = best.hook;
-                    if (p.script) p.script.hook = best.hook;
-                    p.hookScore = best.totalScore;
-                    p.hookFormula = best.formulaName;
-                    evals.set(p.slotId, best);
+                const byId = new Map(group.map((p) => [p.slotId, p]));
+                for (const item of value.items) {
+                    const p = byId.get(item.slotId);
+                    if (!p) continue;
+                    const before = evals.get(p.slotId)!;
+                    const context = pieceContext(p, brand);
+                    const best = item.candidates
+                        .filter((c) => inventedFigures(c, context).length === 0)
+                        .map((c) => scorePieceHook(p, c))
+                        .filter((e) => !e.dealbreaker)
+                        .sort((a, b) => b.totalScore - a.totalScore)[0];
+                    if (best && best.totalScore > before.totalScore) {
+                        if (!rewrittenIds.has(p.slotId)) outcome.rewritten += 1;
+                        rewrittenIds.add(p.slotId);
+                        p.spokenHook = best.hook;
+                        if (p.script) p.script.hook = best.hook;
+                        p.hookScore = best.totalScore;
+                        p.hookFormula = best.formulaName;
+                        evals.set(p.slotId, best);
+                    }
                 }
             }
         } catch (err: any) {

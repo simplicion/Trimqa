@@ -24,21 +24,28 @@ export function planCadence(days: number, mix: ContentMixConfig | undefined, pla
     const alternate = mix.mode === 'alternate' || mix.preset === 'alternate';
     const reels = Math.max(0, Math.floor(mix.dailyReels ?? 0));
     const carousels = Math.max(0, Math.floor(mix.dailyCarousels ?? 0));
-    if (reels + carousels === 0 && !alternate) throw new AutopilotError('INVALID_INPUT', 'The content mix needs at least one reel or carousel per posting day.');
+    const textPosts = Math.max(0, Math.floor(mix.dailyTextPosts ?? 0));
+    if (reels + carousels + textPosts === 0 && !alternate) {
+        throw new AutopilotError('INVALID_INPUT', 'The content mix needs at least one reel, carousel, or text post per posting day.');
+    }
 
     const supports = (f: ContentFormat) => platforms.some((p) => PLATFORM_RULES[p].formats.includes(f));
     const wantsReels = reels > 0 || alternate;
     const wantsCarousels = carousels > 0 || alternate;
+    const wantsTextPosts = textPosts > 0;
     if (wantsReels && !supports('reel')) throw new AutopilotError('INVALID_INPUT', `None of the selected platforms (${platforms.join(', ')}) publishes reels.`);
     if (wantsCarousels && !supports('carousel')) throw new AutopilotError('INVALID_INPUT', `None of the selected platforms (${platforms.join(', ')}) publishes carousels.`);
+    if (wantsTextPosts && !supports('text')) throw new AutopilotError('INVALID_INPUT', `None of the selected platforms (${platforms.join(', ')}) publishes text posts. Select Facebook or LinkedIn.`);
 
     const slots: PlannedSlot[] = [];
     for (let day = 1; day <= days; day++) {
         // "alternate": reels on odd days, carousels on even days (each in its daily count, at least one).
         const r = alternate ? (day % 2 === 1 ? Math.max(1, reels) : 0) : reels;
         const c = alternate ? (day % 2 === 0 ? Math.max(1, carousels) : 0) : carousels;
+        const t = textPosts;
         for (let i = 0; i < r; i++) slots.push({ day, format: 'reel' });
         for (let i = 0; i < c; i++) slots.push({ day, format: 'carousel' });
+        for (let i = 0; i < t; i++) slots.push({ day, format: 'text' });
     }
     if (slots.length > MAX_PLANNED_SLOTS) {
         throw new AutopilotError(

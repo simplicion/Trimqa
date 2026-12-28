@@ -99,13 +99,51 @@ void main() {
     expect(find.byType(LibraryScreen), findsOneWidget);
   });
 
-  appTest('Publishing: merged into Content screen and empty queue switches to Content', (tester) async {
-    await pumpApp(tester, seededBackend(), location: '/projects/p1/publishing');
-    expect(find.text('Nothing in the publishing queue'), findsOneWidget);
-    expect(find.widgetWithText(ElevatedButton, 'Open content'), findsOneWidget);
-    await tester.tap(find.widgetWithText(ElevatedButton, 'Open content'));
+  appTest('Content: unified view (no Publishing segment or checklist icon), status filter & long-press Select All delete', (tester) async {
+    final b = seededBackend()
+      ..json('GET', '$sm/posts', {
+        'success': true,
+        'posts': [
+          postJson(id: 'post_1', title: 'Launch teaser', status: 'draft'),
+          postJson(id: 'post_2', title: 'Product reveal', status: 'published'),
+        ],
+      })
+      ..json('POST', '$sm/posts/bulk-delete', {
+        'success': true,
+        'deletedCount': 2,
+        'deletedIds': ['post_1', 'post_2'],
+      });
+    await pumpApp(tester, b, location: '/projects/p1/publishing');
+    await settle(tester);
+
+    expect(find.byKey(const Key('content.selectModeBtn')), findsNothing);
+    expect(find.byIcon(Icons.checklist_rounded), findsNothing);
+    expect(find.byKey(const Key('content.searchInput')), findsOneWidget);
+    expect(find.text('Publishing (0)'), findsNothing);
+    expect(find.text('All'), findsOneWidget);
+    expect(find.text('Published'), findsOneWidget);
+
+    await tester.tap(find.text('All'));
     await settle(tester);
     expect(find.text('Launch teaser'), findsOneWidget);
+    expect(find.text('Product reveal'), findsOneWidget);
+
+    // Long press selects item and reveals Select All (2) + Bulk Delete controls
+    await tester.longPress(find.text('Launch teaser'));
+    await settle(tester);
+    expect(find.byKey(const Key('content.selectionBar')), findsOneWidget);
+    expect(find.text('Select All (2)'), findsOneWidget);
+    expect(find.text('Delete (1)'), findsOneWidget);
+
+    await tester.tap(find.byKey(const Key('content.selectAllBtn')));
+    await settle(tester);
+    expect(find.text('Delete (2)'), findsOneWidget);
+
+    await tester.tap(find.byKey(const Key('content.bulkDeleteBtn')));
+    await settle(tester);
+    await tester.tap(find.widgetWithText(TextButton, 'Delete (2)'));
+    await settle(tester);
+    expect(b.last('POST', '$sm/posts/bulk-delete')?.json['ids'], containsAll(['post_1', 'post_2']));
   });
 
   appTest('Home renders 4 Connect buttons when 0 connected and adaptive cards when 4 connected', (tester) async {
@@ -368,5 +406,86 @@ void main() {
     await settle(tester);
     expect(b.calls('DELETE', '$sm/projects/p1'), hasLength(1));
     expect(b.last('DELETE', '$sm/projects/p1')?.json['password'], 'CreatorPass123!');
+  });
+
+  appTest('SharedContent: search input, Platform & Status dropdowns, and long-press multi-select Select All delete', (tester) async {
+    final b = seededBackend()
+      ..json('GET', '$sm/shared-content', {
+        'success': true,
+        'items': [
+          {
+            'id': 'sh_1',
+            'projectId': 'p1',
+            'sourcePlatform': 'youtube',
+            'sourceFormat': 'video',
+            'status': 'ready',
+            'stage': 'done',
+            'progress': 100,
+            'title': 'YouTube Hook Breakdown',
+            'outputs': [],
+          },
+          {
+            'id': 'sh_2',
+            'projectId': 'p1',
+            'sourcePlatform': 'instagram',
+            'sourceFormat': 'reel',
+            'status': 'failed',
+            'stage': 'failed',
+            'progress': 0,
+            'title': 'Instagram Carousel Link',
+            'outputs': [],
+          },
+        ],
+      })
+      ..json('POST', '$sm/shared-content/bulk-delete', {
+        'success': true,
+        'deletedCount': 2,
+        'deletedIds': ['sh_1', 'sh_2'],
+      });
+
+    await pumpApp(tester, b, location: '/projects/p1/shared_content');
+    await settle(tester);
+
+    expect(find.byKey(const Key('shared.searchInput')), findsOneWidget);
+    expect(find.byKey(const Key('shared.platformDropdown')), findsOneWidget);
+    expect(find.byKey(const Key('shared.statusDropdown')), findsOneWidget);
+    expect(find.text('YouTube Hook Breakdown'), findsOneWidget);
+    expect(find.text('Instagram Carousel Link'), findsOneWidget);
+
+    await tester.enterText(find.byKey(const Key('shared.searchInput')), 'YouTube');
+    await settle(tester);
+    expect(find.text('YouTube Hook Breakdown'), findsOneWidget);
+    expect(find.text('Instagram Carousel Link'), findsNothing);
+
+    await tester.enterText(find.byKey(const Key('shared.searchInput')), '');
+    await settle(tester);
+
+    await tester.tap(find.byKey(const Key('shared.platformDropdown')));
+    await settle(tester);
+    await tester.tap(find.text('Instagram').last);
+    await settle(tester);
+    expect(find.text('Instagram Carousel Link'), findsOneWidget);
+    expect(find.text('YouTube Hook Breakdown'), findsNothing);
+
+    await tester.tap(find.byKey(const Key('shared.platformDropdown')));
+    await settle(tester);
+    await tester.tap(find.text('All Platforms').last);
+    await settle(tester);
+
+    await tester.longPress(find.text('YouTube Hook Breakdown'));
+    await settle(tester);
+    expect(find.byKey(const Key('shared.selectionBar')), findsOneWidget);
+    await tester.tap(find.byKey(const Key('shared.selectAllBtn')));
+    await settle(tester);
+    expect(find.text('Delete (2)'), findsOneWidget);
+
+    await tester.tap(find.byKey(const Key('shared.bulkDeleteBtn')));
+    await settle(tester);
+    await tester.tap(find.widgetWithText(TextButton, 'Delete (2)'));
+    await settle(tester);
+
+    final delReq = b.last('POST', '$sm/shared-content/bulk-delete');
+    expect(delReq, isNotNull);
+    expect(delReq!.json['ids'], containsAll(['sh_1', 'sh_2']));
   });
 }

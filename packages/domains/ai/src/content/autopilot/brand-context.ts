@@ -1,5 +1,11 @@
+import { formatContentLanguageLabel } from '@workspace/video-contracts';
 import type { AutopilotBrandContext } from './types';
 import { getProjectContentLanguages } from '../multilingual';
+
+export function formatLanguageRulesLine(contentLanguages: AutopilotBrandContext['contentLanguages']): string {
+    if (!contentLanguages) return '';
+    return `PER-FORMAT OUTPUT LANGUAGES (STRICT — takes precedence over any general brand/market language): Videos & Reels = ${formatContentLanguageLabel(contentLanguages.video)} | Carousels = ${formatContentLanguageLabel(contentLanguages.carousel)} | Text Posts & Social Captions = ${formatContentLanguageLabel(contentLanguages.textPost)}. NEVER bleed one format's language into another format.`;
+}
 
 /**
  * Builds the agents' brand block from a brand consciousness profile (WS1 BrandConsciousnessProfile shape).
@@ -10,6 +16,7 @@ export function buildBrandContext(profile: any, extra: { brandName?: string; ind
     const p = profile || {};
     const list = (v: unknown) => (Array.isArray(v) ? v.map((x) => String(x || '').trim()).filter(Boolean) : []);
     const contentLanguages = getProjectContentLanguages(p);
+    const langRuleLine = formatLanguageRulesLine(contentLanguages);
     const ctx: AutopilotBrandContext = {
         brandName: extra.brandName || p.brandName || 'the brand',
         industry: extra.industry || p.industry || p.brandPositioning || 'general business',
@@ -23,7 +30,7 @@ export function buildBrandContext(profile: any, extra: { brandName?: string; ind
         promptContext: '',
     };
     if (extra.promptContext && extra.promptContext.trim()) {
-        ctx.promptContext = extra.promptContext.trim();
+        ctx.promptContext = [extra.promptContext.trim(), langRuleLine].filter(Boolean).join('\n');
         return ctx;
     }
     const lines = [
@@ -36,6 +43,7 @@ export function buildBrandContext(profile: any, extra: { brandName?: string; ind
         p.brandIdeation ? `- Ideation: ${p.brandIdeation}` : '',
         ctx.tone ? `- Tone of voice: ${ctx.tone}` : '',
         ctx.audience ? `- Target audience: ${ctx.audience}` : '',
+        langRuleLine,
         ctx.forbiddenWords.length ? `- Never use these words: ${ctx.forbiddenWords.join(', ')}` : '',
         ctx.standardCtas.length ? `- Preferred CTAs: ${ctx.standardCtas.join(' | ')}` : '',
         ctx.defaultHashtags.length ? `- Brand hashtags: ${ctx.defaultHashtags.join(' ')}` : '',

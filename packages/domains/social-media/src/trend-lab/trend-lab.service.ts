@@ -13,6 +13,7 @@
  */
 import { randomUUID } from 'crypto';
 import { prisma } from '@workspace/db';
+import { dispatchSocialNotification } from '../notifications/notification-dispatcher';
 import {
     AutopilotLLM,
     AutopilotPlatform,
@@ -193,10 +194,30 @@ export class TrendLabService {
             });
             await update({ status: 'done', stage: 'done', progress: 100, report: report as any, sourcesUsed: { statuses: report.statuses } as any, usage: meter.totals() as any, error: null });
             this.deps.log('trend_report_done', { reportId: ctx.reportId, clusters: report.clusters.length, usage: meter.totals().calls });
+            await dispatchSocialNotification({
+                userId: ctx.userId,
+                projectId: ctx.project.id,
+                type: 'trend_ready',
+                category: 'trendsAndResearch',
+                title: `Trend Report Ready: ${ctx.topic.slice(0, 60)}`,
+                message: `${report.clusters.length} breakout clusters researched. Tap to review hooks and script ideas.`,
+                route: `/trend-lab/reports/${ctx.reportId}?projectId=${ctx.project.id}`,
+                dedupeKey: `trend_ready:${ctx.reportId}`,
+            }).catch(() => {});
         } catch (err: any) {
             const message = String(err?.message || err).slice(0, 500);
             await update({ status: 'failed', stage: 'failed', error: `${err?.code || 'FAILED'}: ${message}` }).catch(() => undefined);
             this.deps.log('trend_report_failed', { reportId: ctx.reportId, code: err?.code, message });
+            await dispatchSocialNotification({
+                userId: ctx.userId,
+                projectId: ctx.project.id,
+                type: 'trend_failed',
+                category: 'trendsAndResearch',
+                title: `Trend Research Failed: ${ctx.topic.slice(0, 60)}`,
+                message: message.slice(0, 200),
+                route: `/trend-lab/create-more?projectId=${ctx.project.id}`,
+                dedupeKey: `trend_failed:${ctx.reportId}`,
+            }).catch(() => {});
         }
     }
 

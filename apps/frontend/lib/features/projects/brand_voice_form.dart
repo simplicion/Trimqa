@@ -8,6 +8,7 @@ import '../../core/content_languages.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/widgets/common.dart';
 import '../../data/models/brand_voice.dart';
+import '../../data/repositories/brand_catalog_repository.dart';
 import 'brand_input_widgets.dart';
 
 /// Curated designer color palette for one-tap visual brand styling.
@@ -68,10 +69,36 @@ String? validateMandatoryBrandVoice(BrandVoice v) {
   if (v.contentPillars.isEmpty) {
     return 'Add at least one Content Pillar.';
   }
-  if (v.forbiddenWords.isEmpty) {
-    return 'Add at least one Restricted Word (or choose "None").';
+  final restrictedText = v.restrictedGuidelines.trim();
+  if (restrictedText.length < 10 || restrictedText.length > 100) {
+    return 'Words / Vibes to Avoid must be 10 to 100 characters (currently ${restrictedText.length}).';
   }
   return null;
+}
+
+/// Opens the reusable HSV + palette color picker bottom sheet for Primary / Secondary brand colors.
+Future<void> showBrandColorPickerSheet(
+  BuildContext context, {
+  required String title,
+  String? currentColorHex,
+  required VoidCallback onClear,
+  required ValueChanged<String> onSelectHex,
+}) {
+  return showModalBottomSheet<void>(
+    context: context,
+    useRootNavigator: true,
+    backgroundColor: AppTheme.surface,
+    isScrollControlled: true,
+    shape: const RoundedRectangleBorder(
+      borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+    ),
+    builder: (ctx) => _BrandColorPickerSheet(
+      title: title,
+      currentColorHex: currentColorHex,
+      onClear: onClear,
+      onSelectHex: onSelectHex,
+    ),
+  );
 }
 
 /// Strategic brand identity form for Social Studio.
@@ -102,43 +129,32 @@ class _BrandVoiceFormState extends State<BrandVoiceForm> {
   late List<String> _toneTags = splitList(widget.initial.tone);
   late final _audience = TextEditingController(text: widget.initial.targetAudience);
   late List<String> _pillarTags = List<String>.from(widget.initial.contentPillars);
-  late List<String> _restrictedTags = List<String>.from(widget.initial.forbiddenWords);
+  late final _restrictedCtl = TextEditingController(text: widget.initial.restrictedGuidelines);
+  BrandCatalogData _catalog = BrandCatalogRepository.fallbackData;
 
   late String? _primaryColorHex = widget.initial.primaryColor;
-  late String? _accentColorHex = widget.initial.accentColor;
+  late String? _secondaryColorHex = widget.initial.effectiveSecondaryColor;
   late ProjectContentLanguages _contentLanguages = widget.initial.contentLanguages;
   String? _localLogoPath;
 
-  static const _pillarSuggestions = [
-    'Behind the scenes',
-    'Daily workflows',
-    'Product workflows',
-    'Customer case studies',
-    'Lessons & failures',
-    'Hot takes & myths',
-    'Industry benchmarks',
-    'Tool breakdowns',
-    'Feature walkthroughs',
-    'ROI teardowns',
-  ];
-
-  static const _restrictedSuggestions = [
-    'None',
-    'Guaranteed results',
-    'Get rich quick',
-    'Cheap / Discount',
-    'Competitor names',
-    'Politics',
-  ];
+  @override
+  void initState() {
+    super.initState();
+    BrandCatalogRepository.load().then((loaded) {
+      if (mounted) setState(() => _catalog = loaded);
+    });
+  }
 
   @override
   void dispose() {
     _mission.dispose();
     _audience.dispose();
+    _restrictedCtl.dispose();
     super.dispose();
   }
 
   void _emit() {
+    final restrictedText = _restrictedCtl.text.trim();
     widget.onChanged(widget.initial.copyWith(
       industry: _industries.isEmpty ? null : _industries.join(', '),
       mission: _mission.text.trim().isEmpty ? null : _mission.text.trim(),
@@ -146,10 +162,15 @@ class _BrandVoiceFormState extends State<BrandVoiceForm> {
       tone: _toneTags.join(', '),
       targetAudience: _audience.text.trim(),
       contentPillars: _pillarTags,
-      forbiddenWords: _restrictedTags,
+      forbiddenWords: restrictedText.isEmpty ? const [] : [restrictedText],
       primaryColor: _primaryColorHex,
-      accentColor: _accentColorHex,
+      secondaryColor: _secondaryColorHex,
+      accentColor: _secondaryColorHex,
       contentLanguages: _contentLanguages,
+      metadata: {
+        ...widget.initial.metadata,
+        if (restrictedText.isNotEmpty) 'restrictedGuidelines': restrictedText,
+      },
     ));
   }
 
@@ -192,39 +213,31 @@ class _BrandVoiceFormState extends State<BrandVoiceForm> {
   }
 
   void _openColorPicker({required bool isPrimary}) {
-    final currentColorHex = isPrimary ? _primaryColorHex : _accentColorHex;
-    showModalBottomSheet(
-      context: context,
-      useRootNavigator: true,
-      backgroundColor: AppTheme.surface,
-      isScrollControlled: true,
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
-      ),
-      builder: (ctx) => _BrandColorPickerSheet(
-        isPrimary: isPrimary,
-        currentColorHex: currentColorHex,
-        onClear: () {
-          setState(() {
-            if (isPrimary) {
-              _primaryColorHex = null;
-            } else {
-              _accentColorHex = null;
-            }
-          });
-          _emit();
-        },
-        onSelectHex: (hex) {
-          setState(() {
-            if (isPrimary) {
-              _primaryColorHex = hex;
-            } else {
-              _accentColorHex = hex;
-            }
-          });
-          _emit();
-        },
-      ),
+    final currentColorHex = isPrimary ? _primaryColorHex : _secondaryColorHex;
+    showBrandColorPickerSheet(
+      context,
+      title: isPrimary ? 'Select Primary Color' : 'Select Secondary Color',
+      currentColorHex: currentColorHex,
+      onClear: () {
+        setState(() {
+          if (isPrimary) {
+            _primaryColorHex = null;
+          } else {
+            _secondaryColorHex = null;
+          }
+        });
+        _emit();
+      },
+      onSelectHex: (hex) {
+        setState(() {
+          if (isPrimary) {
+            _primaryColorHex = hex;
+          } else {
+            _secondaryColorHex = hex;
+          }
+        });
+        _emit();
+      },
     );
   }
 
@@ -441,8 +454,8 @@ class _BrandVoiceFormState extends State<BrandVoiceForm> {
             ),
             const SizedBox(width: 10),
             _buildColorSelectorCard(
-              title: 'Accent Color',
-              hex: _accentColorHex,
+              title: 'Secondary Color',
+              hex: _secondaryColorHex,
               isPrimary: false,
             ),
           ],
@@ -510,7 +523,7 @@ class _BrandVoiceFormState extends State<BrandVoiceForm> {
         // Industry Searchable Multi-Select Bottom Sheet (unlimited)
         const SectionHeader('Industry *'),
         MultiSelectIndustryDropdown(
-          options: BrandVoice.industryPresets,
+          options: _catalog.industries,
           selected: _industries,
           onChanged: (next) {
             setState(() => _industries = next);
@@ -538,7 +551,7 @@ class _BrandVoiceFormState extends State<BrandVoiceForm> {
           hint: 'Tap to search & select goal',
           customHint: 'Search or add primary goal...',
           sheetIcon: Icons.flag_outlined,
-          options: BrandVoice.primaryGoalPresets,
+          options: _catalog.goals,
           selected: _goalTags,
           onChanged: (next) {
             setState(() => _goalTags = next);
@@ -556,7 +569,7 @@ class _BrandVoiceFormState extends State<BrandVoiceForm> {
           hint: 'Tap to search & select tones',
           customHint: 'Search or add tone...',
           sheetIcon: Icons.record_voice_over_outlined,
-          options: BrandVoice.tonePresets,
+          options: _catalog.tones,
           selected: _toneTags,
           onChanged: (next) {
             setState(() => _toneTags = next);
@@ -584,7 +597,7 @@ class _BrandVoiceFormState extends State<BrandVoiceForm> {
           hint: 'Tap to search & select pillars',
           customHint: 'Search or add content pillar...',
           sheetIcon: Icons.view_column_outlined,
-          options: _pillarSuggestions,
+          options: _catalog.pillarsForIndustries(_industries),
           selected: _pillarTags,
           onChanged: (next) {
             setState(() => _pillarTags = next);
@@ -593,20 +606,54 @@ class _BrandVoiceFormState extends State<BrandVoiceForm> {
         ),
         const SizedBox(height: 18),
 
-        // Restricted Words (unified searchable bottom sheet)
-        const SectionHeader('Restricted Words *'),
-        SearchableMultiSelectField(
-          fieldKey: const Key('brand.restrictedField'),
-          label: 'Restricted words or topics *',
-          sheetTitle: 'Select Restricted Words',
-          hint: 'Tap to search & select forbidden words',
-          customHint: 'Search or add restricted word...',
-          sheetIcon: Icons.block_outlined,
-          options: _restrictedSuggestions,
-          selected: _restrictedTags,
-          onChanged: (next) {
-            setState(() => _restrictedTags = next);
-            _emit();
+        // Words / Vibes to Avoid (single crisp 10–100 char field)
+        const SectionHeader('Words & Vibes to Avoid *'),
+        Builder(
+          builder: (context) {
+            final len = _restrictedCtl.text.trim().length;
+            final met = len >= 10 && len <= 100;
+            final color = len == 0
+                ? AppTheme.textMuted
+                : (met ? AppTheme.success : AppTheme.warning);
+            return Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                TextField(
+                  key: const Key('brand.restrictedField'),
+                  controller: _restrictedCtl,
+                  minLines: 2,
+                  maxLines: 3,
+                  maxLength: 100,
+                  onChanged: (_) {
+                    setState(() {});
+                    _emit();
+                  },
+                  decoration: fieldDecoration(
+                    'Words / vibes to avoid (10–100 chars) *',
+                    hint: 'e.g. No clickbait, fake urgency, guaranteed income claims, or politics.',
+                  ).copyWith(counterText: ''),
+                ),
+                const SizedBox(height: 4),
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    Expanded(
+                      child: Text(
+                        met ? '10–100 chars met' : 'Min 10 characters required',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(fontSize: 11, color: color),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Text(
+                      '$len / 100',
+                      style: TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: color),
+                    ),
+                  ],
+                ),
+              ],
+            );
           },
         ),
       ],
@@ -689,13 +736,13 @@ class _SvColorPanel extends StatelessWidget {
 
 class _BrandColorPickerSheet extends StatefulWidget {
   const _BrandColorPickerSheet({
-    required this.isPrimary,
+    required this.title,
     required this.currentColorHex,
     required this.onClear,
     required this.onSelectHex,
   });
 
-  final bool isPrimary;
+  final String title;
   final String? currentColorHex;
   final VoidCallback onClear;
   final ValueChanged<String> onSelectHex;
@@ -776,7 +823,7 @@ class _BrandColorPickerSheetState extends State<_BrandColorPickerSheet> {
               children: [
                 Expanded(
                   child: Text(
-                    'Select ${widget.isPrimary ? "Primary" : "Accent"} Color',
+                    widget.title,
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: const TextStyle(fontSize: 18, fontWeight: FontWeight.bold),

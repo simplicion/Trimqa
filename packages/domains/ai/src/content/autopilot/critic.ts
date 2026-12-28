@@ -250,6 +250,7 @@ export async function runCriticAgent(params: {
                 `Tone: ${brand.tone}`,
                 '',
                 'Review each piece. verdict "ok" = on brand. "fixed" = you rewrote a caption or the spoken hook (return the full new text). "flag" = a human must look (say why in issues).',
+                'CRITICAL LANGUAGE RULE: Preserve each piece\'s per-format output language (NEVER translate English captions/carousels into Hindi or vice versa).',
                 'Only include fixes for platforms whose caption you changed.',
                 '',
                 'Pieces:',

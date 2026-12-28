@@ -51,9 +51,14 @@ class DeepLinkService {
   /// Returns an in-app location for [uri], or null if it is an OAuth callback / unknown.
   String? routeFor(Uri uri) {
     final isCustomScheme =
-        uri.scheme == AppConfig.deepLinkScheme || uri.scheme == 'one80' || uri.scheme == 'workspace180' || uri.scheme == '180social';
+        uri.scheme == AppConfig.deepLinkScheme || uri.scheme == 'one80' || uri.scheme == 'workspace180' || uri.scheme == '180social' || uri.scheme == 'socialstudio';
     final isLocalOrEcosystem =
-        (uri.scheme == 'https' || uri.scheme == 'http') && (uri.host.contains('180workspace') || uri.host == 'localhost' || uri.host == '127.0.0.1');
+        (uri.scheme == 'https' || uri.scheme == 'http') &&
+        (uri.host.contains('180workspace') ||
+            uri.host == 'trimqa.com' ||
+            uri.host.endsWith('.trimqa.com') ||
+            uri.host == 'localhost' ||
+            uri.host == '127.0.0.1');
     if (!isCustomScheme && !isLocalOrEcosystem) {
       return null;
     }
@@ -97,6 +102,18 @@ class DeepLinkService {
         return '/oauth-callback$query';
       case 'review':
         return segments.length > 1 ? '/review/${segments[1]}' : null;
+      case 's':
+      case 'watch':
+        return segments.length > 1 && segments[1].trim().isNotEmpty ? '/watch/${segments[1].trim()}' : '/home';
+      case 'video-agent':
+        return segments.length > 1 ? '/video-agent/${segments[1]}' : '/projects';
+      case 'trend-lab':
+      case 'trends':
+        return segments.length > 1 ? '/trend-lab/reports/${segments[1]}' : '/trend-lab';
+      case 'library':
+        return '/library';
+      case 'billing':
+        return '/billing';
       case 'posts':
         return segments.length > 1 ? '/posts/${segments[1]}' : null;
       case 'inbox':

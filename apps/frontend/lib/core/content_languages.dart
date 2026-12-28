@@ -266,7 +266,14 @@ class _ContentLanguagePickerSheetState extends State<_ContentLanguagePickerSheet
                           : null,
                       onTap: () => setState(() {
                         _code = opt.code;
-                        if (opt.code == 'en') _scriptMode = 'native';
+                        final qLower = _query.trim().toLowerCase();
+                        final mix = (opt.mixLabel ?? '').toLowerCase();
+                        if (opt.code == 'en') {
+                          _scriptMode = 'native';
+                        } else if (mix.isNotEmpty && qLower.isNotEmpty && mix.contains(qLower)) {
+                          // Searching "Hinglish" / "Tenglish" auto-picks the English-letters mix mode.
+                          _scriptMode = 'roman_mix';
+                        }
                       }),
                     ),
                   ListTile(
@@ -290,9 +297,32 @@ class _ContentLanguagePickerSheetState extends State<_ContentLanguagePickerSheet
                       ),
                     ),
                   ],
-                  if (isNonEnglish) ...[
-                    const SizedBox(height: 12),
-                    Text('Writing Script', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: AppTheme.textSecondary)),
+                  const SizedBox(height: 10),
+                  TextField(
+                    controller: _customStyleCtl,
+                    decoration: const InputDecoration(
+                      labelText: 'Style / tone hint (optional)',
+                      hintText: 'e.g. Keep tech & marketing terms in English',
+                      isDense: true,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            if (isNonEnglish) ...[
+              const SizedBox(height: 8),
+              Container(
+                padding: const EdgeInsets.all(10),
+                decoration: BoxDecoration(
+                  color: AppTheme.surfaceElevated,
+                  borderRadius: BorderRadius.circular(12),
+                  border: Border.all(color: AppTheme.border),
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text('Writing Script', style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700, color: AppTheme.textSecondary)),
                     const SizedBox(height: 6),
                     SegmentedButton<String>(
                       segments: [
@@ -307,22 +337,16 @@ class _ContentLanguagePickerSheetState extends State<_ContentLanguagePickerSheet
                       onSelectionChanged: (s) => setState(() => _scriptMode = s.first),
                     ),
                     if (_scriptMode == 'roman_mix') ...[
-                      const SizedBox(height: 10),
+                      const SizedBox(height: 8),
                       if (selectedOpt?.romanMixExample != null)
-                        Container(
-                          padding: const EdgeInsets.all(10),
-                          decoration: BoxDecoration(
-                            color: AppTheme.primary.withValues(alpha: 0.08),
-                            borderRadius: BorderRadius.circular(10),
-                            border: Border.all(color: AppTheme.primary.withValues(alpha: 0.25)),
-                          ),
+                        Padding(
+                          padding: const EdgeInsets.only(bottom: 6),
                           child: Text(
                             'Example: "${selectedOpt!.romanMixExample}"',
-                            style: TextStyle(fontSize: 12, color: AppTheme.textPrimary, fontStyle: FontStyle.italic),
+                            style: TextStyle(fontSize: 11.5, color: AppTheme.primary, fontStyle: FontStyle.italic),
                           ),
                         ),
-                      const SizedBox(height: 8),
-                      Text('English Mix Density', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: AppTheme.textSecondary)),
+                      Text('English Mix Density', style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700, color: AppTheme.textSecondary)),
                       const SizedBox(height: 6),
                       SegmentedButton<String>(
                         segments: const [
@@ -335,18 +359,9 @@ class _ContentLanguagePickerSheetState extends State<_ContentLanguagePickerSheet
                       ),
                     ],
                   ],
-                  const SizedBox(height: 12),
-                  TextField(
-                    controller: _customStyleCtl,
-                    decoration: const InputDecoration(
-                      labelText: 'Style / tone hint (optional)',
-                      hintText: 'e.g. Keep tech & marketing terms in English',
-                      isDense: true,
-                    ),
-                  ),
-                ],
+                ),
               ),
-            ),
+            ],
             const SizedBox(height: 12),
             FilledButton.icon(
               key: const Key('lang.apply'),

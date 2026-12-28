@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:share_plus/share_plus.dart';
+import 'package:url_launcher/url_launcher.dart';
 import 'package:video_player/video_player.dart';
 
 import '../../core/providers.dart';
@@ -68,7 +69,7 @@ class _SharedShowcaseViewerScreenState extends ConsumerState<SharedShowcaseViewe
       if (isVideo && mediaUrl.isNotEmpty) {
         final ctrl = VideoPlayerController.networkUrl(Uri.parse(mediaUrl));
         try {
-          await ctrl.initialize();
+          await ctrl.initialize().timeout(const Duration(seconds: 6));
           await ctrl.setLooping(true);
           await ctrl.play();
           if (mounted) {
@@ -78,7 +79,7 @@ class _SharedShowcaseViewerScreenState extends ConsumerState<SharedShowcaseViewe
             await ctrl.dispose();
           }
         } catch (_) {
-          await ctrl.dispose();
+          await ctrl.dispose().catchError((_) {});
         }
       }
       if (mounted) {
@@ -226,7 +227,7 @@ class _SharedShowcaseViewerScreenState extends ConsumerState<SharedShowcaseViewe
                             child: Image.network(
                               previewUrl,
                               fit: BoxFit.cover,
-                              errorBuilder: (_, __, ___) => Container(
+                              errorBuilder: (_, _, _) => Container(
                                 color: AppTheme.surfaceElevated,
                                 child: Icon(Icons.auto_awesome_rounded, size: 48, color: AppTheme.primary),
                               ),
@@ -276,15 +277,37 @@ class _SharedShowcaseViewerScreenState extends ConsumerState<SharedShowcaseViewe
                         ),
                       ),
                       const SizedBox(height: 10),
-                      OutlinedButton.icon(
-                        onPressed: () {
-                          final url = '$kTrimqaPublicShareHost/s/${widget.code}';
-                          unawaited(SharePlus.instance.share(
-                            ShareParams(text: '$title — Made with Trimqa\n$url', subject: title),
-                          ));
-                        },
-                        icon: const Icon(Icons.ios_share_rounded),
-                        label: const Text('Forward Smart Link'),
+                      Row(
+                        children: [
+                          if (data?['mediaUrl'] != null && data!['mediaUrl'].toString().trim().isNotEmpty) ...[
+                            Expanded(
+                              child: OutlinedButton.icon(
+                                key: const Key('share.showcaseDownloadBtn'),
+                                onPressed: () {
+                                  final uri = Uri.tryParse(data['mediaUrl'].toString().trim());
+                                  if (uri != null) {
+                                    unawaited(launchUrl(uri, mode: LaunchMode.externalApplication));
+                                  }
+                                },
+                                icon: const Icon(Icons.download_rounded),
+                                label: const Text('Download'),
+                              ),
+                            ),
+                            const SizedBox(width: 8),
+                          ],
+                          Expanded(
+                            child: OutlinedButton.icon(
+                              onPressed: () {
+                                final url = '$kTrimqaPublicShareHost/s/${widget.code}';
+                                unawaited(SharePlus.instance.share(
+                                  ShareParams(text: '$title — Made with Trimqa\n$url', subject: title),
+                                ));
+                              },
+                              icon: const Icon(Icons.ios_share_rounded),
+                              label: const Text('Forward Smart Link'),
+                            ),
+                          ),
+                        ],
                       ),
                     ],
                   ),

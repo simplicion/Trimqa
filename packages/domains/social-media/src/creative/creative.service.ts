@@ -11,6 +11,7 @@ import { fetchImage, planImageSource, type ImagePlan } from './image-agent';
 import { resolveImageProviders, type ImageAttribution, type ImageProviderChain } from './image-providers';
 import { buildPhotoPrompt } from './photo-prompt';
 import { resolveFont } from './fonts';
+import { CarouselLearningService } from './carousel-learning.service';
 import { designThumbnails } from './thumbnail-agent';
 import { renderThumbnail, ThumbnailSpecSchema } from './thumbnail-compiler';
 
@@ -533,6 +534,39 @@ export class CreativeService {
         await this.jobs.save(job);
     }
 
+    private async enrichBrandWithCreativeMemory(brand: CreativeBrand, userId: string, projectId: string): Promise<CreativeBrand> {
+        const db: any = this.deps.db;
+        if (!db?.carouselPerformanceRecord?.findMany && !db?.agentMemory?.findMany) return brand;
+        try {
+            const [recs, memories] = await Promise.all([
+                CarouselLearningService.getProjectRecommendations(db, userId, projectId).catch(() => null),
+                db.agentMemory?.findMany?.({
+                    where: { userId, projectId, scope: 'creative' },
+                    orderBy: [{ weight: 'desc' }, { updatedAt: 'desc' }],
+                    take: 6,
+                }).catch(() => []) ?? [],
+            ]);
+            const notes: string[] = [];
+            if (recs?.bestPick?.archetypeKey && recs.scores.size > 0) {
+                notes.push(`Best-performing archetype for this project (${recs.bestPick.reason}): ${recs.bestPick.archetypeKey}`);
+            }
+            if (recs?.favoriteSystemKeys?.size) {
+                notes.push(`Creator favorite archetypes: ${[...recs.favoriteSystemKeys].slice(0, 4).join(', ')}`);
+            }
+            for (const m of memories || []) {
+                const txt = String(m?.text || '').trim();
+                if (txt) notes.push(`- ${txt}`);
+            }
+            if (!notes.length) return brand;
+            return {
+                ...brand,
+                promptContext: `${brand.promptContext}\n\n[CREATIVE SELF-LEARNING MEMORY]\n${notes.slice(0, 6).join('\n')}`.trim(),
+            };
+        } catch {
+            return brand;
+        }
+    }
+
     private async fail(job: CreativeJob, e: any) {
         const code = e instanceof CreativeError ? e.code : 'RENDER_FAILED';
         const message = e instanceof CreativeError ? e.message : 'The creative could not be produced. Please try again.';
@@ -649,7 +683,8 @@ export class CreativeService {
             else {
                 const llm = await this.deps.getLlm(job.userId);
                 if (!llm) throw new CreativeError(503, 'AI_NOT_CONFIGURED', 'No AI provider is configured for this workspace.');
-                const di = this.designInput(brand, input, piece, post, useImages);
+                const effectiveBrand = await this.enrichBrandWithCreativeMemory(brand, job.userId, job.projectId);
+                const di = this.designInput(effectiveBrand, input, piece, post, useImages);
                 slides = job.kind === 'static' ? await designStaticPost(llm, di) : await designCarousel(llm, di);
             }
             if (job.kind === 'static') slides = slides.slice(0, 1);

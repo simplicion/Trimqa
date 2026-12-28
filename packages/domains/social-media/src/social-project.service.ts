@@ -1,4 +1,7 @@
 import { prisma, requestContext } from '@workspace/db';
+import { getDb } from './publishing/http';
+import { PlatformVideosService } from './platform-team/platform-videos.service';
+import { LIBRARY_QUOTA_BYTES } from './studio-library.service';
 import { SAFE_ACCOUNT_SELECT, notFound } from './tenant-scope';
 import { SocialTokenVault } from './publishing/token-vault';
 import {
@@ -53,6 +56,8 @@ export interface CreateSocialProjectDTO {
         defaultTimezone?: string;
         storageRetentionDays?: number;
         defaultReviewerId?: string;
+        projectSetupCompleted?: boolean;
+        setupStep?: number;
     };
 }
 
@@ -202,6 +207,8 @@ export class SocialProjectService {
                 ownerId: p.ownerId,
                 socialServices: p.socialServices || ['content_calendar', 'publishing', 'analytics'],
                 socialSettings: p.socialSettings || {},
+                setupCompleted: (p.socialSettings as any)?.projectSetupCompleted !== false,
+                setupStep: typeof (p.socialSettings as any)?.setupStep === 'number' ? (p.socialSettings as any).setupStep : 2,
                 socialAccounts: p.socialAccounts || [],
                 brandVoiceProfile: p.brandVoiceProfile,
                 billingStatus,
@@ -302,6 +309,8 @@ export class SocialProjectService {
 
         return {
             ...project,
+            setupCompleted: (project.socialSettings as any)?.projectSetupCompleted !== false,
+            setupStep: typeof (project.socialSettings as any)?.setupStep === 'number' ? (project.socialSettings as any).setupStep : 2,
             billingStatus,
             contentCalendars_ProjectContentCalendars: project.contentCalendars || [],
         };
@@ -409,11 +418,17 @@ export class SocialProjectService {
         return this.getProjectById(project.id, userId);
     }
 
-    static async getProjectDashboardMetrics(projectId: string, explicitUserId?: string) {
+    static async getProjectDashboardMetrics(projectId: string, explicitUserId?: string, rawRange?: string) {
         const userId = explicitUserId || (requestContext.getStore()?.userId as string);
         if (!userId) throw new Error('Authentication required');
 
+        const db = getDb() || (prisma as any);
         const now = new Date();
+        const window = PlatformVideosService.resolveAnalyticsWindow(rawRange, now);
+        const rangeStart = window.start;
+        const publishedWindowFilter = rangeStart ? { gte: rangeStart, lte: window.end } : undefined;
+        const createdWindowFilter = rangeStart ? { gte: rangeStart, lte: window.end } : undefined;
+
         const startOfWeek = new Date(now);
         startOfWeek.setDate(now.getDate() - now.getDay());
         startOfWeek.setHours(0, 0, 0, 0);
@@ -422,78 +437,350 @@ export class SocialProjectService {
         endOfWeek.setDate(startOfWeek.getDate() + 7);
         endOfWeek.setHours(23, 59, 59, 999);
 
-        const startOfMonth = new Date(now.getFullYear(), now.getMonth(), 1);
+        const safeCount = async (fn: (() => Promise<number>) | undefined): Promise<number> => {
+            if (!fn) return 0;
+            try {
+                const n = await fn();
+                return Number.isFinite(Number(n)) ? Number(n) : 0;
+            } catch {
+                return 0;
+            }
+        };
+        const safeFindMany = async <T = any>(fn: (() => Promise<T[]>) | undefined): Promise<T[]> => {
+            if (!fn) return [];
+            try {
+                const rows = await fn();
+                return Array.isArray(rows) ? rows : [];
+            } catch {
+                return [];
+            }
+        };
+
+        const ACTIVE_RENDER_STATUSES = ['QUEUED', 'PREPARING_SANDBOX', 'PLANNING', 'GENERATING_SCENES', 'RENDERING', 'UPLOADING'];
 
         const [
             project,
             postsScheduledThisWeek,
-            postsPublishedThisMonth,
+            postsScheduledThisMonth,
+            publishedPostsInRange,
             postsDraftCount,
             publishingFailures,
             unreadInboxCount,
-            upcomingPosts
+            upcomingPosts,
+            videosRendered,
+            activeRenders,
+            failedRenders,
+            calendarPieces,
+            autoPostRows,
+            activeRulesRows,
+            leadsInRange,
+            projectAssets,
+            accountAssets,
+            indexedEntries,
+            engineAccounts,
+            brandRulesLearned,
+            trendReportsCompleted,
+            sharedLinksWaiting,
         ] = await Promise.all([
-            (prisma as any).project.findFirst({
+            db.project.findFirst({
                 where: { id: projectId, userId },
-                select: { id: true, name: true, status: true, projectType: true, socialSettings: true }
+                select: { id: true, name: true, status: true, projectType: true, socialSettings: true },
             }),
-            (prisma as any).socialPost.count({
-                where: {
-                    userId,
-                    projectId,
-                    scheduledFor: { gte: startOfWeek, lte: endOfWeek },
-                    status: { in: ['scheduled', 'approved'] }
-                }
-            }),
-            (prisma as any).socialPost.count({
-                where: {
-                    userId,
-                    projectId,
-                    status: 'published',
-                    publishedAt: { gte: startOfMonth }
-                }
-            }),
-            (prisma as any).socialPost.count({
-                where: {
-                    userId,
-                    projectId,
-                    status: 'draft'
-                }
-            }),
-            (prisma as any).socialPost.count({
-                where: {
-                    userId,
-                    projectId,
-                    status: 'failed'
-                }
-            }),
-            (prisma as any).socialConversation.count({
-                where: {
-                    userId,
-                    projectId,
-                    isRead: false,
-                    NOT: [
-                        { platformThreadId: { startsWith: 'comment:' } },
-                        { platformThreadId: { startsWith: 'tag:' } },
-                    ],
-                }
-            }),
-            (prisma as any).socialPost.findMany({
-                where: {
-                    userId,
-                    projectId,
-                    scheduledFor: { gte: now }
-                },
-                orderBy: { scheduledFor: 'asc' },
-                take: 6,
-                include: {
-                    variants: true,
-                    socialAccount: { select: { platform: true, accountName: true } }
-                }
-            })
+            safeCount(() =>
+                db.socialPost.count({
+                    where: {
+                        userId,
+                        projectId,
+                        scheduledFor: { gte: startOfWeek, lte: endOfWeek },
+                        status: { in: ['scheduled', 'approved'] },
+                    },
+                }),
+            ),
+            safeCount(() =>
+                db.socialPost.count({
+                    where: {
+                        userId,
+                        projectId,
+                        scheduledFor: { gte: now },
+                        status: { in: ['scheduled', 'approved'] },
+                    },
+                }),
+            ),
+            safeFindMany(() =>
+                db.socialPost.findMany({
+                    where: {
+                        userId,
+                        projectId,
+                        status: 'published',
+                        ...(publishedWindowFilter ? { publishedAt: publishedWindowFilter } : {}),
+                    },
+                    select: { id: true, calendarPieceId: true, metadata: true },
+                }),
+            ),
+            safeCount(() =>
+                db.socialPost.count({
+                    where: { userId, projectId, status: 'draft' },
+                }),
+            ),
+            safeCount(() =>
+                db.socialPost.count({
+                    where: { userId, projectId, status: 'failed' },
+                }),
+            ),
+            safeCount(() =>
+                db.socialConversation.count({
+                    where: {
+                        userId,
+                        projectId,
+                        isRead: false,
+                        NOT: [
+                            { platformThreadId: { startsWith: 'comment:' } },
+                            { platformThreadId: { startsWith: 'tag:' } },
+                        ],
+                    },
+                }),
+            ),
+            safeFindMany(() =>
+                db.socialPost.findMany({
+                    where: {
+                        userId,
+                        projectId,
+                        scheduledFor: { gte: now },
+                    },
+                    orderBy: { scheduledFor: 'asc' },
+                    take: 6,
+                    include: {
+                        variants: true,
+                        socialAccount: { select: { platform: true, accountName: true } },
+                    },
+                }),
+            ),
+            safeCount(() =>
+                db.videoRenderJob?.count?.({
+                    where: {
+                        userId,
+                        projectId,
+                        status: 'COMPLETED',
+                        ...(createdWindowFilter ? { completedAt: createdWindowFilter } : {}),
+                    },
+                }),
+            ),
+            safeCount(() =>
+                db.videoRenderJob?.count?.({
+                    where: {
+                        userId,
+                        projectId,
+                        status: { in: ACTIVE_RENDER_STATUSES },
+                    },
+                }),
+            ),
+            safeCount(() =>
+                db.videoRenderJob?.count?.({
+                    where: {
+                        userId,
+                        projectId,
+                        status: 'FAILED',
+                        ...(createdWindowFilter ? { updatedAt: createdWindowFilter } : {}),
+                    },
+                }),
+            ),
+            safeFindMany(() =>
+                db.calendarContentPiece?.findMany?.({
+                    where: {
+                        userId,
+                        calendar: { projectId, userId },
+                    },
+                    select: { status: true, contentType: true, dateScheduled: true },
+                }),
+            ),
+            safeFindMany(() =>
+                db.videoCalendarAutomation?.findMany?.({
+                    where: { userId, projectId },
+                    select: { status: true, enabled: true },
+                }),
+            ),
+            safeFindMany(() =>
+                db.socialEngagementRule?.findMany?.({
+                    where: { userId, projectId },
+                    select: { id: true, status: true },
+                }),
+            ),
+            safeFindMany(() =>
+                db.lead?.findMany?.({
+                    where: {
+                        userId,
+                        projectId,
+                        deletedAt: null,
+                        ...(createdWindowFilter ? { createdAt: createdWindowFilter } : {}),
+                    },
+                    select: { status: true },
+                }),
+            ),
+            safeFindMany(() =>
+                db.studioMediaAsset?.findMany?.({
+                    where: { userId, projectId, deletedAt: null },
+                    select: { type: true, fileSizeBytes: true, rawSizeBytes: true, r2Key: true, rawR2Key: true },
+                }),
+            ),
+            safeFindMany(() =>
+                db.studioMediaAsset?.findMany?.({
+                    where: { userId, deletedAt: null },
+                    select: { fileSizeBytes: true, rawSizeBytes: true, r2Key: true, rawR2Key: true },
+                }),
+            ),
+            safeCount(() =>
+                db.mediaIndexEntry?.count?.({
+                    where: { userId, projectId },
+                }),
+            ),
+            safeFindMany(() =>
+                db.userVideoAgentAccount?.findMany?.({
+                    where: { userId, projectId: String(projectId) },
+                    select: { status: true, quotaResetAt: true },
+                }),
+            ),
+            safeCount(() =>
+                db.agentMemory?.count?.({
+                    where: { userId, projectId },
+                }),
+            ),
+            safeCount(() =>
+                db.trendReport?.count?.({
+                    where: {
+                        userId,
+                        projectId,
+                        status: 'completed',
+                        ...(createdWindowFilter ? { createdAt: createdWindowFilter } : {}),
+                    },
+                }),
+            ),
+            safeCount(() =>
+                db.sharedContentItem?.count?.({
+                    where: {
+                        userId,
+                        projectId,
+                        status: { in: ['queued', 'processing', 'ready'] },
+                    },
+                }),
+            ),
         ]);
 
         if (!project || project.projectType !== 'social_media') throw new Error('Project not found');
+
+        const postsPublishedThisMonth = publishedPostsInRange.length;
+        const autoPostedCount = publishedPostsInRange.filter((p: any) => {
+            const meta = p?.metadata && typeof p.metadata === 'object' ? p.metadata : {};
+            return meta.source === 'content_automation' || meta.autoPosted === true || Boolean(p.calendarPieceId);
+        }).length;
+        const manualPostsCount = Math.max(0, postsPublishedThisMonth - autoPostedCount);
+
+        // Engagement interaction logs across project rules inside the active window
+        const ruleIds = activeRulesRows.map((r: any) => r.id).filter(Boolean);
+        const activeRulesCount = activeRulesRows.filter((r: any) => String(r.status || '').toLowerCase() === 'active').length;
+        const engagementLogs = ruleIds.length > 0
+            ? await safeFindMany(() =>
+                  db.socialInteractionLog?.findMany?.({
+                      where: {
+                          userId,
+                          ruleId: { in: ruleIds },
+                          ...(createdWindowFilter ? { createdAt: createdWindowFilter } : {}),
+                      },
+                      select: { status: true, dmSent: true, publicReplySent: true, commentLiked: true },
+                  }),
+              )
+            : [];
+
+        let dmsSent = 0;
+        let publicRepliesSent = 0;
+        let commentsLiked = 0;
+        let failedOrSkipped = 0;
+        for (const log of engagementLogs) {
+            if (log.status === 'success') {
+                if (log.dmSent && String(log.dmSent).trim().length > 0) dmsSent += 1;
+                if (log.publicReplySent && String(log.publicReplySent).trim().length > 0) publicRepliesSent += 1;
+                if (log.commentLiked) commentsLiked += 1;
+            } else if (log.status === 'failed' || log.status === 'rate_limited') {
+                failedOrSkipped += 1;
+            }
+        }
+
+        // Calendar coverage & piece format mix
+        let calendarReadyPieces = 0;
+        let calendarReelsCount = 0;
+        let calendarCarouselsCount = 0;
+        let calendarTextCount = 0;
+        let furthestScheduledMs = 0;
+        for (const p of calendarPieces) {
+            const st = String(p.status || 'ready').toLowerCase();
+            if (['ready', 'rendered', 'scheduled', 'approved'].includes(st)) {
+                calendarReadyPieces += 1;
+            }
+            const t = String(p.contentType || '').toLowerCase();
+            if (['reel', 'video', 'tiktok', 'short'].some((k) => t.includes(k))) {
+                calendarReelsCount += 1;
+            } else if (t.includes('carousel') || t === 'slides') {
+                calendarCarouselsCount += 1;
+            } else {
+                calendarTextCount += 1;
+            }
+            if (p.dateScheduled) {
+                const ms = new Date(p.dateScheduled).getTime();
+                if (Number.isFinite(ms) && ms >= now.getTime() && ms > furthestScheduledMs) {
+                    furthestScheduledMs = ms;
+                }
+            }
+        }
+
+        // AI Auto Post job status breakdown
+        let autoPostActiveCount = 0;
+        let autoPostReadyCount = 0;
+        let autoPostReviewCount = 0;
+        let autoPostFailedCount = 0;
+        for (const a of autoPostRows) {
+            const st = String(a.status || '').toUpperCase();
+            if (a.enabled !== false && ['SCHEDULED', 'QUEUED', 'GENERATING', 'RENDERING', 'READY_TO_POST'].includes(st)) {
+                autoPostActiveCount += 1;
+            }
+            if (st === 'READY_TO_POST') autoPostReadyCount += 1;
+            else if (st === 'WAITING_REVIEW') autoPostReviewCount += 1;
+            else if (st === 'FAILED') autoPostFailedCount += 1;
+        }
+
+        // Leads qualification summary
+        const leadsCaptured = leadsInRange.length;
+        const leadsQualifiedOrConverted = leadsInRange.filter((l: any) =>
+            ['qualified', 'converted'].includes(String(l.status || '').toLowerCase()),
+        ).length;
+
+        // Library asset breakdown + R2 cloud usage (account-level cap)
+        let projectUsedBytes = 0;
+        let projectVideos = 0;
+        let projectImages = 0;
+        let projectAudio = 0;
+        let projectNotesScripts = 0;
+        for (const asset of projectAssets) {
+            const type = String(asset.type || '').toLowerCase();
+            if (type === 'video') projectVideos += 1;
+            else if (type === 'image') projectImages += 1;
+            else if (type === 'audio') projectAudio += 1;
+            else projectNotesScripts += 1;
+            if (asset.r2Key || asset.rawR2Key) {
+                const sz = Number(asset.fileSizeBytes || 0);
+                const rawSz = Number(asset.rawSizeBytes || 0);
+                projectUsedBytes += sz > 0 ? sz : rawSz;
+            }
+        }
+        let accountUsedBytes = 0;
+        for (const asset of accountAssets) {
+            if (!asset.r2Key && !asset.rawR2Key) continue;
+            const sz = Number(asset.fileSizeBytes || 0);
+            const rawSz = Number(asset.rawSizeBytes || 0);
+            accountUsedBytes += sz > 0 ? sz : rawSz;
+        }
+
+        // AI CLI Engines connected & cooldown state
+        const connectedEngines = engineAccounts.filter((a: any) => String(a.status || '').toUpperCase() === 'CONNECTED');
+        const cooldownEngines = connectedEngines.filter((a: any) => a.quotaResetAt && new Date(a.quotaResetAt).getTime() > now.getTime());
 
         const attentionItems: Array<{
             id: string;
@@ -511,7 +798,7 @@ export class SocialProjectService {
                 title: `${publishingFailures} Publishing Failure${publishingFailures > 1 ? 's' : ''}`,
                 description: 'One or more platform publications failed and require retry.',
                 priority: 'critical',
-                actionLink: `/social-projects/${projectId}?tab=publishing`
+                actionLink: `/social-projects/${projectId}?tab=publishing`,
             });
         }
 
@@ -522,24 +809,76 @@ export class SocialProjectService {
                 title: `${unreadInboxCount} Unread Inquiries`,
                 description: '',
                 priority: 'medium',
-                actionLink: `/social-projects/${projectId}?tab=inbox`
+                actionLink: `/social-projects/${projectId}?tab=inbox`,
             });
         }
 
         return {
             projectId,
+            range: window.range,
             metrics: {
                 postsScheduledThisWeek,
-                postsAwaitingApproval: 0,
-                editingTasksInProgress: 0,
-                overdueTasks: 0,
+                postsScheduledThisMonth,
                 postsPublishedThisMonth,
                 postsDraftCount,
                 publishingFailures,
-                unreadInboxCount
+                unreadInboxCount,
+                autoPostedCount,
+                manualPostsCount,
+            },
+            platformUsage: {
+                range: window.range,
+                aiProduction: {
+                    videosRendered,
+                    activeRenders,
+                    failedRenders,
+                    calendarTotalPieces: calendarPieces.length,
+                    calendarReadyPieces,
+                    calendarReelsCount,
+                    calendarCarouselsCount,
+                    calendarTextCount,
+                    calendarCoverageEndIso: furthestScheduledMs > 0 ? new Date(furthestScheduledMs).toISOString() : null,
+                    autoPostActiveCount,
+                    autoPostReadyCount,
+                    autoPostReviewCount,
+                    autoPostFailedCount,
+                },
+                engagement: {
+                    activeRules: activeRulesCount,
+                    dmsSent,
+                    publicRepliesSent,
+                    commentsLiked,
+                    failedOrSkipped,
+                },
+                leadsAndInbox: {
+                    leadsCaptured,
+                    leadsQualifiedOrConverted,
+                    unreadConversations: unreadInboxCount,
+                },
+                library: {
+                    projectFiles: projectAssets.length,
+                    projectUsedBytes,
+                    projectVideos,
+                    projectImages,
+                    projectAudio,
+                    projectNotesScripts,
+                    indexedEntries,
+                    accountUsedBytes,
+                    accountQuotaBytes: LIBRARY_QUOTA_BYTES,
+                },
+                aiEngines: {
+                    totalProviders: 9,
+                    connectedCount: connectedEngines.length,
+                    cooldownCount: cooldownEngines.length,
+                },
+                intelligence: {
+                    brandRulesLearned,
+                    trendReportsCompleted,
+                    sharedLinksWaiting,
+                },
             },
             attentionItems,
-            upcomingContent: upcomingPosts
+            upcomingContent: upcomingPosts,
         };
     }
 
@@ -682,10 +1021,38 @@ export class SocialProjectService {
         await assertProjectActiveForBilling(prisma, userId, projectId);
 
         const nextName = typeof payload.name === 'string' && payload.name.trim() ? payload.name.trim() : existing.name;
+        const incomingSettings =
+            (payload.socialSettings && typeof payload.socialSettings === 'object' && !Array.isArray(payload.socialSettings)
+                ? payload.socialSettings
+                : payload.settings && typeof payload.settings === 'object' && !Array.isArray(payload.settings)
+                ? payload.settings
+                : null) as Record<string, any> | null;
+        const oldSettings =
+            existing.socialSettings && typeof existing.socialSettings === 'object' && !Array.isArray(existing.socialSettings)
+                ? existing.socialSettings
+                : {};
+        const nextSocialSettings = incomingSettings
+            ? {
+                  ...oldSettings,
+                  ...(typeof incomingSettings.projectSetupCompleted === 'boolean'
+                      ? { projectSetupCompleted: incomingSettings.projectSetupCompleted }
+                      : {}),
+                  ...(typeof incomingSettings.setupStep === 'number'
+                      ? { setupStep: incomingSettings.setupStep }
+                      : {}),
+                  ...(typeof incomingSettings.approvalRequired === 'boolean'
+                      ? { approvalRequired: incomingSettings.approvalRequired }
+                      : {}),
+                  ...(typeof incomingSettings.defaultTimezone === 'string'
+                      ? { defaultTimezone: incomingSettings.defaultTimezone }
+                      : {}),
+              }
+            : undefined;
         const updated = await (prisma as any).project.update({
             where: { id: projectId },
             data: {
                 name: nextName,
+                ...(nextSocialSettings ? { socialSettings: nextSocialSettings } : {}),
             }
         });
 

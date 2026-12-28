@@ -7,6 +7,7 @@ import '../../core/theme/app_theme.dart';
 import '../../core/util/json.dart';
 import '../../core/widgets/common.dart';
 import '../../core/widgets/universal_skeleton.dart';
+import '../projects/new_project_sheets.dart';
 import '../projects/project_provider.dart';
 import '../trend_lab/draft_post_sheet.dart';
 import 'cc_widgets.dart';
@@ -82,7 +83,7 @@ class _PlatformCommandScreenState extends ConsumerState<PlatformCommandScreen> {
                 title: 'Create a project to monitor',
                 message: 'Monitoring reads the accounts, posts and inbox of a project.',
                 actionLabel: 'New project',
-                onAction: () => context.push('/projects/new'),
+                onAction: () => ProjectCreationSheetFlow.show(context, ref),
               )
             : _MonitorTab(key: ValueKey('$_platform-${p.id}'), platform: _platform, projectId: p.id, projectName: p.name),
       ),

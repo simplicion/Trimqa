@@ -1180,3 +1180,134 @@ test('PlatformVideosService timeframe filter defaults to current_month and separ
     assert.equal(all.range, 'all');
     assert.equal(all.start, null);
 });
+
+test('GET /api/v1/social-media/projects/:id/dashboard forwards range query and returns platformUsage payload', async () => {
+    const { setPublishingDb } = await import('../../../packages/domains/social-media/src/publishing/http');
+
+    const now = new Date();
+    const oldDate = new Date('2025-05-01T10:00:00.000Z');
+    const state: Record<string, any[]> = {
+        project: [{ id: 'p_http_1', userId: 'u_http_1', name: 'HTTP Dash', status: 'in_progress', projectType: 'social_media', socialSettings: {} }],
+        socialPost: [
+            { id: 'sp_new', userId: 'u_http_1', projectId: 'p_http_1', status: 'published', publishedAt: now, calendarPieceId: 'cp_1', metadata: { source: 'content_automation', autoPosted: true } },
+            { id: 'sp_old', userId: 'u_http_1', projectId: 'p_http_1', status: 'published', publishedAt: oldDate, calendarPieceId: null, metadata: {} },
+        ],
+        socialConversation: [],
+        videoRenderJob: [
+            { id: 'vr_1', userId: 'u_http_1', projectId: 'p_http_1', status: 'FAILED', updatedAt: now },
+        ],
+        calendarContentPiece: [],
+        videoCalendarAutomation: [],
+        socialEngagementRule: [],
+        lead: [{ id: 'ld_http_1', userId: 'u_http_1', projectId: 'p_http_1', status: 'converted', deletedAt: null, createdAt: now }],
+        studioMediaAsset: [],
+        mediaIndexEntry: [],
+        userVideoAgentAccount: [],
+        agentMemory: [],
+        trendReport: [],
+        sharedContentItem: [],
+    };
+    const inWin = (val: any, w: any) => {
+        if (!w) return true;
+        const ms = val ? new Date(val).getTime() : 0;
+        if (w.gte && ms < new Date(w.gte).getTime()) return false;
+        if (w.lte && ms > new Date(w.lte).getTime()) return false;
+        return true;
+    };
+    const filterRows = (rows: any[], where: any) => rows.filter((r) => {
+        for (const [k, cond] of Object.entries(where || {})) {
+            if (k === 'calendar' || k === 'NOT') continue;
+            if (cond === null) { if (r[k] != null) return false; continue; }
+            if (cond && typeof cond === 'object' && !Array.isArray(cond)) {
+                if ('in' in (cond as any)) { if (!(cond as any).in.includes(r[k])) return false; continue; }
+                if (!inWin(r[k], cond)) return false;
+                continue;
+            }
+            if (r[k] !== cond) return false;
+        }
+        return true;
+    });
+    const fakeDb: any = Object.fromEntries(Object.entries(state).map(([k, rows]) => [k, {
+        findFirst: async ({ where }: any) => filterRows(rows, where)[0] ?? null,
+        findMany: async ({ where }: any) => filterRows(rows, where),
+        count: async ({ where }: any) => filterRows(rows, where).length,
+    }]));
+
+    const app = express();
+    app.use(express.json());
+    app.use(
+        '/api/v1/social-media/projects',
+        (req: any, _res, next) => {
+            req.user = { id: 'u_http_1', email: 'h@trimqa.app', role: 'user' };
+            next();
+        },
+        socialProjectRoutes,
+    );
+
+    setPublishingDb(fakeDb);
+    try {
+        await withServer(app, async (base) => {
+            const monthRes: any = await (await fetch(`${base}/api/v1/social-media/projects/p_http_1/dashboard?range=current_month`)).json();
+            assert.equal(monthRes.success, true);
+            assert.equal(monthRes.dashboard.range, 'current_month');
+            assert.equal(monthRes.dashboard.metrics.postsPublishedThisMonth, 1);
+            assert.equal(monthRes.dashboard.platformUsage.aiProduction.failedRenders, 1);
+            assert.equal(monthRes.dashboard.platformUsage.leadsAndInbox.leadsCaptured, 1);
+
+            const allRes: any = await (await fetch(`${base}/api/v1/social-media/projects/p_http_1/dashboard?range=all`)).json();
+            assert.equal(allRes.success, true);
+            assert.equal(allRes.dashboard.range, 'all');
+            assert.equal(allRes.dashboard.metrics.postsPublishedThisMonth, 2);
+            assert.equal(allRes.dashboard.metrics.autoPostedCount, 1);
+            assert.equal(allRes.dashboard.metrics.manualPostsCount, 1);
+        });
+    } finally {
+        setPublishingDb(null);
+    }
+});
+
+test('POST /api/v1/social-media/shared-content/bulk-delete deletes only owned items cleanly', async () => {
+    const sharedRouter = (await import('./api/v1/social-media/shared-content/shared-content.routes')).default;
+    const origShared = (prisma as any).sharedContentItem;
+    const deletedBatches: string[][] = [];
+    const rows = [
+        { id: 'sh_u1_a', userId: 'u_sh_1', projectId: 'p_sh_1', bridgeDir: null, intelligenceId: null },
+        { id: 'sh_u1_b', userId: 'u_sh_1', projectId: 'p_sh_1', bridgeDir: null, intelligenceId: null },
+        { id: 'sh_other', userId: 'u_sh_2', projectId: 'p_sh_2', bridgeDir: null, intelligenceId: null },
+    ];
+    (prisma as any).sharedContentItem = {
+        findMany: async ({ where }: any) =>
+            rows.filter((r) => where.id.in.includes(r.id) && r.userId === where.userId && (!where.projectId || r.projectId === where.projectId)),
+        deleteMany: async ({ where }: any) => {
+            deletedBatches.push(where.id.in);
+            return { count: where.id.in.length };
+        },
+    };
+    const app = express();
+    app.use(express.json());
+    app.use(
+        '/api/v1/social-media/shared-content',
+        (req: any, _res, next) => {
+            req.user = { id: 'u_sh_1', email: 'sh@trimqa.app', role: 'user' };
+            next();
+        },
+        sharedRouter,
+    );
+    try {
+        await withServer(app, async (base) => {
+            const res: any = await (
+                await fetch(`${base}/api/v1/social-media/shared-content/bulk-delete`, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ projectId: 'p_sh_1', ids: ['sh_u1_a', 'sh_u1_b', 'sh_other'] }),
+                })
+            ).json();
+            assert.equal(res.success, true);
+            assert.equal(res.deletedCount, 2);
+            assert.deepEqual(res.deletedIds, ['sh_u1_a', 'sh_u1_b']);
+            assert.deepEqual(deletedBatches, [['sh_u1_a', 'sh_u1_b']]);
+        });
+    } finally {
+        (prisma as any).sharedContentItem = origShared;
+    }
+});

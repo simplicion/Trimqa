@@ -1,7 +1,7 @@
 import crypto from 'crypto';
 import { prisma } from '@workspace/db';
 import { deleteObjectFromR2, getR2ObjectStream, isR2Configured } from '../../../services/storage/r2-storage';
-import { sendPushToUser } from '../../../services/push/fcm.service';
+import { NotificationService } from '../../../services/notifications/notification.service';
 import { redis } from '../../../config/redis';
 import {
     encryptCredentialBundle,
@@ -2150,17 +2150,22 @@ export async function notifyJobOutcome(job: {
             jobId: job.id,
         }).catch(() => {});
         if (handledByCalendarAuto) return; // Calendar automation already sent rich auto-scheduled/published push
-        await sendPushToUser({
+        const route = `/video-agent/${job.id}`;
+        await NotificationService.dispatch({
             userId: job.userId,
+            projectId: job.projectId ? String(job.projectId) : null,
+            type: 'video_render_completed',
             title: 'Your 2D video is ready!',
-            body: 'Tap to watch, save, or post your rendered animation.',
+            message: 'Tap to watch, save, or post your rendered animation.',
+            route,
+            link: route,
+            dedupeKey: `render_done:${job.id}`,
             data: {
-                type: 'video_render_completed',
                 jobId: job.id,
-                ...(job.projectId ? { projectId: String(job.projectId) } : {}),
             },
         }).catch(() => {});
     } else if (job.status === 'FAILED') {
+        const route = `/video-agent/${job.id}`;
         if (job.errorCode === 'AGENT_QUOTA_REACHED') {
             const db = prisma as any;
             const account = job.agentAccountId
@@ -2177,29 +2182,35 @@ export async function notifyJobOutcome(job: {
                 quota?.quotaRemainingSeconds && quota.quotaRemainingSeconds > 0
                     ? ` Resets in ${formatDurationWait(quota.quotaRemainingSeconds * 1000)}.`
                     : '';
-            await sendPushToUser({
+            await NotificationService.dispatch({
                 userId: job.userId,
+                projectId: job.projectId ? String(job.projectId) : null,
+                type: 'video_render_failed',
                 title: `${provName} credits exhausted`,
-                body: `Your video progress was saved!${waitStr} Connect a new account now to continue immediately, or wait until quota refreshes.`,
+                message: `Your video progress was saved!${waitStr} Connect a new account now to continue immediately, or wait until quota refreshes.`,
+                route,
+                link: route,
+                dedupeKey: `render_quota:${job.id}`,
                 data: {
-                    type: 'video_render_failed',
                     errorCode: 'AGENT_QUOTA_REACHED',
                     jobId: job.id,
-                    ...(job.projectId ? { projectId: String(job.projectId) } : {}),
                     quotaResetAt: account?.quotaResetAt ? new Date(account.quotaResetAt).toISOString() : '',
                 },
             }).catch(() => {});
             return;
         }
-        await sendPushToUser({
+        await NotificationService.dispatch({
             userId: job.userId,
+            projectId: job.projectId ? String(job.projectId) : null,
+            type: 'video_render_failed',
             title: '2D video render paused',
-            body: job.errorMessage || 'Tap to view details and continue your video.',
+            message: job.errorMessage || 'Tap to view details and continue your video.',
+            route,
+            link: route,
+            dedupeKey: `render_fail:${job.id}`,
             data: {
-                type: 'video_render_failed',
                 errorCode: job.errorCode || 'RENDER_FAILED',
                 jobId: job.id,
-                ...(job.projectId ? { projectId: String(job.projectId) } : {}),
             },
         }).catch(() => {});
     }

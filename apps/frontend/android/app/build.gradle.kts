@@ -102,6 +102,8 @@ dependencies {
     implementation("com.google.mlkit:image-labeling:17.0.9")
     // On-device person segmentation for "Remove background" (FrameJobs.removeBackground), bundled, offline.
     implementation("com.google.mlkit:segmentation-selfie:16.0.0-beta6")
+    // Deferred deep linking after Play Store install (`referrer=trimqa_share%3D<code>`).
+    implementation("com.android.installreferrer:installreferrer:2.2")
     // JVM unit tests of the pure analysis algorithms (AnalysisAlgorithms.kt).
     testImplementation("junit:junit:4.12")
 }

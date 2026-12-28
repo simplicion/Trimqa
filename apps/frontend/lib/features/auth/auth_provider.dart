@@ -7,6 +7,7 @@ import '../../core/network/api_exception.dart';
 import '../../core/providers.dart';
 import '../../core/services/active_tasks_service.dart';
 import '../../core/util/json.dart';
+import '../welcome_tour/welcome_tour_controller.dart';
 import 'auth_repository.dart';
 import 'google_auth_helper.dart';
 
@@ -246,6 +247,7 @@ class SessionController extends AsyncNotifier<Session?> {
 
   void _onExpired() {
     if (state.valueOrNull == null) return;
+    ref.invalidate(welcomeTourProvider);
     state = const AsyncData(null);
   }
 
@@ -254,6 +256,7 @@ class SessionController extends AsyncNotifier<Session?> {
     await clearNativeGoogleSession();
     await _repo.logout();
     ref.read(currentUserIdProvider.notifier).state = null;
+    ref.invalidate(welcomeTourProvider);
     state = const AsyncData(null);
   }
 }

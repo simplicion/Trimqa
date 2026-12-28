@@ -9,6 +9,7 @@ import '../../core/widgets/sync_indicator.dart';
 import '../../data/models/project.dart';
 import '../dashboard/studio_dashboard_screen.dart';
 import '../inbox/inbox_screen.dart';
+import '../projects/new_project_sheets.dart';
 import '../projects/project_provider.dart';
 import '../manager/manager_copilot_sheet.dart';
 import 'accounts_tab.dart';
@@ -34,6 +35,17 @@ class ProjectWorkspaceScreen extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final section = ProjectSection.byTab(tab);
     final detail = ref.watch(projectDetailProvider(projectId));
+    final fetchedProject = detail.valueOrNull?.project;
+    if (!detail.isLoading && fetchedProject != null && fetchedProject.needsSetupCompletion) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!context.mounted) return;
+        ProjectSetupCompletionSheet.ensureShownIfNeeded(
+          context,
+          ref,
+          fetchedProject,
+        );
+      });
+    }
     return Scaffold(
       appBar: AppBar(
         title: Column(

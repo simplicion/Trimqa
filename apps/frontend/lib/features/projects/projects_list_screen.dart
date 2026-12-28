@@ -6,6 +6,7 @@ import '../../core/providers.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/widgets/common.dart';
 import '../../data/models/project.dart';
+import 'new_project_sheets.dart';
 import 'project_provider.dart';
 
 /// Projects list: search, cards with social account counts, rename & delete actions.
@@ -48,7 +49,7 @@ class _ProjectsListScreenState extends ConsumerState<ProjectsListScreen> {
       ),
       floatingActionButton: FloatingActionButton.extended(
         heroTag: 'projects.new',
-        onPressed: () => context.push('/projects/new'),
+        onPressed: () => ProjectCreationSheetFlow.show(context, ref),
         icon: const Icon(Icons.add_rounded),
         label: Text(atBaseLimit ? 'Add Extra Project (₹$kExtraProjectPriceInr)' : 'New project'),
       ),
@@ -73,7 +74,7 @@ class _ProjectsListScreenState extends ConsumerState<ProjectsListScreen> {
               title: _search.isEmpty && _status == null ? 'No projects yet' : 'No matching projects',
               message: 'Create a project for each client or brand you manage.',
               actionLabel: 'New project',
-              onAction: () => context.push('/projects/new'),
+              onAction: () => ProjectCreationSheetFlow.show(context, ref),
             ),
             builder: (list) => RefreshIndicator(
               onRefresh: () async => ref.invalidate(projectListProvider(filter)),
@@ -114,6 +115,14 @@ class _ProjectCard extends ConsumerWidget {
               child: GestureDetector(
                 onTap: () => context.push('/billing'),
                 child: StatusChip(label: 'Paused · Pay ₹$kExtraProjectPriceInr', color: AppTheme.warning),
+              ),
+            )
+          else if (project.needsSetupCompletion)
+            Padding(
+              padding: const EdgeInsets.only(right: 6),
+              child: StatusChip(
+                label: 'Setup step ${project.pendingSetupStep}/3',
+                color: AppTheme.warning,
               ),
             )
           else if (isActive)

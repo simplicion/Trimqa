@@ -522,6 +522,95 @@ export function createCloudAiRouter(deps: CloudAiRouterDeps = {}): Router {
         }
     });
 
+    // POST /api/v1/social-media/ai/carousel-templates/:id/favorite — toggle favorite status on a carousel template for a project.
+    router.post('/carousel-templates/:id/favorite', async (req: Request, res: Response) => {
+        try {
+            const userId = (req as any).user?.id;
+            if (!userId) return res.status(401).json({ success: false, code: 'UNAUTHORIZED', error: 'Authentication required' });
+            const projectId = String(req.body?.projectId || req.query.projectId || '').trim();
+            const tplId = String(req.params.id);
+            const db = prisma as any;
+            const custom = await db.carouselTemplate?.findFirst?.({
+                where: { id: tplId, userId, ...(projectId ? { projectId } : {}) },
+            }).catch(() => null);
+            if (custom) {
+                const nextFav = typeof req.body?.favorite === 'boolean' ? req.body.favorite : !custom.isFavorite;
+                await db.carouselTemplate.update({ where: { id: custom.id }, data: { isFavorite: nextFav } });
+                return res.json({ success: true, templateId: tplId, isFavorite: nextFav });
+            }
+            const skillRow = await db.videoAgentSkill?.findFirst?.({
+                where: { id: tplId, userId, category: 'carousel_template', ...(projectId ? { projectId } : {}) },
+            }).catch(() => null);
+            if (!skillRow) return res.status(404).json({ success: false, code: 'NOT_FOUND', error: 'Template not found' });
+            const nextFav = typeof req.body?.favorite === 'boolean' ? req.body.favorite : true;
+            if (projectId && db.agentMemory?.upsert) {
+                await db.agentMemory.upsert({
+                    where: { userId_projectId_kind_key: { userId, projectId, kind: 'preference', key: `carousel:fav:${tplId}` } },
+                    create: {
+                        userId, projectId, kind: 'preference', scope: 'creative',
+                        key: `carousel:fav:${tplId}`,
+                        text: nextFav ? `Favorite carousel template ${tplId}` : `Unfavorited ${tplId}`,
+                        payload: { templateId: tplId, favorite: nextFav },
+                    },
+                    update: {
+                        text: nextFav ? `Favorite carousel template ${tplId}` : `Unfavorited ${tplId}`,
+                        payload: { templateId: tplId, favorite: nextFav },
+                    },
+                }).catch(() => {});
+            }
+            return res.json({ success: true, templateId: tplId, isFavorite: nextFav });
+        } catch (err) {
+            return sendRouteError(res, err, 'cloud-ai-carousel-template-favorite');
+        }
+    });
+
+    // PATCH /api/v1/social-media/ai/carousel-templates/:id — update custom template name/prompt/spec.
+    router.patch('/carousel-templates/:id', async (req: Request, res: Response) => {
+        try {
+            const userId = (req as any).user?.id;
+            if (!userId) return res.status(401).json({ success: false, code: 'UNAUTHORIZED', error: 'Authentication required' });
+            const tplId = String(req.params.id);
+            const db = prisma as any;
+            const custom = await db.carouselTemplate?.findFirst?.({ where: { id: tplId, userId } }).catch(() => null);
+            if (custom) {
+                const data: Record<string, any> = {};
+                if (typeof req.body?.name === 'string' && req.body.name.trim().length >= 2) data.name = req.body.name.trim().slice(0, 80);
+                if (typeof req.body?.prompt === 'string') data.promptText = req.body.prompt.trim().slice(0, 1000);
+                if (typeof req.body?.isFavorite === 'boolean') data.isFavorite = req.body.isFavorite;
+                const updated = await db.carouselTemplate.update({ where: { id: custom.id }, data });
+                return res.json({ success: true, template: updated });
+            }
+            const existing = await db.videoAgentSkill?.findFirst?.({
+                where: { id: tplId, userId, category: 'carousel_template' },
+            }).catch(() => null);
+            if (!existing) return res.status(404).json({ success: false, code: 'NOT_FOUND', error: 'Template not found' });
+            const data: Record<string, any> = {};
+            if (typeof req.body?.name === 'string' && req.body.name.trim().length >= 2) data.name = req.body.name.trim().slice(0, 80);
+            if (typeof req.body?.prompt === 'string') data.description = req.body.prompt.trim().slice(0, 600);
+            if (req.body?.designSpec && typeof req.body.designSpec === 'object') data.instructionsMd = JSON.stringify(req.body.designSpec);
+            const updated = await db.videoAgentSkill.update({ where: { id: existing.id }, data });
+            return res.json({ success: true, template: { id: String(updated.id), name: String(updated.name), prompt: String(updated.description || '') } });
+        } catch (err) {
+            return sendRouteError(res, err, 'cloud-ai-carousel-template-patch');
+        }
+    });
+
+    // GET /api/v1/social-media/ai/carousel-templates/sessions/:sessionId — poll a carousel render/build session scoped by user.
+    router.get('/carousel-templates/sessions/:sessionId', async (req: Request, res: Response) => {
+        try {
+            const userId = (req as any).user?.id;
+            if (!userId) return res.status(401).json({ success: false, code: 'UNAUTHORIZED', error: 'Authentication required' });
+            const db = prisma as any;
+            const session = await db.carouselRenderSession?.findFirst?.({
+                where: { id: String(req.params.sessionId), userId },
+            }).catch(() => null);
+            if (!session) return res.status(404).json({ success: false, code: 'NOT_FOUND', error: 'Carousel session not found' });
+            return res.json({ success: true, session });
+        } catch (err) {
+            return sendRouteError(res, err, 'cloud-ai-carousel-session-get');
+        }
+    });
+
     // DELETE /api/v1/social-media/ai/carousel-templates/:id — delete a user's saved custom carousel template.
     router.delete('/carousel-templates/:id', async (req: Request, res: Response) => {
         try {

@@ -18,7 +18,7 @@ import {
     resolveSocialUrl,
 } from '@workspace/video-engine-runtime';
 import { deleteObjectFromR2, isR2Configured, streamFileToR2 } from '../storage/r2-storage';
-import { sendPushToUser } from '../push/fcm.service';
+import { NotificationService } from '../notifications/notification.service';
 import { redis } from '../../config/redis';
 
 export type UrlImportStatus = 'queued' | 'downloading' | 'processing' | 'completed' | 'failed';
@@ -710,25 +710,15 @@ export class LibraryUrlImportService {
         const notifyFn =
             deps.notify ??
             (async (n) => {
-                try {
-                    if (typeof db.notification?.create === 'function') {
-                        await db.notification.create({
-                            data: {
-                                userId: n.userId,
-                                projectId: n.projectId,
-                                type: 'library_import',
-                                title: n.title.slice(0, 180),
-                                message: n.body.slice(0, 1000),
-                                link: '/library',
-                            },
-                        });
-                    }
-                } catch {}
-                await sendPushToUser({
+                await NotificationService.dispatch({
                     userId: n.userId,
-                    title: n.title,
-                    body: n.body,
-                    data: { type: 'library_import', route: '/library', ...(n.data || {}) },
+                    projectId: n.projectId,
+                    type: 'library_import',
+                    title: n.title.slice(0, 180),
+                    message: n.body.slice(0, 1000),
+                    route: '/library',
+                    link: '/library',
+                    data: n.data || {},
                 }).catch(() => null);
             });
 

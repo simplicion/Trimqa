@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -6,7 +8,9 @@ import 'package:url_launcher/url_launcher.dart';
 
 import '../../core/config/app_config.dart';
 import '../../core/providers.dart';
+import '../../core/routing/app_router.dart';
 import '../../core/services/active_tasks_service.dart';
+import '../../core/services/install_referrer_service.dart';
 import '../../core/state/optimistic_ui.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/theme/theme_provider.dart';
@@ -25,12 +29,14 @@ import '../command_center/channel_analytics_sheet.dart';
 import '../common/feature_lock_view.dart';
 import '../manager/manager_copilot_sheet.dart';
 import '../posts/post_providers.dart';
+import '../projects/new_project_sheets.dart';
 import '../projects/project_provider.dart';
 import '../projects/project_switcher.dart';
 import '../shared_content/shared_content_screen.dart';
 import '../trend_lab/trend_lab_sheet.dart';
 import '../video_agent/providers/video_agent_providers.dart';
 import '../video_agent/widgets/cli_agents_sheet.dart';
+import '../welcome_tour/welcome_tour_controller.dart';
 import 'home_upcoming_calendar.dart';
 
 /// One entry per web workspace tab (`/social-projects/:id?tab=`), plus mobile extras.
@@ -50,13 +56,13 @@ class ProjectSection {
       switch (tab) {
         'content' => const ProjectSection(
           'content',
-          'Content & Publishing',
+          'Content',
           Icons.view_list_rounded,
         ),
         'publishing' => const ProjectSection(
           'publishing',
-          'Content & Publishing',
-          Icons.send_rounded,
+          'Content',
+          Icons.view_list_rounded,
         ),
         'brand' => const ProjectSection(
           'brand',
@@ -83,6 +89,7 @@ PreferredSizeWidget workspaceAppBar(
   BuildContext context,
   WidgetRef ref, {
   List<Widget> actions = const [],
+  Key? profileAvatarKey,
 }) {
   return AppBar(
     centerTitle: false,
@@ -122,6 +129,7 @@ PreferredSizeWidget workspaceAppBar(
                 customBorder: const CircleBorder(),
                 onTap: () => showProfileAndAccountsSheet(context, ref),
                 child: Padding(
+                  key: profileAvatarKey,
                   padding: const EdgeInsets.all(6),
                   child: Container(
                     width: 28,
@@ -169,8 +177,8 @@ PreferredSizeWidget workspaceAppBar(
   );
 }
 
-/// Bottom sheet displaying the logged-in user profile, active plan, guide link,
-/// inline theme toggle icons, live sync status, and workspace navigation options.
+/// Compact, corporate, text-first Profile bottom sheet displaying account details,
+/// theme/guide text controls, subscription status, workspace navigation, sync status, and Sign out.
 void showProfileAndAccountsSheet(BuildContext context, WidgetRef ref) {
   showModalBottomSheet(
     context: context,
@@ -191,8 +199,11 @@ void showProfileAndAccountsSheet(BuildContext context, WidgetRef ref) {
                   MediaQuery.of(sheetContext).platformBrightness ==
                       Brightness.dark);
           final sheetBg = isDark
-              ? const Color(0xFF18181B)
+              ? const Color(0xFF141417)
               : const Color(0xFFFFFFFF);
+          final sheetCardBg = isDark
+              ? const Color(0xFF1B1B20)
+              : const Color(0xFFFAFAFC);
           final sheetText = isDark
               ? const Color(0xFFFAFAFA)
               : const Color(0xFF09090B);
@@ -203,8 +214,8 @@ void showProfileAndAccountsSheet(BuildContext context, WidgetRef ref) {
               ? const Color(0xFF27272A)
               : const Color(0xFFE4E4E7);
           final sheetChipBg = isDark
-              ? const Color(0xFF121214)
-              : const Color(0xFFF4F4F5);
+              ? const Color(0xFF222228)
+              : const Color(0xFFF1F1F4);
           final userName = (session?.user.name ?? '').trim();
           final userEmail = (session?.user.email ?? '').trim();
           final initial = userName.isNotEmpty
@@ -216,57 +227,58 @@ void showProfileAndAccountsSheet(BuildContext context, WidgetRef ref) {
             color: sheetBg,
             shape: RoundedRectangleBorder(
               borderRadius: const BorderRadius.vertical(
-                top: Radius.circular(20),
+                top: Radius.circular(18),
               ),
               side: BorderSide(color: sheetBorder),
             ),
             child: SafeArea(
               child: SingleChildScrollView(
-                padding: const EdgeInsets.fromLTRB(20, 12, 20, 24),
+                padding: const EdgeInsets.fromLTRB(16, 10, 16, 18),
                 child: Column(
                   mainAxisSize: MainAxisSize.min,
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
                     Center(
                       child: Container(
-                        width: 40,
-                        height: 4,
+                        width: 34,
+                        height: 3.5,
                         decoration: BoxDecoration(
                           color: sheetBorder,
                           borderRadius: AppRadius.pillAll,
                         ),
                       ),
                     ),
-                    const SizedBox(height: 16),
+                    const SizedBox(height: 12),
 
-                    // Profile Header: avatar initial + full user name/email + info + single theme toggle
+                    // Compact Corporate Header (icon-free text actions for Guide & Theme)
                     Row(
                       children: [
                         Container(
-                          width: 48,
-                          height: 48,
+                          width: 36,
+                          height: 36,
                           decoration: BoxDecoration(
-                            shape: BoxShape.circle,
+                            borderRadius: BorderRadius.circular(10),
                             color: AppTheme.primary,
                           ),
                           alignment: Alignment.center,
                           child:
                               session?.user.imageUrl != null &&
                                   session!.user.imageUrl!.isNotEmpty
-                              ? ClipOval(
+                              ? ClipRRect(
+                                  borderRadius: BorderRadius.circular(10),
                                   child: Image.network(
                                     session.user.imageUrl!,
-                                    cacheWidth: 240,
-                                    width: 48,
-                                    height: 48,
+                                    cacheWidth: 160,
+                                    width: 36,
+                                    height: 36,
                                     fit: BoxFit.cover,
                                     errorBuilder:
                                         (context, error, stackTrace) => Text(
                                           initial,
                                           style: const TextStyle(
                                             color: Colors.white,
-                                            fontWeight: FontWeight.bold,
-                                            fontSize: 19,
+                                            fontWeight: FontWeight.w700,
+                                            fontSize: 15,
                                           ),
                                         ),
                                   ),
@@ -275,12 +287,12 @@ void showProfileAndAccountsSheet(BuildContext context, WidgetRef ref) {
                                   initial,
                                   style: const TextStyle(
                                     color: Colors.white,
-                                    fontWeight: FontWeight.bold,
-                                    fontSize: 19,
+                                    fontWeight: FontWeight.w700,
+                                    fontSize: 15,
                                   ),
                                 ),
                         ),
-                        const SizedBox(width: 12),
+                        const SizedBox(width: 10),
                         Expanded(
                           child: Column(
                             crossAxisAlignment: CrossAxisAlignment.start,
@@ -288,77 +300,76 @@ void showProfileAndAccountsSheet(BuildContext context, WidgetRef ref) {
                               Text(
                                 userName.isNotEmpty ? userName : 'Account',
                                 style: TextStyle(
-                                  fontSize: 16.5,
+                                  fontSize: 14.5,
                                   fontWeight: FontWeight.w700,
+                                  letterSpacing: -0.2,
                                   color: sheetText,
                                 ),
-                                maxLines: 2,
+                                maxLines: 1,
                                 overflow: TextOverflow.ellipsis,
                               ),
-                              if (userEmail.isNotEmpty) ...[
-                                const SizedBox(height: 2),
+                              if (userEmail.isNotEmpty)
                                 Text(
                                   userEmail,
                                   style: TextStyle(
-                                    fontSize: 12,
+                                    fontSize: 11,
                                     color: sheetSub,
                                   ),
                                   maxLines: 1,
                                   overflow: TextOverflow.ellipsis,
                                 ),
-                              ],
                             ],
                           ),
                         ),
-                        IconButton(
+                        const SizedBox(width: 8),
+                        _HeaderTextPill(
                           key: const Key('profile.moreInfo'),
                           tooltip: 'More Info & Guide',
-                          icon: Icon(
-                            Icons.info_outline_rounded,
-                            size: 21,
-                            color: sheetSub,
-                          ),
-                          onPressed: () {
+                          label: 'Guide',
+                          borderColor: sheetBorder,
+                          fillColor: sheetCardBg,
+                          textColor: sheetText,
+                          onTap: () {
                             Navigator.of(sheetContext).pop();
                             context.push('/more-info');
                           },
                         ),
-                        IconButton(
+                        const SizedBox(width: 6),
+                        _HeaderTextPill(
                           key: const Key('profile.theme.toggle'),
                           tooltip: isDark
                               ? 'Switch to light mode'
                               : 'Switch to dark mode',
-                          icon: Icon(
-                            isDark
-                                ? Icons.light_mode_rounded
-                                : Icons.dark_mode_rounded,
-                            size: 21,
-                            color: isDark ? AppTheme.warning : AppTheme.primary,
-                          ),
-                          onPressed: () => sheetRef
+                          label: isDark ? 'Light' : 'Dark',
+                          borderColor: sheetBorder,
+                          fillColor: sheetCardBg,
+                          textColor: sheetText,
+                          onTap: () => sheetRef
                               .read(themeModeProvider.notifier)
                               .setThemeMode(nextMode),
                         ),
                       ],
                     ),
 
-                    const SizedBox(height: 14),
-                    Divider(color: sheetBorder, height: 1),
-                    const SizedBox(height: 10),
+                    const SizedBox(height: 12),
+                    _ProfileSectionLabel(text: 'SUBSCRIPTION', color: sheetSub),
+                    const SizedBox(height: 5),
 
-                    // Current Creator Plan Card (replaces standalone Settings screen)
+                    // Subscription / Free Trial Card (icon-free text layout)
                     Builder(
                       builder: (_) {
                         final billing = session?.entitlement.creatorBilling;
                         String planTitle = 'No Active Plan';
                         String badgeText = 'Subscribe';
+                        String actionLabel = 'Upgrade';
                         Color badgeColor = AppTheme.warning;
-                        String planSub = 'Tap to choose custom days or ₹1,499/mo';
+                        String planSub = 'Choose custom days or ₹1,499/mo';
                         if (billing?.hasActiveSubscription == true) {
                           planTitle = 'Monthly Plan';
                           badgeText = billing!.cancelAtPeriodEnd
                               ? 'Cancelled'
                               : '₹1,499/mo';
+                          actionLabel = 'Manage';
                           badgeColor = billing.cancelAtPeriodEnd
                               ? AppTheme.warning
                               : AppTheme.success;
@@ -369,6 +380,7 @@ void showProfileAndAccountsSheet(BuildContext context, WidgetRef ref) {
                         } else if (billing?.hasActivePass == true) {
                           planTitle = 'Daily Pass';
                           badgeText = '${billing!.passDaysRemaining}d left';
+                          actionLabel = 'Manage';
                           badgeColor = billing.cancelAtPeriodEnd
                               ? AppTheme.warning
                               : AppTheme.primary;
@@ -380,221 +392,313 @@ void showProfileAndAccountsSheet(BuildContext context, WidgetRef ref) {
                             (billing?.trialDaysRemaining ?? 0) > 0) {
                           planTitle = 'Free Trial';
                           badgeText = '${billing!.trialDaysRemaining}d left';
+                          actionLabel = 'Upgrade';
                           badgeColor = AppTheme.warning;
                           planSub = 'Tap to upgrade or add custom days';
                         }
-                        return Material(
-                          key: const Key('profile.planTile'),
-                          color: Colors.transparent,
-                          child: ListTile(
-                            contentPadding: const EdgeInsets.symmetric(
-                              horizontal: 4,
-                              vertical: 2,
-                            ),
-                            leading: Container(
-                              width: 38,
-                              height: 38,
-                              decoration: AppDecorations.iconBadge(
-                                badgeColor,
-                                radius: 10,
-                              ),
-                              child: Icon(
-                                Icons.workspace_premium_rounded,
-                                color: badgeColor,
-                                size: 20,
-                              ),
-                            ),
-                            title: Row(
-                              children: [
-                                Flexible(
-                                  child: Text(
-                                    planTitle,
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: TextStyle(
-                                      fontWeight: FontWeight.w600,
-                                      fontSize: 14,
-                                      color: sheetText,
+                        return Container(
+                          decoration: BoxDecoration(
+                            color: sheetCardBg,
+                            borderRadius: BorderRadius.circular(10),
+                            border: Border.all(color: sheetBorder),
+                          ),
+                          clipBehavior: Clip.antiAlias,
+                          child: Material(
+                            key: const Key('profile.planTile'),
+                            color: Colors.transparent,
+                            child: InkWell(
+                              onTap: () {
+                                Navigator.of(sheetContext).pop();
+                                Navigator.of(context).push(
+                                  MaterialPageRoute(
+                                    builder: (_) => const FeatureLockView(),
+                                  ),
+                                );
+                              },
+                              child: Padding(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 12,
+                                  vertical: 9,
+                                ),
+                                child: Row(
+                                  children: [
+                                    Expanded(
+                                      child: Column(
+                                        crossAxisAlignment: CrossAxisAlignment.start,
+                                        children: [
+                                          Row(
+                                            children: [
+                                              Flexible(
+                                                child: Text(
+                                                  planTitle,
+                                                  maxLines: 1,
+                                                  overflow: TextOverflow.ellipsis,
+                                                  style: TextStyle(
+                                                    fontWeight: FontWeight.w600,
+                                                    fontSize: 13,
+                                                    color: sheetText,
+                                                  ),
+                                                ),
+                                              ),
+                                              const SizedBox(width: 7),
+                                              Container(
+                                                padding: const EdgeInsets.symmetric(
+                                                  horizontal: 7,
+                                                  vertical: 1.5,
+                                                ),
+                                                decoration: AppDecorations.statusBanner(
+                                                  badgeColor,
+                                                  radius: 999,
+                                                ),
+                                                child: Text(
+                                                  badgeText,
+                                                  style: TextStyle(
+                                                    color: badgeColor,
+                                                    fontSize: 10,
+                                                    fontWeight: FontWeight.w700,
+                                                  ),
+                                                ),
+                                              ),
+                                            ],
+                                          ),
+                                          const SizedBox(height: 2),
+                                          Text(
+                                            planSub,
+                                            maxLines: 1,
+                                            overflow: TextOverflow.ellipsis,
+                                            style: TextStyle(
+                                              fontSize: 11,
+                                              color: sheetSub,
+                                            ),
+                                          ),
+                                        ],
+                                      ),
                                     ),
-                                  ),
-                                ),
-                                const SizedBox(width: 8),
-                                Container(
-                                  padding: const EdgeInsets.symmetric(
-                                    horizontal: 8,
-                                    vertical: 2,
-                                  ),
-                                  decoration: AppDecorations.statusBanner(
-                                    badgeColor,
-                                    radius: 999,
-                                  ),
-                                  child: Text(
-                                    badgeText,
-                                    style: TextStyle(
-                                      color: badgeColor,
-                                      fontSize: 10.5,
-                                      fontWeight: FontWeight.w700,
+                                    const SizedBox(width: 10),
+                                    Text(
+                                      actionLabel,
+                                      style: TextStyle(
+                                        fontSize: 11.5,
+                                        fontWeight: FontWeight.w600,
+                                        color: sheetSub,
+                                      ),
                                     ),
-                                  ),
+                                  ],
                                 ),
-                              ],
+                              ),
                             ),
-                            subtitle: Text(
-                              planSub,
-                              style: TextStyle(fontSize: 11.5, color: sheetSub),
-                            ),
-                            trailing: Icon(
-                              Icons.chevron_right_rounded,
-                              size: 20,
-                              color: sheetSub,
-                            ),
-                            onTap: () {
-                              Navigator.of(sheetContext).pop();
-                              Navigator.of(context).push(
-                                MaterialPageRoute(
-                                  builder: (_) => const FeatureLockView(),
-                                ),
-                              );
-                            },
                           ),
                         );
                       },
                     ),
 
-                    if (project != null) ...[
-                      Material(
-                        color: Colors.transparent,
-                        child: ListTile(
-                          contentPadding: const EdgeInsets.symmetric(
-                            horizontal: 4,
-                            vertical: 2,
-                          ),
-                          leading: Container(
-                            width: 38,
-                            height: 38,
-                            decoration: AppDecorations.iconBadge(
-                              AppTheme.primary,
-                              radius: 10,
-                            ),
-                            child: Icon(
-                              Icons.hub_rounded,
-                              color: AppTheme.primary,
-                              size: 20,
-                            ),
-                          ),
-                          title: Text(
-                            'Social Accounts',
-                            style: TextStyle(
-                              fontWeight: FontWeight.w600,
-                              fontSize: 14,
-                              color: sheetText,
-                            ),
-                          ),
-                          subtitle: Text(
-                            '${socialAccounts.length} ${socialAccounts.length == 1 ? 'social account' : 'social accounts'} connected',
-                            style: TextStyle(fontSize: 11.5, color: sheetSub),
-                          ),
-                          trailing: Row(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              Container(
+                    const SizedBox(height: 11),
+                    _ProfileSectionLabel(text: 'WORKSPACE', color: sheetSub),
+                    const SizedBox(height: 5),
+
+                    // Grouped Corporate Navigation Card (zero icons)
+                    Container(
+                      decoration: BoxDecoration(
+                        color: sheetCardBg,
+                        borderRadius: BorderRadius.circular(10),
+                        border: Border.all(color: sheetBorder),
+                      ),
+                      clipBehavior: Clip.antiAlias,
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          if (project != null) ...[
+                            _ProfileSheetTile(
+                              title: 'Social Accounts',
+                              subtitle:
+                                  '${socialAccounts.length} ${socialAccounts.length == 1 ? 'account' : 'accounts'} linked',
+                              textColor: sheetText,
+                              subColor: sheetSub,
+                              trailing: Container(
                                 padding: const EdgeInsets.symmetric(
-                                  horizontal: 8,
-                                  vertical: 3,
+                                  horizontal: 7,
+                                  vertical: 2,
                                 ),
                                 decoration: AppDecorations.card(
                                   color: sheetChipBg,
-                                  radius: 999,
+                                  radius: 6,
                                 ),
                                 child: Text(
                                   '${socialAccounts.length}',
                                   style: TextStyle(
-                                    fontSize: 12,
+                                    fontSize: 11.5,
                                     fontWeight: FontWeight.w700,
                                     color: sheetText,
                                   ),
                                 ),
                               ),
-                              const SizedBox(width: 4),
-                              Icon(
-                                Icons.chevron_right_rounded,
-                                size: 20,
-                                color: sheetSub,
-                              ),
-                            ],
+                              onTap: () {
+                                Navigator.of(sheetContext).pop();
+                                context.push('/projects/${project.id}/accounts');
+                              },
+                            ),
+                            Divider(height: 1, thickness: 1, color: sheetBorder),
+                            _ProfileSheetTile(
+                              title: 'Identity',
+                              subtitle:
+                                  'Brand voice, tone & guidelines · ${project.name}',
+                              textColor: sheetText,
+                              subColor: sheetSub,
+                              trailingLabel: 'Edit',
+                              onTap: () {
+                                Navigator.of(sheetContext).pop();
+                                context.push('/projects/${project.id}/brand');
+                              },
+                            ),
+                            Divider(height: 1, thickness: 1, color: sheetBorder),
+                          ],
+                          Consumer(
+                            builder: (ctx, tileRef, _) {
+                              final cliSnap = tileRef
+                                  .watch(videoAgentAccountsProvider)
+                                  .valueOrNull;
+                              final totalCount = cliSnap?.accounts.length ?? 9;
+                              final connectedCount =
+                                  cliSnap?.accounts
+                                      .where((a) => a.connected)
+                                      .length ??
+                                  0;
+                              final cliSub = cliSnap == null
+                                  ? 'Connect AI engines (Antigravity, Claude, Codex...)'
+                                  : (connectedCount == 0
+                                        ? '0 of $totalCount connected · Link free AI CLI'
+                                        : '$connectedCount of $totalCount connected · Auto-failover on');
+                              return _ProfileSheetTile(
+                                key: const Key('profile.configureCliAgents'),
+                                title: 'Configure CLI Agents',
+                                subtitle: cliSub,
+                                textColor: sheetText,
+                                subColor: sheetSub,
+                                trailing: Container(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 7,
+                                    vertical: 2,
+                                  ),
+                                  decoration: AppDecorations.card(
+                                    color: sheetChipBg,
+                                    radius: 6,
+                                  ),
+                                  child: Text(
+                                    '$connectedCount/$totalCount',
+                                    style: TextStyle(
+                                      fontSize: 11,
+                                      fontWeight: FontWeight.w700,
+                                      color: sheetText,
+                                    ),
+                                  ),
+                                ),
+                                onTap: () {
+                                  Navigator.of(sheetContext).pop();
+                                  CliAgentsManagerSheet.showManager(
+                                    context,
+                                    projectId: project?.id,
+                                  );
+                                },
+                              );
+                            },
                           ),
-                          onTap: () {
-                            Navigator.of(sheetContext).pop();
-                            context.push('/projects/${project.id}/accounts');
-                          },
+                          Divider(height: 1, thickness: 1, color: sheetBorder),
+                          _ProfileSheetTile(
+                            title: 'Recent Activity',
+                            subtitle: 'Posts, renders, calendars & updates',
+                            textColor: sheetText,
+                            subColor: sheetSub,
+                            trailingLabel: 'View',
+                            onTap: () {
+                              Navigator.of(sheetContext).pop();
+                              final pid = project?.id;
+                              context.push(
+                                pid != null ? '/activity?projectId=$pid' : '/activity',
+                              );
+                            },
+                          ),
+                          Divider(height: 1, thickness: 1, color: sheetBorder),
+                          _ProfileSheetTile(
+                            key: const Key('profile.inviteCreators'),
+                            title: 'Invite Creators',
+                            subtitle: 'Share Trimqa app link with your team or friends',
+                            textColor: sheetText,
+                            subColor: sheetSub,
+                            trailingLabel: 'Share',
+                            onTap: () {
+                              Navigator.of(sheetContext).pop();
+                              ShareLinkHelper.shareTarget(
+                                context: context,
+                                ref: ref,
+                                targetType: 'creator_invite',
+                                targetId: project?.id ?? 'trimqa',
+                                title: 'Create 2D animations & automate socials on Trimqa',
+                                subtitle: 'Turn scripts, reels & trends into studio posts — try 3 days free.',
+                                fallbackShareText:
+                                    'Create 2D animations & automate socials on Trimqa: https://play.google.com/store/apps/details?id=$kTrimqaPackageId',
+                              );
+                            },
+                          ),
+                        ],
+                      ),
+                    ),
+
+                    const SizedBox(height: 11),
+                    _ProfileSectionLabel(text: 'SYSTEM', color: sheetSub),
+                    const SizedBox(height: 5),
+
+                    InlineSyncStatusSection(
+                      compactTextOnly: true,
+                      cardColor: sheetCardBg,
+                      borderColor: sheetBorder,
+                      textColor: sheetText,
+                      subColor: sheetSub,
+                    ),
+
+                    const SizedBox(height: 10),
+                    Container(
+                      decoration: BoxDecoration(
+                        color: AppTheme.error.withValues(alpha: isDark ? 0.09 : 0.05),
+                        borderRadius: BorderRadius.circular(10),
+                        border: Border.all(
+                          color: AppTheme.error.withValues(alpha: 0.25),
                         ),
                       ),
-                      _ProfileSheetTile(
-                        icon: Icons.badge_rounded,
-                        iconColor: AppTheme.accentBlue,
-                        title: 'Identity',
-                        subtitle:
-                            'Brand voice, tone & identity guidelines for ${project.name}',
-                        onTap: () {
-                          Navigator.of(sheetContext).pop();
-                          context.push('/projects/${project.id}/brand');
-                        },
-                      ),
-                    ],
-                    Consumer(
-                      builder: (ctx, tileRef, _) {
-                        final cliSnap = tileRef.watch(videoAgentAccountsProvider).valueOrNull;
-                        final totalCount = cliSnap?.accounts.length ?? 9;
-                        final connectedCount = cliSnap?.accounts.where((a) => a.connected).length ?? 0;
-                        final cliSub = cliSnap == null
-                            ? 'Connect & search AI engines (Antigravity, Claude, Codex, Kilo, Copilot...)'
-                            : (connectedCount == 0
-                                ? '0 of $totalCount connected · Tap to link free AI CLI'
-                                : '$connectedCount of $totalCount connected · Auto-failover on');
-                        return _ProfileSheetTile(
-                          key: const Key('profile.configureCliAgents'),
-                          icon: Icons.hub_rounded,
-                          iconColor: AppTheme.primary,
-                          title: 'Configure CLI Agents',
-                          subtitle: cliSub,
-                          onTap: () {
+                      clipBehavior: Clip.antiAlias,
+                      child: Material(
+                        color: Colors.transparent,
+                        child: InkWell(
+                          onTap: () async {
+                            final notifier = ref.read(sessionProvider.notifier);
                             Navigator.of(sheetContext).pop();
-                            CliAgentsManagerSheet.showManager(context, projectId: project?.id);
+                            final ok = await confirm(
+                              context,
+                              title: 'Sign out?',
+                              message:
+                                  'Queued offline changes stay on this device until you sign back in.',
+                              action: 'Sign out',
+                            );
+                            if (ok) await notifier.logout();
                           },
-                        );
-                      },
-                    ),
-                    _ProfileSheetTile(
-                      icon: Icons.history_rounded,
-                      iconColor: AppTheme.accent,
-                      title: 'Recent Activity',
-                      subtitle: 'Timeline of posts, renders, calendars & updates',
-                      onTap: () {
-                        Navigator.of(sheetContext).pop();
-                        final pid = project?.id;
-                        context.push(pid != null ? '/activity?projectId=$pid' : '/activity');
-                      },
-                    ),
-                    const SizedBox(height: 8),
-                    const InlineSyncStatusSection(),
-                    const SizedBox(height: 10),
-                    _ProfileSheetTile(
-                      icon: Icons.logout_rounded,
-                      iconColor: AppTheme.error,
-                      title: 'Sign out',
-                      titleColor: AppTheme.error,
-                      subtitle: '',
-                      onTap: () async {
-                        final notifier = ref.read(sessionProvider.notifier);
-                        Navigator.of(sheetContext).pop();
-                        final ok = await confirm(
-                          context,
-                          title: 'Sign out?',
-                          message: 'Queued offline changes stay on this device until you sign back in.',
-                          action: 'Sign out',
-                        );
-                        if (ok) await notifier.logout();
-                      },
+                          child: Padding(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 12,
+                              vertical: 10,
+                            ),
+                            child: Center(
+                              child: Text(
+                                'Sign out',
+                                style: TextStyle(
+                                  fontWeight: FontWeight.w600,
+                                  fontSize: 12.5,
+                                  color: AppTheme.error,
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
                     ),
                   ],
                 ),
@@ -607,57 +711,148 @@ void showProfileAndAccountsSheet(BuildContext context, WidgetRef ref) {
   );
 }
 
-class _ProfileSheetTile extends StatelessWidget {
-  const _ProfileSheetTile({
-    super.key,
-    required this.icon,
-    required this.iconColor,
-    required this.title,
-    required this.subtitle,
-    required this.onTap,
-    this.titleColor,
-  });
+class _ProfileSectionLabel extends StatelessWidget {
+  const _ProfileSectionLabel({required this.text, required this.color});
 
-  final IconData icon;
-  final Color iconColor;
-  final String title;
-  final String subtitle;
-  final VoidCallback onTap;
-  final Color? titleColor;
+  final String text;
+  final Color color;
 
   @override
   Widget build(BuildContext context) {
-    final cs = Theme.of(context).colorScheme;
-    return Material(
-      color: Colors.transparent,
-      child: ListTile(
-        contentPadding: const EdgeInsets.symmetric(horizontal: 4, vertical: 2),
-        leading: Container(
-          width: 38,
-          height: 38,
-          decoration: AppDecorations.iconBadge(iconColor, radius: 10),
-          child: Icon(icon, color: iconColor, size: 20),
+    return Padding(
+      padding: const EdgeInsets.only(left: 2),
+      child: Text(
+        text,
+        style: TextStyle(
+          fontSize: 10,
+          fontWeight: FontWeight.w700,
+          letterSpacing: 0.85,
+          color: color,
         ),
-        title: Text(
-          title,
-          style: TextStyle(
-            fontWeight: FontWeight.w600,
-            fontSize: 14,
-            color: titleColor ?? cs.onSurface,
+      ),
+    );
+  }
+}
+
+class _HeaderTextPill extends StatelessWidget {
+  const _HeaderTextPill({
+    super.key,
+    required this.tooltip,
+    required this.label,
+    required this.borderColor,
+    required this.fillColor,
+    required this.textColor,
+    required this.onTap,
+  });
+
+  final String tooltip;
+  final String label;
+  final Color borderColor;
+  final Color fillColor;
+  final Color textColor;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return Tooltip(
+      message: tooltip,
+      child: InkWell(
+        borderRadius: BorderRadius.circular(7),
+        onTap: onTap,
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+          decoration: BoxDecoration(
+            color: fillColor,
+            borderRadius: BorderRadius.circular(7),
+            border: Border.all(color: borderColor),
+          ),
+          child: Text(
+            label,
+            style: TextStyle(
+              fontSize: 11,
+              fontWeight: FontWeight.w600,
+              color: textColor,
+            ),
           ),
         ),
-        subtitle: subtitle.isEmpty
-            ? null
-            : Text(
-                subtitle,
-                style: TextStyle(fontSize: 11.5, color: cs.onSurfaceVariant),
-              ),
-        trailing: Icon(
-          Icons.chevron_right_rounded,
-          size: 20,
-          color: cs.onSurfaceVariant,
-        ),
+      ),
+    );
+  }
+}
+
+class _ProfileSheetTile extends StatelessWidget {
+  const _ProfileSheetTile({
+    super.key,
+    required this.title,
+    required this.subtitle,
+    required this.onTap,
+    required this.textColor,
+    required this.subColor,
+    this.trailingLabel,
+    this.trailing,
+  });
+
+  final String title;
+  final String subtitle;
+  final VoidCallback onTap;
+  final Color textColor;
+  final Color subColor;
+  final String? trailingLabel;
+  final Widget? trailing;
+
+  @override
+  Widget build(BuildContext context) {
+    return Material(
+      color: Colors.transparent,
+      child: InkWell(
         onTap: onTap,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
+          child: Row(
+            children: [
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      title,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontWeight: FontWeight.w600,
+                        fontSize: 13,
+                        color: textColor,
+                      ),
+                    ),
+                    if (subtitle.isNotEmpty) ...[
+                      const SizedBox(height: 1.5),
+                      Text(
+                        subtitle,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(fontSize: 11, color: subColor),
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+              if (trailing != null) ...[
+                const SizedBox(width: 8),
+                trailing!,
+              ] else if (trailingLabel != null) ...[
+                const SizedBox(width: 8),
+                Text(
+                  trailingLabel!,
+                  style: TextStyle(
+                    fontSize: 11.5,
+                    fontWeight: FontWeight.w600,
+                    color: subColor,
+                  ),
+                ),
+              ],
+            ],
+          ),
+        ),
       ),
     );
   }
@@ -670,8 +865,41 @@ class StudioDashboardScreen extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final active = ref.watch(activeProjectProvider);
+    final session = ref.watch(sessionProvider).valueOrNull;
+    final tourVisible = ref.watch(welcomeTourProvider).isVisible;
+    final anchors = ref.watch(tourAnchorsProvider);
+    if (active.hasValue && session != null) {
+      WidgetsBinding.instance.addPostFrameCallback((_) async {
+        if (!context.mounted) return;
+        await ref.read(welcomeTourProvider.notifier).maybeTriggerOnHomeEntry(
+              session,
+              hasPendingDeepLink: ref.read(pendingDeepLinkProvider) != null,
+            );
+        if (!context.mounted) return;
+        final activeState = ref.read(activeProjectProvider);
+        final activeProj = activeState.valueOrNull;
+        final isTourShowing = ref.read(welcomeTourProvider).isVisible;
+        if (!activeState.isLoading &&
+            activeProj != null &&
+            activeProj.needsSetupCompletion &&
+            !isTourShowing) {
+          unawaited(
+            ProjectSetupCompletionSheet.ensureShownIfNeeded(
+              context,
+              ref,
+              activeProj,
+              tourActive: isTourShowing,
+            ),
+          );
+        }
+      });
+    }
     return Scaffold(
-      appBar: workspaceAppBar(context, ref),
+      appBar: workspaceAppBar(
+        context,
+        ref,
+        profileAvatarKey: tourVisible ? anchors.profileSettingsKey : null,
+      ),
       body: active.when(
         // Page load: a skeleton, not a spinner (ui-architecture §5).
         loading: () => SingleChildScrollView(
@@ -688,7 +916,7 @@ class StudioDashboardScreen extends ConsumerWidget {
                 title: 'Create your first project',
                 message: 'A project holds one client or brand: its identity, channels, calendar, posts, reviews and inbox.',
                 actionLabel: 'New project',
-                onAction: () => context.push('/projects/new'),
+                onAction: () => ProjectCreationSheetFlow.show(context, ref),
               )
             : _Overview(project: project),
       ),
@@ -817,6 +1045,16 @@ class _OverviewState extends ConsumerState<_Overview> {
                   d.metrics['postsScheduledThisMonth'] ??
                   project.metrics.scheduledPosts;
               final postedThisMonth = d.metric('postsPublishedThisMonth');
+              final draftsCount = d.metric('postsDraftCount');
+              final failuresCount = d.metric('publishingFailures');
+              final deliveredDenominator = postedThisMonth + scheduledThisMonth;
+              final deliveredPct = deliveredDenominator == 0
+                  ? 0
+                  : (postedThisMonth / deliveredDenominator * 100).toInt();
+              final isEmptyCadence = scheduledThisMonth == 0 &&
+                  scheduledThisWeek == 0 &&
+                  postedThisMonth == 0 &&
+                  draftsCount == 0;
               final filteredAttention = d.attentionItems
                   .where(
                     (item) =>
@@ -896,165 +1134,77 @@ class _OverviewState extends ConsumerState<_Overview> {
 
                   // 1. Adaptive Connected Platform Reach, Followers & Views (or Connect Grid when 0 linked)
                   _buildCrossPlatformViewsCard(context, ref, project, now),
-                  const SizedBox(height: 10),
-
-                  // 2. Streamlined Monthly Cadence & Momentum Row (Posted MTD vs Scheduled Queue)
-                  Row(
-                    children: [
-                      Expanded(
-                        child: SectionCard(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 12,
-                            vertical: 12,
-                          ),
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Row(
-                                mainAxisAlignment:
-                                    MainAxisAlignment.spaceBetween,
-                                children: [
-                                  Icon(
-                                    Icons.rocket_launch_rounded,
-                                    color: AppTheme.success,
-                                    size: 20,
-                                  ),
-                                  Text(
-                                    '$postedThisMonth',
-                                    style: TextStyle(
-                                      fontSize: 20,
-                                      fontWeight: FontWeight.w800,
-                                      color: AppTheme.textPrimary,
-                                    ),
-                                  ),
-                                ],
-                              ),
-                              const SizedBox(height: 6),
-                              Text(
-                                'Posted this month',
-                                style: TextStyle(
-                                  fontSize: 11,
-                                  fontWeight: FontWeight.w700,
-                                  color: AppTheme.textPrimary,
-                                ),
-                              ),
-                              const SizedBox(height: 2),
-                              Text(
-                                '${d.metric('postsDraftCount')} drafts · Delivered MTD',
-                                style: TextStyle(
-                                  fontSize: 10,
-                                  color: AppTheme.textMuted,
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-                      ),
-                      const SizedBox(width: 8),
-                      Expanded(
-                        child: SectionCard(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 12,
-                            vertical: 12,
-                          ),
-                          onTap: _scrollToUpcoming,
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Row(
-                                mainAxisAlignment:
-                                    MainAxisAlignment.spaceBetween,
-                                children: [
-                                  Icon(
-                                    Icons.calendar_month_rounded,
-                                    color: AppTheme.accent,
-                                    size: 20,
-                                  ),
-                                  Text(
-                                    '$scheduledThisMonth',
-                                    style: TextStyle(
-                                      fontSize: 20,
-                                      fontWeight: FontWeight.w800,
-                                      color: AppTheme.textPrimary,
-                                    ),
-                                  ),
-                                ],
-                              ),
-                              const SizedBox(height: 6),
-                              Text(
-                                'Scheduled & Runway',
-                                style: TextStyle(
-                                  fontSize: 11,
-                                  fontWeight: FontWeight.w700,
-                                  color: AppTheme.textPrimary,
-                                ),
-                              ),
-                              const SizedBox(height: 2),
-                              Text(
-                                (scheduledThisMonth == 0 &&
-                                        scheduledThisWeek == 0 &&
-                                        postedThisMonth == 0)
-                                    ? 'No posts queued yet'
-                                    : 'This week: $scheduledThisWeek queued',
-                                style: TextStyle(
-                                  fontSize: 10,
-                                  color: AppTheme.textMuted,
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-                      ),
-                    ],
-                  ),
                   const SizedBox(height: 8),
-                  // Cadence Velocity Progress
-                  Container(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 12,
-                      vertical: 8,
-                    ),
-                    decoration: AppDecorations.card(
-                      color: AppTheme.surfaceElevated,
-                      borderColor: AppTheme.borderSubtle,
-                      radius: 10,
-                    ),
-                    child: Row(
-                      children: [
-                        Icon(
-                          Icons.trending_up_rounded,
-                          size: 14,
-                          color: AppTheme.accent,
-                        ),
-                        const SizedBox(width: 8),
-                        Expanded(
-                          child: Text(
-                            '$postedThisMonth delivered · $scheduledThisMonth in queue',
-                            style: TextStyle(
-                              fontSize: 10.5,
-                              fontWeight: FontWeight.w600,
-                              color: AppTheme.textSecondary,
-                            ),
-                            overflow: TextOverflow.ellipsis,
-                          ),
-                        ),
-                        Text(
-                          '${((postedThisMonth + scheduledThisMonth) == 0 ? 0 : (postedThisMonth / (postedThisMonth + scheduledThisMonth) * 100)).toInt()}% delivered',
-                          style: TextStyle(
-                            fontSize: 10,
-                            fontWeight: FontWeight.w700,
+
+                  // 2. Single Compact Delivery & Cadence Strip (no redundant double KPI boxes)
+                  InkWell(
+                    key: const Key('home.cadenceStrip'),
+                    onTap: _scrollToUpcoming,
+                    borderRadius: BorderRadius.circular(10),
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 12,
+                        vertical: 8,
+                      ),
+                      decoration: AppDecorations.card(
+                        color: AppTheme.surfaceElevated,
+                        borderColor: AppTheme.borderSubtle,
+                        radius: 10,
+                      ),
+                      child: Row(
+                        children: [
+                          Icon(
+                            Icons.trending_up_rounded,
+                            size: 14,
                             color: AppTheme.accent,
                           ),
-                        ),
-                      ],
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: Text(
+                              isEmptyCadence
+                                  ? 'No posts queued yet'
+                                  : '$postedThisMonth delivered · $scheduledThisMonth in queue · This week: $scheduledThisWeek${draftsCount > 0 ? ' · $draftsCount ${draftsCount == 1 ? 'draft' : 'drafts'}' : ''}',
+                              style: TextStyle(
+                                fontSize: 11,
+                                fontWeight: FontWeight.w600,
+                                color: AppTheme.textSecondary,
+                              ),
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          if (failuresCount > 0) ...[
+                            Text(
+                              '$failuresCount failed · ',
+                              style: TextStyle(
+                                fontSize: 10.5,
+                                fontWeight: FontWeight.w700,
+                                color: AppTheme.error,
+                              ),
+                            ),
+                          ],
+                          Text(
+                            '$deliveredPct% delivered',
+                            style: TextStyle(
+                              fontSize: 10.5,
+                              fontWeight: FontWeight.w700,
+                              color: AppTheme.accent,
+                            ),
+                          ),
+                        ],
+                      ),
                     ),
                   ),
                   const SizedBox(height: 10),
 
-                  // 3. Single Pinned AI Milestone Box (hidden when user has zero active milestones)
+                  // 3. Compact, Real-Data-Only Trimqa Platform Activity & Workspace Usage
+                  _buildPlatformUsageSection(context, ref, project, d),
+                  const SizedBox(height: 10),
+
+                  // 4. Single Pinned AI Milestone Box (hidden when user has zero active milestones)
                   _buildMilestonesBox(context, ref, project),
 
-                  // 4. Upcoming Content Section (inline month calendar + next 2 upcoming drops only)
+                  // 5. Upcoming Content Section (inline month calendar + next 2 upcoming drops only)
                   const SectionHeader('Upcoming content'),
                   HomeUpcomingCalendar(
                     key: _upcomingKey,
@@ -1069,6 +1219,158 @@ class _OverviewState extends ConsumerState<_Overview> {
           ),
         ],
       ),
+    );
+  }
+
+  void _goToShellBranch(BuildContext context, int branchIndex, String fallbackRoute) {
+    final shell = StatefulNavigationShell.maybeOf(context);
+    if (shell != null) {
+      shell.goBranch(branchIndex);
+    } else {
+      context.go(fallbackRoute);
+    }
+  }
+
+  Widget _buildPlatformUsageSection(
+    BuildContext context,
+    WidgetRef ref,
+    Project project,
+    ProjectDashboard dashboard,
+  ) {
+    final u = dashboard.platformUsage;
+    final unreadInbox = u.unreadConversations > 0
+        ? u.unreadConversations
+        : dashboard.metric('unreadInboxCount');
+    final autoPosted = dashboard.metric('autoPostedCount');
+    final manualPosted = dashboard.metric('manualPostsCount');
+
+    final engageSub = u.failedOrSkipped > 0
+        ? '${u.activeRules} rules · ${u.commentsLiked} likes · ${u.failedOrSkipped} failed'
+        : '${u.activeRules} active rules · ${u.commentsLiked} likes';
+    final coverageSuffix = u.calendarCoverageEnd != null
+        ? ' · to ${DateFormat.MMMd().format(u.calendarCoverageEnd!)}'
+        : '';
+    final productionSub = u.autoPostReviewCount > 0
+        ? '${u.calendarReadyPieces} ready · ${u.autoPostReviewCount} review'
+        : '${u.calendarReadyPieces} ready · ${u.autoPostActiveCount} auto$coverageSuffix';
+    final productionBadge = u.activeRenders > 0
+        ? '${u.activeRenders} live'
+        : (u.failedRenders > 0 ? '${u.failedRenders} failed' : null);
+    final productionBadgeColor = u.activeRenders > 0
+        ? AppTheme.success
+        : AppTheme.error;
+    final engineSub = u.cooldownEngines > 0
+        ? '${u.cooldownEngines} in cooldown · failover on'
+        : (u.connectedEngines == 0
+              ? 'Tap to connect free AI CLI'
+              : 'Auto-failover ready');
+
+    return Column(
+      key: const Key('home.platformUsageSection'),
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        const SectionHeader('Platform Activity & Usage'),
+        Row(
+          children: [
+            Expanded(
+              child: _CompactUsageTile(
+                key: const Key('home.usage.production'),
+                label: 'AI Production',
+                badge: productionBadge,
+                badgeColor: productionBadgeColor,
+                value:
+                    '${u.videosRendered} AI ${u.videosRendered == 1 ? 'video' : 'videos'}',
+                subtitle: productionSub,
+                onTap: () => _goToShellBranch(context, 4, '/studio'),
+              ),
+            ),
+            const SizedBox(width: 6),
+            Expanded(
+              child: _CompactUsageTile(
+                key: const Key('home.usage.engage'),
+                label: 'Engage & Auto-DM',
+                badge: u.activeRules > 0 ? '${u.activeRules} rules' : null,
+                badgeColor: AppTheme.primary,
+                value: '${u.dmsSent} DMs · ${u.publicRepliesSent} replies',
+                subtitle: engageSub,
+                onTap: () => context.push('/projects/${project.id}/engagement'),
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 6),
+        Row(
+          children: [
+            Expanded(
+              child: _CompactUsageTile(
+                key: const Key('home.usage.leads'),
+                label: 'Leads & Inbox',
+                badge: unreadInbox > 0 ? '$unreadInbox unread' : null,
+                badgeColor: AppTheme.warning,
+                value:
+                    '${u.leadsCaptured} ${u.leadsCaptured == 1 ? 'lead' : 'leads'}',
+                subtitle:
+                    '$unreadInbox unread DMs · ${u.leadsQualifiedOrConverted} qualified',
+                onTap: () => context.push('/projects/${project.id}/leads'),
+              ),
+            ),
+            const SizedBox(width: 6),
+            Expanded(
+              child: _CompactUsageTile(
+                key: const Key('home.usage.mix'),
+                label: 'Post Source & Mix',
+                value: '$autoPosted auto · $manualPosted manual',
+                subtitle:
+                    '${u.calendarReelsCount}R · ${u.calendarCarouselsCount}C · ${u.calendarTextCount}T planned',
+                onTap: () => _goToShellBranch(context, 1, '/planner'),
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 6),
+        SectionCard(
+          key: const Key('home.usage.resources'),
+          padding: EdgeInsets.zero,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              _CompactResourceRow(
+                key: const Key('home.usage.library'),
+                title: 'Cloud Library',
+                subtitle:
+                    '${u.projectVideos}v · ${u.projectImages}i · ${u.projectAudio}a · ${u.projectNotesScripts} notes${u.indexedEntries > 0 ? ' · ${u.indexedEntries} indexed' : ''}',
+                trailing:
+                    '${u.projectFiles} files · ${_formatBytesCompact(u.accountUsedBytes)} / ${_formatBytesCompact(u.accountQuotaBytes)}',
+                onTap: () => _goToShellBranch(context, 3, '/library'),
+              ),
+              Divider(height: 1, thickness: 1, color: AppTheme.borderSubtle),
+              _CompactResourceRow(
+                key: const Key('home.usage.engines'),
+                title: 'AI Engines',
+                subtitle: engineSub,
+                trailing: '${u.connectedEngines}/${u.totalProviders} connected',
+                onTap: () => CliAgentsManagerSheet.showManager(
+                  context,
+                  projectId: project.id,
+                ),
+              ),
+              Divider(height: 1, thickness: 1, color: AppTheme.borderSubtle),
+              _CompactResourceRow(
+                key: const Key('home.usage.intelligence'),
+                title: 'Brand & Research',
+                subtitle: 'Saved brand rules, trends & links',
+                trailing:
+                    '${u.brandRulesLearned} ${u.brandRulesLearned == 1 ? 'rule' : 'rules'} · ${u.trendReportsCompleted} ${u.trendReportsCompleted == 1 ? 'trend' : 'trends'} · ${u.sharedLinksWaiting} ${u.sharedLinksWaiting == 1 ? 'link' : 'links'}',
+                onTap: () => context.push(
+                  u.sharedLinksWaiting > 0
+                      ? '/projects/${project.id}/shared_content'
+                      : '/projects/${project.id}/brand',
+                ),
+              ),
+            ],
+          ),
+        ),
+      ],
     );
   }
 
@@ -1532,7 +1834,11 @@ class _OverviewState extends ConsumerState<_Overview> {
 
     // New user / 0 connected platforms: show clean icon + Connect button tiles without truncated text labels.
     if (connectedPlatforms.isEmpty) {
-      return Column(
+      final tourVisible = ref.watch(welcomeTourProvider).isVisible;
+      final anchors = ref.watch(tourAnchorsProvider);
+      return KeyedSubtree(
+        key: tourVisible ? anchors.connectPlatformsKey : null,
+        child: Column(
         key: const Key('home.emptyConnectGrid'),
         children: [
           for (var r = 0; r < 2; r++) ...[
@@ -1572,6 +1878,7 @@ class _OverviewState extends ConsumerState<_Overview> {
             ),
           ],
         ],
+      ),
       );
     }
 
@@ -1924,6 +2231,181 @@ class _CompactPlatformCard extends StatelessWidget {
             ),
           ),
         ],
+      ),
+    );
+  }
+}
+
+String _formatBytesCompact(int bytes) {
+  if (bytes >= 1024 * 1024 * 1024) {
+    final gb = bytes / (1024 * 1024 * 1024);
+    return '${gb >= 10 ? gb.toStringAsFixed(0) : gb.toStringAsFixed(1)} GB';
+  }
+  if (bytes >= 1024 * 1024) {
+    final mb = bytes / (1024 * 1024);
+    return '${mb >= 100 ? mb.toStringAsFixed(0) : mb.toStringAsFixed(1)} MB';
+  }
+  if (bytes >= 1024) {
+    return '${(bytes / 1024).round()} KB';
+  }
+  return '$bytes B';
+}
+
+class _CompactUsageTile extends StatelessWidget {
+  const _CompactUsageTile({
+    super.key,
+    required this.label,
+    required this.value,
+    required this.subtitle,
+    required this.onTap,
+    this.badge,
+    this.badgeColor,
+  });
+
+  final String label;
+  final String value;
+  final String subtitle;
+  final VoidCallback onTap;
+  final String? badge;
+  final Color? badgeColor;
+
+  @override
+  Widget build(BuildContext context) {
+    return SectionCard(
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+      onTap: onTap,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Row(
+            children: [
+              Expanded(
+                child: Text(
+                  label,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 10.5,
+                    fontWeight: FontWeight.w600,
+                    color: AppTheme.textSecondary,
+                  ),
+                ),
+              ),
+              if (badge != null) ...[
+                const SizedBox(width: 4),
+                Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 5,
+                    vertical: 1,
+                  ),
+                  decoration: AppDecorations.statusBanner(
+                    badgeColor ?? AppTheme.primary,
+                    radius: 5,
+                  ),
+                  child: Text(
+                    badge!,
+                    style: TextStyle(
+                      fontSize: 9.5,
+                      fontWeight: FontWeight.w700,
+                      color: badgeColor ?? AppTheme.primary,
+                    ),
+                  ),
+                ),
+              ],
+            ],
+          ),
+          const SizedBox(height: 4),
+          FittedBox(
+            fit: BoxFit.scaleDown,
+            alignment: Alignment.centerLeft,
+            child: Text(
+              value,
+              maxLines: 1,
+              style: TextStyle(
+                fontSize: 14,
+                fontWeight: FontWeight.w800,
+                letterSpacing: -0.2,
+                color: AppTheme.textPrimary,
+              ),
+            ),
+          ),
+          const SizedBox(height: 2),
+          Text(
+            subtitle,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(fontSize: 10, color: AppTheme.textMuted),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _CompactResourceRow extends StatelessWidget {
+  const _CompactResourceRow({
+    super.key,
+    required this.title,
+    required this.subtitle,
+    required this.trailing,
+    required this.onTap,
+  });
+
+  final String title;
+  final String subtitle;
+  final String trailing;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return InkWell(
+      onTap: onTap,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+        child: Row(
+          children: [
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    title,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w700,
+                      color: AppTheme.textPrimary,
+                    ),
+                  ),
+                  const SizedBox(height: 1),
+                  Text(
+                    subtitle,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(fontSize: 10, color: AppTheme.textMuted),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(width: 8),
+            ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 185),
+              child: Text(
+                trailing,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                textAlign: TextAlign.end,
+                style: TextStyle(
+                  fontSize: 11,
+                  fontWeight: FontWeight.w700,
+                  color: AppTheme.textSecondary,
+                ),
+              ),
+            ),
+          ],
+        ),
       ),
     );
   }

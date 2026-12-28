@@ -52,6 +52,7 @@ export const ContentMixConfigSchema = z.object({
     preset: z.string().optional(),
     dailyReels: z.number().int().min(0).max(10).default(1),
     dailyCarousels: z.number().int().min(0).max(10).default(0),
+    dailyTextPosts: z.number().int().min(0).max(10).default(0),
     targetReelDurationSec: z.number().int().min(15).max(180).default(60),
     carouselSlideCount: z.number().int().min(3).max(12).default(5),
 });

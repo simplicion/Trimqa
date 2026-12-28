@@ -249,17 +249,39 @@ export function findContentLanguage(code: string | null | undefined): ContentLan
   return CONTENT_LANGUAGES.find((l) => l.code.toLowerCase() === c);
 }
 
+const ROMAN_ALIAS_CODES = new Set([
+  "hi-latn", "hinglish",
+  "te-latn", "tenglish",
+  "ta-latn", "tanglish",
+  "mr-latn", "marathilish",
+  "ml-latn", "manglish",
+  "kn-latn", "kanglish",
+  "bn-latn", "benglish",
+  "gu-latn", "gujlish",
+  "pa-latn", "punglish",
+  "ur-latn", "urdish",
+]);
+
+function effectiveScriptModeForSpec(spec: ContentLanguageSpec): ContentLanguageSpec["scriptMode"] {
+  const code = (spec.code ?? "").trim().toLowerCase();
+  if (ROMAN_ALIAS_CODES.has(code) || code.endsWith("-latn")) {
+    return spec.scriptMode === "roman_only" ? "roman_only" : "roman_mix";
+  }
+  return spec.scriptMode;
+}
+
 /** Human-readable display label (e.g. "Hinglish", "Tenglish", "Hindi (हिन्दी)", "French (Français)"). */
 export function formatContentLanguageLabel(spec: ContentLanguageSpec | null | undefined): string {
   const s = spec ?? DEFAULT_CONTENT_LANGUAGE_SPEC;
+  const mode = effectiveScriptModeForSpec(s);
   if (s.code === "custom" && s.customName?.trim()) {
-    return s.scriptMode === "roman_mix" ? `${s.customName.trim()} (Roman Mix)` : s.customName.trim();
+    return mode === "roman_mix" ? `${s.customName.trim()} (Roman Mix)` : s.customName.trim();
   }
   const entry = findContentLanguage(s.code);
   if (!entry) return s.customName?.trim() || s.code || "English";
   if (s.code.toLowerCase() === "en") return "English";
-  if (s.scriptMode === "roman_mix") return entry.mixLabel ?? `${entry.name} + English`;
-  if (s.scriptMode === "roman_only") return `${entry.name} (Roman)`;
+  if (mode === "roman_mix") return entry.mixLabel ?? `${entry.name} + English`;
+  if (mode === "roman_only") return `${entry.name} (Roman)`;
   return entry.nativeName && entry.nativeName !== entry.name
     ? `${entry.name} (${entry.nativeName})`
     : entry.name;
@@ -305,9 +327,10 @@ export function buildLanguageDirectiveText(
   opts?: { format?: ContentLanguageFormat }
 ): string {
   const s = spec ?? DEFAULT_CONTENT_LANGUAGE_SPEC;
+  const mode = effectiveScriptModeForSpec(s);
   const entry = findContentLanguage(s.code);
   const langName = s.code === "custom" ? (s.customName?.trim() || "the requested language") : (entry?.name ?? s.code);
-  const isEnglish = s.code.toLowerCase() === "en" && s.scriptMode === "native" && !s.customName?.trim();
+  const isEnglish = s.code.toLowerCase() === "en" && mode === "native" && !s.customName?.trim();
   const formatHint =
     opts?.format === "video"
       ? "spoken teleprompter-ready rhythm (natural pauses, conversational phrasing)"
@@ -320,7 +343,7 @@ export function buildLanguageDirectiveText(
   }
 
   const lines: string[] = [];
-  if (s.scriptMode === "roman_mix" && s.code.toLowerCase() !== "en") {
+  if (mode === "roman_mix" && s.code.toLowerCase() !== "en") {
     const mixName = entry?.mixLabel ?? `${langName}-English mix`;
     const density =
       s.englishMixLevel === "light"
@@ -332,7 +355,7 @@ export function buildLanguageDirectiveText(
     lines.push(`SCRIPT RULE: STRICTLY use ASCII Latin/Roman letters ONLY. NEVER output ${entry?.nativeName ?? langName} native Unicode characters or Devanagari/Indic/Arabic glyphs inside the generated copy.`);
     lines.push(`CODE-MIX DENSITY: Use ${density}. Think and phrase directly like a fluent native speaker talking on camera — DO NOT translate word-for-word from English.`);
     if (entry?.romanMixExample) lines.push(`STYLE REFERENCE ONLY (do not copy): "${entry.romanMixExample}"`);
-  } else if (s.scriptMode === "roman_only" && s.code.toLowerCase() !== "en") {
+  } else if (mode === "roman_only" && s.code.toLowerCase() !== "en") {
     lines.push(`OUTPUT LANGUAGE: ${langName} transliterated in ROMAN/ENGLISH letters ONLY (no native Unicode script, minimal English borrowing).`);
     lines.push(`SCRIPT RULE: STRICTLY use Latin/Roman characters ONLY so any creator can read it smoothly off a teleprompter.`);
   } else {

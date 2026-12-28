@@ -1003,3 +1003,58 @@ test('Base expiry locks paid Extra Project; Base renewal resumes Extra Project w
         env.restore();
     }
 });
+
+test('markWelcomeTourSeen persists claim and completion once per user in getBillingStatus and HTTP /welcome-seen', async () => {
+    const env = stubMultiProjectBillingEnv([{ id: 'p1', userId: 'user_trial_2', name: 'LaunchBrand' }]);
+
+    try {
+        const before = await SocialBillingService.getBillingStatus('user_trial_2', 'trial2@trimqa.app');
+        assert.equal(before.isTrial, true);
+        assert.equal(before.welcomeTourSeen, false);
+
+        // Claiming records claimedAt without locking completion if app closes before tour ends
+        const claimed = await SocialBillingService.markWelcomeTourSeen('user_trial_2', 'claimed', 'trial2@trimqa.app');
+        assert.equal(claimed.welcomeTourSeen, false);
+        assert.ok(claimed.welcomeTourClaimedAt);
+
+        const afterClaim = await SocialBillingService.getBillingStatus('user_trial_2', 'trial2@trimqa.app');
+        assert.equal(afterClaim.welcomeTourSeen, false);
+
+        // HTTP route marks completed permanently
+        const jwt = (await import('jsonwebtoken')).default;
+        const devToken = jwt.sign(
+            { id: 'user_trial_2', email: 'trial2@trimqa.app' },
+            process.env.JWT_SECRET || '180_social_studio_jwt_secret_dev'
+        );
+        const express = (await import('express')).default;
+        const billingRoutes = (await import('./social-billing.routes')).default;
+        const app = express();
+        app.use(express.json());
+        app.use('/api/v1/social-media/billing', billingRoutes);
+
+        const server = await new Promise<any>((resolve) => {
+            const s = app.listen(0, () => resolve(s));
+        });
+        try {
+            const port = server.address().port;
+            const res = await fetch(`http://127.0.0.1:${port}/api/v1/social-media/billing/welcome-seen`, {
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/json',
+                    Authorization: `Bearer ${devToken}`,
+                },
+                body: JSON.stringify({ action: 'completed' }),
+            });
+            assert.equal(res.status, 200);
+            const json: any = await res.json();
+            assert.equal(json.welcomeTourSeen, true);
+
+            const afterDone = await SocialBillingService.getBillingStatus('user_trial_2', 'trial2@trimqa.app');
+            assert.equal(afterDone.welcomeTourSeen, true);
+        } finally {
+            await new Promise<void>((resolve) => server.close(() => resolve()));
+        }
+    } finally {
+        env.restore();
+    }
+});

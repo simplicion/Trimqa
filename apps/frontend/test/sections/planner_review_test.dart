@@ -11,26 +11,13 @@ import '../support/fixtures.dart';
 
 void main() {
   group('Calendar', () {
-    appTest('loads default calendar inline and switches calendars via dropdown sheet', (tester) async {
+    appTest('loads single active calendar inline with Content Calendar header, add & menu, without switcher dropdown', (tester) async {
       final b = seededBackend();
       final gate = b.hold('GET', '$sm/content-calendar', {
         'calendars': [
           calendarJson(),
-          {
-            ...calendarJson(),
-            'id': 'cal2',
-            'name': 'February Growth Sprint',
-            'brandName': 'February Growth Sprint',
-          },
         ],
       });
-      final cal2Body = {
-        ...calendarJson(),
-        'id': 'cal2',
-        'name': 'February Growth Sprint',
-        'brandName': 'February Growth Sprint',
-      };
-      b.json('GET', '$sm/content-calendar/cal2', {'calendar': cal2Body});
       final h = await pumpApp(tester, b);
       h.router.go('/planner');
       await settle(tester);
@@ -38,18 +25,53 @@ void main() {
       gate.complete();
       await settle(tester);
 
-      // Loads first active calendar inline on Calendar tab without AI/List View toolbar buttons
+      // Loads first active calendar inline on Calendar tab with clean single-calendar header
       expect(find.byType(CalendarDetailScreen), findsOneWidget);
       expect(find.byTooltip('Switch to Week List'), findsNothing);
-      expect(find.byKey(const Key('calendar.selectorDropdown')), findsOneWidget);
+      expect(find.byKey(const Key('calendar.selectorDropdown')), findsNothing);
+      expect(find.text('Content Calendar'), findsWidgets);
+      expect(find.byTooltip('Add post / carousel / video'), findsOneWidget);
+    });
 
-      // Opening dropdown sheet lets user switch calendar in-place
-      await tester.tap(find.byKey(const Key('calendar.selectorDropdown')));
+    appTest('multi-date Select Dates supports Select All and bulk Delete across selected pieces', (tester) async {
+      final b = seededBackend()
+        ..json('POST', '$sm/content-calendar/cal1/pieces/bulk-delete', {
+          'deletedCount': 1,
+          'deletedIds': ['piece1'],
+        });
+      await pumpApp(tester, b, location: '/planner/cal1');
+      await tester.tap(find.text('Select Dates'));
       await settle(tester);
-      expect(find.text('Select Content Calendar'), findsOneWidget);
-      await tester.tap(find.text('February Growth Sprint'));
+
+      await tester.tap(find.text('Select All (1)'));
       await settle(tester);
-      expect(find.text('February Growth Sprint'), findsWidgets);
+
+      expect(find.byKey(const Key('calendar.deleteSelectedBtn')), findsOneWidget);
+      await tester.tap(find.byKey(const Key('calendar.deleteSelectedBtn')));
+      await settle(tester);
+
+      await tester.tap(find.widgetWithText(TextButton, 'Delete'));
+      await settle(tester);
+
+      expect(b.last('POST', '$sm/content-calendar/cal1/pieces/bulk-delete')?.json, {
+        'pieceIds': ['piece1'],
+      });
+    });
+
+    appTest('generator includes Text posts per day stepper alongside Reels and Carousels', (tester) async {
+      final b = seededBackend()..json('GET', '$sm/content-calendar', {'calendars': []});
+      await pumpApp(tester, b, location: '/planner');
+      await tester.tap(find.widgetWithText(ElevatedButton, 'Generate calendar'));
+      await settle(tester);
+      expect(find.byType(CalendarGeneratorScreen), findsOneWidget);
+      expect(find.text('Reels per day:'), findsOneWidget);
+      expect(find.text('Carousels per day:'), findsOneWidget);
+      expect(find.text('Text posts per day:'), findsOneWidget);
+
+      await tester.ensureVisible(find.byKey(const Key('planner.textPostsPlus')));
+      await tester.tap(find.byKey(const Key('planner.textPostsPlus')));
+      await settle(tester);
+      expect(find.text('3 / day'), findsOneWidget);
     });
 
     appTest('empty planner offers "Generate calendar"', (tester) async {

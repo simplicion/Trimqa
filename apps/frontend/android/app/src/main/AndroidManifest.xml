@@ -59,6 +59,15 @@
                 <data android:scheme="180social" />
                 <data android:scheme="socialstudio" />
             </intent-filter>
+            <!-- Verified HTTPS Android App Links for Smart Viral Shares -->
+            <intent-filter android:autoVerify="true">
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="https" android:host="api.180workspace.com" android:pathPrefix="/s" />
+                <data android:scheme="https" android:host="api.180workspace.com" android:pathPrefix="/watch" />
+                <data android:scheme="https" android:host="trimqa.com" android:pathPrefix="/s" />
+            </intent-filter>
             <!-- OS Share Sheet targets: share any post, Reel, Short, image, carousel PDF, or text from LinkedIn, Instagram, YouTube, Facebook -->
             <intent-filter>
                 <action android:name="android.intent.action.SEND" />
