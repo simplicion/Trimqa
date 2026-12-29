@@ -1788,73 +1788,143 @@ class _FolderCard extends StatelessWidget {
               color: selected ? AppTheme.primary.withValues(alpha: 0.5) : AppTheme.border,
             ),
           ),
-          child: Row(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              if (selecting) ...[
-                Icon(
-                  selected ? Icons.check_box_rounded : Icons.check_box_outline_blank_rounded,
-                  color: selected ? activeBlue : AppTheme.textMuted,
-                  size: 19,
-                ),
-                const SizedBox(width: 9),
-              ],
-              if (folder.coverImageUrl != null && folder.coverImageUrl!.isNotEmpty)
-                ClipRRect(
-                  borderRadius: BorderRadius.circular(8),
-                  child: SizedBox(
-                    width: 34,
-                    height: 34,
-                    child: Image.network(
-                      folder.coverImageUrl!,
-                      fit: BoxFit.cover,
-                      errorBuilder: (_, _, _) => Icon(
-                        Icons.folder_rounded,
-                        color: activeBlue,
-                        size: 26,
+              Row(
+                children: [
+                  if (selecting) ...[
+                    Icon(
+                      selected ? Icons.check_box_rounded : Icons.check_box_outline_blank_rounded,
+                      color: selected ? activeBlue : AppTheme.textMuted,
+                      size: 19,
+                    ),
+                    const SizedBox(width: 9),
+                  ],
+                  if (folder.coverImageUrl != null && folder.coverImageUrl!.isNotEmpty)
+                    ClipRRect(
+                      borderRadius: BorderRadius.circular(8),
+                      child: SizedBox(
+                        width: 34,
+                        height: 34,
+                        child: Image.network(
+                          folder.coverImageUrl!,
+                          fit: BoxFit.cover,
+                          errorBuilder: (_, _, _) => Icon(
+                            Icons.folder_rounded,
+                            color: activeBlue,
+                            size: 26,
+                          ),
+                        ),
                       ),
+                    )
+                  else
+                    Icon(
+                      folder.isProtected ? Icons.folder_special_rounded : Icons.folder_rounded,
+                      color: activeBlue,
+                      size: 26,
+                    ),
+                  const SizedBox(width: 11),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          folder.name,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontWeight: FontWeight.w600,
+                            fontSize: 13.5,
+                            color: AppTheme.textPrimary,
+                          ),
+                        ),
+                        const SizedBox(height: 1),
+                        Text(
+                          folder.isProtected
+                              ? 'Protected references used by templates & styles'
+                              : auditLabel,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(fontSize: 10.5, color: AppTheme.textMuted),
+                        ),
+                      ],
                     ),
                   ),
-                )
-              else
-                Icon(
-                  folder.isProtected ? Icons.folder_special_rounded : Icons.folder_rounded,
-                  color: activeBlue,
-                  size: 26,
-                ),
-              const SizedBox(width: 11),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
+                  const SizedBox(width: 6),
+                  _CountBadge(count: counts.total),
+                  const SizedBox(width: 4),
+                  Icon(Icons.chevron_right_rounded, size: 18, color: AppTheme.textMuted),
+                ],
+              ),
+              const SizedBox(height: 8),
+              SingleChildScrollView(
+                key: const Key('library.folderTypeStatsRow'),
+                scrollDirection: Axis.horizontal,
+                child: Row(
                   children: [
-                    Text(
-                      folder.name,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        fontWeight: FontWeight.w600,
-                        fontSize: 13.5,
-                        color: AppTheme.textPrimary,
-                      ),
-                    ),
-                    const SizedBox(height: 1),
-                    Text(
-                      folder.isProtected
-                          ? 'Protected references used by templates & styles'
-                          : auditLabel,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(fontSize: 10.5, color: AppTheme.textMuted),
-                    ),
+                    _FolderTypeStat(icon: Icons.videocam_outlined, label: 'Videos', count: counts.videos),
+                    const SizedBox(width: 6),
+                    _FolderTypeStat(icon: Icons.description_outlined, label: 'Scripts', count: counts.scripts),
+                    const SizedBox(width: 6),
+                    _FolderTypeStat(icon: Icons.sticky_note_2_outlined, label: 'Notes', count: counts.notes),
+                    const SizedBox(width: 6),
+                    _FolderTypeStat(icon: Icons.audiotrack_outlined, label: 'Audios', count: counts.audios),
+                    const SizedBox(width: 6),
+                    _FolderTypeStat(icon: Icons.image_outlined, label: 'Images', count: counts.images),
+                    const SizedBox(width: 6),
+                    _FolderTypeStat(icon: Icons.article_outlined, label: 'Documents', count: counts.documents),
                   ],
                 ),
               ),
-              const SizedBox(width: 6),
-              _CountBadge(count: counts.total),
-              const SizedBox(width: 4),
-              Icon(Icons.chevron_right_rounded, size: 18, color: AppTheme.textMuted),
             ],
           ),
         ),
+      ),
+    );
+  }
+}
+
+class _FolderTypeStat extends StatelessWidget {
+  const _FolderTypeStat({
+    required this.icon,
+    required this.label,
+    required this.count,
+  });
+
+  final IconData icon;
+  final String label;
+  final int count;
+
+  @override
+  Widget build(BuildContext context) {
+    final active = count > 0;
+    final isLight = Theme.of(context).brightness == Brightness.light;
+    final activeBlue = isLight ? AppTheme.primary : const Color(0xFF60A5FA);
+
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+      decoration: BoxDecoration(
+        color: active ? AppTheme.surfaceElevated : Colors.transparent,
+        borderRadius: BorderRadius.circular(8),
+        border: Border.all(
+          color: active ? AppTheme.border : AppTheme.borderSubtle,
+        ),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(icon, size: 12, color: active ? activeBlue : AppTheme.textMuted),
+          const SizedBox(width: 4),
+          Text(
+            '$count $label',
+            style: TextStyle(
+              fontSize: 11,
+              fontWeight: active ? FontWeight.w600 : FontWeight.w500,
+              color: active ? AppTheme.textPrimary : AppTheme.textMuted,
+            ),
+          ),
+        ],
       ),
     );
   }

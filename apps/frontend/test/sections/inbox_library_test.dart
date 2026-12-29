@@ -174,9 +174,11 @@ void main() {
       await settle(tester);
 
       expect(find.text('Creator Pack'), findsOneWidget);
-      expect(find.text('6'), findsAtLeastNWidgets(1));
-      expect(find.text('2 Videos'), findsNothing);
-      expect(find.text('1 Scripts'), findsNothing);
+      expect(find.text('2 Videos'), findsOneWidget);
+      expect(find.text('1 Scripts'), findsOneWidget);
+      expect(find.text('2 Notes'), findsOneWidget);
+      expect(find.text('1 Audios'), findsOneWidget);
+      expect(find.text('0 Images'), findsOneWidget);
     });
 
     appTest('creating a folder via New Folder sheet and opening it keeps shell intact even offline', (tester) async {

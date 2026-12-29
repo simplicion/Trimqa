@@ -211,6 +211,6 @@ void main() {
     expect(deco.borderRadius, BorderRadius.circular(999));
     expect(deco.border, isNotNull);
     expect(deco.boxShadow, isNotEmpty);
-    expect(tester.getSize(find.byKey(const Key('appShell.floatingNavBar'))).width, lessThanOrEqualTo(280));
+    expect(tester.getSize(find.byKey(const Key('appShell.floatingNavBar'))).width, greaterThanOrEqualTo(320));
   });
 }

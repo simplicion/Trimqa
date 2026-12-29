@@ -164,76 +164,70 @@ class _AppShellState extends ConsumerState<AppShell> {
       ),
       bottomNavigationBar: SafeArea(
         top: false,
-        child: Center(
-          heightFactor: 1.0,
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 268),
-            child: Container(
-              key: const Key('appShell.floatingNavBar'),
-              margin: const EdgeInsets.fromLTRB(20, 4, 20, 10),
-              decoration: BoxDecoration(
-                borderRadius: BorderRadius.circular(999),
-                border: Border.all(color: barBorder, width: 0.9),
-                boxShadow: [
-                  BoxShadow(
-                    color: Colors.black.withValues(alpha: isLight ? 0.10 : 0.42),
-                    blurRadius: 20,
-                    offset: const Offset(0, 6),
-                  ),
-                ],
+        child: Container(
+          key: const Key('appShell.floatingNavBar'),
+          margin: const EdgeInsets.fromLTRB(20, 4, 20, 10),
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(999),
+            border: Border.all(color: barBorder, width: 0.9),
+            boxShadow: [
+              BoxShadow(
+                color: Colors.black.withValues(alpha: isLight ? 0.10 : 0.42),
+                blurRadius: 20,
+                offset: const Offset(0, 6),
               ),
-              child: ClipRRect(
-                borderRadius: BorderRadius.circular(999),
-                child: BackdropFilter(
-                  filter: ImageFilter.blur(sigmaX: 16, sigmaY: 16),
-                  child: NavigationBarTheme(
-                    data: NavigationBarThemeData(
-                      height: 52,
-                      elevation: 0,
-                      backgroundColor: barSurface,
-                      surfaceTintColor: Colors.transparent,
-                      indicatorColor: selectedPill,
-                      indicatorShape: const StadiumBorder(),
-                      overlayColor: WidgetStateProperty.all(Colors.transparent),
-                      labelBehavior: NavigationDestinationLabelBehavior.alwaysHide,
-                      iconTheme: WidgetStateProperty.resolveWith((states) {
-                        final selected = states.contains(WidgetState.selected);
-                        return IconThemeData(
-                          size: selected ? 26 : 24,
-                          color: selected ? selectedIconColor : inactiveColor,
+            ],
+          ),
+          child: ClipRRect(
+            borderRadius: BorderRadius.circular(999),
+            child: BackdropFilter(
+              filter: ImageFilter.blur(sigmaX: 16, sigmaY: 16),
+              child: NavigationBarTheme(
+                data: NavigationBarThemeData(
+                  height: 52,
+                  elevation: 0,
+                  backgroundColor: barSurface,
+                  surfaceTintColor: Colors.transparent,
+                  indicatorColor: selectedPill,
+                  indicatorShape: const StadiumBorder(),
+                  overlayColor: WidgetStateProperty.all(Colors.transparent),
+                  labelBehavior: NavigationDestinationLabelBehavior.alwaysHide,
+                  iconTheme: WidgetStateProperty.resolveWith((states) {
+                    final selected = states.contains(WidgetState.selected);
+                    return IconThemeData(
+                      size: selected ? 25 : 23,
+                      color: selected ? selectedIconColor : inactiveColor,
+                    );
+                  }),
+                ),
+                child: NavigationBar(
+                  selectedIndex: shell.currentIndex,
+                  backgroundColor: barSurface,
+                  surfaceTintColor: Colors.transparent,
+                  elevation: 0,
+                  animationDuration: const Duration(milliseconds: 220),
+                  labelBehavior: NavigationDestinationLabelBehavior.alwaysHide,
+                  indicatorColor: selectedPill,
+                  onDestinationSelected: (i) =>
+                      shell.goBranch(i, initialLocation: i == shell.currentIndex),
+                  destinations: [
+                    for (var i = 0; i < _destinations.length; i++)
+                      () {
+                        final (icon, activeIcon, label) = _destinations[i];
+                        final tourKey = shell.currentIndex == 0 ? keyForNavIndex(i) : null;
+                        final isSelected = shell.currentIndex == i;
+                        return NavigationDestination(
+                          tooltip: label,
+                          icon: !isSelected && tourKey != null
+                              ? KeyedSubtree(key: tourKey, child: Icon(icon))
+                              : Icon(icon),
+                          selectedIcon: isSelected && tourKey != null
+                              ? KeyedSubtree(key: tourKey, child: Icon(activeIcon))
+                              : Icon(activeIcon),
+                          label: label,
                         );
-                      }),
-                    ),
-                    child: NavigationBar(
-                      selectedIndex: shell.currentIndex,
-                      backgroundColor: barSurface,
-                      surfaceTintColor: Colors.transparent,
-                      elevation: 0,
-                      animationDuration: const Duration(milliseconds: 220),
-                      labelBehavior: NavigationDestinationLabelBehavior.alwaysHide,
-                      indicatorColor: selectedPill,
-                      onDestinationSelected: (i) =>
-                          shell.goBranch(i, initialLocation: i == shell.currentIndex),
-                      destinations: [
-                        for (var i = 0; i < _destinations.length; i++)
-                          () {
-                            final (icon, activeIcon, label) = _destinations[i];
-                            final tourKey = shell.currentIndex == 0 ? keyForNavIndex(i) : null;
-                            final isSelected = shell.currentIndex == i;
-                            return NavigationDestination(
-                              tooltip: label,
-                              icon: !isSelected && tourKey != null
-                                  ? KeyedSubtree(key: tourKey, child: Icon(icon))
-                                  : Icon(icon),
-                              selectedIcon: isSelected && tourKey != null
-                                  ? KeyedSubtree(key: tourKey, child: Icon(activeIcon))
-                                  : Icon(activeIcon),
-                              label: label,
-                            );
-                          }(),
-                      ],
-                    ),
-                  ),
+                      }(),
+                  ],
                 ),
               ),
             ),
