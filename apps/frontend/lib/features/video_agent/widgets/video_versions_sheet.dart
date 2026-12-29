@@ -22,6 +22,7 @@ class StudioVideoActionsSheet extends ConsumerWidget {
     this.onCancel,
     this.onDismiss,
     this.onDeleteHistory,
+    this.onDeleteCheckpoint,
   });
 
   final VideoRenderJob job;
@@ -29,6 +30,7 @@ class StudioVideoActionsSheet extends ConsumerWidget {
   final VoidCallback? onCancel;
   final VoidCallback? onDismiss;
   final VoidCallback? onDeleteHistory;
+  final VoidCallback? onDeleteCheckpoint;
 
   static Future<void> show(
     BuildContext context, {
@@ -37,6 +39,7 @@ class StudioVideoActionsSheet extends ConsumerWidget {
     VoidCallback? onCancel,
     VoidCallback? onDismiss,
     VoidCallback? onDeleteHistory,
+    VoidCallback? onDeleteCheckpoint,
   }) {
     return showModalBottomSheet<void>(
       context: context,
@@ -51,6 +54,7 @@ class StudioVideoActionsSheet extends ConsumerWidget {
         onCancel: onCancel,
         onDismiss: onDismiss,
         onDeleteHistory: onDeleteHistory,
+        onDeleteCheckpoint: onDeleteCheckpoint,
       ),
     );
   }
@@ -269,6 +273,20 @@ class StudioVideoActionsSheet extends ConsumerWidget {
                         onTap: () {
                           Navigator.of(context).pop();
                           onDismiss!();
+                        },
+                      ),
+                    if (!job.isActive && onDeleteCheckpoint != null)
+                      _SheetActionTile(
+                        key: const Key('studioVideoActions.deleteCheckpoint'),
+                        icon: Icons.layers_clear_outlined,
+                        iconColor: AppTheme.textSecondary,
+                        title: 'Delete Checkpoint',
+                        subtitle: 'Clear saved resume checkpoint',
+                        textPrimary: textPrimary,
+                        textSecondary: textSecondary,
+                        onTap: () {
+                          Navigator.of(context).pop();
+                          onDeleteCheckpoint!();
                         },
                       ),
                     if (!job.isActive)

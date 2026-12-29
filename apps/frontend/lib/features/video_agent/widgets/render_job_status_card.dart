@@ -47,6 +47,7 @@ class RenderJobStatusCard extends ConsumerWidget {
       onCancel: onCancel,
       onDismiss: onDismiss,
       onDeleteHistory: onDeleteHistory,
+      onDeleteCheckpoint: onDeleteCheckpoint,
     );
   }
 
@@ -100,214 +101,310 @@ class RenderJobStatusCard extends ConsumerWidget {
             ),
           ),
           clipBehavior: Clip.antiAlias,
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              // ── Pure 9:16 Visual Preview ──
-              AspectRatio(
-                aspectRatio: 9 / 16,
-                child: Stack(
-                  fit: StackFit.expand,
-                  children: [
-                    if (thumbUrl.isNotEmpty)
-                      Image.network(
-                        thumbUrl,
-                        fit: BoxFit.cover,
-                        errorBuilder: (_, _, _) => _PlaceholderBackdrop(
-                          statusColor: statusColor,
-                          isActive: job.isActive,
-                          isFailed: job.isFailed,
-                        ),
-                      )
-                    else
-                      _PlaceholderBackdrop(
-                        statusColor: statusColor,
-                        isActive: job.isActive,
-                        isFailed: job.isFailed,
-                      ),
-
-                    // Soft bottom gradient for duration chip readability
-                    DecoratedBox(
-                      decoration: BoxDecoration(
-                        gradient: LinearGradient(
-                          begin: Alignment.topCenter,
-                          end: Alignment.bottomCenter,
-                          colors: [
-                            Colors.black.withValues(alpha: job.isActive ? 0.35 : 0.08),
-                            Colors.black.withValues(alpha: job.isActive ? 0.55 : 0.05),
-                            Colors.black.withValues(alpha: 0.58),
-                          ],
-                          stops: const [0.0, 0.52, 1.0],
-                        ),
-                      ),
-                    ),
-
-                    // Top corner badges: active % or failed indicator left, version badge right (NO "Ready to" pill, NO 3-dot menu)
-                    if (job.isActive || job.isFailed || job.isRevision || job.versionCount > 1)
-                      Positioned(
-                        top: 6,
-                        left: 6,
-                        right: 6,
-                        child: Row(
-                          children: [
-                            if (job.isActive || job.isFailed)
-                              Flexible(
-                                child: Container(
-                                  padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                                  decoration: BoxDecoration(
-                                    color: Colors.black.withValues(alpha: 0.7),
-                                    borderRadius: BorderRadius.circular(999),
-                                    border: Border.all(color: statusColor.withValues(alpha: 0.65)),
-                                  ),
-                                  child: Text(
-                                    job.isActive ? '$pct%' : job.stageLabel,
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: const TextStyle(
-                                      color: Colors.white,
-                                      fontSize: 9,
-                                      fontWeight: FontWeight.w700,
-                                    ),
-                                  ),
-                                ),
-                              ),
-                            const Spacer(),
-                            if (job.isRevision || job.versionCount > 1)
-                              Container(
-                                padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 2),
-                                decoration: BoxDecoration(
-                                  color: AppTheme.primary.withValues(alpha: 0.9),
-                                  borderRadius: BorderRadius.circular(999),
-                                ),
-                                child: Text(
-                                  'v${job.versionNumber}',
-                                  style: const TextStyle(
-                                    color: Colors.white,
-                                    fontSize: 8.5,
-                                    fontWeight: FontWeight.w800,
-                                  ),
-                                ),
-                              ),
-                          ],
-                        ),
-                      ),
-
-                    // Active render center logo or failed indicator (NO Play/Pause circle overlay on completed cards)
-                    if (job.isActive)
-                      Center(
-                        child: Column(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            const BrandLogoIcon(
-                              size: 26,
-                              padding: 3,
-                              circular: true,
-                              backgroundColor: Colors.white,
-                            ),
-                            const SizedBox(height: 4),
-                            Padding(
-                              padding: const EdgeInsets.symmetric(horizontal: 6),
-                              child: Text(
-                                job.stageLabel,
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: const TextStyle(
-                                  color: Colors.white,
-                                  fontSize: 9.5,
-                                  fontWeight: FontWeight.w700,
-                                ),
-                              ),
-                            ),
-                          ],
-                        ),
-                      )
-                    else if (job.isFailed)
-                      Center(
-                        child: Icon(Icons.error_outline_rounded, color: statusColor, size: 22),
-                      ),
-
-                    // Bottom thumbnail bar: live progress or duration badge
-                    if (job.isActive)
-                      Positioned(
-                        left: 0,
-                        right: 0,
-                        bottom: 0,
-                        child: LinearProgressIndicator(
-                          value: pct > 0 ? pct / 100.0 : null,
-                          backgroundColor: Colors.black38,
-                          color: statusColor,
-                          minHeight: 3,
-                        ),
-                      )
-                    else if (durChip.isNotEmpty)
-                      Positioned(
-                        right: 6,
-                        bottom: 5,
-                        child: Container(
-                          padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1.5),
-                          decoration: BoxDecoration(
-                            color: Colors.black.withValues(alpha: 0.72),
-                            borderRadius: BorderRadius.circular(5),
-                          ),
-                          child: Text(
-                            durChip,
-                            style: const TextStyle(
-                              color: Colors.white,
-                              fontSize: 8.5,
-                              fontWeight: FontWeight.w700,
-                              fontFeatures: [FontFeature.tabularFigures()],
-                            ),
-                          ),
-                        ),
-                      ),
-                  ],
-                ),
-              ),
-
-              // ── Compact Card Metadata (Title, Engine, Timestamp only — actions live in Bottom Sheet) ──
-              Padding(
-                padding: const EdgeInsets.fromLTRB(7, 7, 7, 8),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
+          child: compactGrid
+              ? Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    Text(
-                      job.cleanFirstLineTitle,
-                      maxLines: 2,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        color: textPrimary,
-                        fontSize: compactGrid ? 11 : 12.5,
-                        fontWeight: FontWeight.w700,
-                        height: 1.2,
+                    // ── Pure 9:16 Visual Preview ──
+                    AspectRatio(
+                      aspectRatio: 9 / 16,
+                      child: _PreviewStage(
+                        job: job,
+                        thumbUrl: thumbUrl,
+                        durChip: durChip,
+                        pct: pct,
+                        statusColor: statusColor,
                       ),
                     ),
-                    const SizedBox(height: 2),
-                    Text(
-                      job.isActive ? liveStep : job.provider.displayName,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        color: job.isActive ? statusColor : textSecondary,
-                        fontSize: compactGrid ? 9.5 : 10.5,
-                        fontWeight: job.isActive ? FontWeight.w600 : FontWeight.w500,
+                    // ── Compact Card Metadata (Title, Engine, Timestamp only — actions live in Bottom Sheet) ──
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(7, 7, 7, 8),
+                      child: _CardMetaColumn(
+                        job: job,
+                        compactGrid: true,
+                        liveStep: liveStep,
+                        createdLine: createdLine,
+                        statusColor: statusColor,
+                        textPrimary: textPrimary,
+                        textSecondary: textSecondary,
                       ),
-                    ),
-                    AuditMicroLine(
-                      padding: const EdgeInsets.only(top: 2),
-                      fontSize: compactGrid ? 8.5 : 9.5,
-                      maxLines: 2,
-                      color: textSecondary.withValues(alpha: 0.85),
-                      text: createdLine,
                     ),
                   ],
+                )
+              : Padding(
+                  padding: const EdgeInsets.all(10),
+                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.center,
+                    children: [
+                      SizedBox(
+                        width: 60,
+                        child: ClipRRect(
+                          borderRadius: BorderRadius.circular(10),
+                          child: AspectRatio(
+                            aspectRatio: 9 / 16,
+                            child: _PreviewStage(
+                              job: job,
+                              thumbUrl: thumbUrl,
+                              durChip: durChip,
+                              pct: pct,
+                              statusColor: statusColor,
+                            ),
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: _CardMetaColumn(
+                          job: job,
+                          compactGrid: false,
+                          liveStep: liveStep,
+                          createdLine: createdLine,
+                          statusColor: statusColor,
+                          textPrimary: textPrimary,
+                          textSecondary: textSecondary,
+                        ),
+                      ),
+                    ],
+                  ),
                 ),
-              ),
-            ],
-          ),
         ),
       ),
+    );
+  }
+}
+
+class _PreviewStage extends StatelessWidget {
+  const _PreviewStage({
+    required this.job,
+    required this.thumbUrl,
+    required this.durChip,
+    required this.pct,
+    required this.statusColor,
+  });
+
+  final VideoRenderJob job;
+  final String thumbUrl;
+  final String durChip;
+  final int pct;
+  final Color statusColor;
+
+  @override
+  Widget build(BuildContext context) {
+    return Stack(
+      fit: StackFit.expand,
+      children: [
+        if (thumbUrl.isNotEmpty)
+          Image.network(
+            thumbUrl,
+            fit: BoxFit.cover,
+            errorBuilder: (_, _, _) => _PlaceholderBackdrop(
+              statusColor: statusColor,
+              isActive: job.isActive,
+              isFailed: job.isFailed,
+            ),
+          )
+        else
+          _PlaceholderBackdrop(
+            statusColor: statusColor,
+            isActive: job.isActive,
+            isFailed: job.isFailed,
+          ),
+
+        // Soft bottom gradient for duration chip readability
+        DecoratedBox(
+          decoration: BoxDecoration(
+            gradient: LinearGradient(
+              begin: Alignment.topCenter,
+              end: Alignment.bottomCenter,
+              colors: [
+                Colors.black.withValues(alpha: job.isActive ? 0.35 : 0.08),
+                Colors.black.withValues(alpha: job.isActive ? 0.55 : 0.05),
+                Colors.black.withValues(alpha: 0.58),
+              ],
+              stops: const [0.0, 0.52, 1.0],
+            ),
+          ),
+        ),
+
+        // Top corner badges: active % or failed indicator left, version badge right (NO "Ready to" pill, NO 3-dot menu)
+        if (job.isActive || job.isFailed || job.isRevision || job.versionCount > 1)
+          Positioned(
+            top: 6,
+            left: 6,
+            right: 6,
+            child: Row(
+              children: [
+                if (job.isActive || job.isFailed)
+                  Flexible(
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                      decoration: BoxDecoration(
+                        color: Colors.black.withValues(alpha: 0.7),
+                        borderRadius: BorderRadius.circular(999),
+                        border: Border.all(color: statusColor.withValues(alpha: 0.65)),
+                      ),
+                      child: Text(
+                        job.isActive ? '$pct%' : job.stageLabel,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          color: Colors.white,
+                          fontSize: 9,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                    ),
+                  ),
+                const Spacer(),
+                if (job.isRevision || job.versionCount > 1)
+                  Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 2),
+                    decoration: BoxDecoration(
+                      color: AppTheme.primary.withValues(alpha: 0.9),
+                      borderRadius: BorderRadius.circular(999),
+                    ),
+                    child: Text(
+                      'v${job.versionNumber}',
+                      style: const TextStyle(
+                        color: Colors.white,
+                        fontSize: 8.5,
+                        fontWeight: FontWeight.w800,
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+          ),
+
+        // Active render center logo or failed indicator (NO Play/Pause circle overlay on completed cards)
+        if (job.isActive)
+          Center(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                const BrandLogoIcon(
+                  size: 26,
+                  padding: 3,
+                  circular: true,
+                  backgroundColor: Colors.white,
+                ),
+                const SizedBox(height: 4),
+                Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 6),
+                  child: Text(
+                    job.stageLabel,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                      color: Colors.white,
+                      fontSize: 9.5,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          )
+        else if (job.isFailed)
+          Center(
+            child: Icon(Icons.error_outline_rounded, color: statusColor, size: 22),
+          ),
+
+        // Bottom thumbnail bar: live progress or duration badge
+        if (job.isActive)
+          Positioned(
+            left: 0,
+            right: 0,
+            bottom: 0,
+            child: LinearProgressIndicator(
+              value: pct > 0 ? pct / 100.0 : null,
+              backgroundColor: Colors.black38,
+              color: statusColor,
+              minHeight: 3,
+            ),
+          )
+        else if (durChip.isNotEmpty)
+          Positioned(
+            right: 6,
+            bottom: 5,
+            child: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1.5),
+              decoration: BoxDecoration(
+                color: Colors.black.withValues(alpha: 0.72),
+                borderRadius: BorderRadius.circular(5),
+              ),
+              child: Text(
+                durChip,
+                style: const TextStyle(
+                  color: Colors.white,
+                  fontSize: 8.5,
+                  fontWeight: FontWeight.w700,
+                  fontFeatures: [FontFeature.tabularFigures()],
+                ),
+              ),
+            ),
+          ),
+      ],
+    );
+  }
+}
+
+class _CardMetaColumn extends StatelessWidget {
+  const _CardMetaColumn({
+    required this.job,
+    required this.compactGrid,
+    required this.liveStep,
+    required this.createdLine,
+    required this.statusColor,
+    required this.textPrimary,
+    required this.textSecondary,
+  });
+
+  final VideoRenderJob job;
+  final bool compactGrid;
+  final String liveStep;
+  final String? createdLine;
+  final Color statusColor;
+  final Color textPrimary;
+  final Color textSecondary;
+
+  @override
+  Widget build(BuildContext context) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Text(
+          job.cleanFirstLineTitle,
+          maxLines: 2,
+          overflow: TextOverflow.ellipsis,
+          style: TextStyle(
+            color: textPrimary,
+            fontSize: compactGrid ? 11 : 13,
+            fontWeight: FontWeight.w700,
+            height: 1.2,
+          ),
+        ),
+        const SizedBox(height: 3),
+        Text(
+          job.isActive ? liveStep : job.provider.displayName,
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          style: TextStyle(
+            color: job.isActive ? statusColor : textSecondary,
+            fontSize: compactGrid ? 9.5 : 11,
+            fontWeight: job.isActive ? FontWeight.w600 : FontWeight.w500,
+          ),
+        ),
+        AuditMicroLine(
+          padding: const EdgeInsets.only(top: 3),
+          fontSize: compactGrid ? 8.5 : 10,
+          maxLines: 2,
+          color: textSecondary.withValues(alpha: 0.85),
+          text: createdLine,
+        ),
+      ],
     );
   }
 }
