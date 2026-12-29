@@ -177,7 +177,7 @@ void main() {
     await tester.tap(find.descendant(of: navBar, matching: find.byTooltip('Engage')));
     await settle(tester);
     expect(find.byType(EngagementNavScreen), findsOneWidget);
-    expect(find.byKey(const Key('engagement.autoDmCard')), findsOneWidget);
+    expect(find.byKey(const Key('engagement.autoDmCard')), findsNothing);
     expect(find.byKey(const Key('engagement.viewLeads')), findsOneWidget);
   });
 

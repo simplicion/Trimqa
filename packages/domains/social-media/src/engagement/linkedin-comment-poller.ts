@@ -18,6 +18,7 @@ import { SocialTokenVault } from '../publishing/token-vault';
 import { LinkedInAdapter } from '../adapters/linkedin.adapter';
 import { EngagementMatcher } from './engagement-matcher';
 import { EngagementDispatcher } from './engagement-dispatcher';
+import { LeadScannerService } from './lead-scanner.service';
 import { SocialInboxService } from '../social-inbox.service';
 import { InboundEngagementEvent } from './types';
 import { VAULT_ACCOUNT_SELECT } from '../tenant-scope';
@@ -275,6 +276,18 @@ export class LinkedInCommentPoller {
                                 text: commentText,
                                 timestamp,
                             };
+
+                            await LeadScannerService.captureCommentLeadIfSignal({
+                                userId: account.userId,
+                                projectId: account.projectId || undefined,
+                                platform: 'linkedin',
+                                commentId,
+                                authorId: actorUrn || commentId,
+                                authorHandle: actorUrn.replace(/^urn:li:(person|organization):/, ''),
+                                authorName: actorName,
+                                postId: event.postId,
+                                text: commentText,
+                            }).catch(() => 'skipped');
 
                             const matchedRule = await EngagementMatcher.findMatchingRule(event);
                             if (matchedRule) {

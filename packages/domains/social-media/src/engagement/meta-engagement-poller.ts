@@ -13,6 +13,7 @@ import { SocialTokenVault } from '../publishing/token-vault';
 import { VAULT_ACCOUNT_SELECT } from '../tenant-scope';
 import { EngagementDispatcher } from './engagement-dispatcher';
 import { EngagementMatcher } from './engagement-matcher';
+import { LeadScannerService } from './lead-scanner.service';
 import { InboundEngagementEvent } from './types';
 
 export interface MetaPollResult {
@@ -245,6 +246,19 @@ export class MetaEngagementPoller {
                             text: c.text,
                             timestamp: c.timestamp || nowMs,
                         };
+
+                        await LeadScannerService.captureCommentLeadIfSignal({
+                            userId: account.userId,
+                            projectId: account.projectId || undefined,
+                            platform,
+                            commentId: c.commentId,
+                            authorId: c.senderId,
+                            authorHandle: c.senderHandle,
+                            authorName: c.senderName,
+                            postId: event.postId,
+                            text: c.text,
+                            ownUsernames: selfHandle ? [selfHandle] : [],
+                        }).catch(() => 'skipped');
 
                         const matched = await EngagementMatcher.findMatchingRule(event);
                         if (matched) {

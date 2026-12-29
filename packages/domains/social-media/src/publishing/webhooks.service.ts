@@ -5,6 +5,7 @@ import { SocialInboxService } from '../social-inbox.service';
 import { EngagementMatcher } from '../engagement/engagement-matcher';
 import { EngagementDispatcher } from '../engagement/engagement-dispatcher';
 import { AiEngagementAgent } from '../engagement/ai-engagement-agent';
+import { LeadScannerService } from '../engagement/lead-scanner.service';
 import { InboundEngagementEvent } from '../engagement/types';
 import { EngagementRateLimiter } from '../engagement/rate-limiter';
 import { commentThreadId } from '../engagement/platform-actions';
@@ -399,6 +400,18 @@ export class MetaWebhooksService {
                         text: commentText,
                         timestamp: toMs(val.created_time) ?? toMs(entry.time),
                     };
+                    await LeadScannerService.captureCommentLeadIfSignal({
+                        userId: account.userId,
+                        projectId: account.projectId || undefined,
+                        platform: account.platform,
+                        commentId,
+                        authorId: fromId,
+                        authorHandle: fromHandle,
+                        authorName: fromUser,
+                        postId: variant?.postId,
+                        text: commentText,
+                        ownUsernames: selfUsername ? [selfUsername] : [],
+                    }).catch(() => 'skipped');
                     const rule = await EngagementMatcher.findMatchingRule(event).catch(() => null);
                     if (rule) {
                         await EngagementDispatcher.executeEngagement(rule, event).catch((err: any) => console.error('[MetaWebhook] rule failed:', err?.message));

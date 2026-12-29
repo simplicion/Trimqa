@@ -24,6 +24,9 @@ const INTENT_KEYWORDS = [
     'collab', 'collaboration', 'sponsor', 'partnership', 'business', 'inquiry', 'enquiry',
     'contact', 'whatsapp', 'dm me', 'send details', 'send link', 'how much', 'help me',
     'email me', 'reach out', 'want to work', 'need this', 'looking for', 'available',
+    'link please', 'send me', 'share link', 'info please', 'more info', 'details please',
+    'how to buy', 'how to book', 'consultation', 'consult', 'appointment', 'package', 'packages',
+    'charges', 'fee structure', 'number please', 'phone number',
     'kitne', 'bhejo', 'chahiye', 'baat karni', 'order', 'buy',
 ];
 
@@ -125,7 +128,116 @@ export interface LeadScanResult {
     errors: string[];
 }
 
+export interface CommentLeadInput {
+    userId: string;
+    projectId?: string | null;
+    platform: string;
+    commentId?: string | null;
+    authorId?: string | null;
+    authorHandle?: string | null;
+    authorName?: string | null;
+    authorProfileUrl?: string | null;
+    postId?: string | null;
+    postTitle?: string | null;
+    postUrl?: string | null;
+    text: string;
+    ownUsernames?: string[];
+}
+
 export class LeadScannerService {
+    /**
+     * Evaluates a single inbound or scanned social comment/reply and upserts it into `Lead`
+     * when email, phone, or buying-intent signals match, preserving already-converted leads.
+     */
+    static async captureCommentLeadIfSignal(input: CommentLeadInput): Promise<'created' | 'updated' | 'skipped'> {
+        const text = String(input.text || '').trim();
+        const signal = extractContactAndIntent(text);
+        if (!signal.isLead) return 'skipped';
+
+        const plat = String(input.platform || '').toLowerCase();
+        if (!plat) return 'skipped';
+
+        const authorHandle = String(input.authorHandle || input.authorName || input.authorId || '').trim();
+        const authorName = String(input.authorName || authorHandle || 'Lead').trim();
+        const ownSet = new Set((input.ownUsernames || []).map((u) => String(u || '').toLowerCase().replace(/^@/, '')).filter(Boolean));
+        const normalizedHandle = authorHandle.toLowerCase().replace(/^@/, '');
+        if (normalizedHandle && ownSet.has(normalizedHandle)) return 'skipped';
+
+        const db = getDb();
+        if (!db?.lead?.findFirst || !db?.lead?.create) return 'skipped';
+
+        const profileUrl = buildPlatformProfileUrl(
+            plat,
+            input.authorHandle || input.authorId || '',
+            input.authorProfileUrl,
+        );
+        const sourceTag = `social_comment:${plat}`;
+        const orClauses: any[] = [];
+        if (signal.email) orClauses.push({ email: signal.email });
+        if (input.commentId) orClauses.push({ notes: { contains: String(input.commentId) } });
+        if (authorHandle || authorName) {
+            orClauses.push({ name: authorName, notes: { contains: authorHandle || authorName } });
+        }
+
+        const existingLead = orClauses.length > 0
+            ? await db.lead.findFirst({
+                  where: {
+                      userId: input.userId,
+                      ...(input.projectId ? { projectId: input.projectId } : {}),
+                      source: sourceTag,
+                      deletedAt: null,
+                      OR: orClauses,
+                  },
+              })
+            : null;
+
+        const notes = encodeLeadNotes({
+            projectId: input.projectId ?? null,
+            platform: plat,
+            handle: authorHandle,
+            profileUrl,
+            sourceKind: 'comment',
+            sourcePostId: input.postId ?? null,
+            sourcePostTitle: input.postTitle ?? null,
+            sourcePostUrl: input.postUrl ?? null,
+            sourceCommentId: input.commentId ? String(input.commentId) : null,
+            snippet: text.slice(0, 300),
+            summary: signal.intentMatched.length
+                ? `Comment intent (${signal.intentMatched.join(', ')}): ${text.slice(0, 180)}`
+                : text.slice(0, 220),
+        });
+
+        if (existingLead) {
+            if (existingLead.status !== 'converted') {
+                await db.lead.update({
+                    where: { id: existingLead.id },
+                    data: {
+                        email: existingLead.email || signal.email,
+                        phone: existingLead.phone || signal.phone,
+                        leadScore: Math.max(Number(existingLead.leadScore || 0), signal.score),
+                        notes,
+                    },
+                });
+                return 'updated';
+            }
+            return 'skipped';
+        }
+
+        await db.lead.create({
+            data: {
+                userId: input.userId,
+                projectId: input.projectId || null,
+                name: authorName,
+                email: signal.email,
+                phone: signal.phone,
+                source: sourceTag,
+                status: 'new',
+                leadScore: signal.score,
+                notes,
+            },
+        });
+        return 'created';
+    }
     /**
      * Scans DMs and recent post/video comments across Instagram, Facebook, YouTube, and LinkedIn.
      * Safe & bounded: errors on one platform or video are recorded without aborting the entire scan.
@@ -245,77 +357,27 @@ export class LeadScannerService {
                         for (const c of comments) {
                             result.scannedComments++;
                             const text = String(c?.text || c?.message || '').trim();
-                            const signal = extractContactAndIntent(text);
-                            if (!signal.isLead) continue;
-
-                            const authorHandle = String(c?.authorUsername || c?.authorHandle || c?.authorName || c?.authorId || '').trim();
-                            const authorName = String(c?.authorName || authorHandle || 'Lead').trim();
                             const ownUsernames = accounts
                                 .filter((a: any) => String(a.platform).toLowerCase() === plat)
                                 .map((a: any) => String(a.username || '').toLowerCase().replace(/^@/, ''))
                                 .filter(Boolean);
-                            if (ownUsernames.includes(authorHandle.toLowerCase().replace(/^@/, ''))) continue;
-
-                            const profileUrl = buildPlatformProfileUrl(plat, c?.authorHandle || c?.authorUsername || c?.authorId || '', c?.authorProfileUrl || c?.authorChannelUrl);
-                            const sourceTag = `social_comment:${plat}`;
-                            const existingLead = await db.lead.findFirst({
-                                where: {
-                                    userId,
-                                    ...(opts.projectId ? { projectId: opts.projectId } : {}),
-                                    source: sourceTag,
-                                    deletedAt: null,
-                                    OR: [
-                                        ...(signal.email ? [{ email: signal.email }] : []),
-                                        { name: authorName, notes: { contains: authorHandle || authorName } },
-                                    ],
-                                },
-                            });
-
-                            const notes = encodeLeadNotes({
-                                projectId: opts.projectId,
+                            const outcome = await LeadScannerService.captureCommentLeadIfSignal({
+                                userId,
+                                projectId: opts.projectId || null,
                                 platform: plat,
-                                handle: authorHandle,
-                                profileUrl,
-                                sourceKind: 'comment',
-                                sourcePostTitle: video?.title || video?.caption?.slice(0, 80) || null,
-                                sourcePostUrl: video?.permalink || video?.url || null,
-                                sourceCommentId: c?.id ? String(c.id) : null,
-                                snippet: text.slice(0, 300),
-                                summary: signal.intentMatched.length
-                                    ? `Comment intent (${signal.intentMatched.join(', ')}): ${text.slice(0, 180)}`
-                                    : text.slice(0, 220),
+                                commentId: c?.id ? String(c.id) : null,
+                                authorId: c?.authorId ? String(c.authorId) : null,
+                                authorHandle: String(c?.authorUsername || c?.authorHandle || c?.authorName || c?.authorId || ''),
+                                authorName: c?.authorName ? String(c.authorName) : null,
+                                authorProfileUrl: c?.authorProfileUrl || c?.authorChannelUrl || null,
+                                postId: video?.postId || null,
+                                postTitle: video?.title || video?.caption?.slice(0, 80) || null,
+                                postUrl: video?.permalink || video?.url || null,
+                                text,
+                                ownUsernames,
                             });
-
-                            if (existingLead) {
-                                // Never overwrite a lead already marked converted!
-                                if (existingLead.status !== 'converted') {
-                                    await db.lead.update({
-                                        where: { id: existingLead.id },
-                                        data: {
-                                            email: existingLead.email || signal.email,
-                                            phone: existingLead.phone || signal.phone,
-                                            leadScore: Math.max(Number(existingLead.leadScore || 0), signal.score),
-                                            notes,
-                                        },
-                                    });
-                                    result.leadsUpdated++;
-                                }
-                            } else {
-                                await db.lead.create({
-                                    data: {
-                                        userId,
-                                        projectId: opts.projectId || null,
-                                        name: authorName,
-                                        email: signal.email,
-                                        phone: signal.phone,
-                                        source: sourceTag,
-                                        status: 'new',
-                                        leadScore: signal.score,
-                                        notes,
-                                    },
-                                });
-                                result.leadsFound++;
-                            }
+                            if (outcome === 'created') result.leadsFound++;
+                            else if (outcome === 'updated') result.leadsUpdated++;
                         }
                     } catch (videoErr: any) {
                         result.errors.push(`${plat}/${videoId}: ${String(videoErr?.message || videoErr).slice(0, 120)}`);

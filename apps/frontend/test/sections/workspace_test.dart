@@ -356,7 +356,8 @@ void main() {
     await pumpApp(tester, b, location: '/projects/p1/engagement');
     expect(find.text('Automation Summary'), findsNothing);
     expect(find.byKey(const Key('engagement.automationCount')), findsOneWidget);
-    expect(find.byKey(const Key('engagement.autoDmCard')), findsOneWidget);
+    expect(find.byKey(const Key('engagement.autoDmCard')), findsNothing);
+    expect(find.byKey(const Key('engagement.autoDmSwitch')), findsNothing);
     expect(find.byKey(const Key('engagement.viewLeads')), findsOneWidget);
     expect(find.text('Reel Guide Reply'), findsOneWidget);
     expect(find.text('9 DMs'), findsOneWidget);

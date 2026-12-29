@@ -8,11 +8,9 @@ import '../../core/state/optimistic_ui.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/util/audit_timestamps.dart';
 import '../../core/widgets/common.dart';
-import '../inbox/ai_inbox_settings_sheet.dart';
 import '../../core/widgets/platform_brand_icon.dart';
 import '../../core/widgets/universal_skeleton.dart';
 import '../../data/models/engagement_rule.dart';
-import '../../data/models/inbox.dart';
 import '../../data/models/platform.dart';
 import '../../data/models/project.dart';
 import '../../data/models/social_account.dart';
@@ -84,33 +82,6 @@ class _EngagementTabState extends ConsumerState<EngagementTab> {
     super.dispose();
   }
 
-  Future<void> _toggleAutoDmQuick(BuildContext context, List<AiInboxAccount> accounts, bool turnOn) async {
-    final dmEligible = accounts.where((a) => a.dmSupported).toList();
-    if (dmEligible.isEmpty) {
-      await showAiInboxSettings(context, projectId: project.id);
-      return;
-    }
-    final boolKey = 'auto_dm:${project.id}';
-    await ref.read(inFlightActionsProvider.notifier).runExclusive('engagement:auto_dm:${project.id}', () async {
-      final epoch = ref.read(optimisticBoolMapProvider.notifier).setOptimistic(boolKey, turnOn);
-      try {
-        await ref.read(socialApiProvider).setAiInboxModeBulk(
-          turnOn ? 'qualify' : 'off',
-          projectId: project.id,
-        );
-        ref.invalidate(aiInboxSettingsProvider(project.id));
-        try {
-          await ref.read(aiInboxSettingsProvider(project.id).future);
-        } catch (_) {}
-        ref.read(optimisticBoolMapProvider.notifier).clearIfCurrent(boolKey, epoch);
-      } catch (e) {
-        ref.read(optimisticBoolMapProvider.notifier).setOptimistic(boolKey, !turnOn);
-        ref.read(optimisticBoolMapProvider.notifier).clearIfCurrent(boolKey, epoch + 1);
-        showGlobalError('Could not update Auto-DM: ${errorText(e)}');
-      }
-    });
-  }
-
   Future<void> _startExistingPostFlow(BuildContext context) async {
     if (_fabExpanded) setState(() => _fabExpanded = false);
     final accounts = ref.read(projectAccountsProvider(project.id)).valueOrNull ?? const <SocialAccount>[];
@@ -168,9 +139,9 @@ class _EngagementTabState extends ConsumerState<EngagementTab> {
   Widget build(BuildContext context) {
     final rulesAsync = ref.watch(optimisticEngagementRulesProvider(project.id));
     final statsAsync = ref.watch(engagementStatsProvider(project.id));
-    final aiDmAsync = ref.watch(aiInboxSettingsProvider(project.id));
     final accounts = ref.watch(projectAccountsProvider(project.id)).valueOrNull ?? const <SocialAccount>[];
     final accountById = {for (final a in accounts) a.id: a};
+    final automationCount = rulesAsync.valueOrNull?.length ?? statsAsync.valueOrNull?.totalAutomations ?? 0;
 
     return Scaffold(
       floatingActionButton: Padding(
@@ -191,54 +162,109 @@ class _EngagementTabState extends ConsumerState<EngagementTab> {
               } catch (_) {}
               ref.invalidate(engagementRulesProvider(project.id));
               ref.invalidate(engagementStatsProvider(project.id));
-              ref.invalidate(aiInboxSettingsProvider(project.id));
             },
             child: ListView(
               padding: const EdgeInsets.fromLTRB(16, 14, 16, 110),
               children: [
-                _buildTopActionStrip(
-                  context,
-                  automationCount: rulesAsync.valueOrNull?.length ?? statsAsync.valueOrNull?.totalAutomations ?? 0,
-                  aiDmAsync: aiDmAsync,
+                Row(
+                  crossAxisAlignment: CrossAxisAlignment.center,
+                  children: [
+                    Expanded(
+                      child: TextField(
+                        key: const Key('engagement.searchInput'),
+                        controller: _searchCtl,
+                        onChanged: (v) => setState(() => _searchQuery = v.trim().toLowerCase()),
+                        style: const TextStyle(fontSize: 13),
+                        decoration: InputDecoration(
+                          isDense: true,
+                          hintText: 'Search automations, handles, or keywords...',
+                          hintStyle: TextStyle(fontSize: 12.5, color: AppTheme.textMuted),
+                          prefixIcon: Icon(Icons.search_rounded, size: 18, color: AppTheme.textMuted),
+                          prefixIconConstraints: const BoxConstraints(minWidth: 38, minHeight: 36),
+                          suffixIcon: _searchQuery.isNotEmpty
+                              ? IconButton(
+                                  icon: Icon(Icons.close_rounded, size: 16, color: AppTheme.textMuted),
+                                  onPressed: () {
+                                    _searchCtl.clear();
+                                    setState(() => _searchQuery = '');
+                                  },
+                                )
+                              : null,
+                          contentPadding: const EdgeInsets.symmetric(horizontal: 10, vertical: 9),
+                          filled: true,
+                          fillColor: AppTheme.surface,
+                          border: OutlineInputBorder(
+                            borderRadius: BorderRadius.circular(10),
+                            borderSide: BorderSide(color: AppTheme.borderSubtle),
+                          ),
+                          enabledBorder: OutlineInputBorder(
+                            borderRadius: BorderRadius.circular(10),
+                            borderSide: BorderSide(color: AppTheme.borderSubtle),
+                          ),
+                          focusedBorder: OutlineInputBorder(
+                            borderRadius: BorderRadius.circular(10),
+                            borderSide: BorderSide(color: AppTheme.primary),
+                          ),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Tooltip(
+                      message: 'Leads',
+                      child: Material(
+                        color: AppTheme.surface,
+                        borderRadius: BorderRadius.circular(10),
+                        child: InkWell(
+                          key: const Key('engagement.viewLeads'),
+                          borderRadius: BorderRadius.circular(10),
+                          onTap: () => context.push('/projects/${project.id}/leads'),
+                          child: Container(
+                            width: 42,
+                            height: 40,
+                            decoration: BoxDecoration(
+                              borderRadius: BorderRadius.circular(10),
+                              border: Border.all(color: AppTheme.borderSubtle),
+                            ),
+                            child: Icon(Icons.person_pin_rounded, size: 20, color: AppTheme.success),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ],
                 ),
-                const SizedBox(height: 16),
-                const SectionHeader('Automations'),
-                const SizedBox(height: 6),
-                TextField(
-                  key: const Key('engagement.searchInput'),
-                  controller: _searchCtl,
-                  onChanged: (v) => setState(() => _searchQuery = v.trim().toLowerCase()),
-                  style: const TextStyle(fontSize: 13),
-                  decoration: InputDecoration(
-                    isDense: true,
-                    hintText: 'Search automations, handles, or keywords...',
-                    hintStyle: TextStyle(fontSize: 12.5, color: AppTheme.textMuted),
-                    prefixIcon: Icon(Icons.search_rounded, size: 18, color: AppTheme.textMuted),
-                    prefixIconConstraints: const BoxConstraints(minWidth: 38, minHeight: 36),
-                    suffixIcon: _searchQuery.isNotEmpty
-                        ? IconButton(
-                            icon: Icon(Icons.close_rounded, size: 16, color: AppTheme.textMuted),
-                            onPressed: () {
-                              _searchCtl.clear();
-                              setState(() => _searchQuery = '');
-                            },
-                          )
-                        : null,
-                    contentPadding: const EdgeInsets.symmetric(horizontal: 10, vertical: 9),
-                    filled: true,
-                    fillColor: AppTheme.surface,
-                    border: OutlineInputBorder(
-                      borderRadius: BorderRadius.circular(10),
-                      borderSide: BorderSide(color: AppTheme.borderSubtle),
-                    ),
-                    enabledBorder: OutlineInputBorder(
-                      borderRadius: BorderRadius.circular(10),
-                      borderSide: BorderSide(color: AppTheme.borderSubtle),
-                    ),
-                    focusedBorder: OutlineInputBorder(
-                      borderRadius: BorderRadius.circular(10),
-                      borderSide: BorderSide(color: AppTheme.primary),
-                    ),
+                const SizedBox(height: 14),
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(4, 2, 4, 8),
+                  child: Row(
+                    children: [
+                      Text(
+                        'AUTOMATIONS',
+                        style: TextStyle(
+                          color: AppTheme.textMuted,
+                          fontSize: 11,
+                          fontWeight: FontWeight.w700,
+                          letterSpacing: 0.8,
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Container(
+                        key: const Key('engagement.automationCount'),
+                        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                        decoration: BoxDecoration(
+                          color: AppTheme.primary.withValues(alpha: 0.14),
+                          borderRadius: BorderRadius.circular(999),
+                          border: Border.all(color: AppTheme.primary.withValues(alpha: 0.28)),
+                        ),
+                        child: Text(
+                          '$automationCount',
+                          style: TextStyle(
+                            fontSize: 11,
+                            fontWeight: FontWeight.w700,
+                            color: AppTheme.primary,
+                          ),
+                        ),
+                      ),
+                    ],
                   ),
                 ),
                 const SizedBox(height: 10),
@@ -305,163 +331,6 @@ class _EngagementTabState extends ConsumerState<EngagementTab> {
                 child: Container(color: Colors.black.withValues(alpha: 0.45)),
               ),
             ),
-        ],
-      ),
-    );
-  }
-
-  Widget _buildTopActionStrip(
-    BuildContext context, {
-    required int automationCount,
-    required AsyncValue<List<AiInboxAccount>> aiDmAsync,
-  }) {
-    final accounts = aiDmAsync.valueOrNull ?? const [];
-    final activePlatforms = accounts
-        .where((a) => a.mode != 'off' && a.dmSupported)
-        .map((a) => a.platform.label)
-        .toSet()
-        .toList();
-    final optimisticAutoDm = ref.watch(optimisticBoolMapProvider)['auto_dm:${project.id}'];
-    final isOn = optimisticAutoDm ?? activePlatforms.isNotEmpty;
-
-    return SizedBox(
-      height: 64,
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          ConstrainedBox(
-            constraints: const BoxConstraints(minWidth: 68, maxWidth: 88),
-            child: Container(
-              key: const Key('engagement.automationCount'),
-              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 8),
-              decoration: BoxDecoration(
-                color: AppTheme.surface,
-                borderRadius: BorderRadius.circular(14),
-                border: Border.all(color: AppTheme.borderSubtle),
-              ),
-              child: FittedBox(
-                fit: BoxFit.scaleDown,
-                child: Column(
-                  mainAxisAlignment: MainAxisAlignment.center,
-                  children: [
-                    Text(
-                      '$automationCount',
-                      style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w800),
-                    ),
-                    const SizedBox(height: 2),
-                    Text(
-                      automationCount == 1 ? 'Automation' : 'Automations',
-                      maxLines: 1,
-                      style: TextStyle(fontSize: 10, fontWeight: FontWeight.w600, color: AppTheme.textSecondary),
-                    ),
-                  ],
-                ),
-              ),
-            ),
-          ),
-          const SizedBox(width: 6),
-          Expanded(
-            child: Material(
-              color: AppTheme.surface,
-              borderRadius: BorderRadius.circular(14),
-              child: InkWell(
-                key: const Key('engagement.autoDmCard'),
-                borderRadius: BorderRadius.circular(14),
-                onTap: () => showAiInboxSettings(context, projectId: project.id),
-                child: Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 8),
-                  decoration: BoxDecoration(
-                    borderRadius: BorderRadius.circular(14),
-                    border: Border.all(
-                      color: isOn ? AppTheme.primary.withValues(alpha: 0.45) : AppTheme.borderSubtle,
-                    ),
-                  ),
-                  child: Row(
-                    children: [
-                      Expanded(
-                        child: Column(
-                          mainAxisAlignment: MainAxisAlignment.center,
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Row(
-                              children: [
-                                Container(
-                                  width: 6,
-                                  height: 6,
-                                  decoration: BoxDecoration(
-                                    shape: BoxShape.circle,
-                                    color: isOn ? AppTheme.success : AppTheme.textMuted,
-                                  ),
-                                ),
-                                const SizedBox(width: 4),
-                                const Flexible(
-                                  child: Text(
-                                    'AI Inbox Reply',
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: TextStyle(fontWeight: FontWeight.w700, fontSize: 12.5),
-                                  ),
-                                ),
-                              ],
-                            ),
-                            const SizedBox(height: 2),
-                            Text(
-                              isOn
-                                  ? '${activePlatforms.join(', ')} · Open DMs'
-                                  : 'Off · Keyword rules only',
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: TextStyle(fontSize: 10, color: AppTheme.textSecondary),
-                            ),
-                          ],
-                        ),
-                      ),
-                      const SizedBox(width: 4),
-                      SizedBox(
-                        width: 38,
-                        child: FittedBox(
-                          fit: BoxFit.scaleDown,
-                          child: Switch.adaptive(
-                            key: const Key('engagement.autoDmSwitch'),
-                            value: isOn,
-                            activeTrackColor: AppTheme.primary,
-                            materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                            onChanged: (v) => _toggleAutoDmQuick(context, accounts, v),
-                          ),
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              ),
-            ),
-          ),
-          const SizedBox(width: 6),
-          Material(
-            color: AppTheme.surface,
-            borderRadius: BorderRadius.circular(14),
-            child: InkWell(
-              key: const Key('engagement.viewLeads'),
-              borderRadius: BorderRadius.circular(14),
-              onTap: () => context.push('/projects/${project.id}/leads'),
-              child: Container(
-                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-                decoration: BoxDecoration(
-                  borderRadius: BorderRadius.circular(14),
-                  border: Border.all(color: AppTheme.borderSubtle),
-                ),
-                child: Column(
-                  mainAxisAlignment: MainAxisAlignment.center,
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Icon(Icons.person_pin_rounded, size: 18, color: AppTheme.success),
-                    const SizedBox(height: 2),
-                    const Text('Leads', style: TextStyle(fontSize: 10.5, fontWeight: FontWeight.w700)),
-                  ],
-                ),
-              ),
-            ),
-          ),
         ],
       ),
     );

@@ -11,13 +11,14 @@ import '../support/fixtures.dart';
 
 void main() {
   group('Engagement & Deep-Link Threads', () {
-    appTest('/inbox redirects cleanly to Engagement tab with Auto-DM & Leads', (tester) async {
+    appTest('/inbox redirects cleanly to Engagement tab with Leads icon & Search', (tester) async {
       final b = seededBackend();
       final h = await pumpApp(tester, b);
       h.router.go('/inbox');
       await settle(tester);
       expect(find.byType(EngagementNavScreen), findsOneWidget);
-      expect(find.byKey(const Key('engagement.autoDmCard')), findsOneWidget);
+      expect(find.byKey(const Key('engagement.autoDmCard')), findsNothing);
+      expect(find.byKey(const Key('engagement.searchInput')), findsOneWidget);
       expect(find.byKey(const Key('engagement.viewLeads')), findsOneWidget);
     });
 

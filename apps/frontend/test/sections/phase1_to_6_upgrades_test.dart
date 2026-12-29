@@ -65,7 +65,8 @@ void main() {
       });
 
     await pumpApp(tester, b, location: '/engagement');
-    expect(find.byKey(const Key('engagement.autoDmCard')), findsOneWidget);
+    expect(find.byKey(const Key('engagement.autoDmCard')), findsNothing);
+    expect(find.byKey(const Key('engagement.viewLeads')), findsOneWidget);
     expect(find.text('Reply All'), findsNothing);
 
     // Navigate directly to conversation deep link and check clean unboxed AI toggle in AppBar & reply field
@@ -305,29 +306,29 @@ void main() {
     expect(find.textContaining('Visibility'), findsNothing);
   });
 
-  appTest('V2 Phase 5: Engage Auto-DM sheet shows master toggle & platform checkboxes; Engagement omits Quick Templates', (tester) async {
+  appTest('V2 Phase 5: Engage omits Auto-DM, puts Leads icon beside Search & count beside Automations; form omits Quick Templates', (tester) async {
     final b = seededBackend()
-      ..json('GET', '$sm/inbox/ai-settings', {
-        'success': true,
-        'accounts': [
-          {'id': 'a1', 'platform': 'instagram', 'accountName': 'Acme IG', 'username': 'acme_ig', 'aiInboxMode': 'qualify', 'dmSupported': true},
-        ],
-      })
       ..json('GET', '$sm/engagement/stats', {
         'success': true,
         'stats': {'totalRules': 2, 'totalAutomations': 2, 'totalDmsSent': 14, 'totalLiked': 8, 'totalLeadsGenerated': 3},
       })
       ..json('GET', '$sm/engagement/rules', {'success': true, 'rules': []});
 
-    await pumpApp(tester, b, location: '/engagement');
-    await tester.tap(find.byKey(const Key('engagement.autoDmCard')));
-    await settle(tester);
-    expect(find.text('Enable Auto-DM'), findsOneWidget);
-    expect(find.byType(CheckboxListTile), findsWidgets);
-
     await pumpApp(tester, b, location: '/projects/p1/engagement');
-    expect(find.text('Automations'), findsOneWidget);
-    expect(find.text('Leads'), findsWidgets);
+    expect(find.byKey(const Key('engagement.autoDmCard')), findsNothing);
+    expect(find.byKey(const Key('engagement.autoDmSwitch')), findsNothing);
+    expect(find.text('AI Inbox Reply'), findsNothing);
+    expect(find.byKey(const Key('engagement.searchInput')), findsOneWidget);
+    expect(find.byKey(const Key('engagement.viewLeads')), findsOneWidget);
+    expect(find.byKey(const Key('engagement.automationCount')), findsOneWidget);
+    expect(find.text('AUTOMATIONS'), findsOneWidget);
+    expect(
+      find.descendant(
+        of: find.byKey(const Key('engagement.automationCount')),
+        matching: find.text('0'),
+      ),
+      findsOneWidget,
+    );
     expect(find.text('Network metrics'), findsNothing);
 
     await tester.tap(find.byKey(const Key('engagement.fab.main')));

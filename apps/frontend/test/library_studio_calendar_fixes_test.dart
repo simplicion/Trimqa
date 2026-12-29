@@ -136,7 +136,7 @@ void main() {
     expect(find.textContaining('Completed Video 1'), findsOneWidget);
   });
 
-  testWidgets('Library folder cards use compact folder icons without type tag chips or lock beside count badge', (tester) async {
+  testWidgets('Library folder cards show per-type counts row and omit lock beside count badge', (tester) async {
     final protectedFolder = VaultFolder(
       id: 'f_req',
       name: 'Required Assets',
@@ -171,7 +171,7 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    expect(find.byKey(const Key('library.folderTypeStatsRow')), findsNothing);
+    expect(find.byKey(const Key('library.folderTypeStatsRow')), findsWidgets);
     expect(find.byIcon(Icons.lock_outline_rounded), findsNothing);
     expect(find.text('Required Assets'), findsOneWidget);
     expect(find.text('Launch Assets'), findsOneWidget);

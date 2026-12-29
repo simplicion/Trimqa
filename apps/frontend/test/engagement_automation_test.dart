@@ -48,7 +48,8 @@ void main() {
       }, status: 201);
 
     await pumpApp(tester, b, location: '/projects/p1/engagement');
-    expect(find.text('AI Inbox Reply'), findsOneWidget);
+    expect(find.text('AI Inbox Reply'), findsNothing);
+    expect(find.byKey(const Key('engagement.autoDmCard')), findsNothing);
 
     // 1. Expandable animated + FAB reveals Existing Post & Comment Funnel (DM Keyword removed)
     await tapVisible(tester, find.byKey(const Key('engagement.fab.main')));

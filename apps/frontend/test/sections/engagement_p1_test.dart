@@ -14,32 +14,34 @@ void main() {
     expect(b.last('GET', '$sm/inbox/conversations/conv1'), isNotNull);
   });
 
-  appTest('Auto-DM sheet from Engage tab: master toggle & platform checkboxes + per-account mode send the right requests', (tester) async {
-    final igA = {'id': 'a1', 'platform': 'instagram', 'accountName': 'Acme IG', 'username': 'acme', 'aiInboxMode': 'off', 'dmSupported': true};
-    final igB = {'id': 'a3', 'platform': 'instagram', 'accountName': 'Acme Shop', 'username': 'acmeshop', 'aiInboxMode': 'off', 'dmSupported': true};
-    final li = {'id': 'a2', 'platform': 'linkedin', 'accountName': 'Acme LinkedIn', 'aiInboxMode': 'off', 'dmSupported': true};
+  appTest('Engage tab hides Auto-DM card, places Leads icon beside Search & shows count beside Automations', (tester) async {
     final b = seededBackend()
-      ..json('GET', '$sm/inbox/ai-settings', {'success': true, 'accounts': [igA, igB, li]})
-      ..json('PUT', '$sm/inbox/ai-settings/accounts/:id', {'success': true, 'account': {...igA, 'aiInboxMode': 'qualify'}})
-      ..json('PUT', '$sm/inbox/ai-settings/bulk', {'success': true, 'updated': 2, 'mode': 'qualify'});
-    await pumpApp(tester, b, location: '/engagement');
-    await tapVisible(tester, find.byKey(const Key('engagement.autoDmCard')));
-    expect(find.text('Enable Auto-DM'), findsOneWidget);
+      ..json('GET', '$sm/engagement/leads', {
+        'success': true,
+        'leads': [
+          {
+            'id': 'lead_c1',
+            'platform': 'instagram',
+            'sourceKind': 'comment',
+            'name': 'Priya Sharma',
+            'handle': 'priya_fit',
+            'lastMessageSnippet': 'What is the consultation fee?',
+            'isConverted': false,
+          },
+        ],
+      });
+    await pumpApp(tester, b, location: '/projects/p1/engagement');
+    expect(find.byKey(const Key('engagement.autoDmCard')), findsNothing);
+    expect(find.byKey(const Key('engagement.autoDmSwitch')), findsNothing);
+    expect(find.text('AI Inbox Reply'), findsNothing);
+    expect(find.byKey(const Key('engagement.searchInput')), findsOneWidget);
+    expect(find.byKey(const Key('engagement.viewLeads')), findsOneWidget);
+    expect(find.byKey(const Key('engagement.automationCount')), findsOneWidget);
 
-    await tapVisible(tester, find.text('Enable Auto-DM'));
-    expect(find.text('Select platforms for Auto-DM'), findsOneWidget);
-    await tapVisible(tester, find.text('Save Auto-DM'));
-    expect(b.last('PUT', '$sm/inbox/ai-settings/bulk'), isNotNull);
-
-    // Inline switch on Auto-DM card toggles bulk Auto-DM directly from Engagement screen
-    await tapVisible(tester, find.byKey(const Key('engagement.autoDmSwitch')));
-    expect(b.last('PUT', '$sm/inbox/ai-settings/bulk')!.json['mode'], 'qualify');
-
-    // Reopen sheet to check per-account mode customization inside ExpansionTile
-    await tapVisible(tester, find.byKey(const Key('engagement.autoDmCard')));
-    await tapVisible(tester, find.text('Per-account modes & instructions'));
-    await tapVisible(tester, find.descendant(of: find.byType(SegmentedButton<String>).first, matching: find.text('Qualify leads')));
-    expect(b.last('PUT', '$sm/inbox/ai-settings/accounts/a1')!.json, {'mode': 'qualify'});
+    await tapVisible(tester, find.byKey(const Key('engagement.viewLeads')));
+    await settle(tester);
+    expect(find.text('Leads'), findsWidgets);
+    expect(find.text('Priya Sharma'), findsOneWidget);
   });
 
   appTest('Engagement New Automation form hides DM Keyword, defaults Send Private DM off, and saves simplified Comment Funnel', (tester) async {
