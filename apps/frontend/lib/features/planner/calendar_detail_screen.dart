@@ -1691,6 +1691,7 @@ class _PieceSheetState extends ConsumerState<PieceSheet> {
   bool _isEditing = false;
   bool _saving = false;
   bool _regenerating = false;
+  bool _deleting = false;
   Map<String, String>? _prevPieceBackup;
 
   late final _headline = TextEditingController(text: _currentPiece.headline);
@@ -1769,6 +1770,42 @@ class _PieceSheetState extends ConsumerState<PieceSheet> {
       showSuccess(context, 'Piece updated');
       ref.invalidate(calendarDetailProvider(widget.calendar.id));
     }
+  }
+
+  Future<void> _deletePiece() async {
+    if (_deleting) return;
+    final p = _currentPiece;
+    final title = p.headline.trim().isEmpty ? 'this item' : '"${p.headline.trim()}"';
+    final confirmed = await confirm(
+      context,
+      title: 'Delete from calendar?',
+      message: 'Remove $title from the content calendar? This cannot be undone.',
+      action: 'Delete',
+      destructive: true,
+    );
+    if (confirmed != true || !mounted) return;
+    await ref.read(inFlightActionsProvider.notifier).runExclusive(
+      'calendar_piece:delete:${p.id}',
+      () async {
+        if (mounted) setState(() => _deleting = true);
+        try {
+          await ref.read(socialApiProvider).deletePiece(widget.calendar.id, p.id);
+          ref.invalidate(calendarDetailProvider(widget.calendar.id));
+          ref.invalidate(calendarsProvider);
+          ref.invalidate(videoAgentCalendarAutomationsProvider(widget.calendar.id));
+          if (!mounted) return;
+          Navigator.pop(context);
+          showSuccess(context, 'Deleted from calendar');
+        } catch (e) {
+          if (mounted) {
+            setState(() => _deleting = false);
+            showError(context, e);
+          } else {
+            showGlobalError('Could not delete piece: ${errorText(e)}');
+          }
+        }
+      },
+    );
   }
 
   Future<void> _regenerateWithAi() async {
@@ -1908,7 +1945,19 @@ class _PieceSheetState extends ConsumerState<PieceSheet> {
             IconButton(
               tooltip: _isEditing ? 'Cancel editing' : 'Edit piece',
               icon: Icon(_isEditing ? Icons.close_rounded : Icons.edit_rounded, color: AppTheme.primary),
-              onPressed: () => setState(() => _isEditing = !_isEditing),
+              onPressed: _deleting ? null : () => setState(() => _isEditing = !_isEditing),
+            ),
+            IconButton(
+              key: const Key('pieceSheet.deleteBtn'),
+              tooltip: 'Delete piece',
+              icon: _deleting
+                  ? SizedBox(
+                      width: 18,
+                      height: 18,
+                      child: CircularProgressIndicator(strokeWidth: 2, color: AppTheme.error),
+                    )
+                  : Icon(Icons.delete_outline_rounded, color: AppTheme.error),
+              onPressed: _deleting ? null : _deletePiece,
             ),
           ],
         ),

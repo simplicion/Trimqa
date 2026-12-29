@@ -1185,7 +1185,29 @@ class _PostBodyState extends ConsumerState<_PostBody> {
                     ),
                   ),
                 ),
-                if (v.customContent?.isNotEmpty ?? false) Padding(padding: EdgeInsets.only(top: 6), child: Text(v.customContent!)),
+                if (v.platform == SocialPlatform.youtube) ...[
+                  () {
+                    final ytTitle = (v.platformMeta['title']?.toString() ?? '').trim();
+                    if (ytTitle.isEmpty || ytTitle == p.displayTitle) return const SizedBox.shrink();
+                    return Padding(
+                      padding: const EdgeInsets.only(top: 6),
+                      child: Text(
+                        'Title: $ytTitle',
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: AppTheme.textSecondary),
+                      ),
+                    );
+                  }(),
+                ],
+                () {
+                  final customText = SocialPost.sanitizeCaptionDisplay(v.customContent ?? '').trim();
+                  if (customText.isEmpty || customText == cleanCaption) return const SizedBox.shrink();
+                  return Padding(
+                    padding: const EdgeInsets.only(top: 6),
+                    child: Text(customText),
+                  );
+                }(),
                 if (v.isSimulated)
                   Padding(
                     padding: EdgeInsets.only(top: 6),
@@ -1269,21 +1291,26 @@ class _PostBodyState extends ConsumerState<_PostBody> {
                 const SizedBox(width: 12),
                 Expanded(
                   flex: 2,
-                  child: FilledButton.icon(
-                    onPressed: busy ||
-                            (p.variants.isNotEmpty &&
-                                p.variants.every((v) => v.status == 'published' || v.status == 'delivered'))
-                        ? null
-                        : _publish,
-                    icon: const Icon(Icons.send_rounded, size: 18),
-                    label: Text(
-                      p.variants.isNotEmpty &&
-                              p.variants.every((v) => v.status == 'published' || v.status == 'delivered')
-                          ? 'Published'
-                          : 'Publish',
-                    ),
-                    style: FilledButton.styleFrom(minimumSize: const Size.fromHeight(46)),
-                  ),
+                  child: () {
+                    final allDone = p.variants.isNotEmpty &&
+                        p.variants.every((v) => v.status == 'published' || v.status == 'delivered');
+                    final hasSomeDoneAndFailures = !allDone &&
+                        p.variants.any((v) => v.status == 'published' || v.status == 'delivered') &&
+                        p.variants.any((v) => v.isFailed);
+                    return FilledButton.icon(
+                      onPressed: busy || allDone ? null : _publish,
+                      icon: Icon(
+                        hasSomeDoneAndFailures ? Icons.refresh_rounded : Icons.send_rounded,
+                        size: 18,
+                      ),
+                      label: Text(
+                        allDone
+                            ? 'Published'
+                            : (hasSomeDoneAndFailures ? 'Retry Failed' : 'Publish'),
+                      ),
+                      style: FilledButton.styleFrom(minimumSize: const Size.fromHeight(46)),
+                    );
+                  }(),
                 ),
               ],
             ),

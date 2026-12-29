@@ -319,6 +319,35 @@ void main() {
       expect(find.text('New post'), findsOneWidget);
     });
 
+    appTest('piece sheet Delete icon confirms and sends DELETE for calendar piece', (tester) async {
+      final textPiece = {
+        ...pieceJson(),
+        'id': 'piece_del_1',
+        'contentType': 'Text Post',
+        'platform': 'linkedin',
+        'headline': 'Draft to Remove',
+        'adCopyFull': 'Short note',
+        'videoScriptOrHooks': '',
+      };
+      final b = seededBackend()
+        ..json('GET', '$sm/content-calendar/:id', {'calendar': calendarJson(), 'pieces': [textPiece]})
+        ..json('DELETE', '$sm/content-calendar/:id/pieces/:pieceId', {'success': true});
+      await pumpApp(tester, b, location: '/planner/cal1');
+      await tester.tap(find.text('2').first);
+      await settle(tester);
+      await tester.tap(find.text('Draft to Remove'));
+      await settle(tester);
+
+      expect(find.byKey(const Key('pieceSheet.deleteBtn')), findsOneWidget);
+      await tester.tap(find.byKey(const Key('pieceSheet.deleteBtn')));
+      await settle(tester);
+      expect(find.text('Delete from calendar?'), findsOneWidget);
+      await tester.tap(find.text('Delete').last);
+      await settle(tester);
+
+      expect(b.calls('DELETE', '$sm/content-calendar/cal1/pieces/piece_del_1'), hasLength(1));
+    });
+
     appTest('day sheet "Create with 2D Studio" opens Create2dVideoSheet prefilled with calendar piece script', (tester) async {
       final b = seededBackend()
         ..json('GET', '/api/v1/video-agent/accounts', {

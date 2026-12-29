@@ -164,6 +164,37 @@ void main() {
     expect(b.calls('POST', '$sm/posts/post1/publish'), isEmpty);
   });
 
+  appTest('Post detail: hides redundant variant caption matching main caption and labels CTA Retry Failed on partial publish', (tester) async {
+    final partialPost = {
+      ...postJson(),
+      'status': 'partially_published',
+      'content': 'Shipping product fast.\nSave this!',
+      'variants': [
+        {
+          'platform': 'facebook',
+          'publishStatus': 'published',
+          'customContent': 'Shipping product fast.\nSave this!',
+          'externalUrl': 'https://facebook.com/p/1',
+        },
+        {
+          'platform': 'youtube',
+          'publishStatus': 'failed',
+          'customContent': 'Shipping product fast.\nSave this!',
+          'lastError': 'Upload interrupted',
+        },
+      ],
+    };
+    final b = seededBackend()
+      ..json('GET', '$sm/posts/post1', {'success': true, 'post': partialPost});
+    await pumpApp(tester, b, location: '/posts/post1');
+    await settle(tester);
+
+    // Main Caption renders once; identical per-variant copies are hidden.
+    expect(find.text('Shipping product fast.\nSave this!'), findsOneWidget);
+    expect(find.text('Retry Failed'), findsOneWidget);
+    expect(find.text('Publish'), findsNothing);
+  });
+
   appTest('Post detail: clean AppBar, sanitized hashtags, inline carousel & multi-platform YouTube Community preview', (tester) async {
     final b = seededBackend()
       ..json('GET', '$sm/posts/post_car', {

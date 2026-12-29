@@ -36,6 +36,18 @@ export function youtubeFailure(res: { status: number }, body: any, what: string)
     return providerFailure('youtube', res, body, what);
 }
 
+/** Derives a single-line YouTube-safe title clamped cleanly to [maxLen] code points at a word boundary. */
+export function clampYouTubeTitle(raw: string, maxLen = 100): string {
+    const firstLine = (String(raw || '').split(/\r?\n/).find((l) => l.trim().length > 0) || '').replace(/\s+/g, ' ').trim();
+    if (!firstLine) return '';
+    const chars = Array.from(firstLine);
+    if (chars.length <= maxLen) return firstLine;
+    const sliced = chars.slice(0, Math.max(1, maxLen - 1)).join('');
+    const lastSpace = sliced.lastIndexOf(' ');
+    const prefix = lastSpace >= Math.floor(maxLen * 0.5) ? sliced.slice(0, lastSpace) : sliced;
+    return `${prefix.trimEnd()}…`;
+}
+
 export class YouTubePublisher implements PlatformPublisher {
     readonly platform = 'youtube' as const;
 
@@ -47,7 +59,8 @@ export class YouTubePublisher implements PlatformPublisher {
 
     buildMetadata(input: PublishInput) {
         const short = this.isShort(input);
-        let title = (input.title || input.platformMeta.title || input.caption.split('\n')[0] || 'Untitled').trim();
+        const rawSource = String(input.title || input.platformMeta.title || input.caption || 'Untitled').trim();
+        let title = clampYouTubeTitle(rawSource, 100) || 'Untitled';
         let description = input.caption || '';
         if (short && !/#shorts\b/i.test(title) && !/#shorts\b/i.test(description)) {
             if (charLength(title) + 8 <= 100) title = `${title} #shorts`;
@@ -78,9 +91,9 @@ export class YouTubePublisher implements PlatformPublisher {
         if (input.format !== 'video' || !v) issues.push('YouTube needs a video.');
         const rawTitle = String(input.title || input.platformMeta.title || input.caption.split('\n')[0] || '').trim();
         if (!rawTitle) issues.push('YouTube videos need a title (add a title or a first caption line).');
-        else if (charLength(rawTitle) > 100) issues.push('YouTube titles are limited to 100 characters.');
         const meta = this.buildMetadata(input);
-        if (/[<>]/.test(meta.snippet.title)) issues.push('YouTube titles cannot contain < or >.');
+        if (/[<>]/.test(rawTitle) || /[<>]/.test(meta.snippet.title)) issues.push('YouTube titles cannot contain < or >.');
+        if (charLength(meta.snippet.title) > 100) issues.push('YouTube titles are limited to 100 characters.');
         if (Buffer.byteLength(meta.snippet.description, 'utf8') > 5000) issues.push('YouTube descriptions are limited to 5,000 bytes.');
         if (/[<>]/.test(meta.snippet.description)) issues.push('YouTube descriptions cannot contain < or >.');
         const tagChars = (meta.snippet.tags || []).join(',').length;

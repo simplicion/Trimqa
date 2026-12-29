@@ -108,4 +108,22 @@ test('5. YouTubePublisher validates titles and descriptions according to platfor
         platformMeta: {},
     });
     assert.ok(illegalTitle.some((e) => e.includes('cannot contain < or >')), 'Rejects title containing < or >');
+
+    // Over-100 char derived/fallback title clamps cleanly at word boundary without failing validation
+    const longCaption =
+        "don't just build shipping and marketing is all bundling successful products for founders\nSave this for later & follow for more.";
+    const longInput = {
+        platform: 'youtube' as const,
+        postId: '1',
+        variantId: '1',
+        account: { id: '1', platformAccountId: '1', accountName: 'Test', metadata: {} },
+        format: 'video' as const,
+        title: `${longCaption.split('\n')[0]} extra tail pushing past 100 characters cleanly`,
+        caption: longCaption,
+        media: [{ kind: 'video' as const, url: 'https://example.com/vid.mp4' }],
+        platformMeta: {},
+    };
+    assert.deepEqual(pub.validate(longInput), []);
+    const clampedMeta = pub.buildMetadata(longInput);
+    assert.ok(Array.from(clampedMeta.snippet.title).length <= 100);
 });

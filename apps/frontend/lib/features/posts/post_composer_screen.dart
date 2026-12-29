@@ -625,6 +625,15 @@ class _ComposerFormState extends ConsumerState<_ComposerForm> {
   final Map<SocialPlatform, String> _copiedCaption = {};
   final Map<SocialPlatform, String> _copiedTitle = {};
 
+  static String _clampYouTubeTitle(String raw) {
+    final clean = raw.split(RegExp(r'\r?\n')).map((l) => l.trim()).firstWhere((l) => l.isNotEmpty, orElse: () => '').replaceAll(RegExp(r'\s+'), ' ').trim();
+    if (clean.length <= 100) return clean;
+    final cut = clean.substring(0, 99);
+    final sp = cut.lastIndexOf(' ');
+    final prefix = sp >= 50 ? cut.substring(0, sp) : cut;
+    return '${prefix.trimRight()}…';
+  }
+
   /// The platform's own text, or null when it should inherit the main field (empty, or the untouched copy).
   String? _ownText(TextEditingController? c, String? copied, String main) {
     final v = c?.text.trim() ?? '';
@@ -830,14 +839,19 @@ class _ComposerFormState extends ConsumerState<_ComposerForm> {
             firstComment: metadata['firstComment'] as String?,
             socialAccountId: _selectedAccount[p],
             platformMeta: p == SocialPlatform.youtube
-                    ? compact({
-                        'title': _ownText(_variantTitle[p], _copiedTitle[p], _title.text.trim()) != null
+                    ? () {
+                        final rawYtTitle = _ownText(_variantTitle[p], _copiedTitle[p], _title.text.trim()) != null
                             ? _variantTitle[p]!.text.trim()
-                            : (_title.text.trim().isNotEmpty ? _title.text.trim() : null),
-                        'visibility': _visibility,
-                        'format': _platformFormat[p],
-                        'isShort': _platformFormat[p] == 'short' ? true : null,
-                      })
+                            : _title.text.trim();
+                        final clampedTitle = rawYtTitle.isNotEmpty ? _clampYouTubeTitle(rawYtTitle) : null;
+                        final fmt = _effectiveFormatFor(p);
+                        return compact({
+                          'title': clampedTitle,
+                          'visibility': _visibility,
+                          'format': fmt,
+                          'isShort': fmt == 'short' ? true : null,
+                        });
+                      }()
                     : p == SocialPlatform.instagram
                         ? (_platformFormat[p] != null
                             ? <String, dynamic>{
