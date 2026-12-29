@@ -591,13 +591,26 @@ void main() {
     final rowWidth = tester.getSize(find.byKey(const Key('home.connectedPlatformRow'))).width;
     expect(tester.getSize(find.byKey(const Key('home.platformCard.instagram'))).width, lessThan(rowWidth * 0.47));
 
-    // Authentic platform terminology & metrics
+    // Authentic platform terminology, full names (no chevron), and growth % stacked below views
+    expect(
+      find.descendant(
+        of: find.byKey(const Key('home.connectedPlatformRow')),
+        matching: find.byIcon(Icons.chevron_right_rounded),
+      ),
+      findsNothing,
+    );
+    expect(find.text('Instagram'), findsOneWidget);
+    expect(find.text('YouTube'), findsOneWidget);
     expect(find.text('2 followers'), findsOneWidget);
     expect(find.text('5 posts'), findsOneWidget);
     expect(find.text('140 subscribers'), findsOneWidget);
     expect(find.text('3 videos'), findsOneWidget);
     expect(find.text('↑ 3.4%'), findsOneWidget);
     expect(find.text('— 0%'), findsOneWidget);
+    expect(
+      tester.getTopLeft(find.text('↑ 3.4%')).dy,
+      greaterThan(tester.getTopLeft(find.text('views').first).dy),
+    );
 
     // Horizontal scroll reveals LinkedIn & Facebook in the same row
     final rowScrollable = find.descendant(

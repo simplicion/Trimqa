@@ -173,11 +173,6 @@ class HomeShowcasePlatformCard extends StatelessWidget {
     final String deltaText = growth == null || growth == 0
         ? '— 0%'
         : '${isPositive ? '↑' : '↓'} ${growth.abs().toStringAsFixed(1)}%';
-    final Color deltaBg = isPositive
-        ? const Color(0xFF064E3B).withValues(alpha: isDark ? 0.65 : 0.16)
-        : isNegative
-            ? const Color(0xFF7F1D1D).withValues(alpha: isDark ? 0.55 : 0.16)
-            : (isDark ? const Color(0xFF1A1D29) : const Color(0xFFE2E8F0));
     final Color deltaFg = isPositive
         ? const Color(0xFF34D399)
         : isNegative
@@ -197,7 +192,7 @@ class HomeShowcasePlatformCard extends StatelessWidget {
         onTap: onTap,
         borderRadius: BorderRadius.circular(18),
         child: Ink(
-          padding: const EdgeInsets.fromLTRB(13, 12, 13, 11),
+          padding: const EdgeInsets.fromLTRB(12, 11, 12, 10),
           decoration: BoxDecoration(
             borderRadius: BorderRadius.circular(18),
             color: cardBase,
@@ -227,96 +222,28 @@ class HomeShowcasePlatformCard extends StatelessWidget {
             crossAxisAlignment: CrossAxisAlignment.start,
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
-              // Top bar: Real Internet icon + Platform Title + circular '>' pill
+              // Top bar: Real Internet icon + Full Platform Title (no chevron arrow or truncation)
               Row(
                 children: [
-                  PlatformBrandIcon(platform: platform, size: 28),
-                  const SizedBox(width: 9),
+                  PlatformBrandIcon(platform: platform, size: 24),
+                  const SizedBox(width: 7),
                   Expanded(
-                    child: Text(
-                      _title,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        fontWeight: FontWeight.w700,
-                        fontSize: 14.5,
-                        color: AppTheme.textPrimary,
-                        letterSpacing: -0.2,
-                      ),
-                    ),
-                  ),
-                  Container(
-                    width: 24,
-                    height: 24,
-                    decoration: BoxDecoration(
-                      shape: BoxShape.circle,
-                      color: isDark
-                          ? Colors.white.withValues(alpha: 0.09)
-                          : Colors.black.withValues(alpha: 0.06),
-                    ),
-                    child: Icon(
-                      Icons.chevron_right_rounded,
-                      size: 16,
-                      color: AppTheme.textSecondary,
-                    ),
-                  ),
-                ],
-              ),
-
-              const SizedBox(height: 10),
-
-              // Middle KPI row: Views count + growth pill
-              Row(
-                crossAxisAlignment: CrossAxisAlignment.center,
-                children: [
-                  Flexible(
-                    child: FittedBox(
-                      fit: BoxFit.scaleDown,
+                    child: Align(
                       alignment: Alignment.centerLeft,
-                      child: Row(
-                        crossAxisAlignment: CrossAxisAlignment.baseline,
-                        textBaseline: TextBaseline.alphabetic,
-                        children: [
-                          Text(
-                            loading ? '…' : formatCompactMetric(views),
-                            style: TextStyle(
-                              fontWeight: FontWeight.w800,
-                              fontSize: 21,
-                              color: AppTheme.textPrimary,
-                              letterSpacing: -0.5,
-                            ),
+                      child: FittedBox(
+                        fit: BoxFit.scaleDown,
+                        alignment: Alignment.centerLeft,
+                        child: Text(
+                          _title,
+                          maxLines: 1,
+                          softWrap: false,
+                          style: TextStyle(
+                            fontWeight: FontWeight.w700,
+                            fontSize: 13.5,
+                            color: AppTheme.textPrimary,
+                            letterSpacing: -0.2,
                           ),
-                          const SizedBox(width: 4),
-                          Text(
-                            'views',
-                            style: TextStyle(
-                              fontSize: 11.5,
-                              fontWeight: FontWeight.w500,
-                              color: AppTheme.textSecondary,
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ),
-                  const SizedBox(width: 6),
-                  Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
-                    decoration: BoxDecoration(
-                      color: deltaBg,
-                      borderRadius: BorderRadius.circular(999),
-                      border: Border.all(
-                        color: deltaFg.withValues(alpha: 0.25),
-                        width: 0.7,
-                      ),
-                    ),
-                    child: Text(
-                      deltaText,
-                      maxLines: 1,
-                      style: TextStyle(
-                        fontSize: 10,
-                        fontWeight: FontWeight.w700,
-                        color: deltaFg,
+                        ),
                       ),
                     ),
                   ),
@@ -324,6 +251,53 @@ class HomeShowcasePlatformCard extends StatelessWidget {
               ),
 
               const SizedBox(height: 6),
+
+              // Middle KPI block: Views count on top, subtle growth % directly below in very small text
+              Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  FittedBox(
+                    fit: BoxFit.scaleDown,
+                    alignment: Alignment.centerLeft,
+                    child: Row(
+                      crossAxisAlignment: CrossAxisAlignment.baseline,
+                      textBaseline: TextBaseline.alphabetic,
+                      children: [
+                        Text(
+                          loading ? '…' : formatCompactMetric(views),
+                          style: TextStyle(
+                            fontWeight: FontWeight.w800,
+                            fontSize: 21,
+                            color: AppTheme.textPrimary,
+                            letterSpacing: -0.5,
+                          ),
+                        ),
+                        const SizedBox(width: 4),
+                        Text(
+                          'views',
+                          style: TextStyle(
+                            fontSize: 11.5,
+                            fontWeight: FontWeight.w500,
+                            color: AppTheme.textSecondary,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(height: 1),
+                  Text(
+                    deltaText,
+                    maxLines: 1,
+                    style: TextStyle(
+                      fontSize: 9.5,
+                      fontWeight: FontWeight.w700,
+                      color: deltaFg,
+                    ),
+                  ),
+                ],
+              ),
+
+              const SizedBox(height: 4),
 
               // Animated glowing spline area graph via fl_chart + horizontal wipe entrance
               SizedBox(
