@@ -9,6 +9,7 @@ import 'package:go_router/go_router.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/theme/theme_provider.dart';
 import '../../core/widgets/common.dart';
+import '../../core/widgets/radial_arc_fab.dart';
 import '../../data/models/social_post.dart';
 import '../dashboard/studio_dashboard_screen.dart';
 import '../posts/post_providers.dart';
@@ -34,28 +35,18 @@ class StudioScreen extends ConsumerStatefulWidget {
 class _StudioScreenState extends ConsumerState<StudioScreen> {
   bool _fabOpen = false;
 
-  String _aiStudioSubtitle(WidgetRef ref) {
-    final snap = ref.watch(videoAgentAccountsProvider).valueOrNull;
-    if (snap == null) return 'Auto AI · 9 CLI engines';
-    final connectedNames = snap.accounts
-        .where((a) => a.connected)
-        .map((a) => a.provider.shortLabel)
-        .toList();
-    if (connectedNames.isEmpty) return 'Tap to connect AI';
-    if (connectedNames.length <= 2) return connectedNames.join(' · ');
-    return '${connectedNames.take(2).join(' · ')} +${connectedNames.length - 2}';
-  }
-
   @override
   Widget build(BuildContext context) {
     ref.watch(themeModeProvider);
     final projectId = ref.watch(activeProjectProvider).valueOrNull?.id;
-    final aiStudioHint = _aiStudioSubtitle(ref);
     final posts = projectId == null ? null : ref.watch(projectPostsProvider(PostQuery(projectId: projectId)));
     final allDrafts = ref.watch(studioDraftsProvider);
     final drafts = projectId == null
         ? <StudioDraft>[]
         : allDrafts.where((d) => d.projectId == projectId).toList();
+    final isLight = AppTheme.isLightOf(context);
+    final mutedBubble = isLight ? const Color(0xFFE4E4E7) : const Color(0xFF27272A);
+    final mutedIcon = isLight ? const Color(0xFF52525B) : const Color(0xFFA1A1AA);
 
     return Scaffold(
       appBar: workspaceAppBar(context, ref),
@@ -63,34 +54,68 @@ class _StudioScreenState extends ConsumerState<StudioScreen> {
           ? null
           : Padding(
               padding: const EdgeInsets.only(bottom: 72),
-              child: _StudioSpeedDialFab(
+              child: RadialArcFab(
+                mainButtonKey: const Key('studio.fabPlus'),
+                heroTag: 'studio.speedDial.fab',
                 open: _fabOpen,
                 onToggle: () => setState(() => _fabOpen = !_fabOpen),
-                aiStudioHint: aiStudioHint,
-                onShoot: () {
-                  setState(() => _fabOpen = false);
-                  showTeleprompterSetupSheet(context, projectId: projectId);
-                },
-                onAi2dStudio: () {
-                  setState(() => _fabOpen = false);
-                  open2dAnimationFlow(context, ref, projectId: projectId);
-                },
-                onVideoEditor: () {
-                  setState(() => _fabOpen = false);
-                  ScaffoldMessenger.of(context).showSnackBar(
-                    const SnackBar(
-                      content: Text('Video Editor is coming soon. Use AI 2D Studio instead.'),
-                    ),
-                  );
-                },
-                onAutoClipper: () {
-                  setState(() => _fabOpen = false);
-                  ScaffoldMessenger.of(context).showSnackBar(
-                    const SnackBar(
-                      content: Text('Auto Clipper is coming soon.'),
-                    ),
-                  );
-                },
+                closedTooltip: 'Create in Studio',
+                openTooltip: 'Close tools',
+                showLabels: true,
+                items: [
+                  RadialArcFabItem(
+                    key: const Key('studio.fab.autoClipper'),
+                    icon: Icons.movie_filter_rounded,
+                    color: mutedBubble,
+                    iconColor: mutedIcon,
+                    tooltip: 'Clipper (Coming Soon)',
+                    label: 'Clipper',
+                    muted: true,
+                    onTap: () {
+                      setState(() => _fabOpen = false);
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        const SnackBar(content: Text('Clipper is coming soon.')),
+                      );
+                    },
+                  ),
+                  RadialArcFabItem(
+                    key: const Key('studio.fab.videoEditor'),
+                    icon: Icons.movie_edit,
+                    color: mutedBubble,
+                    iconColor: mutedIcon,
+                    tooltip: 'Editor (Coming Soon)',
+                    label: 'Editor',
+                    muted: true,
+                    onTap: () {
+                      setState(() => _fabOpen = false);
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        const SnackBar(content: Text('Editor is coming soon. Use AI Studio instead.')),
+                      );
+                    },
+                  ),
+                  RadialArcFabItem(
+                    key: const Key('studio.fab.shoot'),
+                    icon: Icons.videocam_rounded,
+                    color: AppTheme.accent,
+                    tooltip: 'Shoot',
+                    label: 'Shoot',
+                    onTap: () {
+                      setState(() => _fabOpen = false);
+                      showTeleprompterSetupSheet(context, projectId: projectId);
+                    },
+                  ),
+                  RadialArcFabItem(
+                    key: const Key('studio.fab.ai2d'),
+                    icon: Icons.auto_awesome_motion_rounded,
+                    color: AppTheme.primary,
+                    tooltip: 'AI Studio',
+                    label: 'AI Studio',
+                    onTap: () {
+                      setState(() => _fabOpen = false);
+                      open2dAnimationFlow(context, ref, projectId: projectId);
+                    },
+                  ),
+                ],
               ),
             ),
       body: !studioSupported
@@ -114,7 +139,7 @@ class _StudioScreenState extends ConsumerState<StudioScreen> {
                   },
                   child: ListView(
                     physics: const AlwaysScrollableScrollPhysics(),
-                    padding: const EdgeInsets.fromLTRB(16, 8, 16, 148),
+                    padding: const EdgeInsets.fromLTRB(12, 2, 12, 136),
                     children: [
                       const RenderJobsSection(),
 
@@ -464,256 +489,6 @@ class TimelineEditorComingSoonScreen extends StatelessWidget {
         message: 'On-device multi-track editing is under development. Use AI 2D Motion Studio in Studio to edit and enhance your videos.',
         actionLabel: 'Back',
         onAction: () => Navigator.of(context).maybePop(),
-      ),
-    );
-  }
-}
-
-class _StudioSpeedDialFab extends StatelessWidget {
-  const _StudioSpeedDialFab({
-    required this.open,
-    required this.onToggle,
-    required this.aiStudioHint,
-    required this.onShoot,
-    required this.onAi2dStudio,
-    required this.onVideoEditor,
-    required this.onAutoClipper,
-  });
-
-  final bool open;
-  final VoidCallback onToggle;
-  final String aiStudioHint;
-  final VoidCallback onShoot;
-  final VoidCallback onAi2dStudio;
-  final VoidCallback onVideoEditor;
-  final VoidCallback onAutoClipper;
-
-  @override
-  Widget build(BuildContext context) {
-    final isLight = AppTheme.isLightOf(context);
-    final surface = isLight ? const Color(0xFFFFFFFF) : const Color(0xFF18181B);
-    final border = isLight ? const Color(0xFFE4E4E7) : const Color(0xFF27272A);
-    final textPrimary = isLight ? const Color(0xFF09090B) : const Color(0xFFFAFAFA);
-    final textSecondary = isLight ? const Color(0xFF52525B) : const Color(0xFFA1A1AA);
-    final stampColor = isLight ? const Color(0xFFD97706) : const Color(0xFFF59E0B);
-
-    return Column(
-      mainAxisSize: MainAxisSize.min,
-      crossAxisAlignment: CrossAxisAlignment.end,
-      children: [
-        AnimatedSwitcher(
-          duration: const Duration(milliseconds: 200),
-          switchInCurve: Curves.easeOutCubic,
-          switchOutCurve: Curves.easeInCubic,
-          transitionBuilder: (child, anim) => FadeTransition(
-            opacity: anim,
-            child: ScaleTransition(
-              scale: Tween<double>(begin: 0.9, end: 1.0).animate(anim),
-              alignment: Alignment.bottomRight,
-              child: child,
-            ),
-          ),
-          child: open
-              ? Padding(
-                  key: const Key('studio.fabMenu'),
-                  padding: const EdgeInsets.only(bottom: 10),
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    crossAxisAlignment: CrossAxisAlignment.end,
-                    children: [
-                      _SpeedDialOptionPill(
-                        key: const Key('studio.fab.autoClipper'),
-                        icon: Icons.movie_filter_rounded,
-                        iconBg: textSecondary.withValues(alpha: 0.14),
-                        iconColor: textSecondary,
-                        label: 'Auto Clipper',
-                        badgeText: 'COMING SOON',
-                        badgeColor: stampColor,
-                        surface: surface,
-                        border: border,
-                        textPrimary: textPrimary,
-                        onTap: onAutoClipper,
-                      ),
-                      const SizedBox(height: 8),
-                      _SpeedDialOptionPill(
-                        key: const Key('studio.fab.videoEditor'),
-                        icon: Icons.movie_edit,
-                        iconBg: textSecondary.withValues(alpha: 0.14),
-                        iconColor: textSecondary,
-                        label: 'Video Editor',
-                        badgeText: 'COMING SOON',
-                        badgeColor: stampColor,
-                        surface: surface,
-                        border: border,
-                        textPrimary: textPrimary,
-                        onTap: onVideoEditor,
-                      ),
-                      const SizedBox(height: 8),
-                      _SpeedDialOptionPill(
-                        key: const Key('studio.fab.shoot'),
-                        icon: Icons.videocam_rounded,
-                        iconBg: AppTheme.primary.withValues(alpha: 0.14),
-                        iconColor: AppTheme.primary,
-                        label: 'Shoot',
-                        subtitle: 'Teleprompter camera',
-                        surface: surface,
-                        border: border,
-                        textPrimary: textPrimary,
-                        textSecondary: textSecondary,
-                        onTap: onShoot,
-                      ),
-                      const SizedBox(height: 8),
-                      _SpeedDialOptionPill(
-                        key: const Key('studio.fab.ai2d'),
-                        icon: Icons.auto_awesome_motion_rounded,
-                        iconBg: AppTheme.primary,
-                        iconColor: Colors.white,
-                        label: 'AI 2D Studio',
-                        subtitle: aiStudioHint,
-                        highlight: true,
-                        surface: surface,
-                        border: AppTheme.primary.withValues(alpha: 0.45),
-                        textPrimary: textPrimary,
-                        textSecondary: textSecondary,
-                        onTap: onAi2dStudio,
-                      ),
-                    ],
-                  ),
-                )
-              : const SizedBox.shrink(),
-        ),
-        FloatingActionButton(
-          key: const Key('studio.fabPlus'),
-          heroTag: 'studio.speedDial.fab',
-          elevation: 2,
-          highlightElevation: 4,
-          backgroundColor: AppTheme.primary,
-          foregroundColor: Colors.white,
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(16),
-            side: BorderSide(color: Colors.white.withValues(alpha: 0.16)),
-          ),
-          onPressed: onToggle,
-          child: AnimatedRotation(
-            turns: open ? 0.125 : 0.0,
-            duration: const Duration(milliseconds: 200),
-            curve: Curves.easeOutCubic,
-            child: const Icon(Icons.add_rounded, size: 26),
-          ),
-        ),
-      ],
-    );
-  }
-}
-
-class _SpeedDialOptionPill extends StatelessWidget {
-  const _SpeedDialOptionPill({
-    super.key,
-    required this.icon,
-    required this.iconBg,
-    required this.iconColor,
-    required this.label,
-    required this.surface,
-    required this.border,
-    required this.textPrimary,
-    required this.onTap,
-    this.subtitle,
-    this.textSecondary,
-    this.badgeText,
-    this.badgeColor,
-    this.highlight = false,
-  });
-
-  final IconData icon;
-  final Color iconBg;
-  final Color iconColor;
-  final String label;
-  final String? subtitle;
-  final Color surface;
-  final Color border;
-  final Color textPrimary;
-  final Color? textSecondary;
-  final String? badgeText;
-  final Color? badgeColor;
-  final bool highlight;
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    return Material(
-      color: surface,
-      elevation: highlight ? 4 : 2,
-      borderRadius: BorderRadius.circular(14),
-      child: InkWell(
-        onTap: onTap,
-        borderRadius: BorderRadius.circular(14),
-        child: Container(
-          padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 8),
-          decoration: BoxDecoration(
-            borderRadius: BorderRadius.circular(14),
-            border: Border.all(color: border),
-          ),
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.end,
-                children: [
-                  Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Text(
-                        label,
-                        style: TextStyle(
-                          color: textPrimary,
-                          fontSize: 12.5,
-                          fontWeight: FontWeight.w700,
-                        ),
-                      ),
-                      if (badgeText != null) ...[
-                        const SizedBox(width: 6),
-                        Container(
-                          padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1.5),
-                          decoration: BoxDecoration(
-                            border: Border.all(color: badgeColor ?? Colors.amber, width: 1),
-                            borderRadius: BorderRadius.circular(4),
-                          ),
-                          child: Text(
-                            badgeText!,
-                            style: TextStyle(
-                              color: badgeColor ?? Colors.amber,
-                              fontSize: 7.5,
-                              fontWeight: FontWeight.w900,
-                              letterSpacing: 0.7,
-                            ),
-                          ),
-                        ),
-                      ],
-                    ],
-                  ),
-                  if (subtitle != null && subtitle!.isNotEmpty)
-                    Text(
-                      subtitle!,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(color: textSecondary, fontSize: 10),
-                    ),
-                ],
-              ),
-              const SizedBox(width: 9),
-              Container(
-                width: 30,
-                height: 30,
-                decoration: BoxDecoration(
-                  color: iconBg,
-                  borderRadius: BorderRadius.circular(9),
-                ),
-                child: Icon(icon, color: iconColor, size: 17),
-              ),
-            ],
-          ),
-        ),
       ),
     );
   }

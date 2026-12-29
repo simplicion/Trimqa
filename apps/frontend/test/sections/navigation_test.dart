@@ -84,7 +84,7 @@ void main() {
     expectNoRoutingError();
   });
 
-  appTest('Studio tab expandable + FAB reveals Shoot, AI 2D Studio, Video Editor and Auto Clipper Coming Soon', (tester) async {
+  appTest('Studio tab radial + FAB reveals Shoot, AI Studio, Editor and Clipper', (tester) async {
     await pumpApp(tester, seededBackend());
     await tester.tap(find.descendant(of: find.byKey(const Key('appShell.floatingNavBar')), matching: find.byTooltip('Studio')));
     await settle(tester);
@@ -93,10 +93,10 @@ void main() {
     await tester.tap(find.byKey(const Key('studio.fabPlus')));
     await settle(tester);
     expect(find.text('Shoot'), findsOneWidget);
-    expect(find.text('AI 2D Studio'), findsWidgets);
-    expect(find.text('Video Editor'), findsOneWidget);
-    expect(find.text('Auto Clipper'), findsOneWidget);
-    expect(find.text('COMING SOON'), findsNWidgets(2));
+    expect(find.text('AI Studio'), findsOneWidget);
+    expect(find.text('Editor'), findsOneWidget);
+    expect(find.text('Clipper'), findsOneWidget);
+    expect(find.text('COMING SOON'), findsNothing);
   });
 
   appTest('an expired access token is refreshed once and the request retried', (tester) async {

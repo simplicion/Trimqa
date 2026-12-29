@@ -727,6 +727,33 @@ void main() {
     expect(find.textContaining('Processing in progress'), findsNothing);
     expect(find.textContaining('has not finished uploading'), findsNothing);
   });
+
+  testWidgets('LibraryScreen radial + FAB reveals 4 icon-only circular actions without opening bottom sheet', (tester) async {
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          vaultFoldersProvider.overrideWith(() => _FakeFoldersNotifier(const [])),
+          vaultItemsProvider.overrideWith(() => _FakeItemsNotifier(const [])),
+        ],
+        child: MaterialApp(
+          theme: AppTheme.darkTheme,
+          home: const LibraryScreen(),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.byKey(const Key('library.fabPlus')), findsOneWidget);
+    await tester.tap(find.byKey(const Key('library.fabPlus')));
+    await tester.pumpAndSettle();
+
+    expect(find.byKey(const Key('library.action.newFolder')), findsOneWidget);
+    expect(find.byKey(const Key('library.action.importFiles')), findsOneWidget);
+    expect(find.byKey(const Key('library.action.importUrl')), findsOneWidget);
+    expect(find.byKey(const Key('library.action.newNoteOrScript')), findsOneWidget);
+    // Icon-only radial arc: no bottom sheet title "Add to Library"
+    expect(find.text('Add to Library'), findsNothing);
+  });
 }
 
 class _FakeFoldersNotifier extends VaultFoldersNotifier {

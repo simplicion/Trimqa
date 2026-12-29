@@ -102,29 +102,6 @@ class _RenderJobsSectionState extends ConsumerState<RenderJobsSection> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        const SizedBox(height: 6),
-        Row(
-          children: [
-            Text(
-              activeJobs.isNotEmpty
-                  ? 'Rendering Now'
-                  : (recentFailed.isNotEmpty && recentCompleted.isEmpty ? 'Needs Attention' : 'AI Videos'),
-              style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w700, color: AppTheme.textPrimary),
-            ),
-            const Spacer(),
-            TextButton(
-              onPressed: () => Navigator.of(context).push(
-                MaterialPageRoute(builder: (_) => const VideoAgentSettingsScreen()),
-              ),
-              style: TextButton.styleFrom(
-                visualDensity: VisualDensity.compact,
-                padding: const EdgeInsets.symmetric(horizontal: 8),
-              ),
-              child: const Text('History', style: TextStyle(fontSize: 12)),
-            ),
-          ],
-        ),
-        const SizedBox(height: 6),
         RenderSearchFilterBar(
           searchKey: const Key('studio.rendersSearchInput'),
           filterKey: const Key('studio.rendersDateFilterBtn'),
@@ -138,7 +115,26 @@ class _RenderJobsSectionState extends ConsumerState<RenderJobsSection> {
           },
           onDateFilterChanged: (f) => setState(() => _dateFilter = f),
         ),
-        const SizedBox(height: 10),
+        const SizedBox(height: 4),
+        Row(
+          children: [
+            const Spacer(),
+            TextButton.icon(
+              key: const Key('studio.historyBtn'),
+              onPressed: () => Navigator.of(context).push(
+                MaterialPageRoute(builder: (_) => const VideoAgentSettingsScreen()),
+              ),
+              style: TextButton.styleFrom(
+                visualDensity: VisualDensity.compact,
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                minimumSize: const Size(0, 26),
+              ),
+              icon: const Icon(Icons.history_rounded, size: 14),
+              label: const Text('History', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600)),
+            ),
+          ],
+        ),
+        const SizedBox(height: 4),
         if (visible.isEmpty)
           Padding(
             padding: const EdgeInsets.symmetric(vertical: 14),
@@ -150,54 +146,40 @@ class _RenderJobsSectionState extends ConsumerState<RenderJobsSection> {
         else
           LayoutBuilder(
             builder: (ctx, constraints) {
-              final twoCols = constraints.maxWidth >= 320;
-              if (!twoCols) {
-                return Column(
-                  children: [
-                    for (final job in visible) ...[
-                      RenderJobStatusCard(
-                        job: job,
-                        compactGrid: false,
-                        onCancel: job.isActive ? () => confirmAndCancelVideoJobOptimistically(context, ref, job) : null,
-                        onDismiss: job.isFailed ? () => setState(() => _dismissedFailedIds.add(job.id)) : null,
-                        onRevise: job.isCompleted ? () => ReviseVideoSheet.show(context, job: job, projectId: job.projectId) : null,
-                      ),
-                      const SizedBox(height: 10),
-                    ],
-                  ],
-                );
-              }
+              final colCount = constraints.maxWidth >= 300 ? 3 : 2;
+              const spacing = 8.0;
               final rows = <Widget>[];
-              for (int i = 0; i < visible.length; i += 2) {
-                final left = visible[i];
-                final right = (i + 1 < visible.length) ? visible[i + 1] : null;
+              for (int i = 0; i < visible.length; i += colCount) {
                 rows.add(
                   Padding(
                     padding: const EdgeInsets.only(bottom: 10),
                     child: Row(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        Expanded(
-                          child: RenderJobStatusCard(
-                            job: left,
-                            compactGrid: true,
-                            onCancel: left.isActive ? () => confirmAndCancelVideoJobOptimistically(context, ref, left) : null,
-                            onDismiss: left.isFailed ? () => setState(() => _dismissedFailedIds.add(left.id)) : null,
-                            onRevise: left.isCompleted ? () => ReviseVideoSheet.show(context, job: left, projectId: left.projectId) : null,
+                        for (int c = 0; c < colCount; c++) ...[
+                          if (c > 0) const SizedBox(width: spacing),
+                          Expanded(
+                            child: (i + c < visible.length)
+                                ? RenderJobStatusCard(
+                                    job: visible[i + c],
+                                    compactGrid: true,
+                                    onCancel: visible[i + c].isActive
+                                        ? () => confirmAndCancelVideoJobOptimistically(context, ref, visible[i + c])
+                                        : null,
+                                    onDismiss: visible[i + c].isFailed
+                                        ? () => setState(() => _dismissedFailedIds.add(visible[i + c].id))
+                                        : null,
+                                    onRevise: visible[i + c].isCompleted
+                                        ? () => ReviseVideoSheet.show(
+                                              context,
+                                              job: visible[i + c],
+                                              projectId: visible[i + c].projectId,
+                                            )
+                                        : null,
+                                  )
+                                : const SizedBox.shrink(),
                           ),
-                        ),
-                        const SizedBox(width: 10),
-                        Expanded(
-                          child: right != null
-                              ? RenderJobStatusCard(
-                                  job: right,
-                                  compactGrid: true,
-                                  onCancel: right.isActive ? () => confirmAndCancelVideoJobOptimistically(context, ref, right) : null,
-                                  onDismiss: right.isFailed ? () => setState(() => _dismissedFailedIds.add(right.id)) : null,
-                                  onRevise: right.isCompleted ? () => ReviseVideoSheet.show(context, job: right, projectId: right.projectId) : null,
-                                )
-                              : const SizedBox.shrink(),
-                        ),
+                        ],
                       ],
                     ),
                   ),

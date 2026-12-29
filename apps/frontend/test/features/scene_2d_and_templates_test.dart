@@ -255,11 +255,11 @@ void main() {
     await tester.tap(find.byKey(const Key('studio.fabPlus')));
     await settle(tester);
 
-    expect(find.text('AI 2D Studio'), findsWidgets);
-    expect(find.text('Video Editor'), findsOneWidget);
-    expect(find.text('Auto Clipper'), findsOneWidget);
-    expect(find.text('COMING SOON'), findsNWidgets(2));
-    await tester.tap(find.text('AI 2D Studio').first);
+    expect(find.text('AI Studio'), findsOneWidget);
+    expect(find.text('Editor'), findsOneWidget);
+    expect(find.text('Clipper'), findsOneWidget);
+    expect(find.text('COMING SOON'), findsNothing);
+    await tester.tap(find.byKey(const Key('studio.fab.ai2d')));
     await settle(tester);
 
     expect(find.text('Configure CLI Agents'), findsOneWidget);

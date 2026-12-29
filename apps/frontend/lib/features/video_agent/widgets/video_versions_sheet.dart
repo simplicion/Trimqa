@@ -257,12 +257,26 @@ class StudioVideoActionsSheet extends ConsumerWidget {
                           onCancel!();
                         },
                       ),
+                    if (job.isFailed && onDismiss != null)
+                      _SheetActionTile(
+                        key: const Key('studioVideoActions.dismiss'),
+                        icon: Icons.visibility_off_outlined,
+                        iconColor: AppTheme.warning,
+                        title: 'Dismiss from Grid',
+                        subtitle: 'Hide this failed card from Studio',
+                        textPrimary: textPrimary,
+                        textSecondary: textSecondary,
+                        onTap: () {
+                          Navigator.of(context).pop();
+                          onDismiss!();
+                        },
+                      ),
                     if (!job.isActive)
                       _SheetActionTile(
                         key: const Key('studioVideoActions.delete'),
                         icon: Icons.delete_outline_rounded,
                         iconColor: AppTheme.error,
-                        title: onDismiss != null && job.isFailed ? 'Dismiss & Delete' : 'Delete Video',
+                        title: 'Delete Video',
                         subtitle: 'Remove from Studio history',
                         textPrimary: AppTheme.error,
                         textSecondary: textSecondary,

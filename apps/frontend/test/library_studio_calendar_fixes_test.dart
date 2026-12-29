@@ -130,8 +130,10 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.textContaining('Completed Video 1'), findsOneWidget);
 
-    // Dismissing the failed card hides only that dismissed failure
-    await tester.tap(find.byTooltip('Dismiss'));
+    // Tapping the failed card opens the action sheet where Dismiss from Grid hides only that dismissed failure
+    await tester.tap(find.byKey(const Key('studio.renderCard.job_failed_timeout')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('studioVideoActions.dismiss')));
     await tester.pumpAndSettle();
     expect(find.textContaining('Clip 190MB crashed at frame 732'), findsNothing);
     expect(find.textContaining('Completed Video 1'), findsOneWidget);

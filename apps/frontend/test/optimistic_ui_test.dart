@@ -133,12 +133,17 @@ void main() {
           ],
           child: MaterialApp(
             home: Scaffold(
-              body: Consumer(
-                builder: (_, ref, _) {
-                  final jobs = ref.watch(optimisticVideoRenderJobsProvider).valueOrNull ?? const [];
-                  if (jobs.isEmpty) return const SizedBox.shrink();
-                  return RenderJobStatusCard(job: jobs.first);
-                },
+              body: SingleChildScrollView(
+                child: SizedBox(
+                  width: 140,
+                  child: Consumer(
+                    builder: (_, ref, _) {
+                      final jobs = ref.watch(optimisticVideoRenderJobsProvider).valueOrNull ?? const [];
+                      if (jobs.isEmpty) return const SizedBox.shrink();
+                      return RenderJobStatusCard(job: jobs.first, compactGrid: true);
+                    },
+                  ),
+                ),
               ),
             ),
           ),
@@ -146,8 +151,15 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      expect(find.text('Continue Video'), findsOneWidget);
       expect(find.text('Failed'), findsOneWidget);
+      expect(find.text('Continue Video'), findsNothing);
+
+      // Tapping the failed card exposes Continue Video in StudioVideoActionsSheet
+      await tester.tap(find.byKey(const Key('studio.renderCard.job_ui')));
+      await tester.pumpAndSettle();
+      expect(find.text('Continue Video'), findsOneWidget);
+      Navigator.of(tester.element(find.text('Continue Video'))).pop();
+      await tester.pumpAndSettle();
 
       // Apply optimistic patch as Continue Video does at T=0ms
       final element = tester.element(find.byType(RenderJobStatusCard));
@@ -165,7 +177,7 @@ void main() {
 
       expect(find.text('Pending'), findsOneWidget);
       expect(find.text('Resuming from checkpoint...'), findsOneWidget);
-      expect(find.text('Continue Video'), findsNothing);
+      expect(find.text('Failed'), findsNothing);
     });
 
     test('per-project optimistic overlays remain isolated across projects', () {

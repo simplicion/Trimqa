@@ -301,7 +301,7 @@ void main() {
       expect(find.byType(VideoVersionsSheet), findsOneWidget);
     });
 
-    testWidgets('StudioScreen hides static tool boxes and reveals Shoot/AI 2D Studio/Editor/Clipper from floating +',
+    testWidgets('StudioScreen reveals Shoot, AI Studio, Editor, Clipper from radial floating + without COMING SOON badges',
         (tester) async {
       await tester.pumpWidget(
         ProviderScope(
@@ -321,16 +321,105 @@ void main() {
 
       // Static boxes are hidden initially
       expect(find.text('Shoot'), findsNothing);
-      expect(find.text('AI 2D Studio'), findsNothing);
+      expect(find.text('AI Studio'), findsNothing);
       expect(find.byKey(const Key('studio.fabPlus')), findsOneWidget);
 
-      // Tapping floating + reveals all 4 tools
+      // Tapping floating + reveals all 4 radial tools with concise names & no subtitles/badges
       await tester.tap(find.byKey(const Key('studio.fabPlus')));
       await tester.pumpAndSettle();
+      expect(find.byKey(const Key('studio.fab.ai2d')), findsOneWidget);
+      expect(find.byKey(const Key('studio.fab.shoot')), findsOneWidget);
+      expect(find.byKey(const Key('studio.fab.videoEditor')), findsOneWidget);
+      expect(find.byKey(const Key('studio.fab.autoClipper')), findsOneWidget);
       expect(find.text('Shoot'), findsOneWidget);
-      expect(find.text('AI 2D Studio'), findsOneWidget);
-      expect(find.text('Video Editor'), findsOneWidget);
-      expect(find.text('Auto Clipper'), findsOneWidget);
+      expect(find.text('AI Studio'), findsOneWidget);
+      expect(find.text('Editor'), findsOneWidget);
+      expect(find.text('Clipper'), findsOneWidget);
+      expect(find.text('AI 2D Studio'), findsNothing);
+      expect(find.text('Video Editor'), findsNothing);
+      expect(find.text('Auto Clipper'), findsNothing);
+      expect(find.text('COMING SOON'), findsNothing);
+    });
+
+    testWidgets('Studio renders 3 cards per row in 9:16 ratio without Ready tag, Play overlay, Watch Video, or 3-dot, and places History below Search',
+        (tester) async {
+      tester.view.physicalSize = const Size(390, 844);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(() {
+        tester.view.resetPhysicalSize();
+        tester.view.resetDevicePixelRatio();
+      });
+
+      final now = DateTime.now();
+      final jobs = [
+        for (int i = 1; i <= 3; i++)
+          VideoRenderJob(
+            id: 'done_$i',
+            provider: VideoAgentProvider.kiloCode,
+            prompt: 'Solo Creator vs Media Agency #$i',
+            status: 'COMPLETED',
+            progressPercent: 100,
+            durationMs: 54000,
+            outputVideoUrl: 'https://cdn.example/v$i.mp4',
+            queuedAt: now.subtract(Duration(hours: i)),
+            completedAt: now.subtract(Duration(minutes: 40)),
+          ),
+      ];
+
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            videoRenderJobsProvider.overrideWith((_) async => jobs),
+          ],
+          child: MaterialApp(
+            theme: AppTheme.darkTheme,
+            home: const Scaffold(
+              body: SingleChildScrollView(child: RenderJobsSection()),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // Header clutter removed, History placed below Search bar
+      expect(find.text('AI Videos'), findsNothing);
+      final searchRect = tester.getRect(find.byKey(const Key('studio.rendersSearchInput')));
+      final historyRect = tester.getRect(find.byKey(const Key('studio.historyBtn')));
+      expect(historyRect.top, greaterThanOrEqualTo(searchRect.bottom - 2));
+
+      // All 3 cards sit in the same horizontal row with true 9:16 thumbnails
+      expect(find.byType(RenderJobStatusCard), findsNWidgets(3));
+      final r1 = tester.getRect(find.byKey(const Key('studio.renderCard.done_1')));
+      final r2 = tester.getRect(find.byKey(const Key('studio.renderCard.done_2')));
+      final r3 = tester.getRect(find.byKey(const Key('studio.renderCard.done_3')));
+      expect(r1.top, closeTo(r2.top, 2.0));
+      expect(r2.top, closeTo(r3.top, 2.0));
+
+      final thumbSize = tester.getSize(
+        find.descendant(
+          of: find.byKey(const Key('studio.renderCard.done_1')),
+          matching: find.byType(AspectRatio),
+        ).first,
+      );
+      expect(thumbSize.width / thumbSize.height, closeTo(9 / 16, 0.03));
+
+      // Card chrome removed: no Ready badge, no Play overlay icon, no Watch Video button, no 3-dot icon
+      expect(find.text('Ready to watch'), findsNothing);
+      expect(find.text('Watch Video'), findsNothing);
+      expect(find.byIcon(Icons.play_arrow_rounded), findsNothing);
+      expect(find.byIcon(Icons.more_horiz_rounded), findsNothing);
+      expect(find.byIcon(Icons.more_vert_rounded), findsNothing);
+      expect(find.text('Kilo Code'), findsNWidgets(3));
+
+      // Tap card -> opens main StudioVideoActionsSheet with Watch, Revise, Versions, Share, Delete
+      await tester.tap(find.byKey(const Key('studio.renderCard.done_1')));
+      await tester.pumpAndSettle();
+      expect(find.byType(StudioVideoActionsSheet), findsOneWidget);
+      expect(find.byKey(const Key('studioVideoActions.watch')), findsOneWidget);
+      expect(find.byKey(const Key('studioVideoActions.revise')), findsOneWidget);
+      expect(find.byKey(const Key('studioVideoActions.versions')), findsOneWidget);
+      expect(find.byKey(const Key('studioVideoActions.share')), findsOneWidget);
+      expect(find.byKey(const Key('studioVideoActions.delete')), findsOneWidget);
     });
 
     testWidgets('ContentViewerSheet preserves native 9:16 portrait video ratio and removes X close icon',

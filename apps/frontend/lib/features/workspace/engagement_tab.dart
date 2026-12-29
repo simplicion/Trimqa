@@ -9,6 +9,7 @@ import '../../core/theme/app_theme.dart';
 import '../../core/util/audit_timestamps.dart';
 import '../../core/widgets/common.dart';
 import '../../core/widgets/platform_brand_icon.dart';
+import '../../core/widgets/radial_arc_fab.dart';
 import '../../core/widgets/universal_skeleton.dart';
 import '../../data/models/engagement_rule.dart';
 import '../../data/models/platform.dart';
@@ -867,7 +868,7 @@ class _RuleDetailSheet extends ConsumerWidget {
       );
 }
 
-class _ExpandableEngageFab extends StatefulWidget {
+class _ExpandableEngageFab extends StatelessWidget {
   const _ExpandableEngageFab({
     required this.isOpen,
     required this.onToggle,
@@ -881,184 +882,29 @@ class _ExpandableEngageFab extends StatefulWidget {
   final VoidCallback onCommentFunnel;
 
   @override
-  State<_ExpandableEngageFab> createState() => _ExpandableEngageFabState();
-}
-
-class _ExpandableEngageFabState extends State<_ExpandableEngageFab>
-    with SingleTickerProviderStateMixin {
-  late final AnimationController _ctl = AnimationController(
-    vsync: this,
-    duration: const Duration(milliseconds: 220),
-    value: widget.isOpen ? 1.0 : 0.0,
-  );
-  late final Animation<double> _curve = CurvedAnimation(
-    parent: _ctl,
-    curve: Curves.easeOutBack,
-    reverseCurve: Curves.easeInCubic,
-  );
-
-  @override
-  void didUpdateWidget(covariant _ExpandableEngageFab oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    if (widget.isOpen != oldWidget.isOpen) {
-      if (widget.isOpen) {
-        _ctl.forward();
-      } else {
-        _ctl.reverse();
-      }
-    }
-  }
-
-  @override
-  void dispose() {
-    _ctl.dispose();
-    super.dispose();
-  }
-
-  Widget _actionRow({
-    required Key key,
-    required String label,
-    required String subtitle,
-    required IconData icon,
-    required Color color,
-    required VoidCallback onTap,
-    required double startInterval,
-  }) {
-    final itemAnim = CurvedAnimation(
-      parent: _ctl,
-      curve: Interval(startInterval, 1.0, curve: Curves.easeOutBack),
-      reverseCurve: Curves.easeInCubic,
-    );
-    return AnimatedBuilder(
-      animation: itemAnim,
-      builder: (_, child) {
-        final t = itemAnim.value.clamp(0.0, 1.0);
-        return IgnorePointer(
-          ignoring: !widget.isOpen && t < 0.1,
-          child: Opacity(
-            opacity: t,
-            child: Transform.translate(
-              offset: Offset(0, (1.0 - t) * 18),
-              child: Transform.scale(
-                scale: 0.75 + 0.25 * t,
-                alignment: Alignment.centerRight,
-                child: child,
-              ),
-            ),
-          ),
-        );
-      },
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Flexible(
-            child: Material(
-              color: AppTheme.surfaceElevated,
-              elevation: 4,
-              borderRadius: BorderRadius.circular(12),
-              child: InkWell(
-                onTap: onTap,
-                borderRadius: BorderRadius.circular(12),
-                child: Container(
-                  constraints: const BoxConstraints(maxWidth: 210),
-                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-                  decoration: BoxDecoration(
-                    borderRadius: BorderRadius.circular(12),
-                    border: Border.all(color: AppTheme.border),
-                  ),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.end,
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Text(
-                        label,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700, color: AppTheme.textPrimary),
-                      ),
-                      Text(
-                        subtitle,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(fontSize: 10.5, color: AppTheme.textSecondary),
-                      ),
-                    ],
-                  ),
-                ),
-              ),
-            ),
-          ),
-          const SizedBox(width: 10),
-          Material(
-            color: color,
-            elevation: 5,
-            shape: const CircleBorder(),
-            child: InkWell(
-              key: key,
-              customBorder: const CircleBorder(),
-              onTap: onTap,
-              child: SizedBox(
-                width: 46,
-                height: 46,
-                child: Icon(icon, color: Colors.white, size: 22),
-              ),
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-
-  @override
   Widget build(BuildContext context) {
-    return Column(
-      mainAxisSize: MainAxisSize.min,
-      crossAxisAlignment: CrossAxisAlignment.end,
-      children: [
-        AnimatedBuilder(
-          animation: _curve,
-          builder: (_, child) => _ctl.value == 0.0 && !widget.isOpen
-              ? const SizedBox.shrink()
-              : child!,
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.end,
-            children: [
-              _actionRow(
-                key: const Key('engagement.fab.existingPost'),
-                label: 'Existing Post',
-                subtitle: 'Pick a published post',
-                icon: Icons.video_library_rounded,
-                color: AppTheme.primary,
-                onTap: widget.onExistingPost,
-                startInterval: 0.12,
-              ),
-              const SizedBox(height: 10),
-              _actionRow(
-                key: const Key('engagement.fab.commentFunnel'),
-                label: 'Comment Funnel',
-                subtitle: 'Any or future posts',
-                icon: Icons.mark_chat_read_rounded,
-                color: AppTheme.accent,
-                onTap: widget.onCommentFunnel,
-                startInterval: 0.0,
-              ),
-              const SizedBox(height: 14),
-            ],
-          ),
+    return RadialArcFab(
+      mainButtonKey: const Key('engagement.fab.main'),
+      heroTag: 'engagement.fab.main',
+      open: isOpen,
+      onToggle: onToggle,
+      closedTooltip: 'Create Automation',
+      openTooltip: 'Close options',
+      showLabels: false,
+      items: [
+        RadialArcFabItem(
+          key: const Key('engagement.fab.existingPost'),
+          icon: Icons.video_library_rounded,
+          color: AppTheme.primary,
+          tooltip: 'Existing Post',
+          onTap: onExistingPost,
         ),
-        FloatingActionButton(
-          key: const Key('engagement.fab.main'),
-          heroTag: 'engagement.fab.main',
-          tooltip: widget.isOpen ? 'Close options' : 'Create Automation',
-          backgroundColor: AppTheme.primary,
-          foregroundColor: Colors.white,
-          onPressed: widget.onToggle,
-          child: AnimatedRotation(
-            turns: widget.isOpen ? 0.125 : 0.0,
-            duration: const Duration(milliseconds: 200),
-            child: const Icon(Icons.add_rounded, size: 28),
-          ),
+        RadialArcFabItem(
+          key: const Key('engagement.fab.commentFunnel'),
+          icon: Icons.mark_chat_read_rounded,
+          color: AppTheme.accent,
+          tooltip: 'Comment Funnel',
+          onTap: onCommentFunnel,
         ),
       ],
     );

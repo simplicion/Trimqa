@@ -217,7 +217,7 @@ void main() {
 
       await tester.tap(find.byKey(const Key('studio.fabPlus')));
       await settle(tester);
-      await tester.tap(find.text('AI 2D Studio').first);
+      await tester.tap(find.byKey(const Key('studio.fab.ai2d')));
       await settle(tester);
       expect(
         find.textContaining('You appear to be offline'),

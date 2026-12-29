@@ -13,6 +13,7 @@ import '../../core/providers.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/util/audit_timestamps.dart';
 import '../../core/widgets/common.dart';
+import '../../core/widgets/radial_arc_fab.dart';
 import '../../data/models/vault_item.dart';
 import '../dashboard/studio_dashboard_screen.dart';
 import '../projects/project_provider.dart';
@@ -21,6 +22,7 @@ import '../studio/video_thumbnails.dart';
 import '../video_agent/providers/video_agent_providers.dart';
 import '../video_agent/widgets/edit_destination_sheet.dart';
 import '../shared_content/content_viewer_sheet.dart';
+import 'url_media_import_sheet.dart';
 import 'vault_action_sheet.dart';
 import 'vault_provider.dart';
 
@@ -37,6 +39,7 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
   bool _selectingItems = false;
   final Set<String> _selectedItemIds = <String>{};
   Timer? _compressPollTimer;
+  bool _fabOpen = false;
 
   @override
   void dispose() {
@@ -841,29 +844,22 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
       appBar: workspaceAppBar(context, ref),
       floatingActionButton: Padding(
         padding: const EdgeInsets.only(bottom: 72),
-        child: FloatingActionButton.extended(
+        child: _LibraryRadialFab(
+          mainButtonKey: const Key('library.fabPlus'),
           heroTag: 'library.vault.fab',
-          elevation: 0,
-          highlightElevation: 0,
-          focusElevation: 0,
-          hoverElevation: 0,
-          icon: const Icon(Icons.add_rounded, size: 20),
-          label: const Text('Add', style: TextStyle(fontWeight: FontWeight.w600, fontSize: 13.5)),
-          backgroundColor: AppTheme.primary,
-          foregroundColor: Colors.white,
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(14),
-            side: BorderSide(color: Colors.white.withValues(alpha: 0.14)),
-          ),
-          onPressed: () => showVaultActionSheet(context, ref),
+          open: _fabOpen,
+          onToggle: () => setState(() => _fabOpen = !_fabOpen),
+          targetFolderId: null,
         ),
       ),
-      body: RefreshIndicator(
-        onRefresh: () async {
-          ref.invalidate(vaultFoldersProvider);
-          ref.invalidate(vaultItemsProvider);
-        },
-        child: CustomScrollView(
+      body: Stack(
+        children: [
+          RefreshIndicator(
+            onRefresh: () async {
+              ref.invalidate(vaultFoldersProvider);
+              ref.invalidate(vaultItemsProvider);
+            },
+            child: CustomScrollView(
           slivers: [
             // ── Search & Filter Header ──
             SliverToBoxAdapter(
@@ -1184,6 +1180,19 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
           ],
         ),
       ),
+          if (_fabOpen)
+            Positioned.fill(
+              child: GestureDetector(
+                behavior: HitTestBehavior.opaque,
+                onTap: () => setState(() => _fabOpen = false),
+                child: AnimatedContainer(
+                  duration: const Duration(milliseconds: 180),
+                  color: Colors.black.withValues(alpha: 0.36),
+                ),
+              ),
+            ),
+        ],
+      ),
     );
   }
 }
@@ -1277,6 +1286,7 @@ class _FullScreenFolderView extends ConsumerStatefulWidget {
 class _FullScreenFolderViewState extends ConsumerState<_FullScreenFolderView> {
   bool _selecting = false;
   final Set<String> _selectedIds = <String>{};
+  bool _fabOpen = false;
 
   Future<void> _deleteSelected(List<VaultItem> items) async {
     final ids = _selectedIds.intersection({for (final it in items) it.id});
@@ -1352,12 +1362,14 @@ class _FullScreenFolderViewState extends ConsumerState<_FullScreenFolderView> {
             ),
         ],
       ),
-      body: Column(
+      body: Stack(
         children: [
-          const Padding(
-            padding: EdgeInsets.symmetric(horizontal: AppSpacing.md),
-            child: _LibraryBackgroundActivityBanner(),
-          ),
+          Column(
+            children: [
+              const Padding(
+                padding: EdgeInsets.symmetric(horizontal: AppSpacing.md),
+                child: _LibraryBackgroundActivityBanner(),
+              ),
           Expanded(
             child: items.isEmpty
                 ? Center(
@@ -1428,15 +1440,97 @@ class _FullScreenFolderViewState extends ConsumerState<_FullScreenFolderView> {
           ),
         ],
       ),
-      floatingActionButton: FloatingActionButton.extended(
-        heroTag: 'library.folder.fab',
-        elevation: 0,
-        icon: const Icon(Icons.add_rounded, size: 20),
-        label: const Text('Add', style: TextStyle(fontWeight: FontWeight.w600, fontSize: 13.5)),
-        backgroundColor: AppTheme.primary,
-        foregroundColor: Colors.white,
-        onPressed: () => showVaultActionSheet(context, ref, targetFolderId: widget.folderId),
+          if (_fabOpen)
+            Positioned.fill(
+              child: GestureDetector(
+                behavior: HitTestBehavior.opaque,
+                onTap: () => setState(() => _fabOpen = false),
+                child: AnimatedContainer(
+                  duration: const Duration(milliseconds: 180),
+                  color: Colors.black.withValues(alpha: 0.36),
+                ),
+              ),
+            ),
+        ],
       ),
+      floatingActionButton: _LibraryRadialFab(
+        mainButtonKey: const Key('library.folder.fabPlus'),
+        heroTag: 'library.folder.fab',
+        open: _fabOpen,
+        onToggle: () => setState(() => _fabOpen = !_fabOpen),
+        targetFolderId: widget.folderId,
+      ),
+    );
+  }
+}
+
+class _LibraryRadialFab extends ConsumerWidget {
+  const _LibraryRadialFab({
+    required this.mainButtonKey,
+    required this.heroTag,
+    required this.open,
+    required this.onToggle,
+    this.targetFolderId,
+  });
+
+  final Key mainButtonKey;
+  final String heroTag;
+  final bool open;
+  final VoidCallback onToggle;
+  final String? targetFolderId;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    return RadialArcFab(
+      mainButtonKey: mainButtonKey,
+      heroTag: heroTag,
+      open: open,
+      onToggle: onToggle,
+      closedTooltip: 'Add to Library',
+      openTooltip: 'Close add menu',
+      showLabels: false,
+      items: [
+        RadialArcFabItem(
+          key: const Key('library.action.newFolder'),
+          icon: Icons.create_new_folder_rounded,
+          color: const Color(0xFF475569),
+          tooltip: 'New Folder',
+          onTap: () {
+            if (open) onToggle();
+            showCreateFolderDialog(context, ref, parentId: targetFolderId);
+          },
+        ),
+        RadialArcFabItem(
+          key: const Key('library.action.importFiles'),
+          icon: Icons.upload_file_rounded,
+          color: AppTheme.success,
+          tooltip: 'Import Files',
+          onTap: () {
+            if (open) onToggle();
+            importAllFilesToLibrary(context, ref, folderId: targetFolderId);
+          },
+        ),
+        RadialArcFabItem(
+          key: const Key('library.action.importUrl'),
+          icon: Icons.link_rounded,
+          color: AppTheme.accent,
+          tooltip: 'Import from URL',
+          onTap: () {
+            if (open) onToggle();
+            showUrlMediaImportSheet(context, ref, targetFolderId: targetFolderId);
+          },
+        ),
+        RadialArcFabItem(
+          key: const Key('library.action.newNoteOrScript'),
+          icon: Icons.edit_note_rounded,
+          color: AppTheme.warning,
+          tooltip: 'New Note or Script',
+          onTap: () {
+            if (open) onToggle();
+            showCreateNoteDialog(context, ref, folderId: targetFolderId);
+          },
+        ),
+      ],
     );
   }
 }
