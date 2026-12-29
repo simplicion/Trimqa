@@ -19,6 +19,10 @@ import { StudioLibraryService, assertProjectActiveForBilling, resolveProjectEnti
 import { assertSafePublicUrl } from '@workspace/video-engine-runtime';
 import { decideToolsForVideoJob } from './video-agent-tool-decider';
 import { resolveSkillsForJob } from './video-agent-skills.service';
+import {
+    loadProjectVideoContextAndMemory,
+    recordVideoPreferenceSignal,
+} from './video-agent-learning.service';
 import { FREE_BYOK_GATEWAY_PRESETS, resolveGatewayConfig } from './video-agent-gateways';
 
 export type VideoAgentProvider =
@@ -1327,7 +1331,7 @@ export async function createRenderJob(params: {
                 .findMany({
                     where: {
                         userId: params.userId,
-                        ...(scopedProjectId ? { projectId: scopedProjectId } : {}),
+                        projectId: scopedProjectId || null,
                         status: { in: [...ACTIVE_JOB_STATUSES, 'COMPLETED'] },
                     },
                     orderBy: { queuedAt: 'desc' },
@@ -1442,28 +1446,38 @@ export async function createRenderJob(params: {
             where: {
                 id: params.parentJobId,
                 userId: params.userId,
-                ...(scopedProjectId ? { projectId: scopedProjectId } : {}),
             },
-            select: { id: true },
+            select: { id: true, projectId: true },
         });
-        if (!parent) {
+        if (!parent || normalizeProjectId(parent.projectId) !== scopedProjectId) {
             throw new VideoAgentError(404, 'PARENT_JOB_NOT_FOUND', 'Original render job not found in this project.');
         }
     }
 
-    if (!params.styleId && !(validatedInstructions as any).editingStyle && (validatedInstructions as any).usePersonalMemory !== false) {
-        const memStyle =
-            (await db.videoAgentStyle.findFirst({
-                where: { userId: params.userId, projectId: scopedProjectId, isDefault: true, learnedNotesMd: { not: null } },
-                select: { learnedNotesMd: true },
-            })) ||
-            (await db.videoAgentStyle.findFirst({
-                where: { userId: params.userId, projectId: scopedProjectId, learnedNotesMd: { not: null } },
-                orderBy: { lastUsedAt: 'desc' },
-                select: { learnedNotesMd: true },
-            }));
-        if (memStyle?.learnedNotesMd) {
-            (validatedInstructions as any).personalStyleMemory = memStyle.learnedNotesMd;
+    if ((validatedInstructions as any).usePersonalMemory !== false) {
+        const projectLearning = await loadProjectVideoContextAndMemory({
+            userId: params.userId,
+            projectId: scopedProjectId,
+        }).catch(() => null);
+        if (projectLearning) {
+            if (projectLearning.brandContext || projectLearning.learnedPreferencesMd) {
+                (validatedInstructions as any).projectContext = {
+                    ...(projectLearning.brandContext || { projectId: scopedProjectId }),
+                    learnedPreferencesMd: projectLearning.learnedPreferencesMd,
+                    preferenceBullets: projectLearning.preferenceBullets,
+                    preferredVoiceId: projectLearning.preferredVoiceId,
+                    preferredAspectRatio: projectLearning.preferredAspectRatio,
+                    preferredStyleName: projectLearning.preferredStyleName,
+                };
+            }
+            if (
+                !params.styleId &&
+                !(validatedInstructions as any).editingStyle &&
+                projectLearning.learnedPreferencesMd &&
+                !(validatedInstructions as any).personalStyleMemory
+            ) {
+                (validatedInstructions as any).personalStyleMemory = projectLearning.learnedPreferencesMd;
+            }
         }
     }
 
@@ -1506,10 +1520,29 @@ export function toPublicJob(row: any) {
         !isRenderDirectiveText(socialCopy.caption)
             ? socialCopy.caption.trim()
             : null;
+    const revisionPlan = ins.revisionPlan && typeof ins.revisionPlan === 'object' ? ins.revisionPlan : null;
+    const editSummary =
+        row.parentJobId || revisionPlan
+            ? {
+                  tier: typeof revisionPlan?.tier === 'string' ? revisionPlan.tier : 'layer_update',
+                  changedFields: Array.isArray(revisionPlan?.changedFields)
+                      ? revisionPlan.changedFields.map(String)
+                      : [],
+                  revisionPrompt:
+                      typeof ins.revisionPrompt === 'string' && ins.revisionPrompt.trim()
+                          ? ins.revisionPrompt.trim()
+                          : row.prompt,
+              }
+            : null;
     return {
         id: row.id,
         provider: row.provider,
         parentJobId: row.parentJobId || null,
+        rootJobId: typeof ins.rootJobId === 'string' && ins.rootJobId.trim() ? ins.rootJobId.trim() : (row.parentJobId || row.id),
+        rootPrompt:
+            typeof ins.rootPrompt === 'string' && ins.rootPrompt.trim()
+                ? ins.rootPrompt.trim()
+                : row.prompt,
         styleId: row.styleId || null,
         projectId: row.projectId || null,
         calendarPieceId: row.calendarPieceId || null,
@@ -1531,6 +1564,10 @@ export function toPublicJob(row: any) {
         fileSizeBytes: row.fileSizeBytes ?? null,
         isRevised: Boolean(row.parentJobId),
         revisionCount: Number(row?._count?.revisions ?? row?.revisionCount ?? 0),
+        versionNumber: Number(row?.versionNumber || (row.parentJobId ? 2 : 1)),
+        versionCount: Number(row?.versionCount || (row?._count?.revisions ? Number(row._count.revisions) + 1 : 1)),
+        editSummary,
+        versions: Array.isArray(row?.versions) ? row.versions : undefined,
         createdAt: row.queuedAt ? new Date(row.queuedAt).toISOString() : null,
         queuedAt: row.queuedAt ? new Date(row.queuedAt).toISOString() : null,
         startedAt: row.startedAt ? new Date(row.startedAt).toISOString() : null,
@@ -1539,13 +1576,146 @@ export function toPublicJob(row: any) {
     };
 }
 
+function buildRenderFamilyGroups(rows: any[]) {
+    const byId = new Map<string, any>(rows.map((r) => [String(r.id), r]));
+    const sameProject = (a: any, b: any) =>
+        normalizeProjectId(a?.projectId) === normalizeProjectId(b?.projectId);
+    const resolveRootId = (row: any): string => {
+        const ins = row?.instructions && typeof row.instructions === 'object' ? row.instructions : {};
+        if (typeof ins.rootJobId === 'string' && ins.rootJobId.trim()) {
+            const explicitRoot = byId.get(ins.rootJobId.trim());
+            if (explicitRoot && sameProject(row, explicitRoot)) {
+                return ins.rootJobId.trim();
+            }
+        }
+        let curr = row;
+        const seen = new Set<string>();
+        while (curr?.parentJobId && !seen.has(String(curr.id))) {
+            seen.add(String(curr.id));
+            const parent = byId.get(String(curr.parentJobId));
+            if (!parent || !sameProject(row, parent)) break;
+            curr = parent;
+        }
+        return String(curr?.id || row.id);
+    };
+
+    const families = new Map<string, any[]>();
+    for (const r of rows) {
+        const rootId = resolveRootId(r);
+        const familyKey = `${normalizeProjectId(r?.projectId)}::${rootId}`;
+        const list = families.get(familyKey) || [];
+        list.push(r);
+        families.set(familyKey, list);
+    }
+
+    const enrichedById = new Map<string, any>();
+    const latestPerFamily: any[] = [];
+
+    for (const [familyKey, members] of families.entries()) {
+        const rootId = familyKey.split('::').slice(1).join('::');
+        const chrono = [...members].sort((a, b) => {
+            const ta = a.queuedAt ? new Date(a.queuedAt).getTime() : 0;
+            const tb = b.queuedAt ? new Date(b.queuedAt).getTime() : 0;
+            return ta !== tb ? ta - tb : String(a.id).localeCompare(String(b.id));
+        });
+        const rootRow = chrono[0];
+        const total = chrono.length;
+        const versionSummaries = chrono.map((m, idx) => {
+            const mIns = m?.instructions && typeof m.instructions === 'object' ? m.instructions : {};
+            const revPlan = mIns.revisionPlan && typeof mIns.revisionPlan === 'object' ? mIns.revisionPlan : null;
+            return {
+                id: String(m.id),
+                parentJobId: m.parentJobId ? String(m.parentJobId) : null,
+                rootJobId: rootId,
+                versionNumber: idx + 1,
+                isOriginal: idx === 0,
+                isRevised: idx > 0,
+                prompt: String(m.prompt || ''),
+                editPrompt:
+                    idx > 0
+                        ? String(mIns.revisionPrompt || m.prompt || '')
+                        : String(m.prompt || ''),
+                changedFields: Array.isArray(revPlan?.changedFields) ? revPlan.changedFields.map(String) : [],
+                tier: typeof revPlan?.tier === 'string' ? revPlan.tier : (idx === 0 ? 'original' : 'layer_update'),
+                styleName: typeof mIns.style === 'string' ? mIns.style : null,
+                voiceId: typeof mIns.voiceId === 'string' ? mIns.voiceId : null,
+                aspectRatio: typeof mIns.aspectRatio === 'string' ? mIns.aspectRatio : null,
+                provider: String(m.provider || 'ANTIGRAVITY'),
+                status: String(m.status || 'COMPLETED'),
+                progressPercent: Number(m.progressPercent || 0),
+                progressMessage: m.progressMessage || null,
+                outputVideoUrl: m.outputVideoUrl || null,
+                outputThumbnailUrl: m.outputThumbnailUrl || null,
+                durationMs: m.durationMs ?? null,
+                fileSizeBytes: m.fileSizeBytes ?? null,
+                createdAt: m.queuedAt ? new Date(m.queuedAt).toISOString() : null,
+                completedAt: m.completedAt ? new Date(m.completedAt).toISOString() : null,
+                updatedAt: m.updatedAt ? new Date(m.updatedAt).toISOString() : null,
+            };
+        });
+
+        chrono.forEach((m, idx) => {
+            const pub = toPublicJob({
+                ...m,
+                versionNumber: idx + 1,
+                versionCount: total,
+                instructions: {
+                    ...(m.instructions && typeof m.instructions === 'object' ? m.instructions : {}),
+                    rootJobId: rootId,
+                    rootPrompt: String(rootRow?.prompt || m.prompt || ''),
+                },
+                versions: [...versionSummaries].reverse(),
+            });
+            pub.isRevised = total > 1 || Boolean(m.parentJobId);
+            pub.revisionCount = Math.max(0, total - 1);
+            enrichedById.set(String(m.id), pub);
+        });
+
+        const latestMember = chrono[chrono.length - 1];
+        const latestPub = enrichedById.get(String(latestMember.id));
+        if (latestPub) latestPerFamily.push(latestPub);
+    }
+
+    latestPerFamily.sort((a, b) => {
+        const ta = a.queuedAt ? new Date(a.queuedAt).getTime() : 0;
+        const tb = b.queuedAt ? new Date(b.queuedAt).getTime() : 0;
+        return tb - ta;
+    });
+
+    return { enrichedById, latestPerFamily };
+}
+
 export async function listUserRenderJobs(params: {
     userId: string;
     projectId?: string | null;
     limit?: number;
+    grouped?: boolean;
 }) {
     const db = prisma as any;
     const take = Math.min(Math.max(Number(params.limit || 25), 1), 100);
+    const scopedProjectId = normalizeProjectId(params.projectId);
+    const fetchTake = params.grouped ? Math.max(take * 4, 100) : Math.max(take, 60);
+    const rows: any[] = await db.videoRenderJob.findMany({
+        where: scopedProjectId
+            ? { userId: params.userId, projectId: scopedProjectId }
+            : { userId: params.userId },
+        include: { _count: { select: { revisions: true } } },
+        orderBy: { queuedAt: 'desc' },
+        take: fetchTake,
+    });
+    const { enrichedById, latestPerFamily } = buildRenderFamilyGroups(rows);
+    if (params.grouped) {
+        return latestPerFamily.slice(0, take);
+    }
+    return rows.slice(0, take).map((r) => enrichedById.get(String(r.id)) || toPublicJob(r));
+}
+
+export async function getJobVersionHistory(params: {
+    userId: string;
+    jobId: string;
+    projectId?: string | null;
+}) {
+    const db = prisma as any;
     const scopedProjectId = normalizeProjectId(params.projectId);
     const rows: any[] = await db.videoRenderJob.findMany({
         where: scopedProjectId
@@ -1553,9 +1723,19 @@ export async function listUserRenderJobs(params: {
             : { userId: params.userId },
         include: { _count: { select: { revisions: true } } },
         orderBy: { queuedAt: 'desc' },
-        take,
+        take: 200,
     });
-    return rows.map(toPublicJob);
+    const { enrichedById } = buildRenderFamilyGroups(rows);
+    const found = enrichedById.get(params.jobId);
+    if (!found) {
+        throw new VideoAgentError(404, 'JOB_NOT_FOUND', 'Render job not found.');
+    }
+    return {
+        rootJobId: found.rootJobId,
+        rootPrompt: found.rootPrompt,
+        versionCount: found.versionCount,
+        versions: found.versions || [],
+    };
 }
 
 export async function getUserRenderJob(params: {
@@ -1573,7 +1753,7 @@ export async function getUserRenderJob(params: {
         },
         include: { _count: { select: { revisions: true } } },
     });
-    if (!row) {
+    if (!row || (params.projectId !== undefined && normalizeProjectId(row.projectId) !== scopedProjectId)) {
         throw new VideoAgentError(404, 'JOB_NOT_FOUND', 'Render job not found.');
     }
     return toPublicJob(row);
@@ -1593,7 +1773,7 @@ export async function cancelUserRenderJob(params: {
             ...(scopedProjectId ? { projectId: scopedProjectId } : {}),
         },
     });
-    if (!row) {
+    if (!row || (params.projectId !== undefined && normalizeProjectId(row.projectId) !== scopedProjectId)) {
         throw new VideoAgentError(404, 'JOB_NOT_FOUND', 'Render job not found.');
     }
     if (['COMPLETED', 'FAILED', 'CANCELLED'].includes(String(row.status))) {
@@ -1704,7 +1884,7 @@ export async function deleteUserRenderJob(params: {
             ...(scopedProjectId ? { projectId: scopedProjectId } : {}),
         },
     });
-    if (!row) {
+    if (!row || (params.projectId !== undefined && normalizeProjectId(row.projectId) !== scopedProjectId)) {
         throw new VideoAgentError(404, 'JOB_NOT_FOUND', 'Render job not found.');
     }
     if (ACTIVE_JOB_STATUSES.includes(String(row.status))) {
@@ -1783,7 +1963,7 @@ export async function deleteUserJobCheckpoint(params: {
             ...(scopedProjectId ? { projectId: scopedProjectId } : {}),
         },
     });
-    if (!row) {
+    if (!row || (params.projectId !== undefined && normalizeProjectId(row.projectId) !== scopedProjectId)) {
         throw new VideoAgentError(404, 'JOB_NOT_FOUND', 'Render job not found.');
     }
     if (ACTIVE_JOB_STATUSES.includes(String(row.status))) {
@@ -1836,6 +2016,7 @@ export async function batchDeleteUserRenderItems(params: {
     projectId?: string | null;
 }) {
     const uniqueIds = Array.from(new Set((params.jobIds || []).map((s) => String(s).trim()).filter(Boolean))).slice(0, 100);
+    const scopedProjectId = params.projectId !== undefined ? normalizeProjectId(params.projectId) : undefined;
     const deletedIds: string[] = [];
     const skippedActiveIds: string[] = [];
     const skippedSharedKeys: string[] = [];
@@ -1846,7 +2027,7 @@ export async function batchDeleteUserRenderItems(params: {
                 const res = await deleteUserJobCheckpoint({
                     userId: params.userId,
                     jobId,
-                    projectId: params.projectId,
+                    projectId: scopedProjectId,
                 });
                 if (res.deleted) deletedIds.push(jobId);
                 if (res.skippedShared) skippedSharedKeys.push(jobId);
@@ -1854,7 +2035,7 @@ export async function batchDeleteUserRenderItems(params: {
                 const res = await deleteUserRenderJob({
                     userId: params.userId,
                     jobId,
-                    projectId: params.projectId,
+                    projectId: scopedProjectId,
                 });
                 deletedIds.push(jobId);
                 if (res.skippedSharedKeys.length > 0) skippedSharedKeys.push(...res.skippedSharedKeys);
@@ -1959,7 +2140,7 @@ export async function resumeRenderJob(params: {
         );
     }
 
-    const effectiveProjectId = normalizeProjectId(prev.projectId) ?? scopedProjectId;
+    const effectiveProjectId = normalizeProjectId(prev.projectId) || scopedProjectId;
     const { account, switchedFrom } = await selectBestProjectAgentAccount(db, {
         userId: params.userId,
         projectId: effectiveProjectId,
@@ -2113,8 +2294,8 @@ export function computeRevisionPlan(params: {
 
     const prevVoiceMode = String(prev.voiceMode || 'ai_voice');
     const nextVoiceMode = String(next.voiceMode || 'ai_voice');
-    const prevVoiceId = String(prev.voiceId || 'ryan');
-    const nextVoiceId = String(next.voiceId || 'ryan');
+    const prevVoiceId = String(prev.voiceId || 'auto');
+    const nextVoiceId = String(next.voiceId || 'auto');
     const prevVoiceStyle = String(prev.voiceStyle || '');
     const nextVoiceStyle = String(next.voiceStyle || '');
     const voiceChanged =
@@ -2285,6 +2466,13 @@ export async function reviseRenderJob(params: {
             : revisionPlan.changedFields.length > 0
               ? `Revise this 2D video (${revisionPlan.changedFields.join(', ')})`
               : rawPrompt;
+    mergedInstructions.rootJobId = String(
+        (prevInstructions as any).rootJobId || prev.parentJobId || prev.id
+    );
+    mergedInstructions.rootPrompt = String(
+        (prevInstructions as any).rootPrompt || prev.prompt || effectiveRevisionPrompt
+    );
+    mergedInstructions.revisionPrompt = effectiveRevisionPrompt;
 
     const toolPlan = await decideToolsForVideoJob({
         prompt: `${String(prev.prompt || '')}\nRevision instruction: ${effectiveRevisionPrompt}`.trim(),
@@ -2330,6 +2518,17 @@ export async function reviseRenderJob(params: {
         inputMode: typeof mergedInstructions.inputMode === 'string' ? mergedInstructions.inputMode : 'script',
         extraSkillSlugs: toolPlan.skillSlugs,
     });
+
+    // Learn creator preferences & revision directives strictly inside this job's own project
+    await recordVideoPreferenceSignal({
+        userId: params.userId,
+        projectId: prev.projectId || null,
+        styleId: resolvedStyleId,
+        prompt: String(prev.prompt || ''),
+        revisionPrompt: effectiveRevisionPrompt,
+        changedFields: revisionPlan.changedFields,
+        instructions: mergedInstructions,
+    }).catch(() => {});
 
     return createRenderJob({
         userId: params.userId,
@@ -2848,6 +3047,15 @@ export async function notifyJobOutcome(job: {
     }
 
     if (job.status === 'COMPLETED') {
+        const jobIns =
+            job.instructions && typeof job.instructions === 'object'
+                ? (job.instructions as Record<string, any>)
+                : undefined;
+        await recordVideoPreferenceSignal({
+            userId: job.userId,
+            projectId: job.projectId ? String(job.projectId) : null,
+            instructions: jobIns,
+        }).catch(() => {});
         await generateSocialCopyForJob({
             userId: job.userId,
             jobId: job.id,

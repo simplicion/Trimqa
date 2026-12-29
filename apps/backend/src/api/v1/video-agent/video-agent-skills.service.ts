@@ -174,7 +174,7 @@ export async function updateCustomVideoSkill(params: {
         where: {
             id: params.skillId,
             userId: params.userId,
-            ...(scopedProjectId ? { projectId: scopedProjectId } : {}),
+            projectId: scopedProjectId,
         },
     });
     if (!existing) {
@@ -210,7 +210,7 @@ export async function deleteCustomVideoSkill(params: {
         where: {
             id: params.skillId,
             userId: params.userId,
-            ...(scopedProjectId ? { projectId: scopedProjectId } : {}),
+            projectId: scopedProjectId,
         },
         select: { id: true },
     });

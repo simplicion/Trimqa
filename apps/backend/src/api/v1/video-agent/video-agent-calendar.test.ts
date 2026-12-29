@@ -1062,3 +1062,19 @@ test('ContentAutomationRunner retries failing slot 3 times, then skips without b
     await runner.tick();
     assert.equal(execCallsFor0900, 3);
 });
+
+test('buildCalendarPieceRenderPrompt preserves separate spoken voiceover vs on-screen captions language', () => {
+    const prompt = buildCalendarPieceRenderPrompt(
+        {
+            headline: '3 Clinic Myths Busted',
+            videoScriptOrHooks: 'Aaj hum 3 dental myths ke baare mein baat karenge.',
+        },
+        45,
+        {
+            spoken: 'Hinglish (Romanized Hindi + English)',
+            text: 'English (Latin)',
+        }
+    );
+    assert.match(prompt, /Spoken Voiceover Language: Hinglish/i);
+    assert.match(prompt, /On-Screen Text & Captions Language: English/i);
+});

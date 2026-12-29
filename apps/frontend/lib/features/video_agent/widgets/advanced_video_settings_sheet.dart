@@ -419,12 +419,15 @@ class _AdvancedVideoSettingsSheetState extends ConsumerState<AdvancedVideoSettin
                       Expanded(
                         child: DropdownButtonFormField<String>(
                           key: const Key('videoAgent.adv.aspectRatio'),
-                          initialValue: const ['9:16', '16:9', '1:1'].contains(_aspectRatio) ? _aspectRatio : '9:16',
+                          initialValue: const ['original', '9:16', '16:9', '1:1'].contains(_aspectRatio)
+                              ? _aspectRatio
+                              : '9:16',
                           isExpanded: true,
                           dropdownColor: surface,
                           style: TextStyle(color: textPrimary, fontSize: 13),
                           decoration: fieldDeco('Aspect Ratio'),
                           items: const [
+                            DropdownMenuItem(value: 'original', child: Text('Original (Match Clip)', overflow: TextOverflow.ellipsis)),
                             DropdownMenuItem(value: '9:16', child: Text('9:16 (Reels/Shorts)', overflow: TextOverflow.ellipsis)),
                             DropdownMenuItem(value: '16:9', child: Text('16:9 (YouTube)', overflow: TextOverflow.ellipsis)),
                             DropdownMenuItem(value: '1:1', child: Text('1:1 (Square)', overflow: TextOverflow.ellipsis)),
@@ -568,11 +571,19 @@ class _AdvancedVideoSettingsSheetState extends ConsumerState<AdvancedVideoSettin
                             decoration: fieldDeco('Editing Skills').copyWith(
                               suffixIcon: Icon(Icons.arrow_drop_down_rounded, color: textSecondary),
                             ),
-                            child: Text(
-                              '6 Base + ${_selectedSkillIds.length}',
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: TextStyle(color: textPrimary, fontSize: 13),
+                            child: Builder(
+                              builder: (_) {
+                                final skills = ref.watch(videoAgentSkillsProvider).valueOrNull?.skills;
+                                final baseCount = skills != null && skills.isNotEmpty
+                                    ? skills.where((s) => s.isBase).length
+                                    : 8;
+                                return Text(
+                                  '$baseCount Base + ${_selectedSkillIds.length}',
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(color: textPrimary, fontSize: 13),
+                                );
+                              },
                             ),
                           ),
                         ),
@@ -690,7 +701,7 @@ class _AdvancedVideoSettingsSheetState extends ConsumerState<AdvancedVideoSettin
                         Expanded(
                           child: DropdownButtonFormField<String>(
                             key: const Key('videoAgent.adv.voiceActor'),
-                            initialValue: kAllowedVideoVoiceIds.contains(_voiceId) ? _voiceId : 'ryan',
+                            initialValue: kAllowedVideoVoiceIds.contains(_voiceId) ? _voiceId : 'auto',
                             isExpanded: true,
                             dropdownColor: surface,
                             style: TextStyle(color: textPrimary, fontSize: 13),
@@ -712,7 +723,7 @@ class _AdvancedVideoSettingsSheetState extends ConsumerState<AdvancedVideoSettin
                       ],
                     ],
                   ),
-                  if (_voiceMode == 'ai_voice' && _voiceId.startsWith('gemini_')) ...[
+                  if (_voiceMode == 'ai_voice' && (_voiceId == 'auto' || _voiceId.startsWith('gemini_'))) ...[
                     const SizedBox(height: 10),
                     TextField(
                       controller: widget.voiceStyleController,

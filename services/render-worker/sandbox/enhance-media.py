@@ -609,12 +609,19 @@ def enhance_pre_assets(assets_dir: Path, public_dir: Path, flags: Dict[str, Any]
     return report
 
 
-def resolve_canvas_dims(aspect_ratio: str) -> Tuple[int, int]:
-    ar = str(aspect_ratio or "9:16").strip()
+def resolve_canvas_dims(aspect_ratio: str, ref_width: int = 0, ref_height: int = 0) -> Tuple[int, int]:
+    ar = str(aspect_ratio or "9:16").strip().lower()
+    if ar == "original" and ref_width > 0 and ref_height > 0:
+        tw, th, _ = compute_upscale_dims(ref_width, ref_height, 1080)
+        return (tw, th)
     if ar == "16:9":
         return (1920, 1080)
     if ar == "1:1":
         return (1080, 1080)
+    if ar == "4:3":
+        return (1440, 1080)
+    if ar == "3:4" or ar == "4:5":
+        return (1080, 1350)
     return (1080, 1920)
 
 
@@ -699,7 +706,9 @@ def prepare_multiclip_intelligence(
 
     merged_public: Optional[str] = None
     if len(clips_meta) >= 2:
-        tw, th = resolve_canvas_dims(flags.get("aspectRatio", "9:16"))
+        first_w = int(clips_meta[0].get("width") or 0)
+        first_h = int(clips_meta[0].get("height") or 0)
+        tw, th = resolve_canvas_dims(flags.get("aspectRatio", "9:16"), first_w, first_h)
         merged_name = "merged_clips.mp4"
         merged_abs = public_dir / merged_name
         cmd = ["ffmpeg", "-y"]

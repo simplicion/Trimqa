@@ -63,11 +63,16 @@ function resolveWorkspaceAssetFilename(rawFilename: string | undefined, resolved
  * Resolves `library-raw/{userId}/{assetId}/...` (or `library-media/...`) to the latest compressed
  * `library-media/...` R2 key, waiting briefly if the Library compression worker is actively compressing it.
  */
-export async function resolveLibraryKeyForRender(rawKey: string, userId: string): Promise<string> {
+export async function resolveLibraryKeyForRender(
+    rawKey: string,
+    userId: string,
+    onWaiting?: () => Promise<void> | void,
+): Promise<string> {
     const match = rawKey.match(/^library-(?:raw|media)\/([^/]+)\/([^/]+)\//);
     if (!match || match[1] !== userId) return rawKey;
     const assetId = match[2];
-    const deadline = Date.now() + 90_000;
+    const deadline = Date.now() + 6 * 60_000;
+    let notifiedWait = false;
     while (true) {
         const asset = await getWorkerPrisma().studioMediaAsset
             ?.findFirst?.({
@@ -86,6 +91,10 @@ export async function resolveLibraryKeyForRender(rawKey: string, userId: string)
             asset.compressionStatus === 'compressing';
         if (!stillWorking || Date.now() >= deadline) {
             return String(asset.hlsMasterKey || asset.r2Key || asset.rawR2Key || rawKey);
+        }
+        if (!notifiedWait && onWaiting) {
+            notifiedWait = true;
+            await Promise.resolve(onWaiting()).catch(() => {});
         }
         await new Promise((r) => setTimeout(r, 2000));
     }
@@ -182,6 +191,7 @@ export interface RunRenderJobInput {
     job: {
         id: string;
         userId: string;
+        projectId?: string | null;
         agentAccountId: string;
         provider: AgentProviderId;
         parentJobId: string | null;
@@ -439,7 +449,7 @@ function startHostGeminiTtsProxy(socketPath: string): Promise<{ close: () => Pro
             const text = String(parsed.text || '').trim().slice(0, 4500);
             const rawVoice = String(parsed.voice || 'Kore').trim();
             const voice = allowedGeminiVoices.has(rawVoice) ? rawVoice : 'Kore';
-            const style = String(parsed.style || '').trim().slice(0, 120);
+            const style = String(parsed.style || '').trim().slice(0, 220);
             if (!text) {
                 res.writeHead(400);
                 res.end('Missing text');
@@ -618,7 +628,11 @@ export async function runIsolatedRenderJob(input: RunRenderJobInput): Promise<Ru
                 if (!isUserOwnedMediaKey(requestedKey, input.job.userId)) {
                     throw new Error('ATTACHMENT_OWNERSHIP_MISMATCH: Refusing to download asset outside user workspace.');
                 }
-                const resolvedKey = await resolveLibraryKeyForRender(requestedKey, input.job.userId);
+                const resolvedKey = await resolveLibraryKeyForRender(
+                    requestedKey,
+                    input.job.userId,
+                    () => input.onProgress('PREPARING_SANDBOX', 16, 'Waiting for media optimization to finish...'),
+                );
                 const safeName = resolveWorkspaceAssetFilename(asset.filename, resolvedKey, `asset_${idx}`);
                 const localName = `${String(idx + 1).padStart(2, '0')}_${safeName}`;
                 const destPath = path.join(assetsDir, localName);
@@ -673,7 +687,11 @@ export async function runIsolatedRenderJob(input: RunRenderJobInput): Promise<Ru
                 if (!isUserOwnedMediaKey(requestedKey, input.job.userId)) {
                     throw new Error('STYLE_REFERENCE_OWNERSHIP_DENIED: Refusing to download another user’s style reference.');
                 }
-                const resolvedKey = await resolveLibraryKeyForRender(requestedKey, input.job.userId);
+                const resolvedKey = await resolveLibraryKeyForRender(
+                    requestedKey,
+                    input.job.userId,
+                    () => input.onProgress('PREPARING_SANDBOX', 16, 'Waiting for media optimization to finish...'),
+                );
                 const safeName = resolveWorkspaceAssetFilename(refAsset.filename, resolvedKey, `ref_${idx}`);
                 const localName = `ref_${String(idx + 1).padStart(2, '0')}_${safeName}`;
                 const destPath = path.join(styleRefDir, localName);
@@ -846,6 +864,42 @@ export async function runIsolatedRenderJob(input: RunRenderJobInput): Promise<Ru
             stockManifestPath = '/workspace/assets/stock/STOCK_MANIFEST.json';
         }
 
+        let projectContextPath: string | null = null;
+        const projCtx =
+            instructionsObj.projectContext && typeof instructionsObj.projectContext === 'object'
+                ? (instructionsObj.projectContext as Record<string, any>)
+                : null;
+        if (projCtx) {
+            const ctxLines: string[] = [
+                `# Strict Project Identity & Learned Preferences (${String(projCtx.projectName || 'Workspace')})`,
+                `- Project ID: ${String(projCtx.projectId || job.projectId || 'default')}`,
+                projCtx.tone ? `- Brand Tone: ${String(projCtx.tone)}` : '',
+                projCtx.targetAudience ? `- Target Audience: ${String(projCtx.targetAudience)}` : '',
+                projCtx.spokenLanguage?.label
+                    ? `- Spoken Voiceover Language: ${String(projCtx.spokenLanguage.label)} (${String(projCtx.spokenLanguage.script || '')})`
+                    : '',
+                projCtx.textLanguage?.label
+                    ? `- On-Screen Captions & Titles Language: ${String(projCtx.textLanguage.label)} (${String(projCtx.textLanguage.script || '')})`
+                    : '',
+                Array.isArray(projCtx.forbiddenWords) && projCtx.forbiddenWords.length > 0
+                    ? `- Forbidden Words (NEVER use): ${projCtx.forbiddenWords.join(', ')}`
+                    : '',
+                projCtx.visualStyleSummary ? `\n## Visual Brand Identity\n${String(projCtx.visualStyleSummary)}` : '',
+                projCtx.promptContext ? `\n## Brand Positioning Context\n${String(projCtx.promptContext)}` : '',
+                typeof projCtx.learnedPreferencesMd === 'string' && projCtx.learnedPreferencesMd.trim()
+                    ? `\n## Learned User Editing Preferences (Strictly for This Project)\n${projCtx.learnedPreferencesMd.trim()}`
+                    : '',
+            ].filter(Boolean);
+            if (ctxLines.length > 1) {
+                await fs.promises.writeFile(
+                    path.join(workspaceDir, 'PROJECT_CONTEXT.md'),
+                    ctxLines.join('\n') + '\n',
+                    'utf8'
+                );
+                projectContextPath = '/workspace/PROJECT_CONTEXT.md';
+            }
+        }
+
         // Write job instructions
         const rawTargetDur = Number(instructionsObj.durationSec);
         const hasExplicitDuration =
@@ -863,6 +917,7 @@ export async function runIsolatedRenderJob(input: RunRenderJobInput): Promise<Ru
             JSON.stringify(
                 {
                     jobId: job.id,
+                    projectId: job.projectId || null,
                     prompt: job.prompt,
                     instructions: job.instructions || {},
                     sourceAssetUrls: job.sourceAssetUrls || [],
@@ -871,6 +926,7 @@ export async function runIsolatedRenderJob(input: RunRenderJobInput): Promise<Ru
                     stockManifest: stockManifestPath,
                     skillsIndex: '/workspace/skills/INDEX.md',
                     styleGuide: styleGuidePath,
+                    projectContext: projectContextPath,
                     toolPlan: instructionsObj.toolPlan || null,
                     revisionPlan: revisionPlan || null,
                     reuseCachedMedia: reusedCachedMedia,

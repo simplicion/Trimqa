@@ -10,13 +10,24 @@ export class VideoAgentGuardError extends Error {
 }
 
 export const PIPER_VOICES = [
+    { id: 'auto', label: 'Auto (Smart Script Language Match)', engine: 'auto' },
     { id: 'ryan', label: 'Ryan (Fast US Male)', engine: 'piper' },
     { id: 'amy', label: 'Amy (Fast US Female)', engine: 'piper' },
     { id: 'lessac', label: 'Lessac (Clean Narration)', engine: 'piper' },
-    { id: 'rohan', label: 'Rohan (Hindi / Indian EN)', engine: 'piper' },
+    { id: 'rohan', label: 'Rohan (Hindi Devanagari Male)', engine: 'piper' },
+    { id: 'pratham', label: 'Pratham (Hindi / Indian Male)', engine: 'piper' },
+    { id: 'priyamvada', label: 'Priyamvada (Hindi / Indian Female)', engine: 'piper' },
+    { id: 'edge_in_prabhat', label: 'Prabhat (Indian EN & Hinglish Male)', engine: 'edge' },
+    { id: 'edge_in_neerja', label: 'Neerja (Indian EN & Hinglish Female)', engine: 'edge' },
+    { id: 'edge_in_madhur', label: 'Madhur (Natural Hindi Male)', engine: 'edge' },
+    { id: 'edge_in_swara', label: 'Swara (Natural Hindi Female)', engine: 'edge' },
 ] as const;
 
 export const GEMINI_VOICES = [
+    { id: 'gemini_in_kabir', label: 'Gemini · Kabir (Indian EN & Hinglish Male)', engine: 'gemini' },
+    { id: 'gemini_in_ananya', label: 'Gemini · Ananya (Indian EN & Hinglish Female)', engine: 'gemini' },
+    { id: 'gemini_in_aarav', label: 'Gemini · Aarav (Energetic Hinglish Creator)', engine: 'gemini' },
+    { id: 'gemini_in_meera', label: 'Gemini · Meera (Hindi & Regional IN)', engine: 'gemini' },
     { id: 'gemini_kore', label: 'Gemini · Kore (Confident Studio)', engine: 'gemini' },
     { id: 'gemini_puck', label: 'Gemini · Puck (Upbeat Creator)', engine: 'gemini' },
     { id: 'gemini_charon', label: 'Gemini · Charon (Deep Informative)', engine: 'gemini' },
@@ -212,7 +223,7 @@ export function validateJobInstructionsAndAssets(params: {
     }
     raw.voiceMode = voiceMode;
 
-    const voiceId = String(raw.voiceId || 'ryan').toLowerCase().trim();
+    const voiceId = String(raw.voiceId || 'auto').toLowerCase().trim();
     if (!ALLOWED_VOICE_IDS.has(voiceId)) {
         throw new VideoAgentGuardError(
             400,

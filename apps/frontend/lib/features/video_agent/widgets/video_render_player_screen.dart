@@ -384,17 +384,28 @@ class _VideoRenderPlayerScreenState extends ConsumerState<VideoRenderPlayerScree
                             )
                           : !initialized
                               ? CircularProgressIndicator(color: AppTheme.primary)
-                              : SizedBox.expand(
-                                  child: FittedBox(
-                                    fit: _fillScreen ? BoxFit.cover : BoxFit.contain,
-                                    clipBehavior: Clip.hardEdge,
-                                    child: SizedBox(
-                                      width: ctrl.value.size.width > 0 ? ctrl.value.size.width : 1080,
-                                      height: ctrl.value.size.height > 0 ? ctrl.value.size.height : 1920,
-                                      child: VideoPlayer(ctrl),
+                              : _fillScreen
+                                  ? SizedBox.expand(
+                                      child: FittedBox(
+                                        fit: BoxFit.cover,
+                                        clipBehavior: Clip.hardEdge,
+                                        child: SizedBox(
+                                          width: ctrl.value.size.width > 0 ? ctrl.value.size.width : 1080,
+                                          height: ctrl.value.size.height > 0 ? ctrl.value.size.height : 1920,
+                                          child: VideoPlayer(ctrl),
+                                        ),
+                                      ),
+                                    )
+                                  : Center(
+                                      child: AspectRatio(
+                                        aspectRatio: ctrl.value.aspectRatio > 0
+                                            ? ctrl.value.aspectRatio
+                                            : (ctrl.value.size.width > 0 && ctrl.value.size.height > 0
+                                                ? ctrl.value.size.width / ctrl.value.size.height
+                                                : 9 / 16),
+                                        child: VideoPlayer(ctrl),
+                                      ),
                                     ),
-                                  ),
-                                ),
                     ),
                   ),
 

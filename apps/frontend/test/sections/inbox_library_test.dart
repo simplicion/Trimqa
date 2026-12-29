@@ -215,6 +215,8 @@ void main() {
       await settle(tester);
       expect(find.textContaining('Offline mode'), findsOneWidget);
 
+      await tester.tap(find.byKey(const Key('studio.fabPlus')));
+      await settle(tester);
       await tester.tap(find.text('AI 2D Studio').first);
       await settle(tester);
       expect(

@@ -521,12 +521,6 @@ class _ContentViewerSheetState extends ConsumerState<ContentViewerSheet> {
                   ],
                 ),
               ),
-              IconButton(
-                key: const Key('contentViewer.closeBtn'),
-                visualDensity: VisualDensity.compact,
-                icon: Icon(Icons.close_rounded, size: 20, color: AppTheme.textSecondary),
-                onPressed: () => Navigator.of(context).pop(),
-              ),
             ],
           ),
         ),
@@ -831,6 +825,15 @@ class _ContentViewerSheetState extends ConsumerState<ContentViewerSheet> {
             },
             icon: const Icon(Icons.copy_rounded, size: 16),
             label: const Text('Copy'),
+          ),
+        if (t.onEditInStudio != null)
+          FilledButton.tonalIcon(
+            onPressed: () {
+              Navigator.of(context).pop();
+              t.onEditInStudio?.call();
+            },
+            icon: const Icon(Icons.movie_creation_rounded, size: 16),
+            label: const Text('Edit in Studio'),
           ),
         if (t.onEditNote != null)
           FilledButton.tonalIcon(
@@ -1177,23 +1180,29 @@ class _ContentViewerSheetState extends ConsumerState<ContentViewerSheet> {
           )
         else ...[
           if (!isAudio)
-            ClipRRect(
-              borderRadius: BorderRadius.circular(12),
+            Center(
               child: ConstrainedBox(
-                constraints: BoxConstraints(maxHeight: (MediaQuery.of(context).size.height * 0.44).clamp(200.0, 400.0)),
-                child: AspectRatio(
-                  aspectRatio: ctl.value.aspectRatio > 0 ? ctl.value.aspectRatio : 9 / 16,
-                  child: GestureDetector(
-                    onTap: () {
-                      if (ctl.value.isPlaying) {
-                        ctl.pause();
-                      } else {
-                        ctl.play();
-                      }
-                    },
-                    child: widget.videoSurfaceBuilder != null
-                        ? widget.videoSurfaceBuilder!(context, ctl)
-                        : VideoPlayer(ctl),
+                constraints: BoxConstraints(maxHeight: (MediaQuery.of(context).size.height * 0.48).clamp(220.0, 420.0)),
+                child: ClipRRect(
+                  borderRadius: BorderRadius.circular(12),
+                  child: AspectRatio(
+                    aspectRatio: ctl.value.aspectRatio > 0
+                        ? ctl.value.aspectRatio
+                        : (ctl.value.size.width > 0 && ctl.value.size.height > 0
+                            ? ctl.value.size.width / ctl.value.size.height
+                            : 9 / 16),
+                    child: GestureDetector(
+                      onTap: () {
+                        if (ctl.value.isPlaying) {
+                          ctl.pause();
+                        } else {
+                          ctl.play();
+                        }
+                      },
+                      child: widget.videoSurfaceBuilder != null
+                          ? widget.videoSurfaceBuilder!(context, ctl)
+                          : VideoPlayer(ctl),
+                    ),
                   ),
                 ),
               ),

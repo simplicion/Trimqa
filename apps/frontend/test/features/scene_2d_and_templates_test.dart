@@ -12,6 +12,7 @@ import 'package:social_studio_mobile/features/director/ai_director_service.dart'
 import 'package:social_studio_mobile/features/director/local_director_planner.dart';
 import 'package:social_studio_mobile/features/studio/ai_2d_creator_sheet.dart';
 import 'package:social_studio_mobile/features/studio/studio_feature_flags.dart';
+import 'package:social_studio_mobile/features/studio/studio_screen.dart';
 
 import '../support/app_harness.dart';
 import '../support/fixtures.dart';
@@ -250,6 +251,10 @@ void main() {
     await settle(tester);
 
     expect(find.text('Edit a video'), findsNothing);
+    expect(find.byKey(const Key('studio.fabPlus')), findsOneWidget);
+    await tester.tap(find.byKey(const Key('studio.fabPlus')));
+    await settle(tester);
+
     expect(find.text('AI 2D Studio'), findsWidgets);
     expect(find.text('Video Editor'), findsOneWidget);
     expect(find.text('Auto Clipper'), findsOneWidget);
@@ -273,7 +278,7 @@ void main() {
     Navigator.of(tester.element(find.text('Configure CLI Agents'))).pop();
     await settle(tester);
 
-    showAi2dCreatorSheet(tester.element(find.text('AI 2D Studio').first));
+    showAi2dCreatorSheet(tester.element(find.byType(StudioScreen)));
     await settle(tester);
 
     expect(find.text('Pro Templates (20)'), findsOneWidget);

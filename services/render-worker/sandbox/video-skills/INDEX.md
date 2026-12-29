@@ -10,7 +10,8 @@ Explore and cat /opt/video-skills/<slug>.md whenever the user prompt calls for a
 | base-audio-mastering | base | YES | Voice-first timing, EBU R128 loudness normalization, and ducked background music. |
 | base-render-qa-loop | base | YES | Verify preview stills, layout bounds, duration, and H.264/AAC MP4 before completing. |
 | base-autonomous-skill-router | base | YES | Always explore /opt/video-skills/INDEX.md and /opt/video-tools/CAPABILITIES.json and auto-load every matching tool & realism skill. |
-| base-shortcraft-retention | base | YES | Scroll-stopping 0-3s hooks, 2.5s visual pattern interrupts, countdown rings, and strike-through reframes using ./lib/shortcraftPrimitives.tsx. |
+| base-shortcraft-retention | base | YES | Zero-blank opening frame (t=0.00s), scroll-stopping 0-3s hooks, 2.5s visual pattern interrupts & countdown rings. |
+| base-voice-language-intelligence | base | YES | Auto-detects Hinglish/Hindi/regional Indian/English scripts and overrides incompatible TTS voice models natively. |
 | 3d-pbr-cinematic-engine | 3d_cgi | auto/opt | Detailed Three.js 3D pipeline: procedural geometry, PBR materials, instancing, shadows, water shader, emissive lights, particles, N8AO & ACESFilmic bloom. |
 | 3d-world-realism-shaders | 3d_cgi | auto/opt | All 19 anti-plastic realism pillars: displacement cliffs, fractal trees, alpha-masked foliage, FBM sand/rust/wood/moss maps, N8AO, Reflector water, flow maps, caustics, SSS, Fresnel, god-rays & blackbody fire. |
 | rapier-physics-simulation | 3d_cgi | auto/opt | Deterministic fixed-timestep WASM rigid-body collisions, gravity, domino cascades, boulders, and vehicle bounces via @dimforge/rapier3d-compat & @react-three/rapier. |
@@ -23,6 +24,7 @@ Explore and cat /opt/video-skills/<slug>.md whenever the user prompt calls for a
 | arch-diagram | 2d_animation | auto/opt | Crisp SVG technical diagrams with locked node taxonomy and numbered ①②③ flow arrows. |
 | detail-craft | 2d_animation | auto/opt | Base + texture + edge layering, subtle paper grain, hatching, and depth line weights. |
 | character-rig-acting | 2d_animation | auto/opt | Reusable model sheets, offset limb timing, blinks, and expressive poses across scenes. |
+| reel-caption-sync-engine | reel_engine | auto/opt | Sample-accurate Whisper-to-Remotion word-by-word caption highlighter synced to audio beats & safe zones. |
 | reel-image2pipe-renderer | reel_engine | auto/opt | Stream deterministic Chromium frames directly into FFmpeg pipe with zero temp PNG bloat. |
 | reel-style-matcher | reel_engine | auto/opt | Match palette, contrast/saturation grade, transition duration, and pacing from a style profile. |
 | reel-silence-trim | reel_engine | auto/opt | Tighten pauses cleanly using /usr/local/bin/auto-editor (plus FFmpeg fallback) for high-retention Reels. |

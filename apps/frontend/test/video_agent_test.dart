@@ -582,9 +582,11 @@ void main() {
       expect(kAllowedVideoVoiceIds.contains('gemini_aoede'), isTrue);
       expect(kAllowedVideoVoiceIds.contains('gemini_fenrir'), isTrue);
       expect(kAllowedVideoVoiceIds.contains('gemini_sulafat'), isTrue);
+      expect(kAllowedVideoVoiceIds.contains('auto'), isTrue);
+      expect(kAllowedVideoVoiceIds.contains('gemini_in_kabir'), isTrue);
       expect(kAllowedVideoVoiceIds.contains('ryan'), isTrue);
       expect(kAllowedVideoVoiceIds.contains('rohan'), isTrue);
-      expect(kVideoAgentVoices.where((v) => v.isGemini).length, 6);
+      expect(kVideoAgentVoices.where((v) => v.isGemini).length, 11);
     });
 
     testWidgets('Create2dVideoSheet uses White & Orange default style and pre-selected skills dropdown', (tester) async {
@@ -658,7 +660,7 @@ void main() {
       expect(find.textContaining('Extra Files'), findsNothing);
       expect(find.byKey(const Key('videoAgent.adv.addMediaTile')), findsNothing);
       expect(find.text('White & Orange (Default)'), findsOneWidget);
-      expect(find.text('6 Base + 2'), findsOneWidget);
+      expect(find.text('8 Base + 2'), findsOneWidget);
 
       // Upscale & Clean Audio + Auto Volume Stabilization live inside Advanced Settings (default ON)
       final enhanceSwitch = find.byKey(const Key('videoAgent.enhanceToggle'));

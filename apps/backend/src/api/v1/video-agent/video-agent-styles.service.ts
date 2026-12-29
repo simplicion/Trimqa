@@ -149,7 +149,7 @@ export async function updateUserEditingStyle(params: {
         where: {
             id: params.styleId,
             userId: params.userId,
-            ...(scopedProjectId ? { projectId: scopedProjectId } : {}),
+            projectId: scopedProjectId,
         },
     });
     if (!existing) {
@@ -236,7 +236,7 @@ export async function deleteUserEditingStyle(params: {
         where: {
             id: params.styleId,
             userId: params.userId,
-            ...(scopedProjectId ? { projectId: scopedProjectId } : {}),
+            projectId: scopedProjectId,
         },
     });
     if (!existing) {
@@ -270,7 +270,7 @@ export async function resolveEditingStyleForJob(params: {
         where: {
             id: params.styleId,
             userId: params.userId,
-            ...(scopedProjectId ? { projectId: scopedProjectId } : {}),
+            projectId: scopedProjectId,
         },
     });
     if (!row) {

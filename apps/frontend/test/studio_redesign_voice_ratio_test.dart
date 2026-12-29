@@ -1,0 +1,378 @@
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:social_studio_mobile/core/theme/app_theme.dart';
+import 'package:social_studio_mobile/core/widgets/brand_logo.dart';
+import 'package:social_studio_mobile/data/models/vault_item.dart';
+import 'package:social_studio_mobile/features/shared_content/content_viewer_sheet.dart';
+import 'package:social_studio_mobile/features/studio/studio_screen.dart';
+import 'package:social_studio_mobile/features/video_agent/data/video_agent_api.dart';
+import 'package:social_studio_mobile/features/video_agent/models/video_agent_models.dart';
+import 'package:social_studio_mobile/features/video_agent/providers/video_agent_providers.dart';
+import 'package:social_studio_mobile/features/video_agent/widgets/render_job_status_card.dart';
+import 'package:social_studio_mobile/features/video_agent/widgets/render_jobs_section.dart';
+import 'package:social_studio_mobile/features/video_agent/widgets/video_versions_sheet.dart';
+import 'package:video_player/video_player.dart';
+
+class _FakeVideoAgentApi extends Fake implements VideoAgentApi {
+  _FakeVideoAgentApi(this._versions);
+  final List<VideoRenderVersion> _versions;
+
+  @override
+  Future<({String rootJobId, String rootPrompt, int versionCount, List<VideoRenderVersion> versions})> getJobVersions(
+    String jobId, {
+    String? projectId,
+  }) async =>
+      (
+        rootJobId: 'job_v1',
+        rootPrompt: '5 AI video hooks that stop scrolling',
+        versionCount: _versions.length,
+        versions: _versions,
+      );
+}
+
+class _FakeVideoPlayerController extends Fake implements VideoPlayerController {
+  _FakeVideoPlayerController(VideoPlayerValue initialValue) : _notifier = ValueNotifier(initialValue);
+
+  final ValueNotifier<VideoPlayerValue> _notifier;
+
+  @override
+  VideoPlayerValue get value => _notifier.value;
+
+  @override
+  void addListener(VoidCallback listener) => _notifier.addListener(listener);
+
+  @override
+  void removeListener(VoidCallback listener) => _notifier.removeListener(listener);
+
+  @override
+  Future<void> dispose() async {
+    _notifier.dispose();
+  }
+}
+
+void main() {
+  group('Studio Redesign, Voice Language Auto-Routing & Version Lineage', () {
+    test('kVideoAgentVoices includes auto and Indian/Hinglish neural & offline voices', () {
+      expect(kAllowedVideoVoiceIds, containsAll(<String>[
+        'auto',
+        'gemini_in_kabir',
+        'gemini_in_ananya',
+        'gemini_in_aarav',
+        'gemini_in_meera',
+        'edge_in_prabhat',
+        'edge_in_neerja',
+        'edge_in_madhur',
+        'edge_in_swara',
+        'rohan',
+        'pratham',
+        'priyamvada',
+      ]));
+    });
+
+    test('VideoRenderJob parses family version lineage and cleanFirstLineTitle', () {
+      final job = VideoRenderJob.fromJson({
+        'id': 'job_v2',
+        'parentJobId': 'job_v1',
+        'provider': 'ANTIGRAVITY',
+        'prompt': 'Make captions bigger',
+        'status': 'COMPLETED',
+        'progressPercent': 100,
+        'versionNumber': 2,
+        'versionCount': 2,
+        'isRevised': true,
+        'instructions': {
+          'rootJobId': 'job_v1',
+          'rootPrompt': '# Clinic Growth Tips\nExplain 3 hooks clearly',
+          'voiceId': 'auto',
+          'aspectRatio': '9:16',
+        },
+        'versions': [
+          {
+            'id': 'job_v2',
+            'parentJobId': 'job_v1',
+            'rootJobId': 'job_v1',
+            'versionNumber': 2,
+            'isOriginal': false,
+            'isRevised': true,
+            'prompt': 'Make captions bigger',
+            'editPrompt': 'Make captions bigger with bold orange keywords',
+            'changedFields': ['Captions', 'Hook'],
+            'status': 'COMPLETED',
+            'progressPercent': 100,
+            'outputVideoUrl': 'https://cdn.example/v2.mp4',
+          },
+          {
+            'id': 'job_v1',
+            'rootJobId': 'job_v1',
+            'versionNumber': 1,
+            'isOriginal': true,
+            'isRevised': false,
+            'prompt': '# Clinic Growth Tips\nExplain 3 hooks clearly',
+            'editPrompt': '# Clinic Growth Tips\nExplain 3 hooks clearly',
+            'status': 'COMPLETED',
+            'progressPercent': 100,
+            'outputVideoUrl': 'https://cdn.example/v1.mp4',
+          },
+        ],
+      });
+
+      expect(job.rootJobId, 'job_v1');
+      expect(job.cleanFirstLineTitle, 'Clinic Growth Tips');
+      expect(job.isRevision, isTrue);
+      expect(job.versionNumber, 2);
+      expect(job.versionCount, 2);
+      expect(job.versions, hasLength(2));
+      expect(job.versions.first.changedFields, ['Captions', 'Hook']);
+
+      final calendarJob = VideoRenderJob.fromJson({
+        'id': 'cal_job_1',
+        'provider': 'ANTIGRAVITY',
+        'prompt':
+            'Create a polished 60-second 2D animated video matching this content calendar entry.\n\nTitle/Hook: 3 Dental Myths in India',
+        'status': 'COMPLETED',
+        'progressPercent': 100,
+      });
+      expect(calendarJob.cleanFirstLineTitle, '3 Dental Myths in India');
+    });
+
+    testWidgets('RenderJobsSection consolidates same-family revisions into 1 card & renders Trimqa logo on active job',
+        (tester) async {
+      final now = DateTime.now();
+      final activeFamilyV2 = VideoRenderJob(
+        id: 'job_v2',
+        parentJobId: 'job_v1',
+        provider: VideoAgentProvider.antigravity,
+        prompt: 'Make captions punchier',
+        status: 'RENDERING',
+        progressPercent: 48,
+        progressMessage: 'Upscaling video to sharp 1080p...',
+        outputVideoUrl: null,
+        isRevisedOverride: true,
+        versionNumber: 2,
+        versionCount: 2,
+        instructions: const {
+          'rootJobId': 'job_v1',
+          'rootPrompt': 'Hinglish clinic marketing guide\nSecond line details',
+        },
+        queuedAt: now,
+        updatedAt: now,
+      );
+      final staleDuplicateSameFamily = VideoRenderJob(
+        id: 'job_v1',
+        provider: VideoAgentProvider.antigravity,
+        prompt: 'Hinglish clinic marketing guide\nSecond line details',
+        status: 'COMPLETED',
+        progressPercent: 100,
+        outputVideoUrl: 'https://cdn.example/v1.mp4',
+        instructions: const {
+          'rootJobId': 'job_v1',
+          'rootPrompt': 'Hinglish clinic marketing guide\nSecond line details',
+        },
+        queuedAt: now.subtract(const Duration(minutes: 15)),
+        completedAt: now.subtract(const Duration(minutes: 12)),
+        updatedAt: now.subtract(const Duration(minutes: 12)),
+      );
+
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            videoRenderJobsProvider.overrideWith((_) async => [activeFamilyV2, staleDuplicateSameFamily]),
+          ],
+          child: const MaterialApp(
+            home: Scaffold(
+              body: SingleChildScrollView(child: RenderJobsSection()),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // Only 1 card shown for the family (no duplicate cards on revise!)
+      expect(find.byType(RenderJobStatusCard), findsOneWidget);
+      expect(find.byType(BrandLogoIcon), findsOneWidget);
+      expect(find.text('48%'), findsOneWidget);
+      expect(find.text('v2'), findsOneWidget);
+      expect(find.text('Upscaling video to sharp 1080p...'), findsOneWidget);
+    });
+
+    testWidgets('Tap opens Action sheet -> Video Versions -> Version Detail; Long-press opens Video Versions directly',
+        (tester) async {
+      final now = DateTime.now();
+      final jobWithVersions = VideoRenderJob(
+        id: 'job_v2',
+        parentJobId: 'job_v1',
+        provider: VideoAgentProvider.antigravity,
+        prompt: 'Increase font size & speed up hook',
+        status: 'COMPLETED',
+        progressPercent: 100,
+        outputVideoUrl: 'https://cdn.example/v2.mp4',
+        isRevisedOverride: true,
+        versionNumber: 2,
+        versionCount: 2,
+        instructions: const {
+          'rootJobId': 'job_v1',
+          'rootPrompt': '5 AI video hooks that stop scrolling',
+        },
+        versions: [
+          VideoRenderVersion(
+            id: 'job_v2',
+            parentJobId: 'job_v1',
+            rootJobId: 'job_v1',
+            versionNumber: 2,
+            isOriginal: false,
+            isRevised: true,
+            prompt: 'Increase font size & speed up hook',
+            editPrompt: 'Increase font size & speed up hook',
+            changedFields: const ['Hook', 'Captions'],
+            aspectRatio: '9:16',
+            voiceId: 'gemini_in_kabir',
+            styleName: 'clean_white_orange',
+            outputVideoUrl: 'https://cdn.example/v2.mp4',
+            createdAt: now.subtract(const Duration(minutes: 5)),
+            completedAt: now.subtract(const Duration(minutes: 2)),
+          ),
+          VideoRenderVersion(
+            id: 'job_v1',
+            rootJobId: 'job_v1',
+            versionNumber: 1,
+            isOriginal: true,
+            isRevised: false,
+            prompt: '5 AI video hooks that stop scrolling',
+            editPrompt: '5 AI video hooks that stop scrolling',
+            aspectRatio: '9:16',
+            voiceId: 'auto',
+            outputVideoUrl: 'https://cdn.example/v1.mp4',
+            createdAt: now.subtract(const Duration(minutes: 25)),
+            completedAt: now.subtract(const Duration(minutes: 20)),
+          ),
+        ],
+        queuedAt: now.subtract(const Duration(minutes: 5)),
+        completedAt: now.subtract(const Duration(minutes: 2)),
+        updatedAt: now.subtract(const Duration(minutes: 2)),
+      );
+
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            videoAgentApiProvider.overrideWithValue(_FakeVideoAgentApi(jobWithVersions.versions)),
+            videoRenderJobsProvider.overrideWith((_) async => [jobWithVersions]),
+          ],
+          child: MaterialApp(
+            theme: AppTheme.darkTheme,
+            home: const Scaffold(
+              body: SingleChildScrollView(child: RenderJobsSection()),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // Tap card -> Action sheet (no X close icon)
+      await tester.tap(find.byKey(const Key('studio.renderCard.job_v2')));
+      await tester.pumpAndSettle();
+      expect(find.byType(StudioVideoActionsSheet), findsOneWidget);
+      expect(find.byKey(const Key('studioVideoActions.watch')), findsOneWidget);
+      expect(find.byKey(const Key('studioVideoActions.revise')), findsOneWidget);
+      expect(find.byKey(const Key('studioVideoActions.versions')), findsOneWidget);
+      expect(find.byIcon(Icons.close_rounded), findsNothing);
+
+      // Tap Video Versions -> VideoVersionsSheet -> Tap v1 -> VideoVersionDetailSheet
+      await tester.tap(find.byKey(const Key('studioVideoActions.versions')));
+      await tester.pumpAndSettle();
+      expect(find.byType(VideoVersionsSheet), findsOneWidget);
+      expect(find.text('Video Versions (2)'), findsOneWidget);
+
+      await tester.tap(find.byKey(const Key('videoVersion.row.2')));
+      await tester.pumpAndSettle();
+      expect(find.byType(VideoVersionDetailSheet), findsOneWidget);
+      expect(find.text('Increase font size & speed up hook'), findsWidgets);
+      expect(find.text('Hook'), findsOneWidget);
+      expect(find.byKey(const Key('videoVersionDetail.watchBtn')), findsOneWidget);
+
+      // Pop back and test Long-Press on card
+      Navigator.of(tester.element(find.byType(VideoVersionDetailSheet))).pop();
+      await tester.pumpAndSettle();
+      Navigator.of(tester.element(find.byType(VideoVersionsSheet))).pop();
+      await tester.pumpAndSettle();
+
+      await tester.longPress(find.byKey(const Key('studio.renderCard.job_v2')));
+      await tester.pumpAndSettle();
+      expect(find.byType(VideoVersionsSheet), findsOneWidget);
+    });
+
+    testWidgets('StudioScreen hides static tool boxes and reveals Shoot/AI 2D Studio/Editor/Clipper from floating +',
+        (tester) async {
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            videoRenderJobsProvider.overrideWith((_) async => const <VideoRenderJob>[]),
+            videoAgentAccountsProvider.overrideWith(
+              (_) async => const VideoAgentAccountsSnapshot(accounts: [], hasConnectedAgent: false),
+            ),
+          ],
+          child: MaterialApp(
+            theme: AppTheme.darkTheme,
+            home: const StudioScreen(),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // Static boxes are hidden initially
+      expect(find.text('Shoot'), findsNothing);
+      expect(find.text('AI 2D Studio'), findsNothing);
+      expect(find.byKey(const Key('studio.fabPlus')), findsOneWidget);
+
+      // Tapping floating + reveals all 4 tools
+      await tester.tap(find.byKey(const Key('studio.fabPlus')));
+      await tester.pumpAndSettle();
+      expect(find.text('Shoot'), findsOneWidget);
+      expect(find.text('AI 2D Studio'), findsOneWidget);
+      expect(find.text('Video Editor'), findsOneWidget);
+      expect(find.text('Auto Clipper'), findsOneWidget);
+    });
+
+    testWidgets('ContentViewerSheet preserves native 9:16 portrait video ratio and removes X close icon',
+        (tester) async {
+      final fakeCtrl = _FakeVideoPlayerController(
+        const VideoPlayerValue(
+          duration: Duration(seconds: 22),
+          position: Duration(seconds: 4),
+          size: Size(1080, 1920),
+          isInitialized: true,
+        ),
+      );
+      final videoItem = VaultItem(
+        id: 'vid_portrait',
+        name: 'VID-20261207-WA0000.mp4',
+        type: VaultItemType.video,
+        r2Url: 'https://r2.example/portrait.mp4',
+      );
+
+      await tester.pumpWidget(
+        ProviderScope(
+          child: MaterialApp(
+            home: Scaffold(
+              body: ContentViewerSheet(
+                target: ContentViewerTarget.vaultItem(projectId: '', item: videoItem),
+                videoControllerOverride: fakeCtrl,
+                videoSurfaceBuilder: (_, _) => const ColoredBox(
+                  key: Key('test.videoSurface'),
+                  color: Colors.black,
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.byIcon(Icons.close_rounded), findsNothing);
+      final surfaceSize = tester.getSize(find.byKey(const Key('test.videoSurface')));
+      // Must retain true vertical portrait proportion (width / height ~= 9/16 = 0.5625), not squished to full width
+      expect(surfaceSize.width / surfaceSize.height, closeTo(9 / 16, 0.03));
+      expect(surfaceSize.width, lessThan(surfaceSize.height));
+    });
+  });
+}

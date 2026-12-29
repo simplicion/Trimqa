@@ -11,6 +11,7 @@ import 'package:social_studio_mobile/core/providers.dart';
 import 'package:social_studio_mobile/core/storage/key_value_store.dart';
 import 'package:social_studio_mobile/core/storage/token_store.dart';
 import 'package:social_studio_mobile/core/services/active_tasks_service.dart';
+import 'package:social_studio_mobile/core/theme/app_components.dart';
 import 'package:social_studio_mobile/data/models/content_calendar.dart';
 import 'package:social_studio_mobile/data/models/project.dart';
 import 'package:social_studio_mobile/data/models/social_post.dart';
@@ -485,7 +486,8 @@ void main() {
       ),
       findsOneWidget,
     );
-    await tester.tap(find.byKey(const Key('contentViewer.closeBtn')));
+    expect(find.byKey(const Key('contentViewer.closeBtn')), findsNothing);
+    await tester.drag(find.byType(AppSheetGrabHandle), const Offset(0, 600));
     await tester.pumpAndSettle();
 
     // Filter -> Failed (scroll horizontal chip bar first so chip is centered in viewport)

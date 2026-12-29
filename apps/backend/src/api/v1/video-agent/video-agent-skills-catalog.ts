@@ -116,17 +116,35 @@ export const BUILT_IN_VIDEO_SKILLS: BuiltInVideoSkill[] = [
     },
     {
         slug: 'base-shortcraft-retention',
-        name: 'Shortcraft Viral Retention & Pattern Interrupts',
+        name: 'Shortcraft Viral Retention & Zero-Blank Hooks',
         category: 'base',
         source: 'core_base',
         isBase: true,
-        description: 'Scroll-stopping 0-3s hooks, 2.5s visual pattern interrupts, countdown rings, and strike-through reframes using ./lib/shortcraftPrimitives.tsx.',
-        tags: ['base', 'shortcraft', 'retention', 'hooks', 'countdown', 'reframe'],
+        description: 'Zero-blank opening frame (t=0.00s visual hook), 2.5s visual pattern interrupts, countdown rings, and strike-through reframes using ./lib/shortcraftPrimitives.tsx.',
+        tags: ['base', 'shortcraft', 'retention', 'hooks', 'countdown', 'reframe', 'frame0'],
         instructionsMd: [
-            '# Shortcraft Viral Retention & Visual Packaging (BASE)',
-            '- First 2.5s MUST deliver a bold curiosity headline (`SlidePillHeader`), visual conflict, or `<CountdownRing />` before explaining context.',
+            '# Shortcraft Viral Retention & Zero-Blank Opening Frame (BASE)',
+            '- **ZERO-BLANK FRAME 0 MANDATE (`t = 0.00s`):** At `frame === 0` (`0.00s`), the full visual scene MUST ALREADY BE VISIBLE (`opacity >= 0.90` on background, focal visual card/subject/character/diagram, and bold curiosity headline). NEVER start on an empty background, solid black/white canvas, or `<Sequence from={15}>` fade-in where the voice speaks over an empty screen for 1-3 seconds!',
+            '- **First 2.5s Pattern & Hook Motion:** Animate micro-scale (`0.95 -> 1.0`), punch-in zoom, or highlight sweep over ALREADY visible elements instead of fading from `opacity: 0`.',
             '- Never leave a static frame untouched for more than ~75 frames (2.5s): alternate layout beats, kinetic callouts, or `<StrikeReframeCard />` transitions.',
             '- Reusable primitives live in `/workspace/project/src/lib/shortcraftPrimitives.tsx` (`SlidePillHeader`, `CountdownRing`, `StrikeReframeCard`).',
+        ].join('\n'),
+    },
+    {
+        slug: 'base-voice-language-intelligence',
+        name: 'Voice & Script Language Auto-Intelligence',
+        category: 'base',
+        source: 'core_base',
+        isBase: true,
+        description: 'Detects Hindi/Hinglish/regional Indian/English script languages and automatically overrides incompatible TTS voice models so pronunciation always sounds native.',
+        tags: ['base', 'voice', 'tts', 'hinglish', 'hindi', 'indian', 'language', 'whisper'],
+        instructionsMd: [
+            '# Voice & Script Language Auto-Intelligence (BASE — ALL CLI AGENTS)',
+            '- Inspect the prompt, script text, and project language settings BEFORE invoking `tts-generate`.',
+            '- Detect whether narration is Pure English, Indian English, **Hinglish (Romanized Hindi + English)**, Devanagari Hindi, or another regional Indian language (Tamil, Telugu, Bengali, Marathi, Gujarati, Kannada, Malayalam, Punjabi).',
+            '- **Incompatible Voice Override Rule:** NEVER feed Hindi, Hinglish, or Indian regional scripts into monolingual US-English Piper voices (`ryan`, `amy`, `lessac`) — even if `REQUEST.json.instructions.voiceId` defaults to a non-compatible ID — and NEVER feed Romanized Hinglish into Devanagari-only Piper `rohan`. Always select `auto` OR an Indian/multilingual voice (`gemini_in_kabir`, `gemini_in_ananya`, `gemini_in_aarav`, `gemini_in_meera`, `edge_in_prabhat`, `edge_in_neerja`, `edge_in_madhur`, `edge_in_swara`) and pass an explicit `--style` direction matching the dialect.',
+            '- **Hinglish Natural Pronunciation:** Keep Hinglish conversational; pass `--style "Speak in crisp natural conversational Indian Hinglish tone with authentic Hindi pronunciation and clear English technical words"`. Spell rupees/symbols cleanly if needed.',
+            '- **English On-Screen Text Rule:** If the prompt requests Hinglish/Hindi audio with English on-screen text (e.g. `"use Hinglish language keep text in english"`), generate spoken script in natural Hinglish while rendering all Remotion headlines, cards, and UI labels in crisp English.',
         ].join('\n'),
     },
 
@@ -332,6 +350,21 @@ export const BUILT_IN_VIDEO_SKILLS: BuiltInVideoSkill[] = [
     },
 
     // ── REEL ENGINE (extracted from rahul vidat) ─────────────────────────────
+    {
+        slug: 'reel-caption-sync-engine',
+        name: 'Reel Caption Sync Engine',
+        category: 'reel_engine',
+        source: 'video_editing',
+        isBase: false,
+        description: 'Sample-accurate Whisper-to-Remotion word-by-word caption highlighter synced to audio beats & safe zones.',
+        tags: ['captions', 'whisper', 'sync', 'reels', 'typography'],
+        instructionsMd: [
+            '# Reel Caption Sync Engine',
+            '- Always align screen text & highlighted word captions directly to `/workspace/project/captions.json` (`words: [{ word, start, end }]`) using `frame / fps` so spoken emphasis hits cleanly on frame.',
+            '- Display concise 2-to-4 word chunks inside safe zones (`bottom >= 200px` on 9:16), max 2 lines, high-contrast shadow/scrim, and honor spoken-vs-screen language split when requested.',
+            '- Never overlap captions on top of charts, speaker faces, or lower-third CTA pills.',
+        ].join('\n'),
+    },
     {
         slug: 'reel-image2pipe-renderer',
         name: 'Playwright → FFmpeg image2pipe',
@@ -777,7 +810,7 @@ export const SANDBOX_TOOL_CAPABILITIES: ToolCapabilityEntry[] = [
         commandOrPackage: 'remotion + @remotion/cli + @remotion/three + @remotion/lottie',
         whenToUse: 'Master 30fps deterministic H.264/AAC timeline assembly, captions, SVG diagrams, and multi-layer scenes.',
         guardrail: 'All animations MUST derive from useCurrentFrame()/fps. Always use <OffthreadVideo> for video clips.',
-        recommendedSkills: ['remotion-video-creation', 'base-deterministic-frames', 'reel-caption-sync-engine'],
+        recommendedSkills: ['2d-animation', 'base-deterministic-frames', 'reel-caption-sync-engine'],
     },
     {
         id: 'ffmpeg',
@@ -918,7 +951,7 @@ export interface ResolvedSkillPayload {
 }
 
 /**
- * Pure built-in skill resolver: always includes all 6 Base Building-Block skills
+ * Pure built-in skill resolver: always includes all 8 Base Building-Block skills
  * (including autonomous-skill-and-tool-router), automatically attaches matching tool &
  * 3D realism skills from prompt/style intent even if not manually checked, and
  * returns unresolved custom skill IDs for DB lookup.

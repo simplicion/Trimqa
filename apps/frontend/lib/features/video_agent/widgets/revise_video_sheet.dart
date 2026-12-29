@@ -268,19 +268,50 @@ class _ReviseVideoSheetState extends ConsumerState<ReviseVideoSheet> {
           ? promptText
           : 'Revise video using updated customization settings (${_activeStyleDisplayName()}, $_aspectRatio).';
 
-      final created = await ref.read(videoAgentApiProvider).reviseJob(
-            parentJobId: widget.job.id,
-            prompt: effectivePrompt,
-            provider: _selectedProvider,
-            styleId: _customStyleCleared ? null : (_selectedCustomStyle?.id ?? widget.job.styleId),
-            clearCustomStyle: _customStyleCleared,
-            skillIds: _selectedSkillIds.toList(),
-            speakingCharacterId: _speakingCharCleared ? null : _speakingCharacter?.id,
-            clearSpeakingCharacter: _speakingCharCleared || _inputMode == Create2dInputMode.video,
-            instructions: instructions,
-            projectId: effectiveProjectId,
-          );
+      final overlay = ref.read(optimisticVideoJobsOverlayForProjectProvider(effectiveProjectId ?? '').notifier);
+      final optimisticEpoch = overlay.applyPatch(
+        widget.job.id,
+        widget.job.copyWith(
+          provider: _selectedProvider,
+          status: 'QUEUED',
+          progressPercent: 4,
+          progressMessage: 'Preparing v${widget.job.versionCount + 1} revision...',
+          isRevisedOverride: true,
+          versionCount: widget.job.versionCount + 1,
+          updatedAt: DateTime.now().toUtc(),
+        ),
+      );
 
+      final VideoRenderJob created;
+      try {
+        created = await ref.read(videoAgentApiProvider).reviseJob(
+              parentJobId: widget.job.id,
+              prompt: effectivePrompt,
+              provider: _selectedProvider,
+              styleId: _customStyleCleared ? null : (_selectedCustomStyle?.id ?? widget.job.styleId),
+              clearCustomStyle: _customStyleCleared,
+              skillIds: _selectedSkillIds.toList(),
+              speakingCharacterId: _speakingCharCleared ? null : _speakingCharacter?.id,
+              clearSpeakingCharacter: _speakingCharCleared || _inputMode == Create2dInputMode.video,
+              instructions: instructions,
+              projectId: effectiveProjectId,
+            );
+      } catch (_) {
+        overlay.rollback(widget.job.id, optimisticEpoch);
+        rethrow;
+      }
+
+      // Swap parent card in-place on next grouped refresh; update optimistic patch to show immediate revision progress.
+      overlay.commitSuccess(
+        widget.job.id,
+        optimisticEpoch,
+        serverItem: created.copyWith(
+          isRevisedOverride: true,
+          versionNumber: widget.job.versionCount + 1,
+          versionCount: widget.job.versionCount + 1,
+          updatedAt: created.updatedAt ?? DateTime.now().toUtc(),
+        ),
+      );
       ref.invalidate(videoRenderJobsProvider);
       if (!mounted) return;
       Navigator.of(context).pop(created);

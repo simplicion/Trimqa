@@ -103,13 +103,14 @@ class _Create2dVideoSheetState extends ConsumerState<Create2dVideoSheet> {
   late Create2dInputMode _inputMode;
   late final TextEditingController _promptController;
   String _aspectRatio = '9:16';
+  bool _aspectRatioCustomizedByUser = false;
   int? _durationSec;
   String _stylePreset = 'clean_white_orange';
   VideoAgentEditingStyle? _selectedCustomStyle;
   bool _appliedDefaultStyle = false;
   bool _voiceCustomizedByUser = false;
   String _voiceMode = 'ai_voice';
-  String _voiceId = 'ryan';
+  String _voiceId = 'auto';
   bool _enhanceMedia = true;
   bool _stabilizeVolume = true;
   String _upscaleQuality = 'hd_1080';
@@ -220,6 +221,9 @@ class _Create2dVideoSheetState extends ConsumerState<Create2dVideoSheet> {
         Create2dInputMode.script => 'ai_voice',
       };
     }
+    if (_inputMode == Create2dInputMode.video) {
+      _aspectRatio = 'original';
+    }
 
     if (widget.initialDurationSec != null) {
       const allowed = [15, 30, 60, 90, 120, 180, 300];
@@ -256,16 +260,19 @@ class _Create2dVideoSheetState extends ConsumerState<Create2dVideoSheet> {
           _promptController.text = kDefaultVideoEnhancePrompt;
         }
         if (!_voiceCustomizedByUser) _voiceMode = 'original_audio';
+        if (!_aspectRatioCustomizedByUser) _aspectRatio = 'original';
       } else if (mode == Create2dInputMode.script) {
         if (currentPrompt == kDefaultVideoEnhancePrompt) {
           _promptController.clear();
         }
         if (!_voiceCustomizedByUser) _voiceMode = 'ai_voice';
+        if (!_aspectRatioCustomizedByUser && _aspectRatio == 'original') _aspectRatio = '9:16';
       } else if (mode == Create2dInputMode.voice) {
         if (currentPrompt == kDefaultVideoEnhancePrompt) {
           _promptController.clear();
         }
         if (!_voiceCustomizedByUser) _voiceMode = 'custom_audio';
+        if (!_aspectRatioCustomizedByUser && _aspectRatio == 'original') _aspectRatio = '9:16';
       }
     });
   }
@@ -653,8 +660,10 @@ class _Create2dVideoSheetState extends ConsumerState<Create2dVideoSheet> {
           ...style.defaultSkillIds,
         };
       }
-      if (style.preferredAspectRatio != null &&
-          const {'9:16', '16:9', '1:1'}.contains(style.preferredAspectRatio)) {
+      if (!_aspectRatioCustomizedByUser &&
+          _inputMode != Create2dInputMode.video &&
+          style.preferredAspectRatio != null &&
+          const {'original', '9:16', '16:9', '1:1'}.contains(style.preferredAspectRatio)) {
         _aspectRatio = style.preferredAspectRatio!;
       }
       if (widget.initialVoiceMode == null &&
@@ -748,9 +757,9 @@ class _Create2dVideoSheetState extends ConsumerState<Create2dVideoSheet> {
     final localFallbackEntries = <({String filename, String ext, int sizeBytes, String? localPath, Uint8List? bytes})>[];
 
     for (final it in items) {
-      if (it.type != VaultItemType.note && !it.isProcessedReady) {
+      if (it.type != VaultItemType.note && it.isFailed) {
         _refreshAttachmentsUi(() {
-          _error = '"${it.name}" is still processing. Wait until processing completes before using it in Studio.';
+          _error = '"${it.name}" failed media processing (${it.compressionError ?? "please retry upload"}).';
         });
         continue;
       }
@@ -764,50 +773,22 @@ class _Create2dVideoSheetState extends ConsumerState<Create2dVideoSheet> {
         continue;
       }
 
-      if (it.r2Key != null && it.r2Key!.isNotEmpty && it.r2Url != null && it.r2Url!.isNotEmpty) {
-        final category = switch (it.type) {
-          VaultItemType.video => 'video',
-          VaultItemType.audio => 'audio',
-          VaultItemType.image => 'image',
-          _ => 'video',
-        };
-        final ready = UploadedVideoAsset(
-          key: it.r2Key!,
-          url: it.r2Url!,
-          category: category,
-          filename: it.name,
-          mimeType: it.mimeType ?? (category == 'video' ? 'video/mp4' : category == 'audio' ? 'audio/mpeg' : 'image/jpeg'),
-          sizeBytes: it.fileSizeBytes > 0 ? it.fileSizeBytes : 1024,
-        );
-        final attachment = _PendingAttachment(
-          id: 'lib_${it.id}_${DateTime.now().microsecondsSinceEpoch}',
-          category: category,
-          filename: it.name,
-          sizeBytes: ready.sizeBytes,
-          uploadFuture: Future.value(ready),
-          uploadAllFuture: Future.value([ready]),
-          localPath: it.localPath,
-        )
-          ..progress = 1.0
-          ..uploaded = ready
-          ..allUploaded = [ready];
-        _refreshAttachmentsUi(() {
-          _error = null;
-          _pendingAttachments.add(attachment);
-        });
-        continue;
-      }
+      final category = switch (it.type) {
+        VaultItemType.video => 'video',
+        VaultItemType.audio => 'audio',
+        VaultItemType.image => 'image',
+        _ => 'video',
+      };
+      final mimeType = it.mimeType ??
+          (category == 'video'
+              ? 'video/mp4'
+              : category == 'audio'
+                  ? 'audio/mpeg'
+                  : 'image/jpeg');
 
-      // If this Library asset is actively uploading to R2 right now, await that existing
-      // upload future instead of starting a redundant duplicate upload.
+      // Priority 1: If actively uploading right now, attach immediately & await its live upload future in background.
       final activeLibFuture = VaultItemsNotifier.activeUploadFor(it.id);
       if (activeLibFuture != null) {
-        final category = switch (it.type) {
-          VaultItemType.video => 'video',
-          VaultItemType.audio => 'audio',
-          VaultItemType.image => 'image',
-          _ => 'video',
-        };
         final completer = Completer<UploadedVideoAsset>();
         final allFuture = completer.future.then((u) => [u]);
         completer.future.ignore();
@@ -834,12 +815,82 @@ class _Create2dVideoSheetState extends ConsumerState<Create2dVideoSheet> {
               url: settled.r2Url ?? '',
               category: category,
               filename: settled.name,
-              mimeType: settled.mimeType ??
-                  (category == 'video'
-                      ? 'video/mp4'
-                      : category == 'audio'
-                          ? 'audio/mpeg'
-                          : 'image/jpeg'),
+              mimeType: settled.mimeType ?? mimeType,
+              sizeBytes: settled.fileSizeBytes > 0 ? settled.fileSizeBytes : 1024,
+            );
+            attachment.progress = 1.0;
+            attachment.uploaded = ready;
+            attachment.allUploaded = [ready];
+            _emitAggregateUploadProgress();
+            if (!completer.isCompleted) completer.complete(ready);
+            _refreshAttachmentsUi();
+          } catch (e) {
+            attachment.error = errorText(e);
+            if (!completer.isCompleted) completer.completeError(e);
+            _refreshAttachmentsUi();
+          }
+        }());
+        continue;
+      }
+
+      // Priority 2: Uploaded raw or optimized (even while compressionStatus is still processing/queued):
+      // attach immediately! Worker's resolveLibraryKeyForRender awaits optimization before sandbox starts.
+      if (it.r2Key != null && it.r2Key!.isNotEmpty && it.r2Url != null && it.r2Url!.isNotEmpty) {
+        final ready = UploadedVideoAsset(
+          key: it.r2Key!,
+          url: it.r2Url!,
+          category: category,
+          filename: it.name,
+          mimeType: mimeType,
+          sizeBytes: it.fileSizeBytes > 0 ? it.fileSizeBytes : 1024,
+        );
+        final attachment = _PendingAttachment(
+          id: 'lib_${it.id}_${DateTime.now().microsecondsSinceEpoch}',
+          category: category,
+          filename: it.name,
+          sizeBytes: ready.sizeBytes,
+          uploadFuture: Future.value(ready),
+          uploadAllFuture: Future.value([ready]),
+          localPath: it.localPath,
+        )
+          ..progress = 1.0
+          ..uploaded = ready
+          ..allUploaded = [ready];
+        _refreshAttachmentsUi(() {
+          _error = null;
+          _pendingAttachments.add(attachment);
+        });
+        continue;
+      }
+
+      // Priority 3: Cloud URL/upload still finalizing (e.g. URL import in flight): wait cleanly in background.
+      if (it.isUploading || it.isCompressing) {
+        final completer = Completer<UploadedVideoAsset>();
+        final allFuture = completer.future.then((u) => [u]);
+        completer.future.ignore();
+        allFuture.ignore();
+        final attachment = _PendingAttachment(
+          id: 'lib_sync_${it.id}_${DateTime.now().microsecondsSinceEpoch}',
+          category: category,
+          filename: it.name,
+          sizeBytes: it.fileSizeBytes > 0 ? it.fileSizeBytes : 1024,
+          uploadFuture: completer.future,
+          uploadAllFuture: allFuture,
+          localPath: it.localPath,
+        )..progress = 0.5;
+        _refreshAttachmentsUi(() {
+          _error = null;
+          _pendingAttachments.add(attachment);
+        });
+        unawaited(() async {
+          try {
+            final settled = await ref.read(vaultItemsProvider.notifier).waitUntilCloudKeyReady(it.id);
+            final ready = UploadedVideoAsset(
+              key: settled.r2Key ?? '',
+              url: settled.r2Url ?? '',
+              category: category,
+              filename: settled.name,
+              mimeType: settled.mimeType ?? mimeType,
               sizeBytes: settled.fileSizeBytes > 0 ? settled.fileSizeBytes : 1024,
             );
             attachment.progress = 1.0;
@@ -898,7 +949,10 @@ class _Create2dVideoSheetState extends ConsumerState<Create2dVideoSheet> {
       useSoundEffects: _useSoundEffects,
       useVideoEffects: _useVideoEffects,
       builtInStylePresets: _builtInStylePresets,
-      onAspectRatioChanged: (v) => setState(() => _aspectRatio = v),
+      onAspectRatioChanged: (v) => setState(() {
+        _aspectRatio = v;
+        _aspectRatioCustomizedByUser = true;
+      }),
       onDurationChanged: (v) => setState(() => _durationSec = v),
       onCustomStyleSelected: _applyCustomStyle,
       onPresetStyleSelected: (preset) {
@@ -1034,7 +1088,7 @@ class _Create2dVideoSheetState extends ConsumerState<Create2dVideoSheet> {
         if (_inputMode != Create2dInputMode.video && _speakingCharacter != null)
           'speakingCharacterId': _speakingCharacter!.id,
         if (_voiceMode == 'ai_voice' &&
-            _voiceId.startsWith('gemini_') &&
+            (_voiceId == 'auto' || _voiceId.startsWith('gemini_')) &&
             _voiceStyleController.text.trim().isNotEmpty)
           'voiceStyle': _voiceStyleController.text.trim(),
       },

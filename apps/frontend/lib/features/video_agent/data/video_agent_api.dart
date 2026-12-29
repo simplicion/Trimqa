@@ -760,12 +760,17 @@ class VideoAgentApi {
     return VideoRenderJob.fromJson(Map<String, dynamic>.from(json['job'] as Map));
   }
 
-  Future<List<VideoRenderJob>> listJobs({String? projectId, int limit = 25}) async {
+  Future<List<VideoRenderJob>> listJobs({
+    String? projectId,
+    int limit = 25,
+    bool grouped = false,
+  }) async {
     final json = await _client.get(
       '$_base/jobs',
       query: {
         if (projectId != null && projectId.isNotEmpty) 'projectId': projectId,
         'limit': limit,
+        if (grouped) 'grouped': 'true',
       },
     );
     final list = (json['jobs'] as List?) ?? const [];
@@ -773,6 +778,35 @@ class VideoAgentApi {
         .whereType<Map>()
         .map((e) => VideoRenderJob.fromJson(Map<String, dynamic>.from(e)))
         .toList();
+  }
+
+  Future<
+      ({
+        String rootJobId,
+        String rootPrompt,
+        int versionCount,
+        List<VideoRenderVersion> versions,
+      })> getJobVersions(
+    String jobId, {
+    String? projectId,
+  }) async {
+    final json = await _client.get(
+      '$_base/jobs/$jobId/versions',
+      query: {
+        if (projectId != null && projectId.isNotEmpty) 'projectId': projectId,
+      },
+    );
+    final raw = (json['versions'] as List?) ?? const [];
+    final versions = raw
+        .whereType<Map>()
+        .map((e) => VideoRenderVersion.fromJson(Map<String, dynamic>.from(e)))
+        .toList();
+    return (
+      rootJobId: json['rootJobId']?.toString() ?? jobId,
+      rootPrompt: json['rootPrompt']?.toString() ?? '',
+      versionCount: (json['versionCount'] as num?)?.toInt() ?? versions.length,
+      versions: versions,
+    );
   }
 
   Future<VideoRenderJob> getJob(String jobId, {String? projectId}) async {
@@ -850,7 +884,7 @@ class VideoAgentApi {
     String? styleId,
     List<String> skillIds = const [],
     String voiceMode = 'ai_voice',
-    String voiceId = 'ryan',
+    String voiceId = 'auto',
     String aspectRatio = '9:16',
     int durationSec = 60,
     required String postingTime,

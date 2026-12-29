@@ -8,6 +8,8 @@ import 'package:social_studio_mobile/features/library/library_screen.dart';
 import 'package:social_studio_mobile/features/library/url_media_import_sheet.dart';
 import 'package:social_studio_mobile/features/library/vault_action_sheet.dart';
 import 'package:social_studio_mobile/features/library/vault_provider.dart';
+import 'package:social_studio_mobile/features/video_agent/models/video_agent_models.dart';
+import 'package:social_studio_mobile/features/video_agent/widgets/create_2d_video_sheet.dart';
 
 void main() {
   test('classifyLibraryFileType & LibraryImportDetectionSummary detect mixed files accurately', () {
@@ -294,7 +296,15 @@ void main() {
     expect(ready.savingsPercent, 75);
   });
 
-  testWidgets('LibraryAssetPickerSheet locks processing items and allows only ready media', (tester) async {
+  testWidgets('LibraryAssetPickerSheet locks failed items and allows processing & ready media immediately', (tester) async {
+    final failedItem = VaultItem(
+      id: 'v_fail',
+      name: 'Failed_Clip.mp4',
+      type: VaultItemType.video,
+      compressionStatus: 'failed',
+      rawSizeBytes: 25 * 1024 * 1024,
+      fileSizeBytes: 25 * 1024 * 1024,
+    );
     final processingItem = VaultItem(
       id: 'v_proc',
       name: 'Processing_Clip.mp4',
@@ -322,7 +332,7 @@ void main() {
       ProviderScope(
         overrides: [
           vaultFoldersProvider.overrideWith(() => _FakeFoldersNotifier(const [])),
-          vaultItemsProvider.overrideWith(() => _FakeItemsNotifier([processingItem, readyItem])),
+          vaultItemsProvider.overrideWith(() => _FakeItemsNotifier([failedItem, processingItem, readyItem])),
         ],
         child: MaterialApp(
           theme: AppTheme.darkTheme,
@@ -346,20 +356,21 @@ void main() {
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 300));
 
-    // Try tapping processing item -> stays unselected, Add button stays disabled
-    await tester.tap(find.byKey(const ValueKey('lib_pick_v_proc')));
+    // Try tapping failed item -> stays unselected, Add button stays disabled
+    await tester.tap(find.byKey(const ValueKey('lib_pick_v_fail')));
     await tester.pump(const Duration(milliseconds: 200));
     final confirmBtn = tester.widget<ElevatedButton>(find.byKey(const Key('libraryPicker.confirmAddBtn')));
     expect(confirmBtn.onPressed, isNull);
 
-    // Tap ready item -> enabled and selectable
+    // Tap processing item & ready item -> both enabled and selectable immediately
+    await tester.tap(find.byKey(const ValueKey('lib_pick_v_proc')));
     await tester.tap(find.byKey(const ValueKey('lib_pick_v_ready')));
     await tester.pump(const Duration(milliseconds: 200));
     await tester.tap(find.byKey(const Key('libraryPicker.confirmAddBtn')));
     await tester.pumpAndSettle();
 
-    expect(picked?.length, 1);
-    expect(picked?.first.id, 'v_ready');
+    expect(picked?.length, 2);
+    expect(picked?.map((e) => e.id).toList(), ['v_proc', 'v_ready']);
   });
 
   testWidgets('Library item detail sheet hides Open in Instagram Edits and shows Raw vs Processed card', (tester) async {
@@ -507,6 +518,214 @@ void main() {
     expect(find.text('Carousel - 2026-12-28 21:00'), findsOneWidget);
     expect(find.byIcon(Icons.folder_special_rounded), findsOneWidget);
     expect(find.byIcon(Icons.lock_outline_rounded), findsNothing);
+  });
+
+  test('VaultItem exposes non-blocking usability flags while uploading or processing', () {
+    final uploadingItem = VaultItem(
+      id: 'up_1',
+      name: 'uploading.mp4',
+      type: VaultItemType.video,
+      localPath: null,
+      compressionStatus: 'uploading',
+      fileSizeBytes: 12000000,
+    );
+    final processingItem = VaultItem(
+      id: 'proc_1',
+      name: 'processing.mp4',
+      type: VaultItemType.video,
+      r2Key: 'library-raw/u1/proc_1.mp4',
+      r2Url: 'https://cdn.example.com/raw/proc_1.mp4',
+      compressionStatus: 'processing',
+      fileSizeBytes: 24000000,
+    );
+    final failedItem = VaultItem(
+      id: 'fail_1',
+      name: 'failed.mp4',
+      type: VaultItemType.video,
+      compressionStatus: 'failed',
+      fileSizeBytes: 5000000,
+    );
+    final readyItem = VaultItem(
+      id: 'ok_1',
+      name: 'ready.mp4',
+      type: VaultItemType.video,
+      r2Key: 'library-media/u1/ok_1.mp4',
+      r2Url: 'https://cdn.example.com/ok_1.mp4',
+      compressionStatus: 'ready',
+      fileSizeBytes: 8000000,
+    );
+
+    expect(uploadingItem.isUsableImmediately, isTrue);
+    expect(uploadingItem.isProcessedReady, isFalse);
+    expect(processingItem.isUsableImmediately, isTrue);
+    expect(processingItem.canPreviewImmediately, isTrue);
+    expect(processingItem.canShareImmediately, isTrue);
+    expect(failedItem.isUsableImmediately, isFalse);
+    expect(failedItem.canPreviewImmediately, isFalse);
+    expect(readyItem.isProcessedReady, isTrue);
+    expect(readyItem.isUsableImmediately, isTrue);
+  });
+
+  testWidgets('Library actions stay enabled while video is processing and Edit in Studio opens immediately', (tester) async {
+    final processingVideo = VaultItem(
+      id: 'vid_proc_1',
+      name: 'Hook_Draft.mp4',
+      type: VaultItemType.video,
+      r2Key: 'library-raw/u1/vid_proc_1.mp4',
+      r2Url: 'https://cdn.example.com/raw/vid_proc_1.mp4',
+      compressionStatus: 'processing',
+      fileSizeBytes: 26700000,
+    );
+
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          vaultFoldersProvider.overrideWith(() => _FakeFoldersNotifier(const [])),
+          vaultItemsProvider.overrideWith(() => _FakeItemsNotifier([processingVideo])),
+        ],
+        child: MaterialApp(
+          theme: AppTheme.darkTheme,
+          home: const LibraryScreen(),
+        ),
+      ),
+    );
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 350));
+
+    expect(find.text('Hook_Draft.mp4'), findsOneWidget);
+    await tester.tap(find.text('Hook_Draft.mp4'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 350));
+
+    expect(find.text('Play / Preview'), findsOneWidget);
+    expect(find.text('Instant preview · Optimizing in background'), findsOneWidget);
+    expect(find.text('Edit in Studio'), findsOneWidget);
+    expect(find.text('Start immediately · Optimizes automatically before render'), findsOneWidget);
+    expect(find.text('Share'), findsOneWidget);
+    expect(find.text('Available after processing'), findsNothing);
+
+    await tester.tap(find.text('Edit in Studio'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 350));
+
+    // Destination sheet opens immediately rather than blocking on compression.
+    expect(find.text('Choose Video Editor'), findsOneWidget);
+    expect(find.text('Video Editor'), findsOneWidget);
+    expect(find.text('AI 2D Studio'), findsOneWidget);
+  });
+
+  testWidgets('LibraryAssetPickerSheet selects uploading & processing assets immediately and disables failed items', (tester) async {
+    final uploadingImage = VaultItem(
+      id: 'img_up_1',
+      name: 'Slide_Uploading.png',
+      type: VaultItemType.image,
+      compressionStatus: 'uploading',
+      fileSizeBytes: 1200000,
+    );
+    final processingVideo = VaultItem(
+      id: 'vid_proc_2',
+      name: 'Demo_Processing.mp4',
+      type: VaultItemType.video,
+      r2Key: 'library-raw/u1/vid_proc_2.mp4',
+      r2Url: 'https://cdn.example.com/raw/vid_proc_2.mp4',
+      compressionStatus: 'processing',
+      fileSizeBytes: 18000000,
+    );
+    final failedVideo = VaultItem(
+      id: 'vid_fail_1',
+      name: 'Corrupt_Clip.mp4',
+      type: VaultItemType.video,
+      compressionStatus: 'failed',
+      fileSizeBytes: 4000000,
+    );
+
+    List<VaultItem>? pickedResult;
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          vaultFoldersProvider.overrideWith(() => _FakeFoldersNotifier(const [])),
+          vaultItemsProvider.overrideWith(
+            () => _FakeItemsNotifier([uploadingImage, processingVideo, failedVideo]),
+          ),
+        ],
+        child: MaterialApp(
+          theme: AppTheme.darkTheme,
+          home: Builder(
+            builder: (context) => Scaffold(
+              body: Center(
+                child: ElevatedButton(
+                  onPressed: () async {
+                    pickedResult = await LibraryAssetPickerSheet.show(context);
+                  },
+                  child: const Text('Pick Assets'),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+
+    await tester.tap(find.text('Pick Assets'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 350));
+
+    expect(find.textContaining('Uploading · Use now'), findsOneWidget);
+    expect(find.textContaining('Optimizing in background · Use now'), findsOneWidget);
+    expect(find.textContaining('Failed'), findsOneWidget);
+    expect(find.byIcon(Icons.lock_clock_rounded), findsNothing);
+
+    await tester.tap(find.text('Slide_Uploading.png'));
+    await tester.tap(find.text('Demo_Processing.mp4'));
+    await tester.tap(find.text('Corrupt_Clip.mp4'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 250));
+
+    expect(find.text('Add 2 Files'), findsOneWidget);
+    await tester.tap(find.byKey(const Key('libraryPicker.confirmAddBtn')));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 350));
+
+    expect(pickedResult, hasLength(2));
+    expect(pickedResult!.map((e) => e.id).toList(), ['img_up_1', 'vid_proc_2']);
+  });
+
+  testWidgets('Create2dVideoSheet attaches processing Library video immediately without blocking error', (tester) async {
+    final processingVideo = VaultItem(
+      id: 'vid_proc_sheet_1',
+      name: 'Immediate_Edit.mp4',
+      type: VaultItemType.video,
+      r2Key: 'library-raw/u1/vid_proc_sheet_1.mp4',
+      r2Url: 'https://cdn.example.com/raw/vid_proc_sheet_1.mp4',
+      compressionStatus: 'processing',
+      fileSizeBytes: 15400000,
+    );
+    const emptySnapshot = VideoAgentAccountsSnapshot(
+      accounts: <VideoAgentAccount>[],
+      hasConnectedAgent: false,
+    );
+
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          vaultItemsProvider.overrideWith(() => _FakeItemsNotifier([processingVideo])),
+        ],
+        child: MaterialApp(
+          theme: AppTheme.darkTheme,
+          home: Scaffold(
+            body: Create2dVideoSheet(
+              snapshot: emptySnapshot,
+              initialLibraryItems: [processingVideo],
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text('Immediate_Edit.mp4'), findsOneWidget);
+    expect(find.textContaining('Processing in progress'), findsNothing);
+    expect(find.textContaining('has not finished uploading'), findsNothing);
   });
 }
 

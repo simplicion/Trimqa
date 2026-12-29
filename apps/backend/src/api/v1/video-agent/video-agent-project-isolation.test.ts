@@ -9,9 +9,14 @@ import {
     listUserAgentAccounts,
     listUserRenderJobs,
     resumeRenderJob,
+    reviseRenderJob,
 } from './video-agent.service';
-import { createCustomVideoSkill, listUserVideoSkills } from './video-agent-skills.service';
-import { createUserEditingStyle, listUserEditingStyles } from './video-agent-styles.service';
+import {
+    loadProjectVideoContextAndMemory,
+    recordVideoPreferenceSignal,
+} from './video-agent-learning.service';
+import { createCustomVideoSkill, listUserVideoSkills, updateCustomVideoSkill } from './video-agent-skills.service';
+import { createUserEditingStyle, listUserEditingStyles, resolveEditingStyleForJob } from './video-agent-styles.service';
 
 test('strict per-project isolation for connected agents, render jobs, styles, and custom skills', async () => {
     process.env.VIDEO_AGENT_VAULT_KEY = process.env.VIDEO_AGENT_VAULT_KEY || 'test-secret-key-for-project-isolation';
@@ -23,11 +28,13 @@ test('strict per-project isolation for connected agents, render jobs, styles, an
     const origSkill = db.videoAgentSkill;
     const origUser = db.user;
     const origProject = db.project;
+    const origMemory = db.agentMemory;
 
     const accounts: any[] = [];
     const jobs: any[] = [];
     const styles: any[] = [];
     const skills: any[] = [];
+    const memories: any[] = [];
 
     const matchWhere = (row: any, where: any = {}) => {
         for (const [k, v] of Object.entries(where)) {
@@ -101,6 +108,33 @@ test('strict per-project isolation for connected agents, render jobs, styles, an
             const created = { id: `style_${styles.length + 1}`, createdAt: new Date(), updatedAt: new Date(), ...data };
             styles.push(created);
             return created;
+        },
+        count: async ({ where }: any) => styles.filter((s) => matchWhere(s, where)).length,
+        update: async ({ where, data }: any) => {
+            const row = styles.find((s) => s.id === where.id);
+            if (row) Object.assign(row, data, { updatedAt: new Date() });
+            return row;
+        },
+    };
+
+    db.agentMemory = {
+        findMany: async ({ where }: any) =>
+            memories.filter((m) => {
+                if (m.userId !== where.userId || m.projectId !== where.projectId) return false;
+                if (where.kind && m.kind !== where.kind) return false;
+                if (where.scope?.in && !where.scope.in.includes(m.scope)) return false;
+                return true;
+            }),
+        findFirst: async ({ where }: any) => memories.find((m) => matchWhere(m, where)) ?? null,
+        create: async ({ data }: any) => {
+            const created = { id: `mem_${memories.length + 1}`, createdAt: new Date(), updatedAt: new Date(), ...data };
+            memories.push(created);
+            return created;
+        },
+        update: async ({ where, data }: any) => {
+            const row = memories.find((m) => m.id === where.id);
+            if (row) Object.assign(row, data, { updatedAt: new Date() });
+            return row;
         },
     };
 
@@ -247,6 +281,44 @@ test('strict per-project isolation for connected agents, render jobs, styles, an
         const skillsB = await listUserVideoSkills({ userId, projectId: projB });
         assert.equal(skillsA.skills.some((s) => s.isCustom && s.name === 'Alpha Kinetic Cards'), true);
         assert.equal(skillsB.skills.some((s) => s.isCustom), false, 'Custom skills must not leak across projects');
+
+        // 5. Cross-project style/skill mutation & resolution throw 404 even for the same owner
+        const styleA = stylesA[0];
+        const customSkillA = skillsA.skills.find((s) => s.isCustom)!;
+        await assert.rejects(
+            resolveEditingStyleForJob({ userId, projectId: projB, styleId: styleA.id }),
+            (err: any) => err?.code === 'STYLE_NOT_FOUND'
+        );
+        await assert.rejects(
+            updateCustomVideoSkill({ userId, projectId: projB, skillId: customSkillA.id, name: 'Stolen' }),
+            (err: any) => err?.code === 'SKILL_NOT_FOUND'
+        );
+        await assert.rejects(
+            reviseRenderJob({ userId, parentJobId: jobA.id, projectId: projB, prompt: 'Attempt cross-project revise' }),
+            (err: any) => err?.code === 'JOB_NOT_FOUND'
+        );
+
+        // 6. Continuous per-project AI learning (AgentMemory + learnedNotesMd) stays 100% isolated inside Project A
+        await recordVideoPreferenceSignal({
+            userId,
+            projectId: projA,
+            revisionPrompt: 'Make captions bigger and bold, keep spoken voice in Hinglish and screen text in English, softer music',
+            changedFields: ['Captions', 'Voice'],
+            instructions: { voiceId: 'gemini_in_kabir', aspectRatio: '9:16', style: 'clean_white_orange' },
+        });
+
+        const learnedA = await loadProjectVideoContextAndMemory({ userId, projectId: projA });
+        const learnedB = await loadProjectVideoContextAndMemory({ userId, projectId: projB });
+        assert.equal(learnedA.preferredVoiceId, 'gemini_in_kabir');
+        assert.ok(learnedA.learnedPreferencesMd?.includes('Hinglish'));
+        assert.ok(learnedA.learnedPreferencesMd?.includes('bold'));
+        assert.equal(learnedB.preferredVoiceId, null, 'Project A learned voice must never leak into Project B');
+        assert.equal(learnedB.learnedPreferencesMd, null, 'Project A learned revision memory must never leak into Project B');
+
+        // 7. Un-scoped grouped listing never merges jobs across different projects into the same family
+        const crossProj = await listUserRenderJobs({ userId, grouped: true });
+        assert.equal(crossProj.length, 1);
+        assert.equal(crossProj[0].projectId, projA);
     } finally {
         db.userVideoAgentAccount = origAccount;
         db.videoRenderJob = origJob;
@@ -254,5 +326,6 @@ test('strict per-project isolation for connected agents, render jobs, styles, an
         db.videoAgentSkill = origSkill;
         db.user = origUser;
         db.project = origProject;
+        db.agentMemory = origMemory;
     }
 });

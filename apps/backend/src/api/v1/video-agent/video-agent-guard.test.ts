@@ -1,14 +1,17 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { prisma } from '@workspace/db';
 import {
     ATTACHMENT_LIMITS,
+    ALLOWED_VOICE_IDS,
     assertSafeSkillInstructions,
     assertVideoOnlyPrompt,
     classifyAndValidateUpload,
     validateJobInstructionsAndAssets,
     validateStyleReferenceAssets,
 } from './video-agent-guard';
-import { computeRevisionPlan, toPublicJob } from './video-agent.service';
+import { BUILT_IN_VIDEO_SKILLS } from './video-agent-skills-catalog';
+import { computeRevisionPlan, getJobVersionHistory, listUserRenderJobs, toPublicJob } from './video-agent.service';
 import { getAccountQuotaStatus, parseQuotaResetInfo } from './video-agent-quota';
 import { createR2PresignedPartUrl, createR2PresignedPutUrl } from '../../../services/storage/r2-storage';
 
@@ -562,4 +565,178 @@ test('accepts HLS Library processed videos (master.m3u8 + .mp4 filename) while b
         () => classifyAndValidateUpload({ filename: 'noext', mimeType: 'video/mp4', sizeBytes: 1024 }),
         { code: 'UNSUPPORTED_FILE_TYPE' }
     );
+});
+
+test('supports auto + Indian/Hinglish voice catalog and zero-blank Frame 0 + Voice Language base skills', () => {
+    for (const id of [
+        'auto',
+        'gemini_in_kabir',
+        'gemini_in_ananya',
+        'gemini_in_aarav',
+        'gemini_in_meera',
+        'edge_in_prabhat',
+        'edge_in_neerja',
+        'edge_in_madhur',
+        'edge_in_swara',
+        'pratham',
+        'priyamvada',
+    ]) {
+        assert.ok(ALLOWED_VOICE_IDS.has(id), `Expected voice ${id} in ALLOWED_VOICE_IDS`);
+        const out = validateJobInstructionsAndAssets({
+            userId: 'u_in',
+            instructions: { voiceId: id },
+        });
+        assert.equal(out.instructions.voiceId, id);
+    }
+
+    const defaultVoiceOut = validateJobInstructionsAndAssets({ userId: 'u_in', instructions: {} });
+    assert.equal(defaultVoiceOut.instructions.voiceId, 'auto');
+
+    const langSkill = BUILT_IN_VIDEO_SKILLS.find((s) => s.slug === 'base-voice-language-intelligence');
+    assert.ok(langSkill?.isBase, 'base-voice-language-intelligence must be a base skill');
+    assert.ok(langSkill?.instructionsMd.includes('Hinglish'));
+
+    const hookSkill = BUILT_IN_VIDEO_SKILLS.find((s) => s.slug === 'base-shortcraft-retention');
+    assert.ok(hookSkill?.isBase);
+    assert.ok(hookSkill?.instructionsMd.includes('FRAME 0'), 'base-shortcraft-retention must enforce Frame 0');
+});
+
+test('groups revision chains into 1 consolidated Studio card and serves full Version History', async () => {
+    const origJob = (prisma as any).videoRenderJob;
+    const t1 = new Date('2026-12-29T10:00:00.000Z');
+    const t2 = new Date('2026-12-29T10:15:00.000Z');
+    const t3 = new Date('2026-12-29T10:30:00.000Z');
+    const rows = [
+        {
+            id: 'job_v3',
+            userId: 'u_fam',
+            projectId: 'p1',
+            provider: 'ANTIGRAVITY',
+            parentJobId: 'job_v2',
+            prompt: 'Switch accent to warm Hinglish and enlarge hook',
+            instructions: {
+                rootJobId: 'job_v1',
+                rootPrompt: 'Create a 45s Trimqa launch reel',
+                revisionPrompt: 'Switch accent to warm Hinglish and enlarge hook',
+                revisionPlan: { tier: 'layer_update', changedFields: ['Voice & Language', 'Hook Size'] },
+                voiceId: 'gemini_in_ananya',
+            },
+            status: 'COMPLETED',
+            progressPercent: 100,
+            outputVideoUrl: 'https://r2.example/v3.mp4',
+            outputThumbnailUrl: 'https://r2.example/v3.jpg',
+            queuedAt: t3,
+            completedAt: new Date('2026-12-29T10:34:00.000Z'),
+            updatedAt: new Date('2026-12-29T10:34:00.000Z'),
+            _count: { revisions: 0 },
+        },
+        {
+            id: 'job_v2',
+            userId: 'u_fam',
+            projectId: 'p1',
+            provider: 'ANTIGRAVITY',
+            parentJobId: 'job_v1',
+            prompt: 'Make captions orange',
+            instructions: {
+                rootJobId: 'job_v1',
+                rootPrompt: 'Create a 45s Trimqa launch reel',
+                revisionPrompt: 'Make captions orange',
+                revisionPlan: { tier: 'surgical_edit', changedFields: ['Caption Color'] },
+            },
+            status: 'COMPLETED',
+            progressPercent: 100,
+            outputVideoUrl: 'https://r2.example/v2.mp4',
+            outputThumbnailUrl: 'https://r2.example/v2.jpg',
+            queuedAt: t2,
+            completedAt: new Date('2026-12-29T10:18:00.000Z'),
+            updatedAt: new Date('2026-12-29T10:18:00.000Z'),
+            _count: { revisions: 1 },
+        },
+        {
+            id: 'job_v1',
+            userId: 'u_fam',
+            projectId: 'p1',
+            provider: 'ANTIGRAVITY',
+            parentJobId: null,
+            prompt: 'Create a 45s Trimqa launch reel',
+            instructions: { voiceId: 'auto' },
+            status: 'COMPLETED',
+            progressPercent: 100,
+            outputVideoUrl: 'https://r2.example/v1.mp4',
+            outputThumbnailUrl: 'https://r2.example/v1.jpg',
+            queuedAt: t1,
+            completedAt: new Date('2026-12-29T10:04:00.000Z'),
+            updatedAt: new Date('2026-12-29T10:04:00.000Z'),
+            _count: { revisions: 1 },
+        },
+    ];
+    (prisma as any).videoRenderJob = {
+        findMany: async () => rows,
+    };
+    try {
+        const grouped = await listUserRenderJobs({ userId: 'u_fam', projectId: 'p1', grouped: true });
+        assert.equal(grouped.length, 1, '3-version chain collapses into 1 consolidated card');
+        assert.equal(grouped[0].id, 'job_v3');
+        assert.equal(grouped[0].rootJobId, 'job_v1');
+        assert.equal(grouped[0].rootPrompt, 'Create a 45s Trimqa launch reel');
+        assert.equal(grouped[0].versionNumber, 3);
+        assert.equal(grouped[0].versionCount, 3);
+        assert.equal(grouped[0].isRevised, true);
+
+        const history = await getJobVersionHistory({ userId: 'u_fam', jobId: 'job_v3', projectId: 'p1' });
+        assert.equal(history.versionCount, 3);
+        assert.equal(history.versions.length, 3);
+        assert.equal(history.versions[0].id, 'job_v3');
+        assert.equal(history.versions[0].versionNumber, 3);
+        assert.deepEqual(history.versions[0].changedFields, ['Voice & Language', 'Hook Size']);
+        assert.equal(history.versions[2].id, 'job_v1');
+        assert.equal(history.versions[2].isOriginal, true);
+    } finally {
+        (prisma as any).videoRenderJob = origJob;
+    }
+});
+
+test('render-final Frame 0 signalstats detector catches blank black-start MP4 and passes populated-start MP4', async () => {
+    const { spawnSync } = await import('node:child_process');
+    const os = await import('node:os');
+    const fs = await import('node:fs');
+    const path = await import('node:path');
+
+    const probe = spawnSync('ffmpeg', ['-version'], { encoding: 'utf8' });
+    if (probe.status !== 0) {
+        return; // Environment has no ffmpeg binary
+    }
+
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'trimqa-f0-test-'));
+    try {
+        const blankMp4 = path.join(tmpDir, 'blank.mp4');
+        const richMp4 = path.join(tmpDir, 'rich.mp4');
+        const thumbJpg = path.join(tmpDir, 'thumb.jpg');
+
+        spawnSync('ffmpeg', ['-y', '-f', 'lavfi', '-i', 'color=c=black:s=320x568:d=1', '-pix_fmt', 'yuv420p', blankMp4], { encoding: 'utf8' });
+        spawnSync('ffmpeg', ['-y', '-f', 'lavfi', '-i', 'testsrc2=s=320x568:d=1', '-pix_fmt', 'yuv420p', richMp4], { encoding: 'utf8' });
+
+        const measureSpread = (mp4: string): number => {
+            const out = spawnSync(
+                'ffmpeg',
+                ['-hide_banner', '-ss', '0.05', '-i', mp4, '-frames:v', '1', '-vf', 'signalstats,metadata=mode=print', '-f', 'null', '-'],
+                { encoding: 'utf8' }
+            );
+            const combined = `${out.stdout || ''}\n${out.stderr || ''}`;
+            const minM = combined.match(/lavfi\.signalstats\.YMIN=(\d+(?:\.\d+)?)/);
+            const maxM = combined.match(/lavfi\.signalstats\.YMAX=(\d+(?:\.\d+)?)/);
+            assert.ok(minM && maxM, 'signalstats must emit YMIN & YMAX');
+            return Number(maxM[1]) - Number(minM[1]);
+        };
+
+        const blankSpread = measureSpread(blankMp4);
+        const richSpread = measureSpread(richMp4);
+        assert.ok(blankSpread < 8, `Blank opening must be flagged (spread=${blankSpread})`);
+        assert.ok(richSpread >= 100, `Populated Frame 0 must pass contrast gate (spread=${richSpread})`);
+
+        spawnSync('ffmpeg', ['-y', '-ss', '0.05', '-i', richMp4, '-vf', 'thumbnail=24', '-frames:v', '1', '-q:v', '2', thumbJpg], { encoding: 'utf8' });
+        assert.ok(fs.existsSync(thumbJpg) && fs.statSync(thumbJpg).size > 256, 'Thumbnail extraction succeeds cleanly');
+    } finally {
+        fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
 });

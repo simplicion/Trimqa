@@ -184,7 +184,7 @@ class _LibraryAssetPickerSheetState extends ConsumerState<LibraryAssetPickerShee
     }).toList();
 
     final selectedItems = allItems
-        .where((i) => _selectedIds.contains(i.id) && i.isProcessedReady)
+        .where((i) => _selectedIds.contains(i.id) && !i.isFailed)
         .toList();
 
     return Material(
@@ -367,12 +367,12 @@ class _LibraryAssetPickerSheetState extends ConsumerState<LibraryAssetPickerShee
                       for (final item in visibleItems)
                         Builder(
                           builder: (_) {
-                            final isReady = item.isProcessedReady;
-                            final checked = isReady && _selectedIds.contains(item.id);
+                            final canSelect = !item.isFailed;
+                            final checked = canSelect && _selectedIds.contains(item.id);
                             final statusText = item.isUploading
-                                ? 'Uploading…'
+                                ? 'Uploading · Use now'
                                 : item.isCompressing
-                                    ? 'Processing…'
+                                    ? 'Optimizing in background · Use now'
                                     : item.isFailed
                                         ? 'Failed'
                                         : item.isCloudReady
@@ -383,7 +383,7 @@ class _LibraryAssetPickerSheetState extends ConsumerState<LibraryAssetPickerShee
                                 item.r2Url!.isNotEmpty;
                             return ListTile(
                               key: ValueKey('lib_pick_${item.id}'),
-                              enabled: isReady,
+                              enabled: canSelect,
                               leading: Container(
                                 width: 38,
                                 height: 38,
@@ -408,13 +408,13 @@ class _LibraryAssetPickerSheetState extends ConsumerState<LibraryAssetPickerShee
                                             fit: BoxFit.cover,
                                             errorBuilder: (_, _, _) => Icon(
                                               _iconFor(item),
-                                              color: isReady ? (checked ? AppTheme.primary : textSecondary) : textSecondary.withValues(alpha: 0.45),
+                                              color: canSelect ? (checked ? AppTheme.primary : textSecondary) : textSecondary.withValues(alpha: 0.45),
                                               size: 19,
                                             ),
                                           )
                                         : Icon(
                                             _iconFor(item),
-                                            color: isReady ? (checked ? AppTheme.primary : textSecondary) : textSecondary.withValues(alpha: 0.45),
+                                            color: canSelect ? (checked ? AppTheme.primary : textSecondary) : textSecondary.withValues(alpha: 0.45),
                                             size: 19,
                                           ),
                               ),
@@ -425,7 +425,7 @@ class _LibraryAssetPickerSheetState extends ConsumerState<LibraryAssetPickerShee
                                 style: TextStyle(
                                   fontWeight: FontWeight.w600,
                                   fontSize: 13.5,
-                                  color: isReady ? textPrimary : textSecondary,
+                                  color: canSelect ? textPrimary : textSecondary,
                                 ),
                               ),
                               subtitle: Text(
@@ -441,11 +441,11 @@ class _LibraryAssetPickerSheetState extends ConsumerState<LibraryAssetPickerShee
                                           : textSecondary,
                                 ),
                               ),
-                              trailing: !isReady
+                              trailing: item.isFailed
                                   ? Icon(
-                                      item.isFailed ? Icons.error_outline_rounded : Icons.lock_clock_rounded,
+                                      Icons.error_outline_rounded,
                                       size: 18,
-                                      color: item.isFailed ? AppTheme.error : AppTheme.warning,
+                                      color: AppTheme.error,
                                     )
                                   : Icon(
                                       checked
@@ -454,12 +454,10 @@ class _LibraryAssetPickerSheetState extends ConsumerState<LibraryAssetPickerShee
                                       color: checked ? AppTheme.primary : textSecondary,
                                     ),
                               onTap: () {
-                                if (!isReady) {
+                                if (!canSelect) {
                                   showInfo(
                                     context,
-                                    item.isFailed
-                                        ? (item.compressionError ?? 'This file failed processing and cannot be used.')
-                                        : 'Processing media… Please wait until processing finishes.',
+                                    item.compressionError ?? 'This file failed processing and cannot be used.',
                                   );
                                   return;
                                 }
@@ -484,10 +482,9 @@ class _LibraryAssetPickerSheetState extends ConsumerState<LibraryAssetPickerShee
           const SizedBox(height: 10),
           Builder(
             builder: (_) {
-              final hasInFlight = selectedItems.any((i) => i.isUploading || i.isCompressing);
               return ElevatedButton(
                 key: const Key('libraryPicker.confirmAddBtn'),
-                onPressed: (selectedItems.isEmpty || hasInFlight) ? null : () => Navigator.of(context).pop(selectedItems),
+                onPressed: selectedItems.isEmpty ? null : () => Navigator.of(context).pop(selectedItems),
                 style: ElevatedButton.styleFrom(
                   backgroundColor: AppTheme.primary,
                   foregroundColor: Colors.white,
@@ -495,11 +492,9 @@ class _LibraryAssetPickerSheetState extends ConsumerState<LibraryAssetPickerShee
                   shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
                 ),
                 child: Text(
-                  hasInFlight
-                      ? 'Waiting for Processing…'
-                      : selectedItems.isEmpty
-                          ? 'Select Files to Add'
-                          : 'Add ${selectedItems.length} File${selectedItems.length > 1 ? 's' : ''}',
+                  selectedItems.isEmpty
+                      ? 'Select Files to Add'
+                      : 'Add ${selectedItems.length} File${selectedItems.length > 1 ? 's' : ''}',
                   style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 14),
                 ),
               );

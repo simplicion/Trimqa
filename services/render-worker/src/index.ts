@@ -473,7 +473,7 @@ async function processJob(job: any): Promise<void> {
                             lastUsedAt: new Date(),
                             preferredAspectRatio: typeof inst.aspectRatio === 'string' ? inst.aspectRatio : '9:16',
                             preferredVoiceMode: typeof inst.voiceMode === 'string' ? inst.voiceMode : 'ai_voice',
-                            preferredVoiceId: typeof inst.voiceId === 'string' ? inst.voiceId : 'ryan',
+                            preferredVoiceId: typeof inst.voiceId === 'string' ? inst.voiceId : 'auto',
                         },
                     });
                 }

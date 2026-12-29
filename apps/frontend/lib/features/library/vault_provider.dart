@@ -194,6 +194,34 @@ class VaultItemsNotifier extends AsyncNotifier<List<VaultItem>> {
 
   static Future<VaultItem>? activeUploadFor(String assetId) => _inFlightCloudUploads[assetId];
 
+  /// Resolves when a Library asset (currently uploading, URL-importing, or compressing)
+  /// has a usable cloud key (`r2Key` + `r2Url`) for backend rendering, without blocking UI selection.
+  Future<VaultItem> waitUntilCloudKeyReady(String assetId) async {
+    final active = _inFlightCloudUploads[assetId];
+    if (active != null) {
+      final res = await active;
+      if ((res.r2Key?.isNotEmpty ?? false) && (res.r2Url?.isNotEmpty ?? false)) {
+        return res;
+      }
+    }
+    final deadline = DateTime.now().add(const Duration(minutes: 10));
+    while (DateTime.now().isBefore(deadline)) {
+      final list = state.valueOrNull ?? const <VaultItem>[];
+      final found = list.where((e) => e.id == assetId).firstOrNull;
+      if (found != null) {
+        if (found.isFailed) {
+          throw Exception(found.compressionError ?? '"${found.name}" failed media processing.');
+        }
+        if ((found.r2Key?.isNotEmpty ?? false) && (found.r2Url?.isNotEmpty ?? false)) {
+          return found;
+        }
+      }
+      await Future.delayed(const Duration(seconds: 3));
+      await refreshFromServer().catchError((_) {});
+    }
+    throw Exception('Timed out waiting for "$assetId" cloud upload.');
+  }
+
   VaultStorageService get _storage => ref.read(vaultStorageServiceProvider);
   String? get _userId => ref.watch(sessionProvider.select((s) => s.valueOrNull?.user.id));
   String? get _projectId => ref.watch(activeProjectProvider.select((p) => p.valueOrNull?.id));

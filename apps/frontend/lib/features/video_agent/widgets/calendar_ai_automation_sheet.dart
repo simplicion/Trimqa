@@ -73,7 +73,7 @@ class _CalendarAiAutomationSheetState extends ConsumerState<CalendarAiAutomation
   String _aspectRatio = '9:16';
   int _durationSec = 60;
   String _voiceMode = 'ai_voice';
-  String _voiceId = 'ryan';
+  String _voiceId = 'auto';
 
   // Carousel settings (shown only if carousel items selected)
   int? _slideCount;
@@ -712,7 +712,7 @@ class _CalendarAiAutomationSheetState extends ConsumerState<CalendarAiAutomation
                           const SizedBox(width: 10),
                           Expanded(
                             child: DropdownButtonFormField<String>(
-                              initialValue: kAllowedVideoVoiceIds.contains(_voiceId) ? _voiceId : 'ryan',
+                              initialValue: kAllowedVideoVoiceIds.contains(_voiceId) ? _voiceId : 'auto',
                               isExpanded: true,
                               dropdownColor: surface,
                               style: TextStyle(color: textPrimary, fontSize: 12.5),
@@ -723,7 +723,7 @@ class _CalendarAiAutomationSheetState extends ConsumerState<CalendarAiAutomation
                                         child: Text(v.label, overflow: TextOverflow.ellipsis),
                                       ))
                                   .toList(),
-                              onChanged: (v) => setState(() => _voiceId = v ?? 'ryan'),
+                              onChanged: (v) => setState(() => _voiceId = v ?? 'auto'),
                             ),
                           ),
                         ],

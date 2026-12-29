@@ -21,11 +21,13 @@ test('built-in skills catalog has unique slugs and valid markdown instructions',
     }
 });
 
-test('includes 7 base building-block skills including autonomous router, Shortcraft retention, and all 19 3D realism concepts', () => {
+test('includes 8 base building-block skills including autonomous router, Shortcraft retention, Voice Language Intelligence, and all 19 3D realism concepts', () => {
     const base = BUILT_IN_VIDEO_SKILLS.filter((s) => s.isBase);
-    assert.equal(base.length, 7);
+    assert.equal(base.length, 8);
     assert.ok(base.some((s) => s.slug === 'base-autonomous-skill-router'));
     assert.ok(base.some((s) => s.slug === 'base-shortcraft-retention'));
+    assert.ok(base.some((s) => s.slug === 'base-voice-language-intelligence'));
+    assert.ok(BUILT_IN_VIDEO_SKILLS.some((s) => s.slug === 'reel-caption-sync-engine'));
     assert.ok(BUILT_IN_VIDEO_SKILLS.some((s) => s.source === 'video_editing'));
     assert.ok(BUILT_IN_VIDEO_SKILLS.some((s) => s.source === 'rahul_vidat'));
     assert.ok(BUILT_IN_VIDEO_SKILLS.some((s) => s.slug === 'reel-image2pipe-renderer'));
@@ -106,8 +108,24 @@ test('exported /opt/video-skills disk catalog and CAPABILITIES.json are 100% in 
             `CAPABILITIES.json missing tool ${toolId}`
         );
     }
+    const catalogSlugs = new Set(BUILT_IN_VIDEO_SKILLS.map((s) => s.slug));
+    const diskSkillFiles = fs
+        .readdirSync(diskDir)
+        .filter((f) => f.endsWith('.md') && f !== 'INDEX.md')
+        .map((f) => f.replace(/\.md$/, ''));
     for (const s of BUILT_IN_VIDEO_SKILLS) {
         assert.ok(fs.existsSync(path.join(diskDir, `${s.slug}.md`)), `Missing skill file ${s.slug}.md`);
+    }
+    for (const diskSlug of diskSkillFiles) {
+        assert.ok(catalogSlugs.has(diskSlug), `Orphan skill markdown on disk missing from catalog: ${diskSlug}.md`);
+    }
+    for (const tool of SANDBOX_TOOL_CAPABILITIES) {
+        for (const rec of tool.recommendedSkills) {
+            assert.ok(
+                catalogSlugs.has(rec),
+                `Tool "${tool.id}" references missing skill slug "${rec}" in recommendedSkills`
+            );
+        }
     }
 });
 

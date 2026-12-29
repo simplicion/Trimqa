@@ -77,12 +77,10 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
   }
 
   void _openItemInStudio(BuildContext context, WidgetRef ref, VaultItem item) {
-    if (!item.isProcessedReady) {
-      showInfo(
+    if (item.isFailed) {
+      showError(
         context,
-        item.isFailed
-            ? (item.compressionError ?? 'This item failed processing.')
-            : 'Processing media… Please wait until processing finishes before using it in Studio.',
+        item.compressionError ?? 'This item failed processing and cannot be used.',
       );
       return;
     }
@@ -91,15 +89,18 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
     if (item.type == VaultItemType.video ||
         item.type == VaultItemType.audio ||
         item.type == VaultItemType.image) {
-      final hasCloud = item.r2Key != null &&
-          item.r2Key!.isNotEmpty &&
-          (item.preferredPlaybackUrl?.isNotEmpty ?? false);
+      final canAttachAsLibraryItem = (item.r2Key != null &&
+              item.r2Key!.isNotEmpty &&
+              (item.preferredPlaybackUrl?.isNotEmpty ?? false)) ||
+          item.isUploading ||
+          item.isCompressing ||
+          VaultItemsNotifier.activeUploadFor(item.id) != null;
       if (item.type == VaultItemType.video) {
         showEditDestinationSheet(
           context,
           ref,
-          localVideoPath: hasCloud ? null : item.localPath,
-          initialLibraryItems: hasCloud ? [item] : null,
+          localVideoPath: canAttachAsLibraryItem ? null : item.localPath,
+          initialLibraryItems: canAttachAsLibraryItem ? [item] : null,
           projectId: activeProjectId,
           pieceId: item.pieceId,
           initialDurationSec: item.durationMs > 0 ? (item.durationMs / 1000).ceil() : null,
@@ -114,15 +115,15 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
         return;
       }
       final localPath = item.localPath;
-      if (!hasCloud && (localPath == null || localPath.trim().isEmpty)) return;
+      if (!canAttachAsLibraryItem && (localPath == null || localPath.trim().isEmpty)) return;
       open2dAnimationFlow(
         context,
         ref,
         projectId: activeProjectId,
         calendarPieceId: item.pieceId,
         initialPrompt: 'Create an animated 2D video incorporating "${item.name}".',
-        initialAttachmentPaths: hasCloud ? null : [localPath!],
-        initialLibraryItems: hasCloud ? [item] : null,
+        initialAttachmentPaths: canAttachAsLibraryItem ? null : [localPath!],
+        initialLibraryItems: canAttachAsLibraryItem ? [item] : null,
         initialVoiceMode: item.type == VaultItemType.audio ? 'audio_file' : null,
       );
     }
@@ -406,6 +407,9 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
     final isAudio = item.type == VaultItemType.audio;
     final isImage = item.type == VaultItemType.image;
     final isReady = item.isProcessedReady;
+    final canPreview = item.canPreviewImmediately;
+    final canEditNow = !item.isFailed;
+    final canShareNow = item.canShareImmediately || VaultItemsNotifier.activeUploadFor(item.id) != null;
 
     await AppBottomSheet.show<void>(
       context: context,
@@ -454,46 +458,54 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
           if (isVideo || isAudio || isImage)
             ListTile(
               key: const Key('library.sheet.preview'),
-              enabled: isReady,
+              enabled: canPreview,
               shape: RoundedRectangleBorder(borderRadius: AppRadius.mdAll),
               leading: Icon(
                 isImage ? Icons.image_outlined : Icons.play_circle_fill_rounded,
-                color: isReady ? AppTheme.primary : AppTheme.textMuted,
+                color: canPreview ? AppTheme.primary : AppTheme.textMuted,
               ),
               title: Text(isImage ? 'Preview Image' : 'Play / Preview'),
-              subtitle: !isReady
-                  ? Text(
-                      item.isFailed ? 'Processing failed' : 'Processing… Wait until ready',
-                      style: TextStyle(fontSize: 11, color: item.isFailed ? AppTheme.error : AppTheme.warning),
-                    )
-                  : Text(
-                      isVideo ? 'Adaptive ${item.formatBadgeLabel} stream' : item.formatBadgeLabel,
-                      style: TextStyle(fontSize: 11, color: AppTheme.textSecondary),
-                    ),
-              onTap: !isReady
+              subtitle: item.isFailed
+                  ? Text('Processing failed', style: TextStyle(fontSize: 11, color: AppTheme.error))
+                  : !canPreview
+                      ? Text('Preparing preview…', style: TextStyle(fontSize: 11, color: AppTheme.warning))
+                      : Text(
+                          !isReady
+                              ? 'Instant preview · Optimizing in background'
+                              : (isVideo ? 'Adaptive ${item.formatBadgeLabel} stream' : item.formatBadgeLabel),
+                          style: TextStyle(fontSize: 11, color: AppTheme.textSecondary),
+                        ),
+              onTap: !canPreview
                   ? null
                   : () {
                       Navigator.pop(ctx);
                       _showMediaPreviewModal(context, item);
                     },
             ),
-          if (isVideo || isAudio)
+          if (isVideo || isAudio || isImage)
             ListTile(
               key: const Key('library.sheet.editInStudio'),
-              enabled: isReady,
+              enabled: canEditNow,
               shape: RoundedRectangleBorder(borderRadius: AppRadius.mdAll),
               leading: Icon(
                 Icons.movie_creation_rounded,
-                color: isReady ? AppTheme.success : AppTheme.textMuted,
+                color: canEditNow ? AppTheme.success : AppTheme.textMuted,
               ),
               title: const Text('Edit in Studio'),
-              subtitle: !isReady
-                  ? Text(
-                      item.isFailed ? 'Unavailable (processing failed)' : 'Available after processing',
-                      style: TextStyle(fontSize: 11, color: item.isFailed ? AppTheme.error : AppTheme.warning),
-                    )
-                  : null,
-              onTap: !isReady
+              subtitle: item.isFailed
+                  ? Text('Unavailable (processing failed)', style: TextStyle(fontSize: 11, color: AppTheme.error))
+                  : item.isUploading
+                      ? Text(
+                          'Start immediately · Uploads & optimizes in background',
+                          style: TextStyle(fontSize: 11, color: AppTheme.textSecondary),
+                        )
+                      : item.isCompressing
+                          ? Text(
+                              'Start immediately · Optimizes automatically before render',
+                              style: TextStyle(fontSize: 11, color: AppTheme.textSecondary),
+                            )
+                          : null,
+              onTap: !canEditNow
                   ? null
                   : () {
                       Navigator.pop(ctx);
@@ -513,20 +525,22 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
           if (!isNote)
             ListTile(
               key: const Key('library.sheet.share'),
-              enabled: isReady,
+              enabled: canShareNow,
               shape: RoundedRectangleBorder(borderRadius: AppRadius.mdAll),
               leading: Icon(
                 Icons.ios_share_rounded,
-                color: isReady ? AppTheme.textPrimary : AppTheme.textMuted,
+                color: canShareNow ? AppTheme.textPrimary : AppTheme.textMuted,
               ),
               title: const Text('Share'),
-              subtitle: !isReady
-                  ? Text(
-                      item.isFailed ? 'Unavailable (processing failed)' : 'Available after processing',
-                      style: TextStyle(fontSize: 11, color: item.isFailed ? AppTheme.error : AppTheme.warning),
-                    )
-                  : null,
-              onTap: !isReady
+              subtitle: item.isFailed
+                  ? Text('Unavailable (processing failed)', style: TextStyle(fontSize: 11, color: AppTheme.error))
+                  : !isReady && canShareNow
+                      ? Text(
+                          'Share now · Cloud link syncs when optimization finishes',
+                          style: TextStyle(fontSize: 11, color: AppTheme.textSecondary),
+                        )
+                      : null,
+              onTap: !canShareNow
                   ? null
                   : () async {
                       Navigator.pop(ctx);
@@ -621,7 +635,15 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
         );
         return;
       }
-      final url = item.preferredPlaybackUrl ?? '';
+      var url = item.preferredPlaybackUrl ?? '';
+      if (url.isEmpty) {
+        final activeFuture = VaultItemsNotifier.activeUploadFor(item.id);
+        if (activeFuture != null) {
+          if (context.mounted) showInfo(context, 'Finishing upload to prepare share link…');
+          final settled = await activeFuture;
+          url = settled.preferredPlaybackUrl ?? settled.r2Url ?? '';
+        }
+      }
       if (url.isNotEmpty) {
         await SharePlus.instance.share(
           ShareParams(text: '${item.name}\n$url', subject: item.name),
@@ -670,10 +692,10 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
       target: ContentViewerTarget.vaultItem(
         projectId: pid,
         item: item,
-        onEditInStudio: (item.type == VaultItemType.video || item.type == VaultItemType.audio) && item.isProcessedReady
+        onEditInStudio: (item.type == VaultItemType.video || item.type == VaultItemType.audio || item.type == VaultItemType.image) && !item.isFailed
             ? () => _openItemInStudio(context, ref, item)
             : null,
-        onShare: item.isProcessedReady ? () => _shareProcessedItem(context, item) : null,
+        onShare: item.canShareImmediately ? () => _shareProcessedItem(context, item) : null,
         onRename: () => _showRenameItemDialog(context, ref, item),
       ),
     );

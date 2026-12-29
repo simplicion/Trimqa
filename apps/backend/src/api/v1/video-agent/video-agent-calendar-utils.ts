@@ -256,7 +256,7 @@ export function buildCalendarPieceRenderPrompt(piece: {
     visualAssetsBrief?: string | null;
     platform?: string | null;
     pillar?: string | null;
-}, durationSec = 60): string {
+}, durationSec = 60, languageHint?: { spoken?: string | null; text?: string | null }): string {
     const rawScript = String(piece.videoScriptOrHooks || '').trim();
     let parsedScript = '';
     if (rawScript.startsWith('{') || rawScript.startsWith('[')) {
@@ -282,8 +282,17 @@ export function buildCalendarPieceRenderPrompt(piece: {
         }
     }
 
+    const langParts: string[] = [];
+    if (languageHint?.spoken) {
+        langParts.push(`Spoken Voiceover Language: ${languageHint.spoken}`);
+    }
+    if (languageHint?.text) {
+        langParts.push(`On-Screen Text & Captions Language: ${languageHint.text}`);
+    }
+
     const parts = [
         `Create a polished ${durationSec}-second 2D animated video matching this content calendar entry.`,
+        langParts.length > 0 ? langParts.join(' | ') : '',
         piece.headline ? `Title/Hook: ${String(piece.headline).trim()}` : '',
         piece.pillar ? `Content Pillar: ${String(piece.pillar).trim()}` : '',
         parsedScript || (rawScript ? `Script / Talking Points:\n${rawScript}` : ''),

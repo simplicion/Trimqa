@@ -1,6 +1,6 @@
 {
   "generatedAt": "2026-12-28T02:21:07.616Z",
-  "totalSkills": 47,
+  "totalSkills": 49,
   "baseSkills": [
     "base-deterministic-frames",
     "base-beat-sheet",
@@ -8,7 +8,8 @@
     "base-audio-mastering",
     "base-render-qa-loop",
     "base-autonomous-skill-router",
-    "base-shortcraft-retention"
+    "base-shortcraft-retention",
+    "base-voice-language-intelligence"
   ],
   "tools": [
     {
@@ -18,7 +19,7 @@
       "whenToUse": "Master 30fps deterministic H.264/AAC timeline assembly, captions, SVG diagrams, and multi-layer scenes.",
       "guardrail": "All animations MUST derive from useCurrentFrame()/fps. Always use <OffthreadVideo> for video clips.",
       "recommendedSkills": [
-        "remotion-video-creation",
+        "2d-animation",
         "base-deterministic-frames",
         "reel-caption-sync-engine"
       ]

@@ -38,6 +38,7 @@ import {
     deleteUserRenderJob,
     disconnectAgentProvider,
     getAgentAuthSessionStatus,
+    getJobVersionHistory,
     getUserRenderJob,
     generateSocialCopyForJob,
     listUserAgentAccounts,
@@ -1028,8 +1029,20 @@ router.get('/jobs', async (req: AuthenticatedRequest, res: Response) => {
             userId,
             projectId: req.query.projectId ? String(req.query.projectId) : undefined,
             limit: req.query.limit ? Number(req.query.limit) : 25,
+            grouped: req.query.grouped === 'true' || req.query.grouped === '1',
         });
         return res.json({ success: true, jobs });
+    } catch (err) {
+        return handleError(res, err);
+    }
+});
+
+router.get('/jobs/:id/versions', async (req: AuthenticatedRequest, res: Response) => {
+    try {
+        const userId = requireUser(req);
+        const projectId = req.query.projectId ? String(req.query.projectId) : undefined;
+        const out = await getJobVersionHistory({ userId, jobId: String(req.params.id), projectId });
+        return res.json({ success: true, ...out });
     } catch (err) {
         return handleError(res, err);
     }

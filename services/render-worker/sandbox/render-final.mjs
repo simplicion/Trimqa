@@ -208,7 +208,7 @@ async function main() {
     'RENDERING',
     shouldEnhancePost
       ? 'Upscaling video, stabilizing volume & mastering clarity...'
-      : (shouldStabilizeVolume ? 'Stabilizing audio volume & finalizing MP4...' : 'Finalizing faststart MP4 & thumbnail...')
+      : (shouldStabilizeVolume ? 'Stabilizing audio volume (-14 LUFS)...' : 'Exporting faststart MP4 & thumbnail...')
   );
 
   let fastCode = 1;
@@ -232,12 +232,39 @@ async function main() {
     fs.rmSync(RAW_MP4, { force: true });
   }
 
+  writeProgress(84, 'RENDERING', 'Exporting MP4 & verifying opening frames...');
+
+  // Verify opening frame at 0.05s has visible visual contrast (diagnostic guard against blank 0-3s starts)
+  let frame0Range = -1;
+  await runCommand(
+    'ffmpeg',
+    ['-hide_banner', '-ss', '0.05', '-i', FINAL_MP4, '-frames:v', '1', '-vf', 'signalstats,metadata=mode=print', '-f', 'null', '-'],
+    PROJECT_DIR,
+    (chunk) => {
+      const minM = chunk.match(/lavfi\.signalstats\.YMIN=(\d+(?:\.\d+)?)/);
+      const maxM = chunk.match(/lavfi\.signalstats\.YMAX=(\d+(?:\.\d+)?)/);
+      if (minM && maxM) {
+        frame0Range = Number(maxM[1]) - Number(minM[1]);
+      }
+    }
+  );
+  if (frame0Range >= 0 && frame0Range < 8) {
+    console.warn(`[render-final] WARNING: Opening frame (t=0.05s) has low visual variance (luma spread=${frame0Range}).`);
+  }
+
   if (!fs.existsSync(THUMB_JPG) || fs.statSync(THUMB_JPG).size < 256) {
     await runCommand(
       'ffmpeg',
-      ['-y', '-ss', '00:00:01', '-i', FINAL_MP4, '-frames:v', '1', '-q:v', '2', THUMB_JPG],
+      ['-y', '-ss', '0.05', '-i', FINAL_MP4, '-vf', 'thumbnail=24', '-frames:v', '1', '-q:v', '2', THUMB_JPG],
       PROJECT_DIR
     );
+    if (!fs.existsSync(THUMB_JPG) || fs.statSync(THUMB_JPG).size < 256) {
+      await runCommand(
+        'ffmpeg',
+        ['-y', '-ss', '00:00:01', '-i', FINAL_MP4, '-frames:v', '1', '-q:v', '2', THUMB_JPG],
+        PROJECT_DIR
+      );
+    }
   }
 
   await runCommand(

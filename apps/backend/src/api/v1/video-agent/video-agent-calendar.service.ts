@@ -147,7 +147,7 @@ function toPublicAutomation(row: any) {
         styleId: row.styleId || null,
         skillIds: Array.isArray(row.skillIds) ? row.skillIds : [],
         voiceMode: row.voiceMode || 'ai_voice',
-        voiceId: row.voiceId || 'ryan',
+        voiceId: row.voiceId || 'auto',
         aspectRatio: row.aspectRatio || '9:16',
         durationSec: Number(row.durationSec || 60),
         postingTime: row.postingTime,
@@ -423,7 +423,7 @@ export async function scheduleCalendarAi2dBatch(
     const voiceMode = ['ai_voice', 'original_audio', 'silent'].includes(String(input.voiceMode || ''))
         ? String(input.voiceMode)
         : 'ai_voice';
-    const voiceId = ALLOWED_VOICE_IDS.has(String(input.voiceId || '')) ? String(input.voiceId) : 'ryan';
+    const voiceId = ALLOWED_VOICE_IDS.has(String(input.voiceId || '')) ? String(input.voiceId) : 'auto';
     const aspectRatio = ['9:16', '16:9', '1:1'].includes(String(input.aspectRatio || ''))
         ? String(input.aspectRatio)
         : '9:16';
@@ -1052,7 +1052,34 @@ async function queueVideoAutomationRender(
         return { queued: false, quotaPaused: true, deferredConcurrency: false };
     }
 
-    const prompt = buildCalendarPieceRenderPrompt(piece, Number(row.durationSec || 60));
+    let spokenLangLabel: string | null = null;
+    let textLangLabel: string | null = null;
+    try {
+        // eslint-disable-next-line @typescript-eslint/no-var-requires
+        const { getProjectBrandConsciousness } = require('@workspace/social-media');
+        // eslint-disable-next-line @typescript-eslint/no-var-requires
+        const { getProjectContentLanguages } = require('@workspace/ai/content/multilingual');
+        if (row.projectId) {
+            const profile = await getProjectBrandConsciousness(row.projectId, row.userId).catch(() => null);
+            if (profile) {
+                const langs = getProjectContentLanguages(profile);
+                if (langs?.video?.label) {
+                    spokenLangLabel = `${langs.video.label}${langs.video.script ? ` (${langs.video.script})` : ''}`;
+                }
+                const txt = langs?.textPost || langs?.carousel;
+                if (txt?.label) {
+                    textLangLabel = `${txt.label}${txt.script ? ` (${txt.script})` : ''}`;
+                }
+            }
+        }
+    } catch {
+        // Ignore optional language lookup failure
+    }
+
+    const prompt = buildCalendarPieceRenderPrompt(piece, Number(row.durationSec || 60), {
+        spoken: spokenLangLabel,
+        text: textLangLabel,
+    });
     const sourceAssetUrls = Array.isArray(piece.rawMediaUrls) ? piece.rawMediaUrls : [];
     const inputMode = sourceAssetUrls.length > 0 ? 'video' : 'script';
     let editingStyle = null;
@@ -1099,7 +1126,7 @@ async function queueVideoAutomationRender(
             aspectRatio: row.aspectRatio || '9:16',
             durationSec: Number(row.durationSec || 60),
             voiceMode: row.voiceMode || 'ai_voice',
-            voiceId: row.voiceId || 'ryan',
+            voiceId: row.voiceId || 'auto',
             selectedSkills: resolvedSkills,
             toolPlan,
             ...(editingStyle ? { editingStyle, style: editingStyle.name } : {}),

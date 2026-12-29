@@ -227,8 +227,23 @@ class VaultItem {
       ((hlsMasterUrl != null && hlsMasterUrl!.isNotEmpty) ||
           (r2Key != null && r2Key!.isNotEmpty && r2Url != null && r2Url!.isNotEmpty));
 
-  /// Strict workspace gate: non-note files cannot be used in Studio, Composer, or Calendar
-  /// until upload & server compression/HLS packaging reach `ready`.
+  /// True when the user can immediately use this item in UI workflows (Library preview, Studio, Picker)
+  /// without blocking on background upload or media compression (fails only on genuine error).
+  bool get isUsableImmediately => type == VaultItemType.note || !isFailed;
+
+  bool get canPreviewImmediately =>
+      !isFailed &&
+      ((localPath != null && localPath!.isNotEmpty) ||
+          (preferredPlaybackUrl != null && preferredPlaybackUrl!.isNotEmpty));
+
+  bool get canShareImmediately =>
+      !isFailed &&
+      (type == VaultItemType.note ||
+          (localPath != null && localPath!.isNotEmpty) ||
+          (preferredPlaybackUrl != null && preferredPlaybackUrl!.isNotEmpty));
+
+  /// Strict storage status flag: true once upload & server compression/HLS packaging reach `ready`
+  /// (or for notes / local-only drafts).
   bool get isProcessedReady {
     if (type == VaultItemType.note) return true;
     if (isUploading || isCompressing || isFailed) return false;

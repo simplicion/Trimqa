@@ -84,11 +84,15 @@ void main() {
     expectNoRoutingError();
   });
 
-  appTest('Studio tab renders Video Editor and Auto Clipper Coming Soon cards side by side', (tester) async {
+  appTest('Studio tab expandable + FAB reveals Shoot, AI 2D Studio, Video Editor and Auto Clipper Coming Soon', (tester) async {
     await pumpApp(tester, seededBackend());
     await tester.tap(find.descendant(of: find.byKey(const Key('appShell.floatingNavBar')), matching: find.byTooltip('Studio')));
     await settle(tester);
     expect(find.byType(StudioScreen), findsOneWidget);
+    expect(find.byKey(const Key('studio.fabPlus')), findsOneWidget);
+    await tester.tap(find.byKey(const Key('studio.fabPlus')));
+    await settle(tester);
+    expect(find.text('Shoot'), findsOneWidget);
     expect(find.text('AI 2D Studio'), findsWidgets);
     expect(find.text('Video Editor'), findsOneWidget);
     expect(find.text('Auto Clipper'), findsOneWidget);

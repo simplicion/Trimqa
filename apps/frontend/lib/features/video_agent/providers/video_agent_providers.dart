@@ -38,7 +38,10 @@ final videoAgentAccountsProvider = FutureProvider.autoDispose<VideoAgentAccounts
 
 final videoRenderJobsProvider = FutureProvider.autoDispose<List<VideoRenderJob>>((ref) async {
   final projectId = ref.watch(activeVideoAgentProjectIdProvider);
-  final list = await ref.read(videoAgentApiProvider).listJobs(projectId: projectId);
+  final list = await ref.read(videoAgentApiProvider).listJobs(
+        projectId: projectId,
+        grouped: true,
+      );
   final projectKey = projectId ?? '';
   scheduleMicrotask(() {
     try {

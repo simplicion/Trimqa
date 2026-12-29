@@ -3,23 +3,85 @@ import 'package:flutter/material.dart';
 import '../../../core/theme/app_theme.dart';
 
 class VideoAgentVoiceOption {
-  const VideoAgentVoiceOption({required this.id, required this.label, required this.isGemini});
+  const VideoAgentVoiceOption({
+    required this.id,
+    required this.label,
+    required this.isGemini,
+    this.category = 'global',
+  });
   final String id;
   final String label;
   final bool isGemini;
+  final String category;
 }
 
 const kVideoAgentVoices = <VideoAgentVoiceOption>[
+  VideoAgentVoiceOption(
+    id: 'auto',
+    label: 'Auto · Smart Script Language Match',
+    isGemini: true,
+    category: 'auto',
+  ),
+  VideoAgentVoiceOption(
+    id: 'gemini_in_kabir',
+    label: 'Gemini IN · Kabir (Male Hinglish / Indian English)',
+    isGemini: true,
+    category: 'indian',
+  ),
+  VideoAgentVoiceOption(
+    id: 'gemini_in_ananya',
+    label: 'Gemini IN · Ananya (Female Hinglish / Hindi)',
+    isGemini: true,
+    category: 'indian',
+  ),
+  VideoAgentVoiceOption(
+    id: 'gemini_in_aarav',
+    label: 'Gemini IN · Aarav (Energetic Indian Creator)',
+    isGemini: true,
+    category: 'indian',
+  ),
+  VideoAgentVoiceOption(
+    id: 'gemini_in_meera',
+    label: 'Gemini IN · Meera (Warm Indian Storyteller)',
+    isGemini: true,
+    category: 'indian',
+  ),
+  VideoAgentVoiceOption(
+    id: 'edge_in_prabhat',
+    label: 'Indian Neural · Prabhat (Natural Indian English)',
+    isGemini: false,
+    category: 'indian',
+  ),
+  VideoAgentVoiceOption(
+    id: 'edge_in_neerja',
+    label: 'Indian Neural · Neerja (Crisp Indian English)',
+    isGemini: false,
+    category: 'indian',
+  ),
+  VideoAgentVoiceOption(
+    id: 'edge_in_madhur',
+    label: 'Hindi Neural · Madhur (Male Hindi)',
+    isGemini: false,
+    category: 'indian',
+  ),
+  VideoAgentVoiceOption(
+    id: 'edge_in_swara',
+    label: 'Hindi Neural · Swara (Female Hindi)',
+    isGemini: false,
+    category: 'indian',
+  ),
+  VideoAgentVoiceOption(id: 'rohan', label: 'Rohan (Offline Devanagari Hindi)', isGemini: false, category: 'indian'),
+  VideoAgentVoiceOption(id: 'pratham', label: 'Pratham (Offline Clear Hindi)', isGemini: false, category: 'indian'),
+  VideoAgentVoiceOption(id: 'priyamvada', label: 'Priyamvada (Offline Female Hindi)', isGemini: false, category: 'indian'),
   VideoAgentVoiceOption(id: 'gemini_kore', label: 'Gemini · Kore (Confident)', isGemini: true),
   VideoAgentVoiceOption(id: 'gemini_puck', label: 'Gemini · Puck (Upbeat)', isGemini: true),
   VideoAgentVoiceOption(id: 'gemini_charon', label: 'Gemini · Charon (Deep Studio)', isGemini: true),
   VideoAgentVoiceOption(id: 'gemini_aoede', label: 'Gemini · Aoede (Storyteller)', isGemini: true),
   VideoAgentVoiceOption(id: 'gemini_fenrir', label: 'Gemini · Fenrir (High Energy)', isGemini: true),
   VideoAgentVoiceOption(id: 'gemini_sulafat', label: 'Gemini · Sulafat (Warm)', isGemini: true),
-  VideoAgentVoiceOption(id: 'ryan', label: 'Ryan (Local Fast Male)', isGemini: false),
-  VideoAgentVoiceOption(id: 'amy', label: 'Amy (Local Fast Female)', isGemini: false),
-  VideoAgentVoiceOption(id: 'lessac', label: 'Lessac (Local Narration)', isGemini: false),
-  VideoAgentVoiceOption(id: 'rohan', label: 'Rohan (Local Hindi / IN)', isGemini: false),
+  VideoAgentVoiceOption(id: 'ryan', label: 'Ryan (Offline US Male)', isGemini: false),
+  VideoAgentVoiceOption(id: 'amy', label: 'Amy (Offline US Female)', isGemini: false),
+  VideoAgentVoiceOption(id: 'lessac', label: 'Lessac (Offline US Narration)', isGemini: false),
 ];
 
 final kAllowedVideoVoiceIds = {for (final v in kVideoAgentVoices) v.id};
@@ -546,6 +608,127 @@ class VideoAgentAuthStatus {
   }
 }
 
+class VideoRenderVersion {
+  const VideoRenderVersion({
+    required this.id,
+    this.parentJobId,
+    this.rootJobId,
+    this.versionNumber = 1,
+    this.isOriginal = true,
+    this.isRevised = false,
+    required this.prompt,
+    this.editPrompt = '',
+    this.changedFields = const [],
+    this.tier = 'original',
+    this.styleName,
+    this.voiceId,
+    this.aspectRatio,
+    this.provider = 'ANTIGRAVITY',
+    this.status = 'COMPLETED',
+    this.progressPercent = 100,
+    this.progressMessage,
+    this.outputVideoUrl,
+    this.outputThumbnailUrl,
+    this.durationMs,
+    this.fileSizeBytes,
+    this.createdAt,
+    this.completedAt,
+    this.updatedAt,
+  });
+
+  final String id;
+  final String? parentJobId;
+  final String? rootJobId;
+  final int versionNumber;
+  final bool isOriginal;
+  final bool isRevised;
+  final String prompt;
+  final String editPrompt;
+  final List<String> changedFields;
+  final String tier;
+  final String? styleName;
+  final String? voiceId;
+  final String? aspectRatio;
+  final String provider;
+  final String status;
+  final int progressPercent;
+  final String? progressMessage;
+  final String? outputVideoUrl;
+  final String? outputThumbnailUrl;
+  final int? durationMs;
+  final int? fileSizeBytes;
+  final DateTime? createdAt;
+  final DateTime? completedAt;
+  final DateTime? updatedAt;
+
+  bool get isCompleted => status == 'COMPLETED';
+  bool get isFailed => status == 'FAILED';
+  bool get isCancelled => status == 'CANCELLED';
+  bool get isActive => !isCompleted && !isFailed && !isCancelled;
+
+  VideoAgentProvider get providerEnum => VideoAgentProvider.fromApi(provider);
+
+  VideoRenderJob toRenderJob({String? projectId}) {
+    return VideoRenderJob(
+      id: id,
+      provider: providerEnum,
+      prompt: prompt,
+      status: status,
+      progressPercent: progressPercent,
+      projectId: projectId,
+      parentJobId: parentJobId,
+      instructions: {
+        if (rootJobId != null) 'rootJobId': rootJobId,
+        if (styleName != null) 'style': styleName,
+        if (voiceId != null) 'voiceId': voiceId,
+        if (aspectRatio != null) 'aspectRatio': aspectRatio,
+      },
+      progressMessage: progressMessage,
+      outputVideoUrl: outputVideoUrl,
+      outputThumbnailUrl: outputThumbnailUrl,
+      isRevisedOverride: isRevised,
+      revisionCount: versionNumber > 1 ? versionNumber - 1 : 0,
+      versionNumber: versionNumber,
+      versionCount: versionNumber,
+      durationMs: durationMs,
+      fileSizeBytes: fileSizeBytes,
+      queuedAt: createdAt,
+      completedAt: completedAt,
+      updatedAt: updatedAt,
+    );
+  }
+
+  factory VideoRenderVersion.fromJson(Map<String, dynamic> json) {
+    final rawChanged = json['changedFields'];
+    return VideoRenderVersion(
+      id: json['id']?.toString() ?? '',
+      parentJobId: json['parentJobId']?.toString(),
+      rootJobId: json['rootJobId']?.toString(),
+      versionNumber: (json['versionNumber'] as num?)?.toInt() ?? 1,
+      isOriginal: json['isOriginal'] == true || ((json['versionNumber'] as num?)?.toInt() ?? 1) <= 1,
+      isRevised: json['isRevised'] == true || ((json['versionNumber'] as num?)?.toInt() ?? 1) > 1,
+      prompt: json['prompt']?.toString() ?? '',
+      editPrompt: (json['editPrompt'] ?? json['prompt'])?.toString() ?? '',
+      changedFields: rawChanged is List ? rawChanged.map((e) => e.toString()).toList() : const [],
+      tier: json['tier']?.toString() ?? 'original',
+      styleName: json['styleName']?.toString(),
+      voiceId: json['voiceId']?.toString(),
+      aspectRatio: json['aspectRatio']?.toString(),
+      provider: json['provider']?.toString() ?? 'ANTIGRAVITY',
+      status: json['status']?.toString() ?? 'COMPLETED',
+      progressPercent: (json['progressPercent'] as num?)?.toInt() ?? 0,
+      progressMessage: json['progressMessage']?.toString(),
+      outputVideoUrl: json['outputVideoUrl']?.toString(),
+      outputThumbnailUrl: json['outputThumbnailUrl']?.toString(),
+      durationMs: (json['durationMs'] as num?)?.toInt(),
+      fileSizeBytes: (json['fileSizeBytes'] as num?)?.toInt(),
+      createdAt: DateTime.tryParse((json['createdAt'] ?? json['queuedAt'])?.toString() ?? ''),
+      completedAt: DateTime.tryParse(json['completedAt']?.toString() ?? ''),
+      updatedAt: DateTime.tryParse(json['updatedAt']?.toString() ?? ''),
+    );
+  }
+}
+
 class VideoRenderJob {
   const VideoRenderJob({
     required this.id,
@@ -569,6 +752,10 @@ class VideoRenderJob {
     this.attemptCount = 0,
     this.isRevisedOverride,
     this.revisionCount = 0,
+    this.versionNumber = 1,
+    this.versionCount = 1,
+    this.editSummary,
+    this.versions = const [],
     this.durationMs,
     this.computeDurationMs,
     this.fileSizeBytes,
@@ -599,6 +786,10 @@ class VideoRenderJob {
   final int attemptCount;
   final bool? isRevisedOverride;
   final int revisionCount;
+  final int versionNumber;
+  final int versionCount;
+  final String? editSummary;
+  final List<VideoRenderVersion> versions;
   final int? durationMs;
   final int? computeDurationMs;
   final int? fileSizeBytes;
@@ -637,6 +828,10 @@ class VideoRenderJob {
     int? attemptCount,
     bool? isRevisedOverride,
     int? revisionCount,
+    int? versionNumber,
+    int? versionCount,
+    String? editSummary,
+    List<VideoRenderVersion>? versions,
     int? durationMs,
     int? computeDurationMs,
     int? fileSizeBytes,
@@ -669,6 +864,10 @@ class VideoRenderJob {
       attemptCount: attemptCount ?? this.attemptCount,
       isRevisedOverride: isRevisedOverride ?? this.isRevisedOverride,
       revisionCount: revisionCount ?? this.revisionCount,
+      versionNumber: versionNumber ?? this.versionNumber,
+      versionCount: versionCount ?? this.versionCount,
+      editSummary: editSummary ?? this.editSummary,
+      versions: versions ?? this.versions,
       durationMs: durationMs ?? this.durationMs,
       computeDurationMs: computeDurationMs ?? this.computeDurationMs,
       fileSizeBytes: fileSizeBytes ?? this.fileSizeBytes,
@@ -679,7 +878,55 @@ class VideoRenderJob {
     );
   }
 
-  bool get isRevision => isRevisedOverride == true || (parentJobId != null && parentJobId!.isNotEmpty);
+  bool get isRevision =>
+      isRevisedOverride ??
+      ((parentJobId != null && parentJobId!.isNotEmpty) || versionNumber > 1);
+
+  String get rootJobId {
+    final insRoot = instructions['rootJobId']?.toString().trim();
+    if (insRoot != null && insRoot.isNotEmpty) return insRoot;
+    if (versions.isNotEmpty && versions.first.id.isNotEmpty) return versions.first.id;
+    return id;
+  }
+
+  String get rootPrompt {
+    final insPrompt = instructions['rootPrompt']?.toString().trim();
+    if (insPrompt != null && insPrompt.isNotEmpty) return insPrompt;
+    if (versions.isNotEmpty && versions.first.prompt.trim().isNotEmpty) {
+      return versions.first.prompt.trim();
+    }
+    return prompt;
+  }
+
+  /// First readable line of the prompt (prefers root/original prompt when family-grouped
+  /// and unwraps boilerplate calendar headers to show the actual Title/Hook).
+  String get cleanFirstLineTitle {
+    final source = (rootPrompt.trim().isNotEmpty ? rootPrompt : prompt).trim();
+    final rawLines = source
+        .split(RegExp(r'[\r\n]+'))
+        .map((l) => l.replaceFirst(RegExp(r'^\s*(?:[#*\->•]+\s*)+'), '').trim())
+        .where((l) => l.isNotEmpty)
+        .toList();
+    String picked = '';
+    for (final line in rawLines) {
+      if (RegExp(r'^Create a polished \d+-second 2D animated video matching this content calendar entry\.?$',
+              caseSensitive: false)
+          .hasMatch(line)) {
+        continue;
+      }
+      picked = line
+          .replaceFirst(RegExp(r'^(?:Title/Hook|Title|Hook)\s*:\s*', caseSensitive: false), '')
+          .trim();
+      if (picked.isNotEmpty) break;
+    }
+    if (picked.isEmpty && rawLines.isNotEmpty) {
+      picked = rawLines.first;
+    }
+    final cleaned = picked.replaceAll(RegExp(r'\s+'), ' ').trim();
+    if (cleaned.isNotEmpty) return cleaned;
+    final social = socialTitle?.trim() ?? '';
+    return social.isNotEmpty ? social : '2D Studio Video';
+  }
 
   String get inputMode => (instructions['inputMode']?.toString().toLowerCase().trim() ?? 'script');
 
@@ -697,7 +944,7 @@ class VideoRenderJob {
 
   String get voiceMode => (instructions['voiceMode']?.toString().trim() ?? 'ai_voice');
 
-  String get voiceId => (instructions['voiceId']?.toString().trim() ?? 'ryan');
+  String get voiceId => (instructions['voiceId']?.toString().trim() ?? 'auto');
 
   String get voiceStyle => (instructions['voiceStyle']?.toString().trim() ?? '');
 
@@ -770,6 +1017,19 @@ class VideoRenderJob {
   }
 
   factory VideoRenderJob.fromJson(Map<String, dynamic> json) {
+    final rawVersions = json['versions'];
+    final parsedVersions = rawVersions is List
+        ? rawVersions
+            .whereType<Map>()
+            .map((e) => VideoRenderVersion.fromJson(Map<String, dynamic>.from(e)))
+            .toList()
+        : const <VideoRenderVersion>[];
+    final versionNum = (json['versionNumber'] as num?)?.toInt() ??
+        (parsedVersions.isNotEmpty ? parsedVersions.length : (json['parentJobId'] != null ? 2 : 1));
+    final versionTotal = (json['versionCount'] as num?)?.toInt() ??
+        (parsedVersions.isNotEmpty
+            ? parsedVersions.length
+            : ((json['revisionCount'] as num?)?.toInt() ?? 0) + 1);
     return VideoRenderJob(
       id: json['id']?.toString() ?? '',
       provider: VideoAgentProvider.fromApi(json['provider']?.toString()),
@@ -794,6 +1054,10 @@ class VideoRenderJob {
       attemptCount: (json['attemptCount'] as num?)?.toInt() ?? 0,
       isRevisedOverride: json['isRevised'] is bool ? json['isRevised'] as bool : null,
       revisionCount: (json['revisionCount'] as num?)?.toInt() ?? 0,
+      versionNumber: versionNum,
+      versionCount: versionTotal,
+      editSummary: json['editSummary']?.toString(),
+      versions: parsedVersions,
       durationMs: (json['durationMs'] as num?)?.toInt(),
       computeDurationMs: (json['computeDurationMs'] as num?)?.toInt(),
       fileSizeBytes: (json['fileSizeBytes'] as num?)?.toInt(),
@@ -1074,7 +1338,7 @@ class VideoCalendarAutomation {
     this.styleId,
     this.skillIds = const [],
     this.voiceMode = 'ai_voice',
-    this.voiceId = 'ryan',
+    this.voiceId = 'auto',
     this.aspectRatio = '9:16',
     this.durationSec = 60,
     this.postingTime = '18:00',
@@ -1254,7 +1518,7 @@ class VideoCalendarAutomation {
       styleId: json['styleId']?.toString(),
       skillIds: rawSkills.map((e) => e.toString()).toList(),
       voiceMode: json['voiceMode']?.toString() ?? 'ai_voice',
-      voiceId: json['voiceId']?.toString() ?? 'ryan',
+      voiceId: json['voiceId']?.toString() ?? 'auto',
       aspectRatio: json['aspectRatio']?.toString() ?? '9:16',
       durationSec: (json['durationSec'] as num?)?.toInt() ?? 60,
       postingTime: json['postingTime']?.toString() ?? '18:00',
