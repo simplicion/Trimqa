@@ -4,6 +4,7 @@ import multer from 'multer';
 import path from 'path';
 import fs from 'fs';
 import { protect, AuthenticatedRequest } from '../middleware/auth';
+import { requireActiveSubscriptionOrPass } from '../middleware/creator-access-guard';
 
 const router = Router();
 
@@ -69,7 +70,7 @@ const upload = multer({
 });
 
 // GET /api/files/presigned-url
-router.get('/presigned-url', protect, (req: AuthenticatedRequest, res: Response) => {
+router.get('/presigned-url', protect, requireActiveSubscriptionOrPass, (req: AuthenticatedRequest, res: Response) => {
     try {
         const key = (req.query.key as string) || `uploads/${Date.now()}_media`;
         const filename = safeFilename(key);
@@ -92,7 +93,7 @@ router.get('/presigned-url', protect, (req: AuthenticatedRequest, res: Response)
 });
 
 // POST /api/files/upload
-router.post('/upload', protect, upload.single('file'), (req: AuthenticatedRequest, res: Response) => {
+router.post('/upload', protect, requireActiveSubscriptionOrPass, upload.single('file'), (req: AuthenticatedRequest, res: Response) => {
     try {
         if (!req.file) {
             return res.status(400).json({ success: false, error: 'No file uploaded' });

@@ -30,6 +30,7 @@ export async function requireActiveSubscriptionOrPass(req: Request, res: Respons
             return res.status(403).json({
                 success: false,
                 code: 'SUBSCRIPTION_EXPIRED',
+                subscriptionExpired: true,
                 error: 'Active subscription or daily pass required.',
                 lockReason: 'subscriptionExpired',
                 message: billing.message || 'Your creator pass or subscription has expired. Slide to recharge or subscribe to unlock access.',

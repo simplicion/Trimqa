@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
+import '../../data/models/creator_billing.dart';
 import '../../features/auth/auth_provider.dart';
 import '../../features/planner/planner_providers.dart';
 import '../../features/projects/project_provider.dart';
@@ -329,6 +330,13 @@ class _ActiveTasksPollerState extends ConsumerState<ActiveTasksPoller> with Widg
     final session = ref.read(sessionProvider).valueOrNull;
     final project = ref.read(activeProjectProvider).valueOrNull;
     if (session == null) return;
+    final currentBilling = session.entitlement.creatorBilling;
+    if (session.entitlement.hasSocial &&
+        currentBilling != null &&
+        ((currentBilling.isTrial && currentBilling.trialEndDate != null && !currentBilling.isTrialLiveActive) ||
+            (currentBilling.hasActivePlan && currentBilling.subscriptionEndDate != null && !currentBilling.isPassLiveActive))) {
+      unawaited(ref.read(sessionProvider.notifier).refreshEntitlement());
+    }
     _inFlight = true;
     try {
       final api = ref.read(apiClientProvider);
@@ -500,16 +508,23 @@ class _ActiveTasksPollerState extends ConsumerState<ActiveTasksPoller> with Widg
             : <ServerNotificationItem>[];
         final parsed = filterNotificationsForProject(rawParsed, project?.id);
         final billing = session.entitlement.creatorBilling;
-        if (billing?.isTrial == true &&
-            (billing?.trialDaysRemaining ?? 0) > 0 &&
+        final isTrialActive = billing?.isTrial == true &&
+            ((billing?.isTrialLiveActive == true) ||
+                (billing?.trialEndDate == null && (billing?.trialDaysRemaining ?? 0) > 0));
+        if (isTrialActive &&
+            billing != null &&
             !parsed.any((n) => n.type == 'trial_active')) {
+          final rem = billing.remainingTrialDuration();
+          final label = billing.trialEndDate != null && rem != null
+              ? CreatorBillingStatus.formatCompactRemaining(rem)
+              : (billing.remainingLabel ?? '${billing.trialDaysRemaining}d left');
           parsed.insert(
             0,
             ServerNotificationItem(
               id: 'local_trial_active',
               type: 'trial_active',
-              title: '3-Day Free Trial Active (${billing!.trialDaysRemaining}d left)',
-              message: 'You are currently on the 3-day free trial plan with full access to all Trimqa features.',
+              title: '3-Day Free Trial Active ($label)',
+              message: billing.message ?? 'You are currently on the 3-day free trial plan with full access ($label).',
               isRead: false,
               createdAt: DateTime.now(),
               link: '/billing',

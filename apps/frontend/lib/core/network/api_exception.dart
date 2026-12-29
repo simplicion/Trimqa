@@ -152,7 +152,10 @@ class ApiException implements Exception {
     } else if (status == 403) {
       if (code == 'APP_DISABLED') {
         kind = ApiErrorKind.appDisabled;
-      } else if (body is Map && body['subscriptionExpired'] == true) {
+      } else if (code == 'SUBSCRIPTION_EXPIRED' ||
+          (body is Map &&
+              (body['subscriptionExpired'] == true ||
+                  body['lockReason'] == 'subscriptionExpired'))) {
         kind = ApiErrorKind.subscriptionExpired;
       } else if (body is Map && (body['accountSuspended'] == true || body['companySuspended'] == true)) {
         kind = ApiErrorKind.accountSuspended;

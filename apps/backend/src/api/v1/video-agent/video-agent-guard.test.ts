@@ -507,3 +507,59 @@ test('toPublicJob exposes queuedAt/createdAt, startedAt, completedAt, updatedAt,
     assert.equal(revised.isRevised, true);
     assert.equal(revised.revisionCount, 0);
 });
+
+test('accepts HLS Library processed videos (master.m3u8 + .mp4 filename) while blocking genuine MIME spoofing', () => {
+    // Processed Library video keeps original .mp4 name while R2 key & MIME are HLS
+    const jobData = validateJobInstructionsAndAssets({
+        userId: 'u_alice',
+        instructions: { inputMode: 'video' },
+        sourceAssets: [
+            {
+                key: 'library-media/u_alice/asset_1/master.m3u8',
+                url: 'https://r2.example/library-media/u_alice/asset_1/master.m3u8',
+                filename: 'VID-20261207-WA0000.mp4',
+                mimeType: 'application/vnd.apple.mpegurl',
+                sizeBytes: 6 * 1024 * 1024,
+            },
+        ],
+    });
+    assert.equal(jobData.assets.length, 1);
+    assert.equal(jobData.assets[0].category, 'video');
+    assert.equal(jobData.assets[0].filename, 'VID-20261207-WA0000.mp4');
+
+    // Renamed extensionless Library video infers extension from HLS key/MIME cleanly
+    const renamed = classifyAndValidateUpload({
+        filename: 'My Product Hook',
+        mimeType: 'application/vnd.apple.mpegurl',
+        sizeBytes: 4 * 1024 * 1024,
+        key: 'library-media/u_alice/asset_2/master.m3u8',
+    });
+    assert.equal(renamed.category, 'video');
+    assert.equal(renamed.safeFilename, 'My_Product_Hook.m3u8');
+
+    // Style reference HLS Library video also validates cleanly
+    const styleRefs = validateStyleReferenceAssets({
+        userId: 'u_alice',
+        rawAssets: [
+            {
+                key: 'library-media/u_alice/ref_hls/master.m3u8',
+                url: 'https://r2.example/library-media/u_alice/ref_hls/master.m3u8',
+                filename: 'reference_reel.mov',
+                mimeType: 'application/x-mpegurl',
+                sizeBytes: 8 * 1024 * 1024,
+            },
+        ],
+    });
+    assert.equal(styleRefs.length, 1);
+    assert.equal(styleRefs[0].category, 'video');
+
+    // Genuine spoofed MIME (e.g. image/png disguised as .mp4) & extensionless direct upload remain blocked
+    assert.throws(
+        () => classifyAndValidateUpload({ filename: 'evil.mp4', mimeType: 'image/png', sizeBytes: 1024 }),
+        { code: 'MIME_EXTENSION_MISMATCH' }
+    );
+    assert.throws(
+        () => classifyAndValidateUpload({ filename: 'noext', mimeType: 'video/mp4', sizeBytes: 1024 }),
+        { code: 'UNSUPPORTED_FILE_TYPE' }
+    );
+});

@@ -43,6 +43,23 @@ function isUserOwnedMediaKey(key: string, userId: string): boolean {
 }
 
 /**
+ * Ensures the workspace filename carries the actual container extension matching `resolvedKey`
+ * (e.g. `.mp4` for materialized HLS `.m3u8` streams, `.webp`/`.m4a` for transcoded Library items).
+ */
+function resolveWorkspaceAssetFilename(rawFilename: string | undefined, resolvedKey: string, fallbackName: string): string {
+    const rawSafe = String(rawFilename || fallbackName).replace(/[^a-zA-Z0-9._-]/g, '_') || fallbackName;
+    const stem = rawSafe.replace(/\.[^.]+$/, '') || fallbackName;
+    if (resolvedKey.endsWith('.m3u8')) {
+        return `${stem}.mp4`;
+    }
+    const keyExt = path.posix.extname(resolvedKey).toLowerCase();
+    if (keyExt && (resolvedKey.startsWith('library-media/') || rawSafe === stem)) {
+        return `${stem}${keyExt}`;
+    }
+    return rawSafe;
+}
+
+/**
  * Resolves `library-raw/{userId}/{assetId}/...` (or `library-media/...`) to the latest compressed
  * `library-media/...` R2 key, waiting briefly if the Library compression worker is actively compressing it.
  */
@@ -602,10 +619,7 @@ export async function runIsolatedRenderJob(input: RunRenderJobInput): Promise<Ru
                     throw new Error('ATTACHMENT_OWNERSHIP_MISMATCH: Refusing to download asset outside user workspace.');
                 }
                 const resolvedKey = await resolveLibraryKeyForRender(requestedKey, input.job.userId);
-                const rawSafeName = String(asset.filename || `asset_${idx}`).replace(/[^a-zA-Z0-9._-]/g, '_');
-                const safeName = resolvedKey.endsWith('.m3u8')
-                    ? `${rawSafeName.replace(/\.[^.]+$/, '')}.mp4`
-                    : rawSafeName;
+                const safeName = resolveWorkspaceAssetFilename(asset.filename, resolvedKey, `asset_${idx}`);
                 const localName = `${String(idx + 1).padStart(2, '0')}_${safeName}`;
                 const destPath = path.join(assetsDir, localName);
                 if (resolvedKey.endsWith('.m3u8')) {
@@ -660,10 +674,7 @@ export async function runIsolatedRenderJob(input: RunRenderJobInput): Promise<Ru
                     throw new Error('STYLE_REFERENCE_OWNERSHIP_DENIED: Refusing to download another user’s style reference.');
                 }
                 const resolvedKey = await resolveLibraryKeyForRender(requestedKey, input.job.userId);
-                const rawSafeName = String(refAsset.filename || `ref_${idx}`).replace(/[^a-zA-Z0-9._-]/g, '_');
-                const safeName = resolvedKey.endsWith('.m3u8')
-                    ? `${rawSafeName.replace(/\.[^.]+$/, '')}.mp4`
-                    : rawSafeName;
+                const safeName = resolveWorkspaceAssetFilename(refAsset.filename, resolvedKey, `ref_${idx}`);
                 const localName = `ref_${String(idx + 1).padStart(2, '0')}_${safeName}`;
                 const destPath = path.join(styleRefDir, localName);
                 if (resolvedKey.endsWith('.m3u8')) {

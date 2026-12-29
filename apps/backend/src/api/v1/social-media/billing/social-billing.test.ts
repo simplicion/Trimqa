@@ -1161,3 +1161,33 @@ test('Deleting paid 3rd project (or Base project while 3rd holds paid slot) pres
         env.restore();
     }
 });
+
+test('3-Day Trial returns exact remainingLabel, serverNow, trialSecondsRemaining and expires cleanly server-side', async () => {
+    const env = stubMultiProjectBillingEnv([]);
+    try {
+        env.userRecord.billingMetadata = {};
+        // 1) 18h 30m remaining -> exact remainingLabel matches notification (<24h)
+        env.userRecord.trialEndDate = new Date(Date.now() + (18 * 60 + 30) * 60 * 1000).toISOString();
+        const stShort = await SocialBillingService.getBillingStatus('user_multi_1', 'multi@trimqa.app');
+        assert.equal(stShort.canAccess, true);
+        assert.equal(stShort.isTrial, true);
+        assert.ok(typeof stShort.serverNow === 'string' && stShort.serverNow.length > 0);
+        assert.ok((stShort.trialSecondsRemaining ?? 0) > 18 * 3600);
+        assert.ok(
+            typeof stShort.remainingLabel === 'string' && stShort.remainingLabel.startsWith('18h '),
+            `Expected exact hour/min remainingLabel, got: ${stShort.remainingLabel}`
+        );
+
+        // 2) Expired trial -> strictly locked with 0 seconds and subscriptionExpired
+        env.userRecord.trialEndDate = new Date(Date.now() - 5000).toISOString();
+        const stExpired = await SocialBillingService.getBillingStatus('user_multi_1', 'multi@trimqa.app');
+        assert.equal(stExpired.canAccess, false);
+        assert.equal(stExpired.isTrial, false);
+        assert.equal(stExpired.trialDaysRemaining, 0);
+        assert.equal(stExpired.trialSecondsRemaining, 0);
+        assert.equal(stExpired.remainingLabel, '0s left');
+        assert.equal(stExpired.lockReason, 'subscriptionExpired');
+    } finally {
+        env.restore();
+    }
+});

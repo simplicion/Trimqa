@@ -54,6 +54,10 @@ class CreatorBillingStatus {
     required this.canAccess,
     required this.isTrial,
     required this.trialDaysRemaining,
+    this.trialSecondsRemaining,
+    this.remainingLabel,
+    this.serverNow,
+    this.parsedAtLocal,
     this.trialEndDate,
     required this.hasActiveSubscription,
     required this.hasActivePass,
@@ -80,6 +84,10 @@ class CreatorBillingStatus {
   final bool canAccess;
   final bool isTrial;
   final int trialDaysRemaining;
+  final int? trialSecondsRemaining;
+  final String? remainingLabel;
+  final DateTime? serverNow;
+  final DateTime? parsedAtLocal;
   final DateTime? trialEndDate;
   final bool hasActiveSubscription;
   final bool hasActivePass;
@@ -104,11 +112,121 @@ class CreatorBillingStatus {
 
   bool get hasActivePlan => hasActiveSubscription || hasActivePass;
 
+  /// Current instant adjusted for any clock skew observed when parsing `serverNow`.
+  DateTime get effectiveNow {
+    if (serverNow != null && parsedAtLocal != null) {
+      return serverNow!.add(DateTime.now().difference(parsedAtLocal!));
+    }
+    return DateTime.now();
+  }
+
+  /// Exact remaining duration on an active free trial (`Duration.zero` once expired).
+  Duration? remainingTrialDuration([DateTime? clockNow]) {
+    if (!isTrial) return null;
+    if (trialEndDate != null) {
+      final now = clockNow ??
+          (serverNow != null && parsedAtLocal != null ? effectiveNow : DateTime.now());
+      final diff = trialEndDate!.difference(now);
+      return diff.isNegative ? Duration.zero : diff;
+    }
+    if (trialSecondsRemaining != null) {
+      return Duration(seconds: trialSecondsRemaining! > 0 ? trialSecondsRemaining! : 0);
+    }
+    if (trialDaysRemaining > 0) {
+      return Duration(days: trialDaysRemaining);
+    }
+    return Duration.zero;
+  }
+
+  bool get isTrialLiveActive {
+    if (!isTrial || !canAccess) return false;
+    final rem = remainingTrialDuration();
+    return rem != null && rem > Duration.zero;
+  }
+
+  bool get isPassLiveActive {
+    if (!hasActivePlan || !canAccess) return false;
+    if (subscriptionEndDate != null) {
+      return subscriptionEndDate!.difference(effectiveNow) > Duration.zero;
+    }
+    return passDaysRemaining > 0 || hoursRemaining > 0;
+  }
+
+  static String formatExactRemaining(Duration d) {
+    if (d <= Duration.zero) return '0s';
+    final days = d.inDays;
+    final hours = d.inHours % 24;
+    final minutes = d.inMinutes % 60;
+    final seconds = d.inSeconds % 60;
+    if (days > 0) {
+      return '${days}d ${hours}h ${minutes}m';
+    }
+    if (hours > 0) {
+      return '${hours}h ${minutes}m ${seconds}s';
+    }
+    if (minutes > 0) {
+      return '${minutes}m ${seconds}s';
+    }
+    return '${seconds}s';
+  }
+
+  static String formatCompactRemaining(Duration d) {
+    if (d <= Duration.zero) return '0s left';
+    final days = d.inDays;
+    final hours = d.inHours % 24;
+    final minutes = d.inMinutes % 60;
+    final seconds = d.inSeconds % 60;
+    if (days > 0) {
+      return hours > 0 ? '${days}d ${hours}h left' : '${days}d left';
+    }
+    if (hours > 0) {
+      return minutes > 0 ? '${hours}h ${minutes}m left' : '${hours}h left';
+    }
+    if (minutes > 0) {
+      return '${minutes}m left';
+    }
+    return '${seconds}s left';
+  }
+
+  Json toCacheJson() => {
+        'canAccess': canAccess,
+        'isTrial': isTrial,
+        'trialDaysRemaining': trialDaysRemaining,
+        if (trialSecondsRemaining != null) 'trialSecondsRemaining': trialSecondsRemaining,
+        if (remainingLabel != null) 'remainingLabel': remainingLabel,
+        if (serverNow != null) 'serverNow': serverNow!.toUtc().toIso8601String(),
+        if (trialEndDate != null) 'trialEndDate': trialEndDate!.toUtc().toIso8601String(),
+        'hasActiveSubscription': hasActiveSubscription,
+        'hasActivePass': hasActivePass,
+        'passDaysRemaining': passDaysRemaining,
+        'hoursRemaining': hoursRemaining,
+        if (subscriptionEndDate != null) 'subscriptionEndDate': subscriptionEndDate!.toUtc().toIso8601String(),
+        if (planName != null) 'planName': planName,
+        'dailyRate': dailyRate,
+        'monthlyRate': monthlyRate,
+        'baseIncludedProjects': baseIncludedProjects,
+        'extraProjectPriceInr': extraProjectPriceInr,
+        'unclaimedExtraSlotsCount': unclaimedExtraSlotsCount,
+        'pausedExtraProjectsCount': pausedExtraProjectsCount,
+        'activeExtraProjectsCount': activeExtraProjectsCount,
+        'totalReactivateAllInr': totalReactivateAllInr,
+        'welcomeTourSeen': welcomeTourSeen,
+        'cancelAtPeriodEnd': cancelAtPeriodEnd,
+        if (cancelledAt != null) 'cancelledAt': cancelledAt!.toUtc().toIso8601String(),
+        if (lockReason != null) 'lockReason': lockReason,
+        if (message != null) 'message': message,
+      };
+
   factory CreatorBillingStatus.fromJson(Json j) {
+    final parsedServerNow = jDate(j['serverNow']);
     return CreatorBillingStatus(
       canAccess: jBool(j['canAccess']),
       isTrial: jBool(j['isTrial']),
       trialDaysRemaining: jInt(j['trialDaysRemaining']) ?? 0,
+      trialSecondsRemaining: jInt(j['trialSecondsRemaining']),
+      remainingLabel: jStr(j['remainingLabel']),
+      serverNow: parsedServerNow,
+      parsedAtLocal: parsedServerNow != null ? DateTime.now() : null,
       trialEndDate: jDate(j['trialEndDate']),
       hasActiveSubscription: jBool(j['hasActiveSubscription']),
       hasActivePass: jBool(j['hasActivePass']),

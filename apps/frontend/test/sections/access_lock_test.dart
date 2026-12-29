@@ -83,6 +83,7 @@ void main() {
   test('guard bodies map to the right error kinds', () {
     expect(ApiException.fromResponse(403, appDisabled('x')).kind, ApiErrorKind.appDisabled);
     expect(ApiException.fromResponse(403, {'subscriptionExpired': true}).kind, ApiErrorKind.subscriptionExpired);
+    expect(ApiException.fromResponse(403, {'code': 'SUBSCRIPTION_EXPIRED', 'lockReason': 'subscriptionExpired'}).kind, ApiErrorKind.subscriptionExpired);
     expect(ApiException.fromResponse(403, {'accountSuspended': true}).kind, ApiErrorKind.accountSuspended);
     expect(ApiException.fromResponse(403, {'companySuspended': true}).kind, ApiErrorKind.accountSuspended);
     expect(FakeResponse.error(403, 'Forbidden').status, 403);
@@ -294,5 +295,81 @@ void main() {
     await settle(tester);
     expect(find.byType(CreateProjectScreen), findsOneWidget);
     expect(find.textContaining('Creating Project #3 prompts for ₹650/month'), findsOneWidget);
+  });
+
+  appTest('Trial screen displays live exact remaining countdown and locks out back navigation on expiry', (tester) async {
+    final now = DateTime.now().toUtc();
+    final trialEnd = now.add(const Duration(hours: 18, minutes: 30, seconds: 15));
+    final b = seededBackend()
+      ..json('GET', '$sm/billing/status', {
+        'success': true,
+        'canAccess': true,
+        'isTrial': true,
+        'trialDaysRemaining': 1,
+        'trialSecondsRemaining': 18 * 3600 + 30 * 60 + 15,
+        'remainingLabel': '18h 30m left',
+        'serverNow': now.toIso8601String(),
+        'trialEndDate': trialEnd.toIso8601String(),
+        'hasActiveSubscription': false,
+        'hasActivePass': false,
+        'passDaysRemaining': 0,
+        'welcomeTourSeen': true,
+      });
+    final h = await pumpApp(tester, b);
+    await settle(tester);
+
+    // Open Subscription screen from active Profile drawer -> shows exact remaining time + back button
+    await tester.tap(find.byTooltip('Profile & Accounts'));
+    await settle(tester);
+    await tester.tap(find.byKey(const Key('profile.planTile')));
+    await settle(tester);
+
+    expect(find.byType(FeatureLockView), findsOneWidget);
+    expect(find.text('3-Day Free Trial'), findsNothing);
+    expect(find.textContaining('18h 30m'), findsWidgets);
+    expect(find.text('FREE TRIAL · ENDS SOON'), findsOneWidget);
+    expect(find.byKey(const Key('lock.backButton')), findsOneWidget);
+
+    // Mid-session server expiry via 403 SUBSCRIPTION_EXPIRED -> redirects to /locked, hides back button, blocks back & all routes
+    b.json('GET', '$sm/billing/status', {
+      'success': true,
+      'canAccess': false,
+      'isTrial': false,
+      'trialDaysRemaining': 0,
+      'trialSecondsRemaining': 0,
+      'remainingLabel': '0s left',
+      'lockReason': 'subscriptionExpired',
+      'message': 'Your 3-day free trial has expired.',
+    });
+    b.json('GET', '$sm/projects', {
+      'success': false,
+      'code': 'SUBSCRIPTION_EXPIRED',
+      'subscriptionExpired': true,
+      'lockReason': 'subscriptionExpired',
+      'message': 'Your 3-day free trial has expired.',
+    }, status: 403);
+
+    expect(await driveError(tester, h.container.read(socialApiProvider).listProjects()), isA<ApiException>());
+    await settle(tester);
+
+    expect(find.byType(FeatureLockView), findsOneWidget);
+    expect(find.byKey(const Key('lock.backButton')), findsNothing);
+    expect(find.byKey(const Key('lock.signOutButton')), findsOneWidget);
+    expect(find.text('3-Day Free Trial Expired'), findsOneWidget);
+
+    // Hardware/system back press & attempts to open other screens stay stuck on FeatureLockView
+    await tester.binding.handlePopRoute();
+    await settle(tester);
+    expect(find.byType(FeatureLockView), findsOneWidget);
+
+    h.router.go('/home');
+    await settle(tester);
+    expect(find.byType(FeatureLockView), findsOneWidget);
+    expect(find.byType(StudioDashboardScreen), findsNothing);
+
+    h.router.go('/projects');
+    await settle(tester);
+    expect(find.byType(FeatureLockView), findsOneWidget);
+    expect(find.byKey(const Key('lock.backButton')), findsNothing);
   });
 }

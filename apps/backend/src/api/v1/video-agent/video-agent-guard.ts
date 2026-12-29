@@ -40,14 +40,14 @@ export const ATTACHMENT_LIMITS = {
     video: {
         maxFiles: 12,
         maxBytes: 500 * 1024 * 1024, // 500 MB max per compressed video asset (total batch capped at 1 GB)
-        extensions: new Set(['.mp4', '.mov', '.webm', '.mkv', '.m4v']),
-        mimePrefixes: ['video/'],
-        label: 'Videos (MP4, MOV, WebM, MKV, M4V — up to 12 clips, 1 GB total)',
+        extensions: new Set(['.mp4', '.mov', '.webm', '.mkv', '.m4v', '.m3u8']),
+        mimePrefixes: ['video/', 'application/vnd.apple.mpegurl', 'application/x-mpegurl'],
+        label: 'Videos (MP4, MOV, WebM, MKV, M4V, HLS — up to 12 clips, 1 GB total)',
     },
     image: {
         maxFiles: 10,
         maxBytes: 2 * 1024 * 1024, // 2 MB per image
-        extensions: new Set(['.png', '.jpg', '.jpeg', '.webp', '.gif', '.svg']),
+        extensions: new Set(['.png', '.jpg', '.jpeg', '.webp', '.gif', '.svg', '.heic', '.heif']),
         mimePrefixes: ['image/'],
         label: 'Images (PNG, JPG, WebP, GIF, SVG — max 10 files, 2 MB each)',
     },
@@ -55,7 +55,7 @@ export const ATTACHMENT_LIMITS = {
         maxFiles: 5,
         maxBytes: 10 * 1024 * 1024, // 10 MB per audio (supports full 5-min MP3/M4A/AAC voiceovers)
         extensions: new Set(['.mp3', '.wav', '.m4a', '.aac', '.ogg', '.flac', '.opus']),
-        mimePrefixes: ['audio/'],
+        mimePrefixes: ['audio/', 'application/ogg'],
         label: 'Audio/Voice (MP3, WAV, M4A, AAC, OGG, FLAC, OPUS — max 5 files, 10 MB each)',
     },
 } as const;
@@ -76,11 +76,28 @@ export function classifyAndValidateUpload(params: {
     filename: string;
     mimeType: string;
     sizeBytes: number;
+    key?: string;
 }): { category: AttachmentCategory; ext: string; safeFilename: string } {
     const rawName = String(params.filename || '').trim();
     const dot = rawName.lastIndexOf('.');
-    const ext = dot >= 0 ? rawName.slice(dot).toLowerCase() : '';
+    let ext = dot >= 0 ? rawName.slice(dot).toLowerCase() : '';
     const mime = String(params.mimeType || '').toLowerCase().split(';')[0].trim();
+    const keyStr = String(params.key || '').trim();
+    const isLibraryKey = keyStr.startsWith('library-media/') || keyStr.startsWith('library-raw/');
+
+    if (!ext && isLibraryKey) {
+        const keyDot = keyStr.lastIndexOf('.');
+        const keyExt = keyDot >= 0 ? keyStr.slice(keyDot).toLowerCase() : '';
+        if (keyExt === '.m3u8' || mime === 'application/vnd.apple.mpegurl' || mime === 'application/x-mpegurl' || mime.startsWith('video/')) {
+            ext = keyExt === '.m3u8' ? '.m3u8' : '.mp4';
+        } else if (mime.startsWith('image/')) {
+            ext = keyExt || '.webp';
+        } else if (mime.startsWith('audio/') || mime === 'application/ogg') {
+            ext = keyExt || '.m4a';
+        } else if (keyExt) {
+            ext = keyExt;
+        }
+    }
 
     if (!ext) {
         throw new VideoAgentGuardError(400, 'UNSUPPORTED_FILE_TYPE', 'Uploaded file must have a valid extension.');
@@ -90,7 +107,12 @@ export function classifyAndValidateUpload(params: {
     for (const cat of ['video', 'image', 'audio'] as AttachmentCategory[]) {
         const rule = ATTACHMENT_LIMITS[cat];
         if (rule.extensions.has(ext)) {
-            if (mime && mime !== 'application/octet-stream' && !rule.mimePrefixes.some((p) => mime.startsWith(p))) {
+            const mimeOk =
+                !mime ||
+                mime === 'application/octet-stream' ||
+                rule.mimePrefixes.some((p) => mime.startsWith(p)) ||
+                (cat === 'audio' && isLibraryKey && mime === 'application/mp4');
+            if (!mimeOk) {
                 throw new VideoAgentGuardError(
                     400,
                     'MIME_EXTENSION_MISMATCH',
@@ -106,7 +128,7 @@ export function classifyAndValidateUpload(params: {
         throw new VideoAgentGuardError(
             400,
             'UNSUPPORTED_FILE_TYPE',
-            `Unsupported file type "${ext}". Allowed: MP4/MOV/WebM/MKV/M4V, PNG/JPG/WebP/GIF/SVG, MP3/WAV/M4A/AAC/OGG/FLAC/OPUS.`
+            `Unsupported file type "${ext}". Allowed: MP4/MOV/WebM/MKV/M4V/M3U8, PNG/JPG/WebP/GIF/SVG, MP3/WAV/M4A/AAC/OGG/FLAC/OPUS.`
         );
     }
 
@@ -123,7 +145,10 @@ export function classifyAndValidateUpload(params: {
         );
     }
 
-    const safeFilename = rawName.replace(/[^a-zA-Z0-9._-]/g, '_').slice(0, 96) || `asset${ext}`;
+    let safeFilename = rawName.replace(/[^a-zA-Z0-9._-]/g, '_').slice(0, 96) || `asset${ext}`;
+    if (safeFilename.lastIndexOf('.') < 0) {
+        safeFilename = `${safeFilename.slice(0, 88)}${ext}`;
+    }
     return { category: matched, ext, safeFilename };
 }
 
@@ -298,7 +323,7 @@ export function validateAttachmentList(params: {
             );
         }
 
-        const { category, safeFilename } = classifyAndValidateUpload({ filename, mimeType, sizeBytes });
+        const { category, safeFilename } = classifyAndValidateUpload({ filename, mimeType, sizeBytes, key });
         counts[category] += 1;
         if (params.enforcePerCategoryLimit !== false && counts[category] > ATTACHMENT_LIMITS[category].maxFiles) {
             throw new VideoAgentGuardError(

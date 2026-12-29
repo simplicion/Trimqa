@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -49,6 +51,9 @@ class _FeatureLockViewState extends ConsumerState<FeatureLockView> with WidgetsB
   bool _isCancelling = false;
   String? _pendingCheckoutSessionId;
   final Set<String> _selectedPausedProjectIds = {};
+  Timer? _countdownTimer;
+  DateTime? _trackedExpiryTarget;
+  bool _expiryRefreshDispatched = false;
 
   @override
   void initState() {
@@ -68,8 +73,44 @@ class _FeatureLockViewState extends ConsumerState<FeatureLockView> with WidgetsB
 
   @override
   void dispose() {
+    _countdownTimer?.cancel();
     WidgetsBinding.instance.removeObserver(this);
     super.dispose();
+  }
+
+  void _syncCountdownTimer(CreatorBillingStatus? billing) {
+    final DateTime? target = billing != null && billing.canAccess
+        ? (billing.isTrial ? billing.trialEndDate : (billing.hasActivePlan ? billing.subscriptionEndDate : null))
+        : null;
+    if (target == null) {
+      _countdownTimer?.cancel();
+      _countdownTimer = null;
+      _trackedExpiryTarget = null;
+      _expiryRefreshDispatched = false;
+      return;
+    }
+    if (_trackedExpiryTarget != target) {
+      _trackedExpiryTarget = target;
+      _expiryRefreshDispatched = false;
+    }
+    final remaining = target.difference(billing!.effectiveNow);
+    if (remaining <= Duration.zero) {
+      _countdownTimer?.cancel();
+      _countdownTimer = null;
+      if (!_expiryRefreshDispatched) {
+        _expiryRefreshDispatched = true;
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted) {
+            unawaited(ref.read(sessionProvider.notifier).refreshEntitlement());
+          }
+        });
+      }
+      return;
+    }
+    _countdownTimer ??= Timer.periodic(const Duration(seconds: 1), (_) {
+      if (!mounted) return;
+      setState(() {});
+    });
   }
 
   @override
@@ -93,7 +134,17 @@ class _FeatureLockViewState extends ConsumerState<FeatureLockView> with WidgetsB
 
   String _formatDate(DateTime dt) {
     const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
-    return '${months[dt.month - 1]} ${dt.day}, ${dt.year}';
+    final local = dt.toLocal();
+    return '${months[local.month - 1]} ${local.day}, ${local.year}';
+  }
+
+  String _formatDateTimeLocal(DateTime dt) {
+    const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+    final local = dt.toLocal();
+    final hour12 = local.hour == 0 ? 12 : (local.hour > 12 ? local.hour - 12 : local.hour);
+    final minute = local.minute.toString().padLeft(2, '0');
+    final period = local.hour >= 12 ? 'PM' : 'AM';
+    return '${months[local.month - 1]} ${local.day}, $hour12:$minute $period';
   }
 
   Future<void> _showCancelConfirmation(String planLabel, DateTime? expiresAt) async {
@@ -387,29 +438,90 @@ class _FeatureLockViewState extends ConsumerState<FeatureLockView> with WidgetsB
     final session = ref.watch(sessionProvider).valueOrNull;
     final ent = session?.entitlement;
     final billing = ent?.creatorBilling;
+    _syncCountdownTimer(billing);
+
     final (defaultTitle, defaultBody) = FeatureLockView.copyFor(ent?.lockReason);
 
-    final hasActivePlan = billing?.hasActivePlan == true;
+    final Duration? trialRemaining = billing?.isTrial == true ? billing!.remainingTrialDuration() : null;
+    final bool trialExpiredLive = billing?.isTrial == true &&
+        trialRemaining != null &&
+        trialRemaining <= Duration.zero;
+    final bool passExpiredLive = billing?.hasActivePlan == true &&
+        billing?.subscriptionEndDate != null &&
+        billing!.subscriptionEndDate!.difference(billing.effectiveNow) <= Duration.zero;
+    final bool isLocked = !(ent?.hasSocial ?? true) ||
+        (billing != null && !billing.canAccess) ||
+        trialExpiredLive ||
+        passExpiredLive;
+
+    final hasActivePlan = billing?.hasActivePlan == true && !isLocked;
+    final isTrialActive = billing?.isTrial == true &&
+        !isLocked &&
+        ((trialRemaining != null && trialRemaining > Duration.zero) ||
+            (billing?.trialDaysRemaining ?? 0) > 0);
+
+    String activeTrialTitle() {
+      if (billing?.trialEndDate != null && trialRemaining != null) {
+        return '${CreatorBillingStatus.formatExactRemaining(trialRemaining)} Left';
+      }
+      if (billing?.trialSecondsRemaining != null && trialRemaining != null) {
+        return '${CreatorBillingStatus.formatExactRemaining(trialRemaining)} Left';
+      }
+      if (billing?.remainingLabel != null && billing!.remainingLabel!.trim().isNotEmpty) {
+        final raw = billing.remainingLabel!.trim();
+        return raw.toLowerCase().endsWith('left')
+            ? '${raw.substring(0, raw.length - 4).trim()} Left'
+            : raw;
+      }
+      final days = billing?.trialDaysRemaining ?? 0;
+      return '$days Day${days == 1 ? '' : 's'} Left';
+    }
+
+    String activeTrialBody() {
+      final remainingText = (billing?.trialEndDate != null && trialRemaining != null)
+          ? CreatorBillingStatus.formatExactRemaining(trialRemaining)
+          : (billing?.remainingLabel?.replaceAll(RegExp(r'\s*left$', caseSensitive: false), '').trim() ??
+              '${billing?.trialDaysRemaining ?? 0}d');
+      final endsAt = billing?.trialEndDate != null
+          ? ' (ends ${_formatDateTimeLocal(billing!.trialEndDate!)})'
+          : '';
+      return 'Free trial time remaining: $remainingText$endsAt. All features are unlocked until your timer ends.';
+    }
+
     final title = hasActivePlan
         ? (billing?.hasActiveSubscription == true ? 'Monthly Creator Plan' : 'Active Daily Pass')
-        : (billing?.isTrial == true && billing?.trialDaysRemaining != 0
-            ? '3-Day Free Trial'
-            : defaultTitle);
+        : (isTrialActive ? activeTrialTitle() : defaultTitle);
     final body = hasActivePlan
         ? (billing?.cancelAtPeriodEnd == true
             ? 'Cancellation is scheduled with no refund.'
             : 'You are currently on an active plan.')
-        : (ent?.message ?? defaultBody);
+        : (isTrialActive ? activeTrialBody() : (ent?.message ?? defaultBody));
+
+    final String headerBadgeText;
+    final Color headerBadgeColor;
+    if (hasActivePlan) {
+      headerBadgeText = 'TRIMQA CREATOR';
+      headerBadgeColor = AppTheme.primary;
+    } else if (isTrialActive) {
+      final urgent = trialRemaining != null && trialRemaining.inHours < 24;
+      headerBadgeText = urgent ? 'FREE TRIAL · ENDS SOON' : '3-DAY FREE TRIAL · ACTIVE';
+      headerBadgeColor = urgent ? AppTheme.warning : AppTheme.primary;
+    } else {
+      headerBadgeText = 'SUBSCRIPTION REQUIRED';
+      headerBadgeColor = AppTheme.error;
+    }
 
     final rechargeCost = _calculateRechargeAmount(_selectedDays);
-    final canPop = Navigator.of(context).canPop();
+    final canPop = !isLocked && Navigator.of(context).canPop();
 
-    return Scaffold(
+    return PopScope(
+      canPop: !isLocked,
+      child: Scaffold(
       backgroundColor: AppTheme.background,
       body: SafeArea(
         child: Column(
           children: [
-            // Top Header: Back button when opened from Profile, Sign out when locked
+            // Top Header: Back button ONLY while active; locked expired users stay on Subscription screen
             Padding(
               padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
               child: Row(
@@ -417,6 +529,7 @@ class _FeatureLockViewState extends ConsumerState<FeatureLockView> with WidgetsB
                 children: [
                   if (canPop)
                     IconButton(
+                      key: const Key('lock.backButton'),
                       icon: Icon(Icons.arrow_back_rounded, color: AppTheme.textPrimary),
                       onPressed: () => Navigator.of(context).pop(),
                     )
@@ -424,6 +537,7 @@ class _FeatureLockViewState extends ConsumerState<FeatureLockView> with WidgetsB
                     const SizedBox(width: 40),
                   if (!canPop)
                     TextButton.icon(
+                      key: const Key('lock.signOutButton'),
                       onPressed: () => ref.read(sessionProvider.notifier).logout(),
                       icon: Icon(Icons.logout_rounded, size: 16, color: AppTheme.textMuted),
                       label: Text(
@@ -496,14 +610,15 @@ class _FeatureLockViewState extends ConsumerState<FeatureLockView> with WidgetsB
                   child: Container(
                     padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
                     decoration: BoxDecoration(
-                      color: AppTheme.primary.withValues(alpha: 0.12),
+                      color: headerBadgeColor.withValues(alpha: 0.12),
                       borderRadius: BorderRadius.circular(20),
-                      border: Border.all(color: AppTheme.primary.withValues(alpha: 0.3)),
+                      border: Border.all(color: headerBadgeColor.withValues(alpha: 0.35)),
                     ),
                     child: Text(
-                      'TRIMQA CREATOR',
+                      headerBadgeText,
+                      key: const Key('lock.statusBadge'),
                       style: TextStyle(
-                        color: AppTheme.primary,
+                        color: headerBadgeColor,
                         fontSize: 11,
                         fontWeight: FontWeight.w700,
                         letterSpacing: 1.2,
@@ -565,6 +680,7 @@ class _FeatureLockViewState extends ConsumerState<FeatureLockView> with WidgetsB
       ),
     ],
   ),
+),
 ),
 );
   }

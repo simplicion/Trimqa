@@ -21,6 +21,7 @@ import '../../core/widgets/common.dart';
 import '../../core/widgets/platform_brand_icon.dart';
 import '../../core/widgets/sync_indicator.dart';
 import '../../core/widgets/universal_skeleton.dart';
+import '../../data/models/creator_billing.dart';
 import '../../data/models/platform.dart';
 import '../../data/models/project.dart';
 import '../../data/models/social_account.dart';
@@ -390,11 +391,17 @@ void showProfileAndAccountsSheet(BuildContext context, WidgetRef ref) {
                               ? '${billing.cancelAtPeriodEnd ? 'No refund · Ends' : 'Active until'} ${DateFormat.yMMMd().format(end)}'
                               : '${billing.passDaysRemaining} days remaining';
                         } else if (billing?.isTrial == true &&
-                            (billing?.trialDaysRemaining ?? 0) > 0) {
+                            ((billing?.trialDaysRemaining ?? 0) > 0 ||
+                                billing?.isTrialLiveActive == true)) {
                           planTitle = 'Free Trial';
-                          badgeText = '${billing!.trialDaysRemaining}d left';
+                          final trialRem = billing!.remainingTrialDuration();
+                          badgeText = trialRem != null
+                              ? CreatorBillingStatus.formatCompactRemaining(trialRem)
+                              : (billing.remainingLabel ?? '${billing.trialDaysRemaining}d left');
                           actionLabel = 'Upgrade';
-                          badgeColor = AppTheme.warning;
+                          badgeColor = (trialRem != null && trialRem.inHours < 24)
+                              ? AppTheme.error
+                              : AppTheme.warning;
                           planSub = 'Tap to upgrade or add custom days';
                         }
                         return Container(

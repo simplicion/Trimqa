@@ -4,6 +4,7 @@ import jwt from 'jsonwebtoken';
 import { prisma } from '@workspace/db';
 import { redis } from '../config/redis';
 import { protect, AuthenticatedRequest } from '../middleware/auth';
+import { requireActiveSubscriptionOrPass } from '../middleware/creator-access-guard';
 import { SocialBillingService } from '../api/v1/social-media/billing/social-billing.service';
 import { clearActiveSession, createSessionId, isSessionActive, setActiveSession } from '../services/session/active-session.service';
 import {
@@ -728,7 +729,7 @@ router.put('/profile', protect, async (req: AuthenticatedRequest, res: Response)
 });
 
 // POST /api/auth/onboarding/project (Authenticated: allows creating the very first brand project during onboarding)
-router.post('/onboarding/project', protect, async (req: AuthenticatedRequest, res: Response) => {
+router.post('/onboarding/project', protect, requireActiveSubscriptionOrPass, async (req: AuthenticatedRequest, res: Response) => {
     try {
         const userId = req.user?.id;
         if (!userId) return res.status(401).json({ success: false, error: 'Authentication required.' });

@@ -296,12 +296,28 @@ test('security: blocks unauthenticated billing mutation and unverified /activate
     assert.equal(bypassAttempt.status, 402);
     assert.equal(bypassAttempt.json.error, 'PAYMENT_VERIFICATION_REQUIRED');
 
-    // Guard blocks creation endpoints while unpaid
+    // Guard blocks creation endpoints while unpaid and flags subscriptionExpired for clients
     const lockedProjects = await httpCall('GET', '/api/v1/social-media/projects', {
         headers: { Authorization: `Bearer ${token}` },
     });
     assert.equal(lockedProjects.status, 403);
     assert.equal(lockedProjects.json.code, 'SUBSCRIPTION_EXPIRED');
+    assert.equal(lockedProjects.json.subscriptionExpired, true);
+    assert.equal(lockedProjects.json.lockReason, 'subscriptionExpired');
+
+    // Guard also blocks /api/files/presigned-url and /api/auth/onboarding/project when unpaid/expired
+    const lockedUploadPresign = await httpCall('GET', '/api/files/presigned-url?key=test.mp4', {
+        headers: { Authorization: `Bearer ${token}` },
+    });
+    assert.equal(lockedUploadPresign.status, 403);
+    assert.equal(lockedUploadPresign.json.code, 'SUBSCRIPTION_EXPIRED');
+
+    const lockedOnboarding = await httpCall('POST', '/api/auth/onboarding/project', {
+        headers: { Authorization: `Bearer ${token}` },
+        body: { name: 'Blocked Brand' },
+    });
+    assert.equal(lockedOnboarding.status, 403);
+    assert.equal(lockedOnboarding.json.code, 'SUBSCRIPTION_EXPIRED');
 
     // Settled sessionId unlocks access via POST /activate & reflects in /api/billing + guarded routes
     const origFetch = globalThis.fetch;

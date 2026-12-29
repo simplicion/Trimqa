@@ -34,6 +34,9 @@ export interface SocialBillingStatus {
     canAccess: boolean;
     isTrial: boolean;
     trialDaysRemaining: number;
+    trialSecondsRemaining?: number;
+    remainingLabel?: string;
+    serverNow?: string;
     trialEndDate: string | null;
     hasActiveSubscription: boolean;
     hasActivePass: boolean;
@@ -66,6 +69,25 @@ export interface SocialBillingStatus {
         cancelAtPeriodEnd?: boolean;
         cancelledAt?: string | null;
     } | null;
+}
+
+function formatRemainingDuration(msRemaining: number): string {
+    const safeMs = Math.max(0, msRemaining);
+    const totalSeconds = Math.floor(safeMs / 1000);
+    const days = Math.floor(totalSeconds / 86400);
+    const hours = Math.floor((totalSeconds % 86400) / 3600);
+    const minutes = Math.floor((totalSeconds % 3600) / 60);
+    const seconds = totalSeconds % 60;
+    if (days > 0) {
+        return hours > 0 ? `${days}d ${hours}h left` : `${days}d left`;
+    }
+    if (hours > 0) {
+        return minutes > 0 ? `${hours}h ${minutes}m left` : `${hours}h left`;
+    }
+    if (minutes > 0) {
+        return `${minutes}m left`;
+    }
+    return `${Math.max(1, seconds)}s left`;
 }
 
 const userBillingLocks = new Map<string, Promise<unknown>>();
@@ -244,6 +266,7 @@ export class SocialBillingService {
                 const msRemaining = expiresAtMs - now;
                 const hoursRemaining = Math.max(0, Math.floor(msRemaining / (1000 * 60 * 60)));
                 const passDaysRemaining = Math.max(1, Math.ceil(msRemaining / (1000 * 60 * 60 * 24)));
+                const remainingLabel = formatRemainingDuration(msRemaining);
                 const isMonthly = pass.type === 'monthly';
                 const isCancelled = Boolean(pass.cancelAtPeriodEnd || pass.status === 'CANCELLED');
 
@@ -251,6 +274,9 @@ export class SocialBillingService {
                     canAccess: true,
                     isTrial: false,
                     trialDaysRemaining: 0,
+                    trialSecondsRemaining: 0,
+                    remainingLabel,
+                    serverNow: new Date(now).toISOString(),
                     trialEndDate: null,
                     hasActiveSubscription: isMonthly,
                     hasActivePass: !isMonthly,
@@ -317,13 +343,15 @@ export class SocialBillingService {
             if (Number.isFinite(trialEndMs) && trialEndMs > now) {
                 const msRemaining = trialEndMs - now;
                 const hoursRemaining = Math.max(0, Math.floor(msRemaining / (1000 * 60 * 60)));
+                const trialSecondsRemaining = Math.max(0, Math.floor(msRemaining / 1000));
                 const trialDaysRemaining = Math.max(1, Math.ceil(msRemaining / (1000 * 60 * 60 * 24)));
+                const remainingLabel = formatRemainingDuration(msRemaining);
                 if (user?.id && hoursRemaining <= 24) {
                     void NotificationService.dispatch({
                         userId: String(user.id),
                         type: 'trial_expiring',
-                        title: 'Free trial ends within 24 hours',
-                        message: 'Activate your Base Plan (₹1,499/mo or ₹54/day pass) so your autopilots keep running uninterrupted.',
+                        title: `Free trial ends in ${remainingLabel.replace(/ left$/, '')}`,
+                        message: `Only ${remainingLabel} on your 3-day free trial. Activate your Base Plan (₹1,499/mo or ₹54/day pass) so your autopilots keep running uninterrupted.`,
                         route: '/billing',
                         link: '/billing',
                         skipPreferenceCheck: true,
@@ -334,6 +362,9 @@ export class SocialBillingService {
                     canAccess: true,
                     isTrial: true,
                     trialDaysRemaining,
+                    trialSecondsRemaining,
+                    remainingLabel,
+                    serverNow: new Date(now).toISOString(),
                     trialEndDate: new Date(trialEndMs).toISOString(),
                     hasActiveSubscription: false,
                     hasActivePass: false,
@@ -345,7 +376,7 @@ export class SocialBillingService {
                     monthlyRate: MONTHLY_PRICE_INR,
                     welcomeTourSeen: Boolean(metadata.welcomeTourSeenAt),
                     ...projectBillingFields,
-                    message: `You are currently on the 3-day free trial plan with full access to all features (${trialDaysRemaining}d remaining).`,
+                    message: `You are currently on the free trial plan with full access (${remainingLabel}).`,
                     passDetails: null,
                 };
             }
@@ -372,6 +403,9 @@ export class SocialBillingService {
                 canAccess: false,
                 isTrial: false,
                 trialDaysRemaining: 0,
+                trialSecondsRemaining: 0,
+                remainingLabel: '0s left',
+                serverNow: new Date(now).toISOString(),
                 trialEndDate: Number.isFinite(trialEndMs) ? new Date(trialEndMs).toISOString() : null,
                 hasActiveSubscription: false,
                 hasActivePass: false,
@@ -393,6 +427,9 @@ export class SocialBillingService {
             canAccess: false,
             isTrial: false,
             trialDaysRemaining: 0,
+            trialSecondsRemaining: 0,
+            remainingLabel: '0s left',
+            serverNow: new Date(now).toISOString(),
             trialEndDate: null,
             hasActiveSubscription: false,
             hasActivePass: false,

@@ -171,6 +171,7 @@ test('INR 1,499 Pricing Table: exact amounts across 1..30 days and /plans respon
 
 test('E2E + Race Simulation: New User Onboarding -> Pre-Payment Gate -> 180 Pay ₹1,499 Checkout -> Concurrent Webhook & Polling Capture -> Unlocked', async () => {
     const orig = {
+        $transaction: (prisma as any).$transaction,
         user: (prisma as any).user,
         authOtpCode: (prisma as any).authOtpCode,
         project: (prisma as any).project,
@@ -407,6 +408,7 @@ test('E2E + Race Simulation: New User Onboarding -> Pre-Payment Gate -> 180 Pay 
 
 test('Stress Simulation: 25 concurrent user signups, Google OAuth code replay race & 100 concurrent authenticated reads', async () => {
     const orig = {
+        $transaction: (prisma as any).$transaction,
         user: (prisma as any).user,
         authOtpCode: (prisma as any).authOtpCode,
         project: (prisma as any).project,
@@ -535,6 +537,7 @@ test('Stress Simulation: 25 concurrent user signups, Google OAuth code replay ra
 
 test('POST /api/v1/video-agent/jobs/:id/social-copy never leaks render prompts and writes Title & Caption from transcript/context', async () => {
     const orig = {
+        $transaction: (prisma as any).$transaction,
         user: (prisma as any).user,
         job: (prisma as any).videoRenderJob,
         piece: (prisma as any).calendarContentPiece,
@@ -632,6 +635,7 @@ test('E2E Simulation: Multipart chunk ownership guard + Voice-mode job creation 
     process.env.R2_BUCKET_NAME = 'trimqa-media';
 
     const orig = {
+        $transaction: (prisma as any).$transaction,
         user: (prisma as any).user,
         account: (prisma as any).userVideoAgentAccount,
         job: (prisma as any).videoRenderJob,
@@ -740,6 +744,7 @@ test('E2E Simulation: Multipart chunk ownership guard + Voice-mode job creation 
 
 test('Strict Limits E2E: Max 2 Projects per user (including concurrent race) + No duplicate trial on soft-deleted re-signup', async () => {
     const orig = {
+        $transaction: (prisma as any).$transaction,
         user: (prisma as any).user,
         authOtpCode: (prisma as any).authOtpCode,
         project: (prisma as any).project,
@@ -876,6 +881,7 @@ test('Strict Limits E2E: Max 2 Projects per user (including concurrent race) + N
 
 test('POST /api/v1/video-agent/jobs/:id/social-copy strips "Create a 2D animated video for:" + Hook/Script boilerplate and refreshes stale directive cache', async () => {
     const orig = {
+        $transaction: (prisma as any).$transaction,
         user: (prisma as any).user,
         job: (prisma as any).videoRenderJob,
         piece: (prisma as any).calendarContentPiece,
@@ -1046,6 +1052,7 @@ test('Password-verified Project Destruction wipes all DB records, revokes social
     const { hashPassword } = await import('./services/auth/password.service');
     const projectsRouter = (await import('./api/v1/social-media/projects/social-project.routes')).default;
     const orig = {
+        $transaction: (prisma as any).$transaction,
         user: (prisma as any).user,
         project: (prisma as any).project,
         socialAccount: (prisma as any).socialAccount,
@@ -1060,15 +1067,23 @@ test('Password-verified Project Destruction wipes all DB records, revokes social
         sharedContentItem: (prisma as any).sharedContentItem,
         trendReport: (prisma as any).trendReport,
         brandVoiceProfile: (prisma as any).brandVoiceProfile,
+        videoAgentCharacter: (prisma as any).videoAgentCharacter,
+        carouselTemplate: (prisma as any).carouselTemplate,
+        carouselRenderSession: (prisma as any).carouselRenderSession,
+        studioMediaAsset: (prisma as any).studioMediaAsset,
     };
 
     const wipedTables: string[] = [];
     const pwdHash = hashPassword('CorrectPass123!');
+    (prisma as any).$transaction = async (fn: any) => fn(prisma);
     (prisma as any).user = {
-        findUnique: async () => ({ id: 'u_destroy_1', password: pwdHash }),
+        findUnique: async () => ({ id: 'u_destroy_1', password: pwdHash, billingMetadata: {} }),
+        findFirst: async () => ({ id: 'u_destroy_1', password: pwdHash, billingMetadata: {} }),
+        update: async () => ({ id: 'u_destroy_1' }),
     };
     (prisma as any).project = {
         findFirst: async ({ where }: any) => (where.id === 'proj_nuke' ? { id: 'proj_nuke', userId: 'u_destroy_1' } : null),
+        findMany: async () => [{ id: 'proj_nuke', userId: 'u_destroy_1', projectType: 'social_media', deletedAt: null, createdAt: new Date() }],
         deleteMany: async () => {
             wipedTables.push('project');
             return { count: 1 };
@@ -1099,6 +1114,10 @@ test('Password-verified Project Destruction wipes all DB records, revokes social
         'sharedContentItem',
         'trendReport',
         'brandVoiceProfile',
+        'videoAgentCharacter',
+        'carouselTemplate',
+        'carouselRenderSession',
+        'studioMediaAsset',
     ]) {
         (prisma as any)[table] = {
             findMany: async () => [],
