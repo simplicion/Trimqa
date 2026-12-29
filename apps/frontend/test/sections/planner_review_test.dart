@@ -7,6 +7,7 @@ import 'package:social_studio_mobile/data/models/social_post.dart';
 import 'package:social_studio_mobile/features/dashboard/home_calendar_sheets.dart';
 import 'package:social_studio_mobile/features/dashboard/home_upcoming_calendar.dart';
 import 'package:social_studio_mobile/features/dashboard/studio_dashboard_screen.dart';
+import 'package:social_studio_mobile/features/planner/calendar_detail_screen.dart';
 import 'package:social_studio_mobile/features/planner/calendar_generator_screen.dart';
 import 'package:social_studio_mobile/features/planner/detailed_script_screen.dart';
 
@@ -56,11 +57,33 @@ void main() {
 
       expect(find.byType(HomeUpcomingCalendar), findsOneWidget);
       expect(find.text('Content Calendar'), findsOneWidget);
-      expect(find.text('Upcoming & planned content'), findsOneWidget);
+      expect(find.text('Upcoming & planned content'), findsNothing);
+      final countsFinder = find.byKey(const Key('homeCalendar.countsSummary'));
+      expect(countsFinder, findsOneWidget);
+      expect(tester.widget<Text>(countsFinder).data, contains('Plan '));
+      expect(tester.widget<Text>(countsFinder).data, contains('Scheduled '));
       expect(find.byKey(const Key('homeCalendar.menu')), findsOneWidget);
       expect(find.byTooltip('Add post / carousel / video'), findsNothing);
       expect(find.byKey(const Key('homeCalendar.selectDatesBtn')), findsNothing);
       expect(find.byKey(const Key('homeCalendar.holdHintStrip')), findsOneWidget);
+
+      // Tapping 3-dot opens calendar bottom sheet with breakdown & actions
+      await tester.tap(find.byKey(const Key('homeCalendar.menu')));
+      await settle(tester);
+      expect(find.byKey(const Key('homeCalendar.optionsSheet')), findsOneWidget);
+      expect(find.textContaining('Reels:'), findsOneWidget);
+      expect(find.textContaining('Carousels:'), findsOneWidget);
+      expect(find.textContaining('Text Posts:'), findsOneWidget);
+      expect(find.byKey(const Key('homeCalendar.action.regenerate')), findsOneWidget);
+      expect(find.text('Regenerate calendar'), findsOneWidget);
+      expect(find.byKey(const Key('homeCalendar.action.extend')), findsOneWidget);
+      expect(find.byKey(const Key('homeCalendar.action.delete')), findsOneWidget);
+
+      // Tapping Regenerate calendar opens CalendarGeneratorScreen in replace mode for the same calendar
+      await tester.tap(find.byKey(const Key('homeCalendar.action.regenerate')));
+      await settle(tester);
+      expect(find.text('Regenerate calendar'), findsOneWidget);
+      expect(find.text('Regenerate 30-Day Calendar'), findsOneWidget);
     });
 
     appTest('date tap opens 2-tab Bottom Sheet defaulting to Upcoming and toggling to Content Calendar', (tester) async {
@@ -165,6 +188,99 @@ void main() {
       expect(b.last('POST', '$sm/content-calendar/cal1/pieces/bulk-delete')?.json, {
         'pieceIds': ['piece1'],
       });
+    });
+
+    appTest('deselecting last date auto-exits selection mode; selection sheet shows piece details, opens PieceSheet on tap & toggles on hold', (tester) async {
+      final now = DateTime.now();
+      final scheduledIso =
+          '${now.year.toString().padLeft(4, '0')}-${now.month.toString().padLeft(2, '0')}-02';
+      final detailedReel = {
+        ...pieceJson(),
+        'id': 'piece_det_1',
+        'contentType': 'Reel',
+        'platform': 'instagram',
+        'headline': 'Stop Making Slow Renders',
+        'postingTimeTz': '6:30 PM',
+        'videoScriptOrHooks': jsonEncode({
+          'schema': 'autopilot.v1',
+          'format': 'reel',
+          'spokenHook': 'Your renders take 10 minutes because of one flag.',
+          'script': {
+            'estimatedDurationSec': 45,
+            'hook': 'Your renders take 10 minutes because of one flag.',
+            'body': [
+              {'beat': 'Cache your composition bundle cleanly.'},
+            ],
+            'cta': 'Follow for more tips.',
+          },
+        }),
+      };
+      final detailedCarousel = {
+        ...pieceJson(),
+        'id': 'piece_det_2',
+        'contentType': 'Carousel',
+        'platform': 'instagram',
+        'headline': '5 Hooks That Double Watch Time',
+        'postingTimeTz': '8:00 PM',
+        'videoScriptOrHooks': jsonEncode({
+          'schema': 'autopilot.v1',
+          'format': 'carousel',
+          'carouselBrief': {
+            'slides': [
+              {'headline': 'Slide 1', 'body': 'Hook'},
+              {'headline': 'Slide 2', 'body': 'Proof'},
+              {'headline': 'Slide 3', 'body': 'CTA'},
+            ],
+          },
+        }),
+      };
+      final b = seededBackend()
+        ..json('GET', '$sm/content-calendar/:id', {
+          'calendar': calendarJson(),
+          'pieces': [
+            {...detailedReel, 'dateScheduled': scheduledIso},
+            {...detailedCarousel, 'dateScheduled': scheduledIso},
+          ],
+        });
+      await pumpApp(tester, b, location: '/home');
+      await settle(tester);
+      await tester.scrollUntilVisible(find.byType(HomeUpcomingCalendar), 300, scrollable: find.byType(Scrollable).first);
+      await settle(tester);
+
+      // Hold day 2 to select, then tap day 2 to deselect -> selection mode exits automatically!
+      await tester.ensureVisible(find.byKey(const Key('calendarDay.2')));
+      await settle(tester);
+      await tester.longPress(find.byKey(const Key('calendarDay.2')));
+      await settle(tester);
+      expect(find.byKey(const Key('homeCalendar.selectionBar')), findsOneWidget);
+      expect(find.byKey(const Key('homeCalendar.manageSelectionBtn')), findsOneWidget);
+
+      await tester.tap(find.byKey(const Key('calendarDay.2')));
+      await settle(tester);
+      expect(find.byKey(const Key('homeCalendar.selectionBar')), findsNothing);
+      expect(find.byKey(const Key('homeCalendar.holdHintStrip')), findsOneWidget);
+
+      // Hold day 2 again -> open Actions sheet -> verify detailed metadata, tap->PieceSheet, hold->toggle select
+      await tester.longPress(find.byKey(const Key('calendarDay.2')));
+      await settle(tester);
+      await tapVisible(tester, find.byKey(const Key('homeCalendar.manageSelectionBtn')));
+      await settle(tester);
+
+      expect(find.byKey(const Key('homeCalendar.selectionSheet')), findsOneWidget);
+      expect(find.textContaining('Video · instagram · 45s · 6:30 PM'), findsOneWidget);
+      expect(find.textContaining('Carousel · instagram · 3 slides · 8:00 PM'), findsOneWidget);
+
+      // Long-press piece 1 deselects just piece 1 (from 2 selected -> 1 selected)
+      expect(find.text('2 items selected'), findsOneWidget);
+      await tester.longPress(find.byKey(const Key('selectionSheet.piece.piece_det_1')));
+      await settle(tester);
+      expect(find.text('1 item selected'), findsOneWidget);
+
+      // Tap piece 1 opens full PieceSheet with content & regenerate/edit controls
+      await tester.tap(find.byKey(const Key('selectionSheet.piece.piece_det_1')));
+      await settle(tester);
+      expect(find.byType(PieceSheet), findsOneWidget);
+      expect(find.textContaining('Cache your composition bundle cleanly.'), findsOneWidget);
     });
 
     appTest('PageView horizontal swipe transitions months smoothly', (tester) async {

@@ -25,12 +25,22 @@ import 'package:social_studio_mobile/features/posts/post_providers.dart';
 import 'package:social_studio_mobile/features/projects/project_provider.dart';
 import 'package:social_studio_mobile/features/shared_content/carousel_v2_models.dart';
 import 'package:social_studio_mobile/features/shared_content/content_viewer_sheet.dart';
+import 'package:social_studio_mobile/features/video_agent/data/video_agent_api.dart';
 import 'package:social_studio_mobile/features/video_agent/models/video_agent_models.dart';
 import 'package:social_studio_mobile/features/video_agent/providers/video_agent_providers.dart';
 import 'package:social_studio_mobile/features/video_agent/widgets/render_jobs_section.dart';
 import 'package:social_studio_mobile/features/video_agent/widgets/render_job_status_card.dart';
 import 'package:social_studio_mobile/features/workspace/content_feed_provider.dart';
 import 'package:social_studio_mobile/features/workspace/content_tab.dart';
+
+class _FakeDeleteVideoAgentApi extends Fake implements VideoAgentApi {
+  final List<String> deletedIds = [];
+
+  @override
+  Future<void> deleteJob(String jobId, {String? projectId, bool deleteFamily = false}) async {
+    deletedIds.add(jobId);
+  }
+}
 
 class _MemKv implements KeyValueStore {
   final Map<String, String> _m = {};
@@ -89,10 +99,12 @@ void main() {
         ),
     ];
 
+    final fakeApi = _FakeDeleteVideoAgentApi();
     await tester.pumpWidget(
       ProviderScope(
         overrides: [
           activeVideoAgentProjectIdProvider.overrideWithValue('proj_1'),
+          videoAgentApiProvider.overrideWithValue(fakeApi),
           videoRenderJobsProvider.overrideWith((_) async => jobs),
         ],
         child: const MaterialApp(
@@ -130,11 +142,14 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.textContaining('Completed Video 1'), findsOneWidget);
 
-    // Tapping the failed card opens the action sheet where Dismiss from Grid hides only that dismissed failure
+    // Tapping the failed card opens the action sheet where Delete Video permanently deletes from DB & grid
     await tester.tap(find.byKey(const Key('studio.renderCard.job_failed_timeout')));
     await tester.pumpAndSettle();
-    await tester.tap(find.byKey(const Key('studioVideoActions.dismiss')));
+    await tester.tap(find.byKey(const Key('studioVideoActions.delete')));
     await tester.pumpAndSettle();
+    await tester.tap(find.text('Delete').last);
+    await tester.pumpAndSettle();
+    expect(fakeApi.deletedIds, ['job_failed_timeout']);
     expect(find.textContaining('Clip 190MB crashed at frame 732'), findsNothing);
     expect(find.textContaining('Completed Video 1'), findsOneWidget);
   });

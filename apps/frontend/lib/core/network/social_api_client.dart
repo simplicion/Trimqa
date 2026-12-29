@@ -537,6 +537,7 @@ class SocialApi {
     bool fallbackToBuiltin = false,
     String? aiProvider,
     String? extendCalendarId,
+    String? replaceCalendarId,
   }) async {
     final d = startDate;
     final ymd = '${d.year.toString().padLeft(4, '0')}-${d.month.toString().padLeft(2, '0')}-${d.day.toString().padLeft(2, '0')}';
@@ -554,6 +555,7 @@ class SocialApi {
       if (fallbackToBuiltin) 'fallbackToBuiltin': true,
       'aiProvider': ?aiProvider,
       if (extendCalendarId != null && extendCalendarId.trim().isNotEmpty) 'extendCalendarId': extendCalendarId.trim(),
+      if (replaceCalendarId != null && replaceCalendarId.trim().isNotEmpty) 'replaceCalendarId': replaceCalendarId.trim(),
     }));
     final jobId = jStr(r['jobId']);
     final calendarId = jStr(r['calendarId']);

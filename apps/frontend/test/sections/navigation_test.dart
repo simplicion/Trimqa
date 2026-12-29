@@ -84,7 +84,7 @@ void main() {
     expectNoRoutingError();
   });
 
-  appTest('Studio tab radial + FAB reveals Shoot, AI Studio, Editor and Clipper', (tester) async {
+  appTest('Studio tab radial + FAB reveals icon-only tools & auto-collapses when switching tabs', (tester) async {
     await pumpApp(tester, seededBackend());
     await tester.tap(find.descendant(of: find.byKey(const Key('appShell.floatingNavBar')), matching: find.byTooltip('Studio')));
     await settle(tester);
@@ -92,11 +92,22 @@ void main() {
     expect(find.byKey(const Key('studio.fabPlus')), findsOneWidget);
     await tester.tap(find.byKey(const Key('studio.fabPlus')));
     await settle(tester);
-    expect(find.text('Shoot'), findsOneWidget);
-    expect(find.text('AI Studio'), findsOneWidget);
-    expect(find.text('Editor'), findsOneWidget);
-    expect(find.text('Clipper'), findsOneWidget);
+    expect(find.byKey(const Key('studio.fab.shoot')), findsOneWidget);
+    expect(find.byKey(const Key('studio.fab.ai2d')), findsOneWidget);
+    expect(find.byKey(const Key('studio.fab.videoEditor')), findsOneWidget);
+    expect(find.byKey(const Key('studio.fab.autoClipper')), findsOneWidget);
+    expect(find.text('Shoot'), findsNothing);
+    expect(find.text('AI Studio'), findsNothing);
+    expect(find.text('Editor'), findsNothing);
+    expect(find.text('Clipper'), findsNothing);
     expect(find.text('COMING SOON'), findsNothing);
+
+    // Switching away to Library and back to Studio automatically collapses Studio radial FAB
+    await tester.tap(find.descendant(of: find.byKey(const Key('appShell.floatingNavBar')), matching: find.byTooltip('Library')));
+    await settle(tester);
+    await tester.tap(find.descendant(of: find.byKey(const Key('appShell.floatingNavBar')), matching: find.byTooltip('Studio')));
+    await settle(tester);
+    expect(find.byKey(const Key('studio.fab.ai2d')), findsNothing);
   });
 
   appTest('an expired access token is refreshed once and the request retried', (tester) async {

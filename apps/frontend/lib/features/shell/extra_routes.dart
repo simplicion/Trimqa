@@ -182,7 +182,19 @@ List<RouteBase> extraRoutes() => [
       GoRoute(path: '/planner', redirect: (_, _) => '/home'),
       GoRoute(
         path: '/planner/new',
-        builder: (_, s) => CalendarGeneratorScreen(extendFrom: s.extra is ContentCalendar ? s.extra as ContentCalendar : null),
+        builder: (_, s) {
+          final x = s.extra;
+          if (x is ContentCalendar) {
+            return CalendarGeneratorScreen(extendFrom: x);
+          }
+          if (x is Map) {
+            return CalendarGeneratorScreen(
+              extendFrom: x['extendFrom'] is ContentCalendar ? x['extendFrom'] as ContentCalendar : null,
+              replaceFrom: x['replaceFrom'] is ContentCalendar ? x['replaceFrom'] as ContentCalendar : null,
+            );
+          }
+          return const CalendarGeneratorScreen();
+        },
       ),
       GoRoute(
         path: '/planner/script',

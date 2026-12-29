@@ -229,14 +229,16 @@ class CaptionFonts {
       // A plain user agent makes the Google Fonts CSS API answer with TTF urls (renderers need TTF, not WOFF2).
       req.headers.set(HttpHeaders.userAgentHeader, 'Mozilla/5.0');
       final res = await req.close();
-      if (res.statusCode != 200)
+      if (res.statusCode != 200) {
         throw HttpException('HTTP ${res.statusCode}', uri: uri);
+      }
       final bytes = <int>[];
       await for (final chunk in res) {
         bytes.addAll(chunk);
         // CJK fonts are 5-10 MB per weight.
-        if (bytes.length > 24 * 1024 * 1024)
+        if (bytes.length > 24 * 1024 * 1024) {
           throw HttpException('font too large');
+        }
       }
       return bytes;
     } finally {
@@ -294,8 +296,9 @@ class CaptionFonts {
       final name = f.uri.pathSegments.last;
       if (!name.startsWith(prefix) ||
           !name.endsWith('.ttf') ||
-          f.lengthSync() == 0)
+          f.lengthSync() == 0) {
         continue;
+      }
       final variant = name.substring(prefix.length).split('_').first;
       final w = variant == 'regular' ? 400 : int.tryParse(variant);
       if (w == null) continue; // italic variants

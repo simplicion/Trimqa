@@ -39,10 +39,12 @@ class RenderJobStatusCard extends ConsumerWidget {
   final VoidCallback? onDeleteCheckpoint;
   final bool compactGrid;
 
-  void _openActionsSheet(BuildContext context) {
+  void _openActionsSheet(BuildContext context, WidgetRef ref) {
     StudioVideoActionsSheet.show(
       context,
       job: job,
+      parentContext: context,
+      parentRef: ref,
       onRevise: onRevise,
       onCancel: onCancel,
       onDismiss: onDismiss,
@@ -71,17 +73,16 @@ class RenderJobStatusCard extends ConsumerWidget {
     final liveStep = (job.progressMessage != null && job.progressMessage!.trim().isNotEmpty)
         ? humanizeTechnicalText(job.progressMessage!)
         : 'Creating...';
-    final createdLine = job.queuedAt != null
-        ? 'Created ${fmtAuditDateTime(job.queuedAt!)}'
-        : buildAuditSummary(
-            createdAt: job.queuedAt,
-            completedAt: job.completedAt,
-            updatedAt: job.updatedAt,
-            createdVerb: 'Created',
-            updatedVerb: 'Updated',
-            isRevised: job.isRevision,
-            revisionCount: job.revisionCount,
-          );
+    final createdLine = buildAuditSummary(
+      createdAt: job.queuedAt,
+      completedAt: job.completedAt,
+      updatedAt: job.updatedAt,
+      createdVerb: 'Created',
+      updatedVerb: 'Updated',
+      isRevised: job.isRevision,
+      revisionCount: job.revisionCount,
+      showOriginBadgeForVideo: true,
+    );
 
     return Material(
       color: surface,
@@ -89,7 +90,7 @@ class RenderJobStatusCard extends ConsumerWidget {
       child: InkWell(
         key: Key('studio.renderCard.${job.id}'),
         borderRadius: BorderRadius.circular(14),
-        onTap: () => _openActionsSheet(context),
+        onTap: () => _openActionsSheet(context, ref),
         onLongPress: () => VideoVersionsSheet.show(context, job: job),
         child: Container(
           decoration: BoxDecoration(
@@ -102,35 +103,17 @@ class RenderJobStatusCard extends ConsumerWidget {
           ),
           clipBehavior: Clip.antiAlias,
           child: compactGrid
-              ? Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    // ── Pure 9:16 Visual Preview ──
-                    AspectRatio(
-                      aspectRatio: 9 / 16,
-                      child: _PreviewStage(
-                        job: job,
-                        thumbUrl: thumbUrl,
-                        durChip: durChip,
-                        pct: pct,
-                        statusColor: statusColor,
-                      ),
-                    ),
-                    // ── Compact Card Metadata (Title, Engine, Timestamp only — actions live in Bottom Sheet) ──
-                    Padding(
-                      padding: const EdgeInsets.fromLTRB(7, 7, 7, 8),
-                      child: _CardMetaColumn(
-                        job: job,
-                        compactGrid: true,
-                        liveStep: liveStep,
-                        createdLine: createdLine,
-                        statusColor: statusColor,
-                        textPrimary: textPrimary,
-                        textSecondary: textSecondary,
-                      ),
-                    ),
-                  ],
+              ? AspectRatio(
+                  aspectRatio: 9 / 16,
+                  child: _PreviewStage(
+                    job: job,
+                    thumbUrl: thumbUrl,
+                    durChip: durChip,
+                    pct: pct,
+                    statusColor: statusColor,
+                    liveStep: liveStep,
+                    compactGrid: true,
+                  ),
                 )
               : Padding(
                   padding: const EdgeInsets.all(10),
@@ -149,6 +132,8 @@ class RenderJobStatusCard extends ConsumerWidget {
                               durChip: durChip,
                               pct: pct,
                               statusColor: statusColor,
+                              liveStep: liveStep,
+                              compactGrid: false,
                             ),
                           ),
                         ),
@@ -181,6 +166,8 @@ class _PreviewStage extends StatelessWidget {
     required this.durChip,
     required this.pct,
     required this.statusColor,
+    required this.liveStep,
+    required this.compactGrid,
   });
 
   final VideoRenderJob job;
@@ -188,9 +175,18 @@ class _PreviewStage extends StatelessWidget {
   final String durChip;
   final int pct;
   final Color statusColor;
+  final String liveStep;
+  final bool compactGrid;
+
+  static const _textShadow = [
+    Shadow(color: Colors.black87, blurRadius: 4, offset: Offset(0, 1)),
+  ];
 
   @override
   Widget build(BuildContext context) {
+    final compactCreated = job.queuedAt != null ? fmtCompactDateTimePipe(job.queuedAt!) : null;
+    final showTopRightPill = job.isActive || job.isFailed || job.isRevision || job.versionCount > 1;
+
     return Stack(
       fit: StackFit.expand,
       children: [
@@ -211,24 +207,125 @@ class _PreviewStage extends StatelessWidget {
             isFailed: job.isFailed,
           ),
 
-        // Soft bottom gradient for duration chip readability
+        // Soft top scrim + deep bottom shadow for overlaid text readability
         DecoratedBox(
           decoration: BoxDecoration(
             gradient: LinearGradient(
               begin: Alignment.topCenter,
               end: Alignment.bottomCenter,
-              colors: [
-                Colors.black.withValues(alpha: job.isActive ? 0.35 : 0.08),
-                Colors.black.withValues(alpha: job.isActive ? 0.55 : 0.05),
-                Colors.black.withValues(alpha: 0.58),
-              ],
-              stops: const [0.0, 0.52, 1.0],
+              colors: compactGrid
+                  ? [
+                      Colors.black.withValues(alpha: job.isActive ? 0.54 : 0.46),
+                      Colors.black.withValues(alpha: job.isActive ? 0.34 : 0.0),
+                      Colors.black.withValues(alpha: 0.48),
+                      Colors.black.withValues(alpha: 0.88),
+                    ]
+                  : [
+                      Colors.black.withValues(alpha: job.isActive ? 0.35 : 0.08),
+                      Colors.black.withValues(alpha: job.isActive ? 0.55 : 0.05),
+                      Colors.black.withValues(alpha: 0.12),
+                      Colors.black.withValues(alpha: 0.58),
+                    ],
+              stops: const [0.0, 0.30, 0.64, 1.0],
             ),
           ),
         ),
 
-        // Top corner badges: active % or failed indicator left, version badge right (NO "Ready to" pill, NO 3-dot menu)
-        if (job.isActive || job.isFailed || job.isRevision || job.versionCount > 1)
+        if (compactGrid) ...[
+          // Very small readable date | time + AI provider at very top-left corner
+          Positioned(
+            top: 6,
+            left: 6,
+            right: 6,
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      if (compactCreated != null)
+                        Text(
+                          compactCreated,
+                          key: Key('studio.renderCard.created.${job.id}'),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            color: Colors.white.withValues(alpha: 0.94),
+                            fontSize: 8.5,
+                            fontWeight: FontWeight.w700,
+                            height: 1.15,
+                            fontFeatures: const [FontFeature.tabularFigures()],
+                            shadows: _textShadow,
+                          ),
+                        ),
+                      Text(
+                        job.provider.displayName,
+                        key: Key('studio.renderCard.provider.${job.id}'),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          color: Colors.white.withValues(alpha: 0.82),
+                          fontSize: 8.0,
+                          fontWeight: FontWeight.w600,
+                          height: 1.15,
+                          shadows: _textShadow,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                if (showTopRightPill) ...[
+                  const SizedBox(width: 4),
+                  Column(
+                    crossAxisAlignment: CrossAxisAlignment.end,
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      if (job.isActive || job.isFailed)
+                        Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1.5),
+                          decoration: BoxDecoration(
+                            color: Colors.black.withValues(alpha: 0.7),
+                            borderRadius: BorderRadius.circular(999),
+                            border: Border.all(color: statusColor.withValues(alpha: 0.7)),
+                          ),
+                          child: Text(
+                            job.isActive ? '$pct%' : job.stageLabel,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(
+                              color: Colors.white,
+                              fontSize: 8.0,
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
+                        ),
+                      if (job.isRevision || job.versionCount > 1) ...[
+                        if (job.isActive || job.isFailed) const SizedBox(height: 3),
+                        Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1.5),
+                          decoration: BoxDecoration(
+                            color: AppTheme.primary.withValues(alpha: 0.9),
+                            borderRadius: BorderRadius.circular(999),
+                          ),
+                          child: Text(
+                            'v${job.versionNumber}',
+                            style: const TextStyle(
+                              color: Colors.white,
+                              fontSize: 8.0,
+                              fontWeight: FontWeight.w800,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ],
+                  ),
+                ],
+              ],
+            ),
+          ),
+        ] else if (showTopRightPill)
           Positioned(
             top: 6,
             left: 6,
@@ -311,7 +408,72 @@ class _PreviewStage extends StatelessWidget {
             child: Icon(Icons.error_outline_rounded, color: statusColor, size: 22),
           ),
 
-        // Bottom thumbnail bar: live progress or duration badge
+        // Duration pill just above bottom single-line title on compact grid cards
+        if (compactGrid && !job.isActive && durChip.isNotEmpty)
+          Positioned(
+            right: 6,
+            bottom: 24,
+            child: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 4.5, vertical: 1),
+              decoration: BoxDecoration(
+                color: Colors.black.withValues(alpha: 0.68),
+                borderRadius: BorderRadius.circular(4),
+              ),
+              child: Text(
+                durChip,
+                style: const TextStyle(
+                  color: Colors.white,
+                  fontSize: 8,
+                  fontWeight: FontWeight.w700,
+                  fontFeatures: [FontFeature.tabularFigures()],
+                ),
+              ),
+            ),
+          ),
+
+        // Single-line title (...) overlaid on the bottom dark shadow
+        if (compactGrid)
+          Positioned(
+            left: 6,
+            right: 6,
+            bottom: job.isActive ? 7 : 6,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                if (job.isActive)
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 2),
+                    child: Text(
+                      liveStep,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        color: Colors.white.withValues(alpha: 0.85),
+                        fontSize: 8.5,
+                        fontWeight: FontWeight.w600,
+                        shadows: _textShadow,
+                      ),
+                    ),
+                  ),
+                Text(
+                  job.cleanFirstLineTitle,
+                  key: Key('studio.renderCard.title.${job.id}'),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                    color: Colors.white,
+                    fontSize: 10.5,
+                    fontWeight: FontWeight.w700,
+                    height: 1.15,
+                    shadows: _textShadow,
+                  ),
+                ),
+              ],
+            ),
+          ),
+
+        // Bottom thumbnail bar: live progress or non-compact duration badge
         if (job.isActive)
           Positioned(
             left: 0,
@@ -324,7 +486,7 @@ class _PreviewStage extends StatelessWidget {
               minHeight: 3,
             ),
           )
-        else if (durChip.isNotEmpty)
+        else if (!compactGrid && durChip.isNotEmpty)
           Positioned(
             right: 6,
             bottom: 5,

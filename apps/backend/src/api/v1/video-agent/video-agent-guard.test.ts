@@ -740,3 +740,115 @@ test('render-final Frame 0 signalstats detector catches blank black-start MP4 an
         fs.rmSync(tmpDir, { recursive: true, force: true });
     }
 });
+
+test('deleteUserRenderJob deletes failed jobs and full revision families cleanly from database', async () => {
+    const { prisma } = await import('@workspace/db');
+    const { deleteUserRenderJob } = await import('./video-agent.service');
+    const db = prisma as any;
+
+    const origFindFirst = db.videoRenderJob.findFirst;
+    const origFindMany = db.videoRenderJob.findMany;
+    const origDeleteMany = db.videoRenderJob.deleteMany;
+    const origUpdateMany = db.videoRenderJob.updateMany;
+    const origDelete = db.videoRenderJob.delete;
+    const origAutoUpdateMany = db.videoCalendarAutomation?.updateMany;
+    const origSharedDeleteMany = db.sharedLink?.deleteMany;
+
+    const deletedIdsCalls: string[][] = [];
+    const singleDeletes: string[] = [];
+    const unlinkedRenderIds: string[][] = [];
+
+    try {
+        const familyRows = [
+            {
+                id: 'job_v1',
+                userId: 'u_del',
+                projectId: 'p1',
+                parentJobId: null,
+                status: 'COMPLETED',
+                instructions: { rootJobId: 'job_v1' },
+                outputVideoKey: null,
+                outputVideoUrl: null,
+                outputThumbnailKey: null,
+                outputThumbnailUrl: null,
+                sourceBundleKey: null,
+            },
+            {
+                id: 'job_v2_failed',
+                userId: 'u_del',
+                projectId: 'p1',
+                parentJobId: 'job_v1',
+                status: 'FAILED',
+                instructions: { rootJobId: 'job_v1' },
+                outputVideoKey: null,
+                outputVideoUrl: null,
+                outputThumbnailKey: null,
+                outputThumbnailUrl: null,
+                sourceBundleKey: null,
+            },
+        ];
+
+        db.videoRenderJob.findFirst = async ({ where }: any) =>
+            familyRows.find((r) => r.id === where.id && r.userId === where.userId) ?? null;
+        db.videoRenderJob.findMany = async () => familyRows;
+        db.videoRenderJob.updateMany = async () => ({ count: 2 });
+        db.videoRenderJob.deleteMany = async ({ where }: any) => {
+            deletedIdsCalls.push(where.id.in);
+            return { count: where.id.in.length };
+        };
+        db.videoRenderJob.delete = async ({ where }: any) => {
+            singleDeletes.push(where.id);
+            return where;
+        };
+        if (db.videoCalendarAutomation) {
+            db.videoCalendarAutomation.updateMany = async ({ where }: any) => {
+                unlinkedRenderIds.push(where.renderJobId.in);
+                return { count: 1 };
+            };
+        }
+        if (db.sharedLink) {
+            db.sharedLink.deleteMany = async () => ({ count: 0 });
+        }
+
+        const res = await deleteUserRenderJob({
+            userId: 'u_del',
+            jobId: 'job_v2_failed',
+            projectId: 'p1',
+            deleteFamily: true,
+        });
+        assert.equal(res.deleted, true);
+        assert.deepEqual(res.deletedIds, ['job_v1', 'job_v2_failed']);
+        assert.deepEqual(deletedIdsCalls, [['job_v1', 'job_v2_failed']]);
+        assert.deepEqual(unlinkedRenderIds, [['job_v1', 'job_v2_failed']]);
+
+        // Single delete without deleteFamily still deletes a standalone failed job directly
+        const standaloneFailed = {
+            id: 'job_fail_single',
+            userId: 'u_del',
+            projectId: null,
+            parentJobId: null,
+            status: 'FAILED',
+            instructions: {},
+        };
+        db.videoRenderJob.findFirst = async () => standaloneFailed;
+        const singleRes = await deleteUserRenderJob({
+            userId: 'u_del',
+            jobId: 'job_fail_single',
+            projectId: 'p1',
+        });
+        assert.equal(singleRes.deleted, true);
+        assert.deepEqual(singleDeletes, ['job_fail_single']);
+    } finally {
+        db.videoRenderJob.findFirst = origFindFirst;
+        db.videoRenderJob.findMany = origFindMany;
+        db.videoRenderJob.deleteMany = origDeleteMany;
+        db.videoRenderJob.updateMany = origUpdateMany;
+        db.videoRenderJob.delete = origDelete;
+        if (db.videoCalendarAutomation && origAutoUpdateMany) {
+            db.videoCalendarAutomation.updateMany = origAutoUpdateMany;
+        }
+        if (db.sharedLink && origSharedDeleteMany) {
+            db.sharedLink.deleteMany = origSharedDeleteMany;
+        }
+    }
+});

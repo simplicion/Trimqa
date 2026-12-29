@@ -59,17 +59,19 @@ class _StudioScreenState extends ConsumerState<StudioScreen> {
                 heroTag: 'studio.speedDial.fab',
                 open: _fabOpen,
                 onToggle: () => setState(() => _fabOpen = !_fabOpen),
+                onClose: () {
+                  if (_fabOpen) setState(() => _fabOpen = false);
+                },
                 closedTooltip: 'Create in Studio',
                 openTooltip: 'Close tools',
-                showLabels: true,
+                showLabels: false,
                 items: [
                   RadialArcFabItem(
                     key: const Key('studio.fab.autoClipper'),
                     icon: Icons.movie_filter_rounded,
                     color: mutedBubble,
                     iconColor: mutedIcon,
-                    tooltip: 'Clipper (Coming Soon)',
-                    label: 'Clipper',
+                    tooltip: 'Clipper',
                     muted: true,
                     onTap: () {
                       setState(() => _fabOpen = false);
@@ -83,8 +85,7 @@ class _StudioScreenState extends ConsumerState<StudioScreen> {
                     icon: Icons.movie_edit,
                     color: mutedBubble,
                     iconColor: mutedIcon,
-                    tooltip: 'Editor (Coming Soon)',
-                    label: 'Editor',
+                    tooltip: 'Editor',
                     muted: true,
                     onTap: () {
                       setState(() => _fabOpen = false);
@@ -98,7 +99,6 @@ class _StudioScreenState extends ConsumerState<StudioScreen> {
                     icon: Icons.videocam_rounded,
                     color: AppTheme.accent,
                     tooltip: 'Shoot',
-                    label: 'Shoot',
                     onTap: () {
                       setState(() => _fabOpen = false);
                       showTeleprompterSetupSheet(context, projectId: projectId);
@@ -109,7 +109,6 @@ class _StudioScreenState extends ConsumerState<StudioScreen> {
                     icon: Icons.auto_awesome_motion_rounded,
                     color: AppTheme.primary,
                     tooltip: 'AI Studio',
-                    label: 'AI Studio',
                     onTap: () {
                       setState(() => _fabOpen = false);
                       open2dAnimationFlow(context, ref, projectId: projectId);

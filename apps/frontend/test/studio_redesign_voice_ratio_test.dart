@@ -17,6 +17,7 @@ import 'package:video_player/video_player.dart';
 class _FakeVideoAgentApi extends Fake implements VideoAgentApi {
   _FakeVideoAgentApi(this._versions);
   final List<VideoRenderVersion> _versions;
+  final List<({String jobId, String? projectId, bool deleteFamily})> deletedCalls = [];
 
   @override
   Future<({String rootJobId, String rootPrompt, int versionCount, List<VideoRenderVersion> versions})> getJobVersions(
@@ -29,6 +30,11 @@ class _FakeVideoAgentApi extends Fake implements VideoAgentApi {
         versionCount: _versions.length,
         versions: _versions,
       );
+
+  @override
+  Future<void> deleteJob(String jobId, {String? projectId, bool deleteFamily = false}) async {
+    deletedCalls.add((jobId: jobId, projectId: projectId, deleteFamily: deleteFamily));
+  }
 }
 
 class _FakeVideoPlayerController extends Fake implements VideoPlayerController {
@@ -301,7 +307,7 @@ void main() {
       expect(find.byType(VideoVersionsSheet), findsOneWidget);
     });
 
-    testWidgets('StudioScreen reveals Shoot, AI Studio, Editor, Clipper from radial floating + without COMING SOON badges',
+    testWidgets('StudioScreen reveals icon-only radial tools closely hugging + with no text labels',
         (tester) async {
       await tester.pumpWidget(
         ProviderScope(
@@ -319,26 +325,84 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      // Static boxes are hidden initially
-      expect(find.text('Shoot'), findsNothing);
-      expect(find.text('AI Studio'), findsNothing);
       expect(find.byKey(const Key('studio.fabPlus')), findsOneWidget);
+      expect(find.byKey(const Key('studio.fab.ai2d')), findsNothing);
 
-      // Tapping floating + reveals all 4 radial tools with concise names & no subtitles/badges
+      // Tapping floating + reveals all 4 circular icon-only buttons hugging the + button
       await tester.tap(find.byKey(const Key('studio.fabPlus')));
       await tester.pumpAndSettle();
       expect(find.byKey(const Key('studio.fab.ai2d')), findsOneWidget);
       expect(find.byKey(const Key('studio.fab.shoot')), findsOneWidget);
       expect(find.byKey(const Key('studio.fab.videoEditor')), findsOneWidget);
       expect(find.byKey(const Key('studio.fab.autoClipper')), findsOneWidget);
-      expect(find.text('Shoot'), findsOneWidget);
-      expect(find.text('AI Studio'), findsOneWidget);
-      expect(find.text('Editor'), findsOneWidget);
-      expect(find.text('Clipper'), findsOneWidget);
+      // Icon-only: no text labels or COMING SOON badges rendered underneath
+      expect(find.text('Shoot'), findsNothing);
+      expect(find.text('AI Studio'), findsNothing);
+      expect(find.text('Editor'), findsNothing);
+      expect(find.text('Clipper'), findsNothing);
       expect(find.text('AI 2D Studio'), findsNothing);
-      expect(find.text('Video Editor'), findsNothing);
-      expect(find.text('Auto Clipper'), findsNothing);
       expect(find.text('COMING SOON'), findsNothing);
+
+      final mainCenter = tester.getCenter(find.byKey(const Key('studio.fabPlus')));
+      for (final keyStr in [
+        'studio.fab.ai2d',
+        'studio.fab.shoot',
+        'studio.fab.videoEditor',
+        'studio.fab.autoClipper',
+      ]) {
+        final itemCenter = tester.getCenter(find.byKey(Key(keyStr)));
+        final dist = (itemCenter - mainCenter).distance;
+        expect(dist, lessThanOrEqualTo(96.0));
+      }
+    });
+
+    testWidgets('Tapping Delete Video on a failed Studio card confirms and permanently deletes via API without disposed ref error',
+        (tester) async {
+      final fakeApi = _FakeVideoAgentApi(const []);
+      final failedJob = VideoRenderJob(
+        id: 'fail_del_1',
+        projectId: 'p1',
+        provider: VideoAgentProvider.antigravity,
+        prompt: 'Broken Clip To Delete',
+        status: 'FAILED',
+        progressPercent: 40,
+        errorMessage: 'Sandbox failed',
+        queuedAt: DateTime.now(),
+      );
+
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            activeVideoAgentProjectIdProvider.overrideWithValue('p1'),
+            videoAgentApiProvider.overrideWithValue(fakeApi),
+            videoRenderJobsProvider.overrideWith((_) async => [failedJob]),
+          ],
+          child: MaterialApp(
+            theme: AppTheme.darkTheme,
+            home: const Scaffold(
+              body: SingleChildScrollView(child: RenderJobsSection()),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byKey(const Key('studio.renderCard.fail_del_1')));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('studioVideoActions.delete')), findsOneWidget);
+
+      await tester.tap(find.byKey(const Key('studioVideoActions.delete')));
+      await tester.pumpAndSettle();
+      expect(find.text('Delete video?'), findsOneWidget);
+
+      await tester.tap(find.text('Delete').last);
+      await tester.pumpAndSettle();
+
+      expect(fakeApi.deletedCalls, hasLength(1));
+      expect(fakeApi.deletedCalls.first.jobId, 'fail_del_1');
+      expect(fakeApi.deletedCalls.first.projectId, 'p1');
+      expect(fakeApi.deletedCalls.first.deleteFamily, isTrue);
+      expect(find.text('Broken Clip To Delete'), findsNothing);
     });
 
     testWidgets('Studio renders 3 cards per row in 9:16 ratio without Ready tag, Play overlay, Watch Video, or 3-dot, and places History below Search',
@@ -403,13 +467,31 @@ void main() {
       );
       expect(thumbSize.width / thumbSize.height, closeTo(9 / 16, 0.03));
 
+      // Full-bleed 9:16 card (zero extra black footer below thumbnail)
+      expect(r1.height, closeTo(thumbSize.height + 2.0, 3.0));
+
       // Card chrome removed: no Ready badge, no Play overlay icon, no Watch Video button, no 3-dot icon
       expect(find.text('Ready to watch'), findsNothing);
       expect(find.text('Watch Video'), findsNothing);
       expect(find.byIcon(Icons.play_arrow_rounded), findsNothing);
       expect(find.byIcon(Icons.more_horiz_rounded), findsNothing);
       expect(find.byIcon(Icons.more_vert_rounded), findsNothing);
+
+      // Top-left small readable created date | time + provider below it
+      final createdWidget = tester.widget<Text>(find.byKey(const Key('studio.renderCard.created.done_1')));
+      expect(createdWidget.data, contains('|'));
+      final createdRect = tester.getRect(find.byKey(const Key('studio.renderCard.created.done_1')));
+      final providerRect = tester.getRect(find.byKey(const Key('studio.renderCard.provider.done_1')));
+      expect(createdRect.top - r1.top, lessThan(20));
+      expect(providerRect.top, greaterThan(createdRect.top));
       expect(find.text('Kilo Code'), findsNWidgets(3));
+
+      // Single-line truncated title in bottom shadow
+      final titleFinder = find.byKey(const Key('studio.renderCard.title.done_1'));
+      final titleWidget = tester.widget<Text>(titleFinder);
+      expect(titleWidget.maxLines, 1);
+      expect(titleWidget.overflow, TextOverflow.ellipsis);
+      expect(tester.getRect(titleFinder).bottom, greaterThan(r1.center.dy));
 
       // Tap card -> opens main StudioVideoActionsSheet with Watch, Revise, Versions, Share, Delete
       await tester.tap(find.byKey(const Key('studio.renderCard.done_1')));

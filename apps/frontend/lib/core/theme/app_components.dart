@@ -1,9 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 
-import 'app_decorations.dart';
 import 'app_theme.dart';
-import 'app_tokens.dart';
 
 /// Compact inline info button (`i`) placed alongside section headers.
 /// Deep-links directly to `/more-info?topic=<topicId>` for full documentation.

@@ -44,6 +44,11 @@ function fakeDb(seed: { projects: any[]; accounts?: any[] }) {
             for (const r of tables[name]) if (matches(r, a.where)) { Object.assign(r, clone(a.data)); count++; }
             return { count };
         },
+        deleteMany: async (a: any) => {
+            const before = tables[name].length;
+            tables[name] = tables[name].filter((r) => !matches(r, a.where));
+            return { count: before - tables[name].length };
+        },
     });
     return { tables, db: Object.fromEntries(Object.keys(tables).map((k) => [k, model(k)])) };
 }
@@ -592,6 +597,17 @@ test('1 calendar per project + extend strictly after last scheduled piece date',
     assert.equal(cal.status, 'active');
     assert.equal(cal.totalPieces, 14);
     assert.equal(env.tables.calendarContentPiece.filter((p) => p.calendarId === calendarId).length, 14);
+
+    // Regenerating the same calendar via replaceCalendarId replaces its pieces cleanly on the same calendarId
+    const repRes = await start(env.service, { days: 7, startDate: '2026-11-01', replaceCalendarId: calendarId, name: 'Fresh Sprint' });
+    assert.equal(repRes.calendarId, calendarId);
+    await Promise.all(env.jobs);
+
+    const updatedCal = env.tables.contentCalendar.find((c) => c.id === calendarId);
+    assert.equal(updatedCal.status, 'active');
+    assert.equal(updatedCal.name, 'Fresh Sprint');
+    assert.equal(updatedCal.totalPieces, 7);
+    assert.equal(env.tables.calendarContentPiece.filter((p) => p.calendarId === calendarId).length, 7);
 });
 
 test('generates calendar cleanly even with 0 connected social accounts and no targetPlatforms on brand', async () => {

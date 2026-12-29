@@ -1,7 +1,6 @@
 import 'package:flutter/material.dart';
 
 import 'app_theme.dart';
-import 'app_tokens.dart';
 
 /// Centralized container, surface, pill, and sheet decorations.
 /// Feature screens should compose these helpers rather than declaring ad-hoc inline BoxDecorations.

@@ -266,12 +266,26 @@ class _HomeUpcomingCalendarState extends ConsumerState<HomeUpcomingCalendar> {
       calendar: fullCal,
       initialSelectedIds: _selectedPieceIds,
       automationByPieceId: overview?.byPieceId ?? const {},
+      onSelectionChanged: (nextIds) {
+        if (!mounted) return;
+        setState(() {
+          _selectedPieceIds
+            ..clear()
+            ..addAll(nextIds);
+          if (_selectedPieceIds.isEmpty) {
+            _selectDatesMode = false;
+          }
+        });
+      },
     );
     if (!mounted || result == null) return;
     setState(() {
       _selectedPieceIds
         ..clear()
         ..addAll(result.selectedIds);
+      if (_selectedPieceIds.isEmpty) {
+        _selectDatesMode = false;
+      }
     });
     if (result.action == BulkSelectionAction.automate) {
       await _openAiAutomationSheet(fullCal, overview, result.selectedIds);
@@ -290,7 +304,195 @@ class _HomeUpcomingCalendarState extends ConsumerState<HomeUpcomingCalendar> {
       } else {
         _selectedPieceIds.addAll(ids);
       }
+      if (_selectedPieceIds.isEmpty) {
+        _selectDatesMode = false;
+      }
     });
+  }
+
+  ({int planned, int scheduled, int reels, int carousels, int textPosts}) _calendarStats(
+    ContentCalendar? c,
+    List<SocialPost> loadedPosts,
+  ) {
+    final planned = c == null ? 0 : (c.totalPieces > 0 ? c.totalPieces : c.pieces.length);
+    final seenScheduled = <String>{};
+    for (final p in [...widget.dashboardUpcoming, ...loadedPosts]) {
+      if (p.status == PostStatus.scheduled) seenScheduled.add(p.id);
+    }
+    var reels = c?.reelsCount ?? 0;
+    var carousels = c?.carouselsCount ?? 0;
+    var textPosts = c?.postsCount ?? 0;
+    if (c != null && (reels + carousels + textPosts) == 0 && c.pieces.isNotEmpty) {
+      for (final p in c.pieces) {
+        final ct = p.contentType.toLowerCase();
+        if (ct.contains('carousel')) {
+          carousels++;
+        } else if (ct.contains('reel') || ct.contains('video') || ct.contains('short')) {
+          reels++;
+        } else {
+          textPosts++;
+        }
+      }
+    }
+    return (
+      planned: planned,
+      scheduled: seenScheduled.length,
+      reels: reels,
+      carousels: carousels,
+      textPosts: textPosts,
+    );
+  }
+
+  Future<void> _openCalendarOptionsSheet(
+    BuildContext context,
+    ContentCalendar? activeCalendar,
+    CalendarAutomationOverview? autoOverview,
+    ({int planned, int scheduled, int reels, int carousels, int textPosts}) stats,
+  ) async {
+    await showModalBottomSheet<void>(
+      context: context,
+      useRootNavigator: true,
+      isScrollControlled: true,
+      useSafeArea: true,
+      backgroundColor: AppTheme.surfaceElevated,
+      shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(22))),
+      builder: (sheetCtx) => SafeArea(
+        top: false,
+        child: Padding(
+          key: const Key('homeCalendar.optionsSheet'),
+          padding: const EdgeInsets.fromLTRB(16, 10, 16, 20),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              const Center(child: AppSheetGrabHandle()),
+              const SizedBox(height: 12),
+              Row(
+                children: [
+                  Icon(Icons.calendar_month_rounded, color: AppTheme.primary, size: 22),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        const Text(
+                          'Content Calendar',
+                          style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800),
+                        ),
+                        if (activeCalendar != null)
+                          AuditMicroLine(
+                            showIcon: false,
+                            padding: const EdgeInsets.only(top: 2),
+                            fontSize: 10.5,
+                            text: buildAuditSummary(
+                              createdAt: activeCalendar.createdAt,
+                              updatedAt: activeCalendar.updatedAt,
+                              createdVerb: 'Created',
+                              updatedVerb: 'Updated',
+                            ),
+                          ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+              if (activeCalendar != null) ...[
+                const SizedBox(height: 12),
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                  decoration: BoxDecoration(
+                    color: AppTheme.surface,
+                    borderRadius: BorderRadius.circular(12),
+                    border: Border.all(color: AppTheme.border),
+                  ),
+                  child: Wrap(
+                    spacing: 14,
+                    runSpacing: 6,
+                    children: [
+                      Text(
+                        'Plan: ${stats.planned}',
+                        style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: AppTheme.textPrimary),
+                      ),
+                      Text(
+                        'Scheduled: ${stats.scheduled}',
+                        style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: AppTheme.primary),
+                      ),
+                      Text(
+                        'Reels: ${stats.reels}',
+                        style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: AppTheme.error),
+                      ),
+                      Text(
+                        'Carousels: ${stats.carousels}',
+                        style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: AppTheme.success),
+                      ),
+                      Text(
+                        'Text Posts: ${stats.textPosts}',
+                        style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: AppTheme.textSecondary),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+              const SizedBox(height: 10),
+              ListTile(
+                key: const Key('homeCalendar.action.regenerate'),
+                shape: RoundedRectangleBorder(borderRadius: AppRadius.mdAll),
+                leading: Icon(Icons.auto_awesome_rounded, color: AppTheme.primary),
+                title: Text(activeCalendar == null ? 'Generate calendar' : 'Regenerate calendar'),
+                subtitle: Text(
+                  activeCalendar == null
+                      ? 'Create a multi-day AI content calendar'
+                      : 'Replace current sprint with a fresh calendar',
+                  style: const TextStyle(fontSize: 11.5),
+                ),
+                onTap: () {
+                  Navigator.pop(sheetCtx);
+                  context.push(
+                    '/planner/new',
+                    extra: activeCalendar != null ? {'replaceFrom': activeCalendar} : null,
+                  );
+                },
+              ),
+              if (activeCalendar != null)
+                ListTile(
+                  key: const Key('homeCalendar.action.extend'),
+                  shape: RoundedRectangleBorder(borderRadius: AppRadius.mdAll),
+                  leading: Icon(Icons.calendar_view_week_rounded, color: AppTheme.accent),
+                  title: const Text('Extend calendar'),
+                  subtitle: const Text('Generate more days after the last scheduled date', style: TextStyle(fontSize: 11.5)),
+                  onTap: () {
+                    Navigator.pop(sheetCtx);
+                    context.push('/planner/new', extra: activeCalendar);
+                  },
+                ),
+              if (activeCalendar != null && autoOverview != null)
+                ListTile(
+                  key: const Key('homeCalendar.action.overview'),
+                  shape: RoundedRectangleBorder(borderRadius: AppRadius.mdAll),
+                  leading: Icon(Icons.bolt_rounded, color: AppTheme.success),
+                  title: const Text('Automation overview'),
+                  subtitle: const Text('Review active AI Auto Post runs & retries', style: TextStyle(fontSize: 11.5)),
+                  onTap: () async {
+                    Navigator.pop(sheetCtx);
+                    await showCalendarAutomationOverviewSheet(context, activeCalendar, autoOverview);
+                  },
+                ),
+              if (activeCalendar != null)
+                ListTile(
+                  key: const Key('homeCalendar.action.delete'),
+                  shape: RoundedRectangleBorder(borderRadius: AppRadius.mdAll),
+                  leading: Icon(Icons.delete_outline_rounded, color: AppTheme.error),
+                  title: Text('Delete calendar', style: TextStyle(color: AppTheme.error)),
+                  onTap: () async {
+                    Navigator.pop(sheetCtx);
+                    await _deleteCalendar(activeCalendar);
+                  },
+                ),
+            ],
+          ),
+        ),
+      ),
+    );
   }
 
   @override
@@ -321,6 +523,7 @@ class _HomeUpcomingCalendarState extends ConsumerState<HomeUpcomingCalendar> {
       ..sort((a, b) => a.scheduledFor!.compareTo(b.scheduledFor!));
     final clashes = findCannibalization(inMonth);
     final upcoming = _mergeUpcoming(loadedPosts);
+    final calStats = _calendarStats(activeCalendar, loadedPosts);
 
     final activeAutomations = (autoOverview?.automations ?? const <VideoCalendarAutomation>[])
         .where((a) => a.enabled && a.status != 'DISABLED')
@@ -335,19 +538,13 @@ class _HomeUpcomingCalendarState extends ConsumerState<HomeUpcomingCalendar> {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              // 1. Unified Header: Icon + Content Calendar + subtitle + 3-dot menu (NO + button)
+              // 1. Unified Header: Clean Icon + Content Calendar + Plan/Schedule counters + 3-dot sheet
               Padding(
                 padding: const EdgeInsets.symmetric(horizontal: 4),
                 child: Row(
-                  crossAxisAlignment: CrossAxisAlignment.start,
+                  crossAxisAlignment: CrossAxisAlignment.center,
                   children: [
-                    Container(
-                      width: 34,
-                      height: 34,
-                      margin: const EdgeInsets.only(top: 1),
-                      decoration: AppDecorations.iconBadge(AppTheme.primary, radius: 10),
-                      child: Icon(Icons.calendar_month_rounded, color: AppTheme.primary, size: 19),
-                    ),
+                    Icon(Icons.calendar_month_rounded, color: AppTheme.primary, size: 22),
                     const SizedBox(width: 10),
                     Expanded(
                       child: Column(
@@ -365,58 +562,25 @@ class _HomeUpcomingCalendarState extends ConsumerState<HomeUpcomingCalendar> {
                           ),
                           const SizedBox(height: 1),
                           Text(
-                            'Upcoming & planned content',
+                            'Plan ${calStats.planned} · Scheduled ${calStats.scheduled}',
+                            key: const Key('homeCalendar.countsSummary'),
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
-                            style: TextStyle(fontSize: 11.5, color: AppTheme.textMuted),
+                            style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w600, color: AppTheme.textSecondary),
                           ),
-                          if (activeCalendar != null) ...[
-                            AuditMicroLine(
-                              showIcon: false,
-                              padding: const EdgeInsets.only(top: 3),
-                              fontSize: 10,
-                              text: [
-                                if (activeCalendar.totalPieces > 0) '${activeCalendar.totalPieces} pieces',
-                                ?buildAuditSummary(
-                                  createdAt: activeCalendar.createdAt,
-                                  updatedAt: activeCalendar.updatedAt,
-                                  createdVerb: 'Created',
-                                  updatedVerb: 'Updated',
-                                ),
-                              ].join(' · '),
-                            ),
-                          ],
                         ],
                       ),
                     ),
-                    PopupMenuButton<String>(
+                    IconButton(
                       key: const Key('homeCalendar.menu'),
-                      color: AppTheme.surfaceElevated,
                       icon: Icon(Icons.more_vert_rounded, color: AppTheme.textSecondary, size: 20),
                       tooltip: 'Calendar options',
-                      onSelected: (v) async {
-                        if (v == 'generate') {
-                          context.push('/planner/new');
-                        } else if (v == 'extend' && activeCalendar != null) {
-                          context.push('/planner/new', extra: activeCalendar);
-                        } else if (v == 'overview' && activeCalendar != null && autoOverview != null) {
-                          await showCalendarAutomationOverviewSheet(context, activeCalendar, autoOverview);
-                        } else if (v == 'delete' && activeCalendar != null) {
-                          await _deleteCalendar(activeCalendar);
-                        }
-                      },
-                      itemBuilder: (_) => [
-                        const PopupMenuItem(value: 'generate', child: Text('Generate new calendar')),
-                        if (activeCalendar != null)
-                          const PopupMenuItem(value: 'extend', child: Text('Extend for next period')),
-                        if (activeCalendar != null && autoOverview != null)
-                          const PopupMenuItem(value: 'overview', child: Text('Automation overview')),
-                        if (activeCalendar != null)
-                          PopupMenuItem(
-                            value: 'delete',
-                            child: Text('Delete calendar', style: TextStyle(color: AppTheme.error)),
-                          ),
-                      ],
+                      onPressed: () => _openCalendarOptionsSheet(
+                        context,
+                        activeCalendar,
+                        autoOverview,
+                        calStats,
+                      ),
                     ),
                   ],
                 ),
@@ -542,11 +706,15 @@ class _HomeUpcomingCalendarState extends ConsumerState<HomeUpcomingCalendar> {
                         showInfo(context, 'No planned calendar items on ${fmtDate(date)}');
                         return;
                       }
+                      final ids = dayPieces.where((p) => p.id.isNotEmpty).map((p) => p.id).toList();
+                      final allSelected = _selectDatesMode && ids.isNotEmpty && ids.every(_selectedPieceIds.contains);
+                      if (allSelected) {
+                        _toggleDayPieces(dayPieces);
+                        return;
+                      }
                       setState(() {
                         _selectDatesMode = true;
-                        for (final p in dayPieces) {
-                          if (p.id.isNotEmpty) _selectedPieceIds.add(p.id);
-                        }
+                        _selectedPieceIds.addAll(ids);
                       });
                     },
                   );
@@ -689,19 +857,24 @@ class _HomeUpcomingCalendarState extends ConsumerState<HomeUpcomingCalendar> {
       final selectedCount = activeCalendar.pieces.where((p) => _selectedPieceIds.contains(p.id)).length;
       return Container(
         key: const Key('homeCalendar.selectionBar'),
-        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+        padding: const EdgeInsets.fromLTRB(8, 5, 6, 5),
         decoration: BoxDecoration(
-          color: kCalendarAiBlue.withValues(alpha: 0.12),
-          borderRadius: BorderRadius.circular(11),
-          border: Border.all(color: kCalendarAiBlue.withValues(alpha: 0.4)),
+          gradient: LinearGradient(
+            colors: [
+              kCalendarAiBlue.withValues(alpha: 0.16),
+              AppTheme.primary.withValues(alpha: 0.10),
+            ],
+          ),
+          borderRadius: BorderRadius.circular(12),
+          border: Border.all(color: kCalendarAiBlue.withValues(alpha: 0.42)),
         ),
         child: Row(
           children: [
-            const Icon(Icons.auto_awesome_rounded, size: 15, color: kCalendarAiBlue),
+            const Icon(Icons.auto_awesome_rounded, size: 14, color: kCalendarAiBlue),
             const SizedBox(width: 6),
             Expanded(
               child: Text(
-                selectedCount == 0 ? 'Hold or tap dates' : '$selectedCount selected',
+                selectedCount == 0 ? 'Hold dates to select' : '$selectedCount selected',
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
                 style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700, color: AppTheme.textPrimary),
@@ -714,6 +887,7 @@ class _HomeUpcomingCalendarState extends ConsumerState<HomeUpcomingCalendar> {
                 minimumSize: Size.zero,
                 tapTargetSize: MaterialTapTargetSize.shrinkWrap,
                 padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 4),
+                foregroundColor: kCalendarAiBlue,
               ),
               onPressed: () {
                 setState(() {
@@ -723,41 +897,71 @@ class _HomeUpcomingCalendarState extends ConsumerState<HomeUpcomingCalendar> {
                 });
                 _openSelectionManagerSheet(activeCalendar, autoOverview);
               },
-              child: const Text('All', style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700)),
+              child: const Text('All', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700)),
             ),
             if (selectedCount > 0) ...[
               const SizedBox(width: 3),
-              FilledButton(
-                key: const Key('homeCalendar.manageSelectionBtn'),
-                style: FilledButton.styleFrom(
-                  backgroundColor: kCalendarAiBlue,
-                  foregroundColor: Colors.white,
-                  visualDensity: VisualDensity.compact,
-                  minimumSize: Size.zero,
-                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
+              Material(
+                color: Colors.transparent,
+                borderRadius: BorderRadius.circular(9),
+                child: InkWell(
+                  key: const Key('homeCalendar.manageSelectionBtn'),
+                  borderRadius: BorderRadius.circular(9),
+                  onTap: () => _openSelectionManagerSheet(activeCalendar, autoOverview),
+                  child: Ink(
+                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
+                    decoration: BoxDecoration(
+                      gradient: const LinearGradient(
+                        colors: [Color(0xFF3B82F6), Color(0xFF6366F1)],
+                        begin: Alignment.topLeft,
+                        end: Alignment.bottomRight,
+                      ),
+                      borderRadius: BorderRadius.circular(9),
+                      boxShadow: [
+                        BoxShadow(
+                          color: kCalendarAiBlue.withValues(alpha: 0.35),
+                          blurRadius: 6,
+                          offset: const Offset(0, 2),
+                        ),
+                      ],
+                    ),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        const Icon(Icons.tune_rounded, size: 12, color: Colors.white),
+                        const SizedBox(width: 3),
+                        Text(
+                          'Actions ($selectedCount)',
+                          style: const TextStyle(
+                            fontSize: 11,
+                            fontWeight: FontWeight.w700,
+                            color: Colors.white,
+                            letterSpacing: 0.1,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
                 ),
-                onPressed: () => _openSelectionManagerSheet(activeCalendar, autoOverview),
-                child: Text('Actions ($selectedCount)', style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w700)),
               ),
             ],
-            const SizedBox(width: 2),
-            IconButton(
+            const SizedBox(width: 3),
+            InkWell(
               key: const Key('homeCalendar.exitSelectionBtn'),
-              visualDensity: VisualDensity.compact,
-              style: IconButton.styleFrom(
-                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                minimumSize: const Size(26, 26),
-                padding: EdgeInsets.zero,
-              ),
-              padding: EdgeInsets.zero,
-              constraints: const BoxConstraints(minWidth: 26, minHeight: 26),
-              tooltip: 'Done selecting',
-              icon: Icon(Icons.close_rounded, size: 16, color: AppTheme.textSecondary),
-              onPressed: () => setState(() {
+              borderRadius: BorderRadius.circular(999),
+              onTap: () => setState(() {
                 _selectDatesMode = false;
                 _selectedPieceIds.clear();
               }),
+              child: Container(
+                width: 24,
+                height: 24,
+                decoration: BoxDecoration(
+                  color: AppTheme.surfaceElevated.withValues(alpha: 0.7),
+                  shape: BoxShape.circle,
+                ),
+                child: Icon(Icons.close_rounded, size: 13.5, color: AppTheme.textSecondary),
+              ),
             ),
           ],
         ),

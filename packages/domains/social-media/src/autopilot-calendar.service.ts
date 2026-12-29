@@ -176,6 +176,7 @@ export interface StartAutopilotBody {
     fallbackToBuiltin?: unknown;
     aiProvider?: unknown;
     extendCalendarId?: unknown;
+    replaceCalendarId?: unknown;
 }
 
 const TREND_LAB_CALENDAR_NAME = 'Trend Lab';
@@ -267,7 +268,12 @@ export class AutopilotCalendarService {
         if (live) throw new AutopilotError('CONFLICT', 'An autopilot calendar is already being generated for this project', { jobId: asObject(live.metadata).autopilotJobId, calendarId: live.id });
 
         const extendCalendarId = typeof body.extendCalendarId === 'string' && body.extendCalendarId.trim() ? body.extendCalendarId.trim() : undefined;
+        const replaceCalendarId = typeof body.replaceCalendarId === 'string' && body.replaceCalendarId.trim() ? body.replaceCalendarId.trim() : undefined;
+        if (extendCalendarId && replaceCalendarId) {
+            throw new AutopilotError('INVALID_INPUT', 'Cannot pass both extendCalendarId and replaceCalendarId');
+        }
         let extendTarget: any = null;
+        let replaceTarget: any = null;
         if (extendCalendarId) {
             extendTarget = await db.contentCalendar.findFirst({ where: { id: extendCalendarId, userId, projectId } });
             if (!extendTarget) throw new AutopilotError('NOT_FOUND', 'Calendar to extend was not found in this project');
@@ -289,6 +295,9 @@ export class AutopilotCalendarService {
                     );
                 }
             }
+        } else if (replaceCalendarId) {
+            replaceTarget = await db.contentCalendar.findFirst({ where: { id: replaceCalendarId, userId, projectId } });
+            if (!replaceTarget) throw new AutopilotError('NOT_FOUND', 'Calendar to regenerate was not found in this project');
         } else {
             const existingUserCal = projectCalendars.find((c: any) => isUserContentCalendar(c));
             if (existingUserCal) {
@@ -326,6 +335,7 @@ export class AutopilotCalendarService {
             days, startDate, timezone, platforms, goals, createDrafts: body.createDrafts === true,
             name: campaignName, structureDirectives, referenceInspirations, contentMix, targetReelDurationSec, carouselSlideCount,
             ...(extendCalendarId ? { extendCalendarId } : {}),
+            ...(replaceCalendarId ? { replaceCalendarId } : {}),
         };
         const endDate = new Date(Date.parse(`${startDate}T00:00:00Z`) + (days - 1) * 86_400_000);
 
@@ -338,6 +348,12 @@ export class AutopilotCalendarService {
             prevReelsCount: number;
             prevCarouselsCount: number;
             prevPostsCount: number;
+            newEndDate: Date;
+        } | undefined;
+        let replacingFrom: {
+            prevStatus: string;
+            newName: string;
+            newStartDate: Date;
             newEndDate: Date;
         } | undefined;
 
@@ -369,6 +385,29 @@ export class AutopilotCalendarService {
                 where: { id: calendarId, userId },
                 data: { status: 'processing', metadata },
             });
+        } else if (replaceTarget) {
+            calendarId = replaceTarget.id;
+            const prevMeta = asObject(replaceTarget.metadata);
+            replacingFrom = {
+                prevStatus: String(replaceTarget.status || 'active'),
+                newName: campaignName || String(replaceTarget.name || `${project.name || 'Brand'} autopilot · ${days} days from ${startDate}`),
+                newStartDate: new Date(`${startDate}T00:00:00Z`),
+                newEndDate: endDate,
+            };
+            metadata = {
+                ...prevMeta,
+                projectId,
+                userId,
+                platforms,
+                timezone,
+                generator: 'autopilot',
+                autopilotJobId: jobId,
+                autopilot: { jobId, status: 'queued', stage: 'queued', progress: 0, request, startedAt: nowIso, heartbeatAt: nowIso, provider: llm.provider, isRegeneration: true },
+            };
+            await db.contentCalendar.updateMany({
+                where: { id: calendarId, userId },
+                data: { status: 'processing', metadata },
+            });
         } else {
             metadata = {
                 projectId,
@@ -395,8 +434,8 @@ export class AutopilotCalendarService {
             calendarId = calendar.id;
         }
 
-        this.deps.schedule(() => this.runJob({ userId, projectId, calendarId, metadata, llm, brand, project, request, extendingFrom }));
-        this.deps.log('autopilot_queued', { userId, projectId, jobId, calendarId, days, platforms, extended: Boolean(extendTarget) });
+        this.deps.schedule(() => this.runJob({ userId, projectId, calendarId, metadata, llm, brand, project, request, extendingFrom, replacingFrom }));
+        this.deps.log('autopilot_queued', { userId, projectId, jobId, calendarId, days, platforms, extended: Boolean(extendTarget), regenerated: Boolean(replaceTarget) });
         return { jobId, calendarId, status: 'queued' as const };
     }
 
@@ -412,6 +451,12 @@ export class AutopilotCalendarService {
             prevReelsCount: number;
             prevCarouselsCount: number;
             prevPostsCount: number;
+            newEndDate: Date;
+        };
+        replacingFrom?: {
+            prevStatus: string;
+            newName: string;
+            newStartDate: Date;
             newEndDate: Date;
         };
     }): Promise<void> {
@@ -485,6 +530,16 @@ export class AutopilotCalendarService {
             auto.stage = 'saving'; auto.progress = 92;
             await persist();
 
+            const rep = ctx.replacingFrom;
+            if (rep) {
+                if (typeof db.videoCalendarAutomation?.deleteMany === 'function') {
+                    await db.videoCalendarAutomation.deleteMany({ where: { calendarId, userId } }).catch(() => null);
+                }
+                if (typeof db.calendarContentPiece?.deleteMany === 'function') {
+                    await db.calendarContentPiece.deleteMany({ where: { calendarId, userId } });
+                }
+            }
+
             const rows = result.pieces.map((p) => pieceToRow(p, calendarId, userId));
             try {
                 await db.calendarContentPiece.createMany({ data: rows });
@@ -518,13 +573,14 @@ export class AutopilotCalendarService {
             await persist({
                 status: 'active',
                 ...(ext ? { endDate: ext.newEndDate } : {}),
+                ...(rep ? { name: rep.newName, startDate: rep.newStartDate, endDate: rep.newEndDate } : {}),
                 totalPieces: (ext?.prevTotalPieces ?? 0) + result.pieces.length,
                 reelsCount: (ext?.prevReelsCount ?? 0) + count('reel'),
                 carouselsCount: (ext?.prevCarouselsCount ?? 0) + count('carousel'),
                 postsCount: (ext?.prevPostsCount ?? 0) + count('static') + count('text'),
                 contentPillars: result.strategy.pillars.map((p) => p.name),
             });
-            this.deps.log('autopilot_completed', { userId, calendarId, jobId: auto.jobId, pieces: result.pieces.length, usage: result.usage, extended: Boolean(ext) });
+            this.deps.log('autopilot_completed', { userId, calendarId, jobId: auto.jobId, pieces: result.pieces.length, usage: result.usage, extended: Boolean(ext), regenerated: Boolean(rep) });
             events.emit('ToolCompleted', { tool: 'persist', final: true, pieces: result.pieces.length, draftsCreated });
             await events.flush();
             await dispatchSocialNotification({
@@ -532,7 +588,7 @@ export class AutopilotCalendarService {
                 projectId: ctx.projectId,
                 type: 'calendar_ready',
                 category: 'calendarAndPosts',
-                title: ext ? 'Content Calendar Extended' : 'Your AI Content Calendar Is Ready',
+                title: rep ? 'Content Calendar Regenerated' : ext ? 'Content Calendar Extended' : 'Your AI Content Calendar Is Ready',
                 message: `${result.pieces.length} new content pieces planned and scheduled cleanly. Tap to open your calendar.`,
                 route: `/planner/${calendarId}`,
                 link: `workspace180://planner/${calendarId}`,
@@ -546,7 +602,15 @@ export class AutopilotCalendarService {
             this.deps.log('autopilot_failed', { userId, calendarId, jobId: auto.jobId, code, message: auto.error.message });
             events.emit('AgentFailed', { agent: 'autopilot', code, message: String(auto.error.message).slice(0, 300) });
             await events.flush();
-            try { await persist({ status: ctx.extendingFrom ? (ctx.extendingFrom.prevStatus || 'active') : 'failed' }); } catch (e: any) { console.error('[autopilot] could not persist failure', e?.message); }
+            try {
+                await persist({
+                    status: ctx.extendingFrom
+                        ? (ctx.extendingFrom.prevStatus || 'active')
+                        : ctx.replacingFrom
+                            ? (ctx.replacingFrom.prevStatus || 'active')
+                            : 'failed',
+                });
+            } catch (e: any) { console.error('[autopilot] could not persist failure', e?.message); }
             await dispatchSocialNotification({
                 userId,
                 projectId: ctx.projectId,

@@ -214,14 +214,38 @@ void main() {
     expect(find.byKey(const Key('library.urlJobBanner.job_live_1')), findsOneWidget);
     expect(find.text('Downloading from URL...'), findsOneWidget);
 
-    final folderSelect = find.byKey(const Key('library.folders.selectBtn'));
-    final itemSelect = find.byKey(const Key('library.items.selectBtn'));
-    expect(folderSelect, findsOneWidget);
-    expect(itemSelect, findsOneWidget);
+    // Inline Select pills were moved into long-press action sheets
+    expect(find.byKey(const Key('library.folders.selectBtn')), findsNothing);
+    expect(find.byKey(const Key('library.items.selectBtn')), findsNothing);
 
-    // Verify Select pill height matches 26px crisp alignment
-    expect(tester.getSize(folderSelect).height, 26);
-    expect(tester.getSize(itemSelect).height, 26);
+    // Compact filter dropdown sits beside Cloud Library storage bar
+    final filterDropdown = find.byKey(const Key('library.filterDropdown'));
+    expect(filterDropdown, findsOneWidget);
+    expect(tester.getRect(filterDropdown).top, lessThan(220));
+
+    await tester.tap(filterDropdown);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Scripts').last);
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.text('Hook Script').first);
+    expect(find.text('Hook Script'), findsOneWidget);
+
+    // Reset filter to All
+    await tester.ensureVisible(filterDropdown);
+    await tester.tap(filterDropdown);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('All').last);
+    await tester.pumpAndSettle();
+
+    // Long-press reveals Select option inside action sheet and triggers selection mode
+    await tester.ensureVisible(find.text('Hook Script').first);
+    await tester.longPress(find.text('Hook Script').first);
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('library.sheet.select')), findsOneWidget);
+    await tester.tap(find.byKey(const Key('library.sheet.select')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('library.items.selectAllBtn')), findsOneWidget);
+    expect(find.byKey(const Key('library.items.doneBtn')), findsOneWidget);
   });
 
   testWidgets('VaultItem shows raw -> optimized MB savings once compressed', (tester) async {

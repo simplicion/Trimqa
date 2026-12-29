@@ -1,6 +1,7 @@
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
+import 'package:go_router/go_router.dart';
 
 import '../theme/app_theme.dart';
 
@@ -30,8 +31,8 @@ class RadialArcFabItem {
 }
 
 /// Shared curved-arc expandable floating action button matching the Dashboard radial menu.
-/// Renders circular icon bubbles fanning around the main `+` button (`x` when open), with
-/// optional compact single-line labels underneath each bubble.
+/// Hugs tightly around the main `+` button (`×` when open), fans out with a staggered
+/// spring pop, and auto-collapses whenever navigating away, switching tabs, or backgrounding.
 class RadialArcFab extends StatefulWidget {
   const RadialArcFab({
     super.key,
@@ -40,6 +41,7 @@ class RadialArcFab extends StatefulWidget {
     this.heroTag = 'radial.arc.fab',
     this.open,
     this.onToggle,
+    this.onClose,
     this.closedIcon = Icons.add_rounded,
     this.closedTooltip = 'Add',
     this.openTooltip = 'Close',
@@ -54,6 +56,7 @@ class RadialArcFab extends StatefulWidget {
   final String heroTag;
   final bool? open;
   final VoidCallback? onToggle;
+  final VoidCallback? onClose;
   final IconData closedIcon;
   final String closedTooltip;
   final String openTooltip;
@@ -66,20 +69,89 @@ class RadialArcFab extends StatefulWidget {
   State<RadialArcFab> createState() => _RadialArcFabState();
 }
 
-class _RadialArcFabState extends State<RadialArcFab> with SingleTickerProviderStateMixin {
+class _RadialArcFabState extends State<RadialArcFab>
+    with SingleTickerProviderStateMixin, WidgetsBindingObserver {
   bool _internalOpen = false;
   late final AnimationController _ctl = AnimationController(
     vsync: this,
     duration: const Duration(milliseconds: 220),
     value: (widget.open ?? false) ? 1.0 : 0.0,
   );
-  late final Animation<double> _curve = CurvedAnimation(
-    parent: _ctl,
-    curve: Curves.easeOutBack,
-    reverseCurve: Curves.easeInCubic,
-  );
+
+  GoRouterDelegate? _routerDelegate;
+  String? _lastRouteUri;
 
   bool get _isOpen => widget.open ?? _internalOpen;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final router = GoRouter.maybeOf(context);
+    final nextDelegate = router?.routerDelegate;
+    if (!identical(_routerDelegate, nextDelegate)) {
+      _routerDelegate?.removeListener(_handleRouterChanged);
+      _routerDelegate = nextDelegate;
+      _routerDelegate?.addListener(_handleRouterChanged);
+      _lastRouteUri = _routerDelegate?.currentConfiguration.uri.toString();
+    }
+
+    // Switching tabs in StatefulNavigationShell sets TickerMode(enabled: false) on inactive branches.
+    final tickerActive = TickerMode.valuesOf(context).enabled;
+    final routeIsCurrent = ModalRoute.of(context)?.isCurrent ?? true;
+    if (_isOpen && (!tickerActive || !routeIsCurrent)) {
+      _scheduleAutoCollapse();
+    }
+  }
+
+  void _handleRouterChanged() {
+    if (!mounted) return;
+    final nextUri = _routerDelegate?.currentConfiguration.uri.toString();
+    if (_lastRouteUri != null && nextUri != _lastRouteUri) {
+      _lastRouteUri = nextUri;
+      if (_isOpen) {
+        _scheduleAutoCollapse();
+      }
+    } else {
+      _lastRouteUri = nextUri;
+    }
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (_isOpen &&
+        (state == AppLifecycleState.inactive ||
+            state == AppLifecycleState.paused ||
+            state == AppLifecycleState.hidden)) {
+      _scheduleAutoCollapse();
+    }
+  }
+
+  void _scheduleAutoCollapse() {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || !_isOpen) return;
+      _collapse();
+    });
+  }
+
+  void _collapse() {
+    if (widget.open != null) {
+      if (widget.onClose != null) {
+        widget.onClose!();
+      } else {
+        widget.onToggle?.call();
+      }
+    } else if (_internalOpen) {
+      setState(() => _internalOpen = false);
+      _ctl.reverse();
+      widget.onClose?.call();
+    }
+  }
 
   @override
   void didUpdateWidget(covariant RadialArcFab oldWidget) {
@@ -95,6 +167,8 @@ class _RadialArcFabState extends State<RadialArcFab> with SingleTickerProviderSt
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    _routerDelegate?.removeListener(_handleRouterChanged);
     _ctl.dispose();
     super.dispose();
   }
@@ -115,28 +189,25 @@ class _RadialArcFabState extends State<RadialArcFab> with SingleTickerProviderSt
   }
 
   void _runAndClose(VoidCallback fn) {
-    if (widget.onToggle != null) {
-      if (_isOpen) widget.onToggle!();
-    } else if (_internalOpen) {
-      setState(() => _internalOpen = false);
-      _ctl.reverse();
+    if (_isOpen) {
+      _collapse();
     }
     fn();
   }
 
   List<Offset> _computeOffsets(int count) {
     if (count <= 0) return const [];
-    if (count == 1) return const [Offset(0, -86)];
+    if (count == 1) return const [Offset(0, -70)];
     if (count == 2) {
-      return const [Offset(0, -90), Offset(-90, 0)];
+      return const [Offset(-4, -72), Offset(-72, -4)];
     }
     if (count == 3) {
-      return const [Offset(0, -88), Offset(-62, -62), Offset(-88, 0)];
+      return const [Offset(0, -76), Offset(-54, -54), Offset(-76, 0)];
     }
-    // 4 items fanned around a quarter-circle arc with spacious clearance for optional micro-labels.
-    final radius = widget.showLabels ? 136.0 : 118.0;
-    final startDeg = widget.showLabels ? 89.0 : 90.0;
-    final endDeg = widget.showLabels ? 3.0 : 0.0;
+    // 4 circular icons hugging the `+` FAB along a compact 98° radial arc.
+    final radius = widget.showLabels ? 114.0 : 82.0;
+    final startDeg = widget.showLabels ? 92.0 : 95.0;
+    final endDeg = widget.showLabels ? -2.0 : -3.0;
     return List.generate(count, (i) {
       final frac = count == 1 ? 0.5 : i / (count - 1);
       final rad = (startDeg + (endDeg - startDeg) * frac) * (math.pi / 180.0);
@@ -153,16 +224,15 @@ class _RadialArcFabState extends State<RadialArcFab> with SingleTickerProviderSt
 
     final offsets = _computeOffsets(widget.items.length);
     final maxReach = widget.items.length >= 4
-        ? (widget.showLabels ? 204.0 : 178.0)
-        : 158.0;
+        ? (widget.showLabels ? 176.0 : 138.0)
+        : 128.0;
 
     return AnimatedBuilder(
-      animation: _curve,
+      animation: _ctl,
       builder: (_, _) {
         final expandedBox = _isOpen || _ctl.value > 0.01;
         final boxSize = expandedBox ? maxReach : 56.0;
-        final t = _curve.value.clamp(0.0, 1.15);
-        final opacity = _curve.value.clamp(0.0, 1.0);
+        final count = widget.items.length;
 
         return SizedBox(
           width: boxSize,
@@ -172,27 +242,39 @@ class _RadialArcFabState extends State<RadialArcFab> with SingleTickerProviderSt
             alignment: Alignment.bottomRight,
             children: [
               if (expandedBox)
-                for (int i = 0; i < widget.items.length; i++)
-                  Positioned(
-                    right: (widget.showLabels ? 2 : 4) + (-offsets[i].dx) * t,
-                    bottom: 4 + (-offsets[i].dy) * t,
-                    child: IgnorePointer(
-                      ignoring: !_isOpen,
-                      child: Opacity(
-                        opacity: opacity,
-                        child: Transform.scale(
-                          scale: 0.4 + 0.6 * opacity,
-                          child: _RadialBubble(
-                            item: widget.items[i],
-                            showLabel: widget.showLabels,
-                            labelBg: labelBg,
-                            labelBorder: labelBorder,
-                            labelText: labelText,
-                            onTap: () => _runAndClose(widget.items[i].onTap),
+                for (int i = 0; i < count; i++)
+                  Builder(
+                    builder: (_) {
+                      final start = (count <= 1 ? 0.0 : (i / count) * 0.24).clamp(0.0, 0.35);
+                      final itemCurve = CurvedAnimation(
+                        parent: _ctl,
+                        curve: Interval(start, 1.0, curve: Curves.easeOutBack),
+                        reverseCurve: Curves.easeInCubic,
+                      );
+                      final t = itemCurve.value.clamp(0.0, 1.15);
+                      final opacity = itemCurve.value.clamp(0.0, 1.0);
+                      return Positioned(
+                        right: (widget.showLabels ? 2 : 6) + (-offsets[i].dx) * t,
+                        bottom: 6 + (-offsets[i].dy) * t,
+                        child: IgnorePointer(
+                          ignoring: !_isOpen,
+                          child: Opacity(
+                            opacity: opacity,
+                            child: Transform.scale(
+                              scale: 0.45 + 0.55 * opacity,
+                              child: _RadialBubble(
+                                item: widget.items[i],
+                                showLabel: widget.showLabels,
+                                labelBg: labelBg,
+                                labelBorder: labelBorder,
+                                labelText: labelText,
+                                onTap: () => _runAndClose(widget.items[i].onTap),
+                              ),
+                            ),
                           ),
                         ),
-                      ),
-                    ),
+                      );
+                    },
                   ),
               Stack(
                 clipBehavior: Clip.none,
@@ -204,7 +286,16 @@ class _RadialArcFabState extends State<RadialArcFab> with SingleTickerProviderSt
                     foregroundColor: widget.mainForegroundColor,
                     tooltip: _isOpen ? widget.openTooltip : widget.closedTooltip,
                     onPressed: _toggle,
-                    child: Icon(_isOpen ? Icons.close_rounded : widget.closedIcon),
+                    child: AnimatedRotation(
+                      turns: _isOpen ? 0.125 : 0.0,
+                      duration: const Duration(milliseconds: 200),
+                      curve: Curves.easeOutCubic,
+                      child: Icon(
+                        _isOpen && widget.closedIcon != Icons.add_rounded
+                            ? Icons.close_rounded
+                            : widget.closedIcon,
+                      ),
+                    ),
                   ),
                   if (!_isOpen && widget.badgeCount > 0)
                     Positioned(
@@ -249,23 +340,41 @@ class _RadialBubble extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final bubbleSize = showLabel ? 42.0 : 42.0;
     final bubble = Stack(
       clipBehavior: Clip.none,
       children: [
         Tooltip(
           message: item.tooltip,
-          child: Material(
-            color: item.color,
-            elevation: 5,
-            shape: const CircleBorder(),
-            child: InkWell(
-              key: item.key,
-              customBorder: const CircleBorder(),
-              onTap: onTap,
-              child: SizedBox(
-                width: showLabel ? 44 : 46,
-                height: showLabel ? 44 : 46,
-                child: Icon(item.icon, color: item.iconColor, size: 21),
+          child: DecoratedBox(
+            decoration: BoxDecoration(
+              shape: BoxShape.circle,
+              boxShadow: [
+                BoxShadow(
+                  color: item.color.withValues(alpha: item.muted ? 0.18 : 0.42),
+                  blurRadius: 12,
+                  offset: const Offset(0, 4),
+                ),
+              ],
+            ),
+            child: Material(
+              color: item.color,
+              elevation: 0,
+              shape: CircleBorder(
+                side: BorderSide(
+                  color: Colors.white.withValues(alpha: item.muted ? 0.14 : 0.28),
+                  width: 1.1,
+                ),
+              ),
+              child: InkWell(
+                key: item.key,
+                customBorder: const CircleBorder(),
+                onTap: onTap,
+                child: SizedBox(
+                  width: bubbleSize,
+                  height: bubbleSize,
+                  child: Icon(item.icon, color: item.iconColor, size: 20),
+                ),
               ),
             ),
           ),

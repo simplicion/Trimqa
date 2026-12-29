@@ -1818,13 +1818,19 @@ async function isR2AssetReferencedElsewhere(params: {
     db: any;
     r2Key: string;
     publicUrl?: string | null;
-    excludeJobId: string;
+    excludeJobId?: string;
+    excludeJobIds?: string[];
 }): Promise<boolean> {
-    const { db, r2Key, publicUrl, excludeJobId } = params;
+    const { db, r2Key, publicUrl, excludeJobId, excludeJobIds } = params;
+    const excluded = excludeJobIds?.length
+        ? excludeJobIds
+        : excludeJobId
+          ? [excludeJobId]
+          : [];
     const jobRef = await db.videoRenderJob
         .findFirst({
             where: {
-                id: { not: excludeJobId },
+                ...(excluded.length ? { id: { notIn: excluded } } : {}),
                 OR: [
                     { outputVideoKey: r2Key },
                     { outputThumbnailKey: r2Key },
@@ -1874,6 +1880,7 @@ export async function deleteUserRenderJob(params: {
     userId: string;
     jobId: string;
     projectId?: string | null;
+    deleteFamily?: boolean;
 }) {
     const db = prisma as any;
     const scopedProjectId = normalizeProjectId(params.projectId);
@@ -1881,13 +1888,80 @@ export async function deleteUserRenderJob(params: {
         where: {
             id: params.jobId,
             userId: params.userId,
-            ...(scopedProjectId ? { projectId: scopedProjectId } : {}),
         },
     });
-    if (!row || (params.projectId !== undefined && normalizeProjectId(row.projectId) !== scopedProjectId)) {
+    if (!row) {
         throw new VideoAgentError(404, 'JOB_NOT_FOUND', 'Render job not found.');
     }
-    if (ACTIVE_JOB_STATUSES.includes(String(row.status))) {
+    const rowProjectId = normalizeProjectId(row.projectId);
+    if (scopedProjectId && rowProjectId && rowProjectId !== scopedProjectId) {
+        throw new VideoAgentError(404, 'JOB_NOT_FOUND', 'Render job not found.');
+    }
+
+    let targets: any[] = [row];
+    if (params.deleteFamily) {
+        const userRows: any[] = await db.videoRenderJob
+            .findMany({
+                where: {
+                    userId: params.userId,
+                    ...(rowProjectId ? { projectId: rowProjectId } : {}),
+                },
+                select: {
+                    id: true,
+                    parentJobId: true,
+                    calendarPieceId: true,
+                    status: true,
+                    outputVideoKey: true,
+                    outputVideoUrl: true,
+                    outputThumbnailKey: true,
+                    outputThumbnailUrl: true,
+                    sourceBundleKey: true,
+                    instructions: true,
+                },
+            })
+            .catch(() => [row]);
+
+        if (Array.isArray(userRows) && userRows.length > 0) {
+            const byId = new Map<string, any>();
+            for (const item of userRows) {
+                if (item?.id) byId.set(String(item.id), item);
+            }
+            if (!byId.has(String(row.id))) byId.set(String(row.id), row);
+
+            const resolveRoot = (startId: string): string => {
+                let curr = byId.get(startId);
+                const seen = new Set<string>([startId]);
+                while (curr?.parentJobId && byId.has(String(curr.parentJobId)) && !seen.has(String(curr.parentJobId))) {
+                    seen.add(String(curr.parentJobId));
+                    curr = byId.get(String(curr.parentJobId));
+                }
+                if (curr?.id) return String(curr.id);
+                const insRoot =
+                    curr?.instructions && typeof curr.instructions === 'object'
+                        ? String(curr.instructions.rootJobId || '')
+                        : '';
+                return insRoot || startId;
+            };
+
+            const targetRoot = resolveRoot(String(row.id));
+            const matched = userRows.filter((item) => {
+                const itemId = String(item.id);
+                if (itemId === String(row.id)) return true;
+                if (resolveRoot(itemId) === targetRoot) return true;
+                const insRoot =
+                    item?.instructions && typeof item.instructions === 'object'
+                        ? String(item.instructions.rootJobId || '')
+                        : '';
+                return Boolean(insRoot && insRoot === targetRoot);
+            });
+            if (matched.length > 0) {
+                targets = matched;
+            }
+        }
+    }
+
+    const targetIds = targets.map((t) => String(t.id));
+    if (targets.some((t) => ACTIVE_JOB_STATUSES.includes(String(t.status)))) {
         throw new VideoAgentError(
             409,
             'JOB_ACTIVE',
@@ -1897,24 +1971,31 @@ export async function deleteUserRenderJob(params: {
 
     const skippedSharedKeys: string[] = [];
     if (isR2Configured()) {
-        const candidates: Array<{ key: string; url: string | null }> = [
-            row.outputVideoKey
-                ? { key: String(row.outputVideoKey), url: row.outputVideoUrl ? String(row.outputVideoUrl) : null }
-                : null,
-            row.outputThumbnailKey
-                ? { key: String(row.outputThumbnailKey), url: row.outputThumbnailUrl ? String(row.outputThumbnailUrl) : null }
-                : null,
-            row.sourceBundleKey
-                ? { key: String(row.sourceBundleKey), url: null }
-                : null,
-        ].filter((x): x is { key: string; url: string | null } => Boolean(x));
+        const seenKeys = new Set<string>();
+        const candidates: Array<{ key: string; url: string | null }> = [];
+        for (const t of targets) {
+            for (const entry of [
+                t.outputVideoKey
+                    ? { key: String(t.outputVideoKey), url: t.outputVideoUrl ? String(t.outputVideoUrl) : null }
+                    : null,
+                t.outputThumbnailKey
+                    ? { key: String(t.outputThumbnailKey), url: t.outputThumbnailUrl ? String(t.outputThumbnailUrl) : null }
+                    : null,
+                t.sourceBundleKey ? { key: String(t.sourceBundleKey), url: null } : null,
+            ]) {
+                if (entry && !seenKeys.has(entry.key)) {
+                    seenKeys.add(entry.key);
+                    candidates.push(entry);
+                }
+            }
+        }
 
         for (const item of candidates) {
             const referenced = await isR2AssetReferencedElsewhere({
                 db,
                 r2Key: item.key,
                 publicUrl: item.url,
-                excludeJobId: row.id,
+                excludeJobIds: targetIds,
             });
             if (referenced) {
                 skippedSharedKeys.push(item.key);
@@ -1924,29 +2005,53 @@ export async function deleteUserRenderJob(params: {
         }
     }
 
-    await db.videoRenderJob.delete({ where: { id: row.id } });
-    // Clear stale piece video link / automation render pointer so user can cleanly recreate after deleting
-    if (row.calendarPieceId && typeof db.calendarContentPiece?.updateMany === 'function') {
-        await db.calendarContentPiece
-            .updateMany({
-                where: {
-                    id: row.calendarPieceId,
-                    userId: params.userId,
-                    ...(row.outputVideoUrl ? { finalVideoUrl: String(row.outputVideoUrl) } : {}),
-                },
-                data: { finalVideoUrl: null, status: 'planned' },
-            })
-            .catch(() => {});
+    if (typeof db.videoRenderJob.deleteMany === 'function' && targetIds.length > 1) {
+        // Break parent pointers first inside family before deleteMany to guarantee zero self-FK constraint errors
+        if (typeof db.videoRenderJob.updateMany === 'function') {
+            await db.videoRenderJob
+                .updateMany({
+                    where: { id: { in: targetIds }, userId: params.userId },
+                    data: { parentJobId: null },
+                })
+                .catch(() => {});
+        }
+        await db.videoRenderJob.deleteMany({
+            where: { id: { in: targetIds }, userId: params.userId },
+        });
+    } else {
+        await db.videoRenderJob.delete({ where: { id: row.id } });
+    }
+
+    for (const t of targets) {
+        if (t.calendarPieceId && typeof db.calendarContentPiece?.updateMany === 'function') {
+            await db.calendarContentPiece
+                .updateMany({
+                    where: {
+                        id: t.calendarPieceId,
+                        userId: params.userId,
+                        ...(t.outputVideoUrl ? { finalVideoUrl: String(t.outputVideoUrl) } : {}),
+                    },
+                    data: { finalVideoUrl: null, status: 'planned' },
+                })
+                .catch(() => {});
+        }
     }
     if (typeof db.videoCalendarAutomation?.updateMany === 'function') {
         await db.videoCalendarAutomation
             .updateMany({
-                where: { userId: params.userId, renderJobId: row.id },
+                where: { userId: params.userId, renderJobId: { in: targetIds } },
                 data: { renderJobId: null },
             })
             .catch(() => {});
     }
-    return { deleted: true, id: row.id, skippedSharedKeys };
+    if (typeof db.sharedLink?.deleteMany === 'function') {
+        await db.sharedLink
+            .deleteMany({
+                where: { userId: params.userId, targetType: 'video_render', targetId: { in: targetIds } },
+            })
+            .catch(() => {});
+    }
+    return { deleted: true, id: row.id, deletedIds: targetIds, skippedSharedKeys };
 }
 
 export async function deleteUserJobCheckpoint(params: {

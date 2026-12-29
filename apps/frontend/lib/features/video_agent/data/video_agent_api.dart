@@ -843,10 +843,17 @@ class VideoAgentApi {
     return VideoRenderJob.fromJson(Map<String, dynamic>.from(json['job'] as Map));
   }
 
-  Future<void> deleteJob(String jobId, {String? projectId}) async {
+  Future<void> deleteJob(String jobId, {String? projectId, bool deleteFamily = false}) async {
+    final qp = <String, String>{};
+    if (projectId != null && projectId.isNotEmpty) qp['projectId'] = projectId;
+    if (deleteFamily) qp['family'] = 'true';
+    final qs = qp.isEmpty ? '' : '?${Uri(queryParameters: qp).query}';
     await _client.delete(
-      '$_base/jobs/$jobId',
-      body: {if (projectId != null && projectId.isNotEmpty) 'projectId': projectId},
+      '$_base/jobs/$jobId$qs',
+      body: {
+        if (projectId != null && projectId.isNotEmpty) 'projectId': projectId,
+        if (deleteFamily) 'family': true,
+      },
     );
   }
 

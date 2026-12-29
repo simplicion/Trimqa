@@ -17,6 +17,7 @@ import '../../../core/services/active_tasks_service.dart';
 import '../../../core/state/optimistic_ui.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../../core/widgets/common.dart';
+import '../data/video_agent_api.dart';
 import '../models/video_agent_models.dart';
 import '../providers/video_agent_providers.dart';
 import 'cli_agents_sheet.dart';
@@ -830,25 +831,102 @@ Future<void> cancelVideoJobOptimistically(WidgetRef ref, VideoRenderJob job) asy
   );
 }
 
-/// Immediately removes a finished/failed job from history after confirmation and rolls back on error.
-Future<bool> deleteVideoJobOptimistically(WidgetRef ref, VideoRenderJob job) async {
-  final result = await ref.read(inFlightActionsProvider.notifier).runExclusive<bool>(
-    jobDeleteActionKey(job.id),
-    () async {
-      final projectKey = ref.read(activeVideoAgentProjectIdProvider) ?? '';
-      final effectiveProjectId = projectKey.isNotEmpty ? projectKey : null;
-      final overlay = ref.read(optimisticVideoJobsOverlayForProjectProvider(projectKey).notifier);
-      final epoch = overlay.markDeleted(job.id);
-      try {
-        await ref.read(videoAgentApiProvider).deleteJob(job.id, projectId: effectiveProjectId);
-        overlay.commitSuccess(job.id, epoch);
+/// Immediately removes a finished/failed job (or its full version family) from Studio + database.
+Future<bool> deleteVideoJobOptimistically(
+  WidgetRef ref,
+  VideoRenderJob job, {
+  bool deleteFamily = false,
+}) =>
+    _deleteVideoJobCore(
+      job: job,
+      deleteFamily: deleteFamily,
+      runExclusive: (key, action) => ref.read(inFlightActionsProvider.notifier).runExclusive<bool>(key, action),
+      readActiveProjectId: () => ref.read(activeVideoAgentProjectIdProvider) ?? '',
+      readOverlay: (projectKey) => ref.read(optimisticVideoJobsOverlayForProjectProvider(projectKey).notifier),
+      readApi: () => ref.read(videoAgentApiProvider),
+      dismissTask: (taskId) => ref.read(activeTasksProvider.notifier).dismiss(taskId),
+      invalidateAfter: () {
         ref.invalidate(videoRenderJobsProvider);
         ref.invalidate(videoAgentAccountsProvider);
-        showGlobalSuccess('Render entry deleted');
+      },
+    );
+
+/// Container-safe variant used after modal bottom sheets pop so `WidgetRef` disposal never aborts deletion.
+Future<bool> deleteVideoJobFromContainer(
+  ProviderContainer container,
+  VideoRenderJob job, {
+  bool deleteFamily = false,
+}) =>
+    _deleteVideoJobCore(
+      job: job,
+      deleteFamily: deleteFamily,
+      runExclusive: (key, action) => container.read(inFlightActionsProvider.notifier).runExclusive<bool>(key, action),
+      readActiveProjectId: () => container.read(activeVideoAgentProjectIdProvider) ?? '',
+      readOverlay: (projectKey) => container.read(optimisticVideoJobsOverlayForProjectProvider(projectKey).notifier),
+      readApi: () => container.read(videoAgentApiProvider),
+      dismissTask: (taskId) => container.read(activeTasksProvider.notifier).dismiss(taskId),
+      invalidateAfter: () {
+        container.invalidate(videoRenderJobsProvider);
+        container.invalidate(videoAgentAccountsProvider);
+      },
+    );
+
+Future<bool> _deleteVideoJobCore({
+  required VideoRenderJob job,
+  required bool deleteFamily,
+  required Future<bool?> Function(String key, Future<bool> Function() action) runExclusive,
+  required String Function() readActiveProjectId,
+  required OptimisticOverlayNotifier<VideoRenderJob> Function(String projectKey) readOverlay,
+  required VideoAgentApi Function() readApi,
+  required void Function(String taskId) dismissTask,
+  required VoidCallback invalidateAfter,
+}) async {
+  final result = await runExclusive(
+    jobDeleteActionKey(job.id),
+    () async {
+      final projectKey = readActiveProjectId();
+      final effectiveProjectId = (job.projectId != null && job.projectId!.isNotEmpty)
+          ? job.projectId!
+          : (projectKey.isNotEmpty ? projectKey : null);
+      final overlay = readOverlay(projectKey);
+
+      final idsToTombstone = <String>{
+        job.id,
+        if (deleteFamily) ...[
+          job.rootJobId,
+          for (final v in job.versions) v.id,
+        ],
+      };
+
+      if (job.id.startsWith('opt_render_')) {
+        cancelOptimisticVideoSubmission(job.id, projectId: effectiveProjectId);
+        overlay.markDeleted(job.id);
+        dismissTask('video:${job.id}');
+        showGlobalSuccess('Video removed');
+        return true;
+      }
+
+      final epochs = <String, int>{
+        for (final id in idsToTombstone) id: overlay.markDeleted(id),
+      };
+
+      try {
+        await readApi().deleteJob(
+          job.id,
+          projectId: effectiveProjectId,
+          deleteFamily: deleteFamily,
+        );
+        for (final entry in epochs.entries) {
+          overlay.commitSuccess(entry.key, entry.value);
+        }
+        invalidateAfter();
+        showGlobalSuccess('Video deleted');
         return true;
       } catch (e) {
-        overlay.rollback(job.id, epoch);
-        showGlobalError('Could not delete render: ${errorText(e)}');
+        for (final entry in epochs.entries) {
+          overlay.rollback(entry.key, entry.value);
+        }
+        showGlobalError('Could not delete video: ${errorText(e)}');
         return false;
       }
     },

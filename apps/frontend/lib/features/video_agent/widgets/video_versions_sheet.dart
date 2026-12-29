@@ -18,6 +18,8 @@ class StudioVideoActionsSheet extends ConsumerWidget {
   const StudioVideoActionsSheet({
     super.key,
     required this.job,
+    this.parentContext,
+    this.parentRef,
     this.onRevise,
     this.onCancel,
     this.onDismiss,
@@ -26,6 +28,8 @@ class StudioVideoActionsSheet extends ConsumerWidget {
   });
 
   final VideoRenderJob job;
+  final BuildContext? parentContext;
+  final WidgetRef? parentRef;
   final VoidCallback? onRevise;
   final VoidCallback? onCancel;
   final VoidCallback? onDismiss;
@@ -35,6 +39,8 @@ class StudioVideoActionsSheet extends ConsumerWidget {
   static Future<void> show(
     BuildContext context, {
     required VideoRenderJob job,
+    BuildContext? parentContext,
+    WidgetRef? parentRef,
     VoidCallback? onRevise,
     VoidCallback? onCancel,
     VoidCallback? onDismiss,
@@ -50,6 +56,8 @@ class StudioVideoActionsSheet extends ConsumerWidget {
       barrierColor: Colors.black.withValues(alpha: 0.72),
       builder: (_) => StudioVideoActionsSheet(
         job: job,
+        parentContext: parentContext,
+        parentRef: parentRef,
         onRevise: onRevise,
         onCancel: onCancel,
         onDismiss: onDismiss,
@@ -174,8 +182,11 @@ class StudioVideoActionsSheet extends ConsumerWidget {
                         textPrimary: textPrimary,
                         textSecondary: textSecondary,
                         onTap: () {
+                          final hostCtx = (parentContext != null && parentContext!.mounted)
+                              ? parentContext!
+                              : Navigator.of(context, rootNavigator: true).context;
                           Navigator.of(context).pop();
-                          VideoRenderPlayerScreen.open(context, job);
+                          VideoRenderPlayerScreen.open(hostCtx, job);
                         },
                       ),
                     if (job.isCompleted)
@@ -188,11 +199,14 @@ class StudioVideoActionsSheet extends ConsumerWidget {
                         textPrimary: textPrimary,
                         textSecondary: textSecondary,
                         onTap: () {
+                          final hostCtx = (parentContext != null && parentContext!.mounted)
+                              ? parentContext!
+                              : Navigator.of(context, rootNavigator: true).context;
                           Navigator.of(context).pop();
                           if (onRevise != null) {
                             onRevise!();
                           } else {
-                            ReviseVideoSheet.show(context, job: job, projectId: job.projectId);
+                            ReviseVideoSheet.show(hostCtx, job: job, projectId: job.projectId);
                           }
                         },
                       ),
@@ -205,8 +219,11 @@ class StudioVideoActionsSheet extends ConsumerWidget {
                       textPrimary: textPrimary,
                       textSecondary: textSecondary,
                       onTap: () {
+                        final hostCtx = (parentContext != null && parentContext!.mounted)
+                            ? parentContext!
+                            : Navigator.of(context, rootNavigator: true).context;
                         Navigator.of(context).pop();
-                        VideoVersionsSheet.show(context, job: job);
+                        VideoVersionsSheet.show(hostCtx, job: job);
                       },
                     ),
                     if (job.isCompleted && job.outputVideoUrl != null)
@@ -219,10 +236,14 @@ class StudioVideoActionsSheet extends ConsumerWidget {
                         textPrimary: textPrimary,
                         textSecondary: textSecondary,
                         onTap: () {
+                          final hostCtx = (parentContext != null && parentContext!.mounted)
+                              ? parentContext!
+                              : Navigator.of(context, rootNavigator: true).context;
+                          final activeRef = parentRef ?? ref;
                           Navigator.of(context).pop();
                           ShareLinkHelper.shareTarget(
-                            context: context,
-                            ref: ref,
+                            context: hostCtx,
+                            ref: activeRef,
                             targetType: 'video_render',
                             targetId: job.id,
                             projectId: job.projectId,
@@ -243,8 +264,12 @@ class StudioVideoActionsSheet extends ConsumerWidget {
                         textPrimary: textPrimary,
                         textSecondary: textSecondary,
                         onTap: () {
+                          final hostCtx = (parentContext != null && parentContext!.mounted)
+                              ? parentContext!
+                              : Navigator.of(context, rootNavigator: true).context;
+                          final activeRef = parentRef ?? ref;
                           Navigator.of(context).pop();
-                          resumeOrSwitchAccountForJob(context, ref, job);
+                          resumeOrSwitchAccountForJob(hostCtx, activeRef, job);
                         },
                       ),
                     if (job.isActive && onCancel != null)
@@ -259,20 +284,6 @@ class StudioVideoActionsSheet extends ConsumerWidget {
                         onTap: () {
                           Navigator.of(context).pop();
                           onCancel!();
-                        },
-                      ),
-                    if (job.isFailed && onDismiss != null)
-                      _SheetActionTile(
-                        key: const Key('studioVideoActions.dismiss'),
-                        icon: Icons.visibility_off_outlined,
-                        iconColor: AppTheme.warning,
-                        title: 'Dismiss from Grid',
-                        subtitle: 'Hide this failed card from Studio',
-                        textPrimary: textPrimary,
-                        textSecondary: textSecondary,
-                        onTap: () {
-                          Navigator.of(context).pop();
-                          onDismiss!();
                         },
                       ),
                     if (!job.isActive && onDeleteCheckpoint != null)
@@ -295,25 +306,39 @@ class StudioVideoActionsSheet extends ConsumerWidget {
                         icon: Icons.delete_outline_rounded,
                         iconColor: AppTheme.error,
                         title: 'Delete Video',
-                        subtitle: 'Remove from Studio history',
+                        subtitle: job.versionCount > 1
+                            ? 'Permanently delete all ${job.versionCount} versions'
+                            : 'Delete permanently from Studio & database',
                         textPrimary: AppTheme.error,
                         textSecondary: textSecondary,
                         showDivider: false,
                         onTap: () async {
+                          final rootNavigator = Navigator.of(context, rootNavigator: true);
+                          final rootContext = rootNavigator.context;
+                          final container = ProviderScope.containerOf(context, listen: false);
                           Navigator.of(context).pop();
                           if (onDeleteHistory != null) {
                             onDeleteHistory!();
                             return;
                           }
                           final ok = await confirm(
-                            context,
+                            rootContext.mounted ? rootContext : context,
                             title: 'Delete video?',
-                            message: 'This video and its unreferenced assets will be removed.',
+                            message: job.versionCount > 1
+                                ? 'All ${job.versionCount} versions of this video and its unreferenced assets will be permanently deleted.'
+                                : 'This video and its unreferenced assets will be permanently deleted.',
                             action: 'Delete',
                             destructive: true,
                           );
                           if (ok) {
-                            await deleteVideoJobOptimistically(ref, job);
+                            final deleted = await deleteVideoJobFromContainer(
+                              container,
+                              job,
+                              deleteFamily: true,
+                            );
+                            if (deleted) {
+                              onDismiss?.call();
+                            }
                           }
                         },
                       ),

@@ -21,11 +21,13 @@ class AutopilotGenerator extends ConsumerStatefulWidget {
     super.key,
     required this.project,
     this.extendFrom,
+    this.replaceFrom,
     this.pollInterval,
   });
 
   final Project project;
   final ContentCalendar? extendFrom;
+  final ContentCalendar? replaceFrom;
 
   /// Test hook; defaults to 5 s.
   final Duration? pollInterval;
@@ -40,7 +42,9 @@ class _AutopilotGeneratorState extends ConsumerState<AutopilotGenerator> with Wi
   late final _name = TextEditingController(
     text: widget.extendFrom != null
         ? '${widget.extendFrom!.brandName} (Continued Sprint)'
-        : '${widget.project.name} Content Sprint',
+        : widget.replaceFrom != null
+            ? widget.replaceFrom!.brandName
+            : '${widget.project.name} Content Sprint',
   );
   final _creativeDirection = TextEditingController();
   final _referenceInspirations = TextEditingController();
@@ -60,9 +64,10 @@ class _AutopilotGeneratorState extends ConsumerState<AutopilotGenerator> with Wi
       : DateTime.now().add(const Duration(days: 1));
 
   late final Set<String> _platforms = () {
-    if (widget.extendFrom != null && widget.extendFrom!.platforms.isNotEmpty) {
+    final sourcePlatforms = widget.extendFrom?.platforms ?? widget.replaceFrom?.platforms;
+    if (sourcePlatforms != null && sourcePlatforms.isNotEmpty) {
       return {
-        for (final p in widget.extendFrom!.platforms)
+        for (final p in sourcePlatforms)
           for (final id in _platformIds.keys)
             if (p.toLowerCase().startsWith(id.substring(0, 4))) id,
       };
@@ -155,6 +160,7 @@ class _AutopilotGeneratorState extends ConsumerState<AutopilotGenerator> with Wi
             contentMix: mixPayload,
             fallbackToBuiltin: false,
             extendCalendarId: widget.extendFrom?.id,
+            replaceCalendarId: widget.replaceFrom?.id,
           );
       if (!mounted) return;
       _follow(r.jobId);
@@ -242,6 +248,7 @@ class _AutopilotGeneratorState extends ConsumerState<AutopilotGenerator> with Wi
       if (job.isDone) {
         ref.read(activeAutopilotJobProvider(widget.project.id).notifier).clearActiveJob();
         ref.invalidate(calendarsProvider);
+        ref.invalidate(calendarDetailProvider(job.calendarId));
         showInfo(context, 'Calendar ready: ${job.totalPieces ?? 0} pieces');
         context.pushReplacement('/planner/${job.calendarId}');
         return;
@@ -571,7 +578,13 @@ class _AutopilotGeneratorState extends ConsumerState<AutopilotGenerator> with Wi
                     ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(color: Colors.white, strokeWidth: 2))
                     : const Icon(Icons.auto_awesome_rounded),
                 label: Text(
-                  _starting ? 'Starting AI Swarm…' : 'Generate $_days-Day Calendar',
+                  _starting
+                      ? 'Starting AI Swarm…'
+                      : widget.replaceFrom != null
+                          ? 'Regenerate $_days-Day Calendar'
+                          : widget.extendFrom != null
+                              ? 'Extend $_days-Day Calendar'
+                              : 'Generate $_days-Day Calendar',
                   style: const TextStyle(fontSize: 15, fontWeight: FontWeight.bold),
                 ),
                 style: FilledButton.styleFrom(

@@ -1,10 +1,12 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:intl/intl.dart';
 
 import '../../core/theme/app_theme.dart';
 import '../../core/widgets/common.dart';
+import '../../data/models/autopilot.dart';
 import '../../data/models/content_calendar.dart';
 import '../../data/models/social_post.dart';
 import '../../data/models/vault_item.dart';
@@ -61,23 +63,26 @@ class BulkSelectionResult {
 
 /// Creative bottom sheet for inspecting/editing multi-date calendar selections
 /// (including `Select All`) without expanding 30+ chips onto the Home screen.
-class BulkCalendarSelectionSheet extends StatefulWidget {
+class BulkCalendarSelectionSheet extends ConsumerStatefulWidget {
   const BulkCalendarSelectionSheet({
     super.key,
     required this.calendar,
     required this.initialSelectedIds,
     required this.automationByPieceId,
+    this.onSelectionChanged,
   });
 
   final ContentCalendar calendar;
   final Set<String> initialSelectedIds;
   final Map<String, VideoCalendarAutomation> automationByPieceId;
+  final ValueChanged<Set<String>>? onSelectionChanged;
 
   static Future<BulkSelectionResult?> show(
     BuildContext context, {
     required ContentCalendar calendar,
     required Set<String> initialSelectedIds,
     required Map<String, VideoCalendarAutomation> automationByPieceId,
+    ValueChanged<Set<String>>? onSelectionChanged,
   }) {
     return showModalBottomSheet<BulkSelectionResult>(
       context: context,
@@ -89,21 +94,104 @@ class BulkCalendarSelectionSheet extends StatefulWidget {
         calendar: calendar,
         initialSelectedIds: initialSelectedIds,
         automationByPieceId: automationByPieceId,
+        onSelectionChanged: onSelectionChanged,
       ),
     );
   }
 
   @override
-  State<BulkCalendarSelectionSheet> createState() => _BulkCalendarSelectionSheetState();
+  ConsumerState<BulkCalendarSelectionSheet> createState() => _BulkCalendarSelectionSheetState();
 }
 
-class _BulkCalendarSelectionSheetState extends State<BulkCalendarSelectionSheet> {
+String _pieceDetailedMeta(CalendarPiece p, DateTime date) {
+  final kind = classifyCalendarPieceType(p);
+  final kindLabel = switch (kind) {
+    'video' => 'Video',
+    'carousel' => 'Carousel',
+    _ => 'Text Post',
+  };
+  final brief = PieceBrief.parse(p.videoScriptOrHooks);
+  String? lengthLabel;
+  if (kind == 'carousel') {
+    final slides = brief?.carouselSlides.length ?? 0;
+    if (slides > 0) {
+      lengthLabel = '$slides slide${slides == 1 ? '' : 's'}';
+    } else if (p.adCopyFull.trim().isNotEmpty) {
+      lengthLabel = '${p.adCopyFull.trim().length} chars';
+    }
+  } else if (kind == 'video') {
+    final sec = brief?.durationSec ??
+        ((brief != null && brief.timedBeats.isNotEmpty) ? brief.spokenSeconds.round() : null);
+    if (sec != null && sec > 0) {
+      lengthLabel = '${sec}s';
+    } else if (brief != null && brief.body.isNotEmpty) {
+      lengthLabel = '${brief.body.length} beats';
+    } else if (p.adCopyFull.trim().isNotEmpty) {
+      final words = p.adCopyFull.trim().split(RegExp(r'\s+')).where((w) => w.isNotEmpty).length;
+      lengthLabel = '$words words';
+    }
+  } else {
+    final len = p.adCopyFull.trim().length;
+    if (len > 0) {
+      final words = p.adCopyFull.trim().split(RegExp(r'\s+')).where((w) => w.isNotEmpty).length;
+      lengthLabel = '$words words · $len chars';
+    }
+  }
+
+  final parts = <String>[
+    kindLabel,
+    if (p.platform.trim().isNotEmpty) p.platform.trim(),
+    ?lengthLabel,
+    if (p.postingTimeTz.trim().isNotEmpty) p.postingTimeTz.trim() else DateFormat('MMM d').format(date),
+  ];
+  return parts.join(' · ');
+}
+
+String? _piecePreviewLine(CalendarPiece p) {
+  final brief = PieceBrief.parse(p.videoScriptOrHooks);
+  final hook = brief?.spokenHook?.trim() ?? brief?.openingHook?.trim();
+  if (hook != null && hook.isNotEmpty) return hook;
+  final copy = p.adCopyFull.trim().replaceAll(RegExp(r'\s+'), ' ');
+  return copy.isNotEmpty ? copy : null;
+}
+
+class _BulkCalendarSelectionSheetState extends ConsumerState<BulkCalendarSelectionSheet> {
   late final Set<String> _selectedIds = Set<String>.from(widget.initialSelectedIds);
   bool _onlyEligibleFuture = false;
 
+  void _emitSelection() {
+    widget.onSelectionChanged?.call(Set<String>.from(_selectedIds));
+  }
+
+  void _togglePieceSelection(String pieceId) {
+    if (pieceId.isEmpty) return;
+    HapticFeedback.selectionClick();
+    setState(() {
+      if (_selectedIds.contains(pieceId)) {
+        _selectedIds.remove(pieceId);
+      } else {
+        _selectedIds.add(pieceId);
+      }
+    });
+    _emitSelection();
+  }
+
+  Future<void> _openPieceDetail(ContentCalendar activeCal, CalendarPiece piece) async {
+    await showModalBottomSheet<void>(
+      context: context,
+      useRootNavigator: true,
+      isScrollControlled: true,
+      backgroundColor: AppTheme.surface,
+      builder: (_) => PieceSheet(calendar: activeCal, piece: piece),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
-    final pieces = widget.calendar.pieces;
+    final liveCal = ref.watch(calendarDetailProvider(widget.calendar.id)).valueOrNull ?? widget.calendar;
+    final pieces = liveCal.pieces;
+    final validPieceIds = pieces.map((p) => p.id).toSet();
+    _selectedIds.removeWhere((id) => !validPieceIds.contains(id));
     final now = DateTime.now();
     final today = DateTime(now.year, now.month, now.day);
 
@@ -151,8 +239,14 @@ class _BulkCalendarSelectionSheetState extends State<BulkCalendarSelectionSheet>
             ? '${DateFormat('MMM d').format(selectedDates.first)} – ${DateFormat('MMM d').format(selectedDates.last)} · ${selectedDates.length} dates (non-consecutive)'
             : '${DateFormat('MMM d').format(selectedDates.first)} – ${DateFormat('MMM d').format(selectedDates.last)} · ${selectedDates.length} day${selectedDates.length == 1 ? '' : 's'}';
 
-    return Container(
-      key: const Key('homeCalendar.selectionSheet'),
+    return PopScope(
+      canPop: false,
+      onPopInvokedWithResult: (didPop, _) {
+        if (didPop || !mounted) return;
+        Navigator.of(context).pop(BulkSelectionResult(selectedIds: _selectedIds));
+      },
+      child: Container(
+        key: const Key('homeCalendar.selectionSheet'),
       constraints: BoxConstraints(maxHeight: MediaQuery.of(context).size.height * 0.84),
       decoration: AppDecorations.sheet(),
       child: SafeArea(
@@ -188,6 +282,13 @@ class _BulkCalendarSelectionSheetState extends State<BulkCalendarSelectionSheet>
                           overflow: TextOverflow.ellipsis,
                           style: TextStyle(fontSize: 11.5, color: AppTheme.textSecondary),
                         ),
+                        const SizedBox(height: 2),
+                        Text(
+                          'Tap item to view & transform · Hold item to select',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(fontSize: 10.5, color: AppTheme.textMuted),
+                        ),
                       ],
                     ),
                   ),
@@ -202,6 +303,7 @@ class _BulkCalendarSelectionSheetState extends State<BulkCalendarSelectionSheet>
                             ..addAll(pieces.where((p) => p.id.isNotEmpty).map((p) => p.id));
                         }
                       });
+                      _emitSelection();
                     },
                     child: Text(allSelected ? 'Clear all' : 'Select all (${pieces.length})'),
                   ),
@@ -280,6 +382,7 @@ class _BulkCalendarSelectionSheetState extends State<BulkCalendarSelectionSheet>
                                       _selectedIds.addAll(dayPieces.map((e) => e.id));
                                     }
                                   });
+                                  _emitSelection();
                                 },
                                 child: Row(
                                   children: [
@@ -298,6 +401,7 @@ class _BulkCalendarSelectionSheetState extends State<BulkCalendarSelectionSheet>
                                             _selectedIds.addAll(dayPieces.map((e) => e.id));
                                           }
                                         });
+                                        _emitSelection();
                                       },
                                     ),
                                     Expanded(
@@ -317,52 +421,115 @@ class _BulkCalendarSelectionSheetState extends State<BulkCalendarSelectionSheet>
                                   ],
                                 ),
                               ),
-                              const SizedBox(height: 6),
-                              Wrap(
-                                spacing: 6,
-                                runSpacing: 6,
+                              const SizedBox(height: 8),
+                              Column(
+                                crossAxisAlignment: CrossAxisAlignment.stretch,
                                 children: [
-                                  for (final p in dayPieces)
+                                  for (int pi = 0; pi < dayPieces.length; pi++) ...[
+                                    if (pi > 0) const SizedBox(height: 6),
                                     () {
+                                      final p = dayPieces[pi];
                                       final isChecked = _selectedIds.contains(p.id);
                                       final dotColor = calendarPieceFormatColor(p);
                                       final auto = widget.automationByPieceId[p.id];
                                       final hasAi = auto != null && auto.enabled && auto.status != 'DISABLED';
-                                      return FilterChip(
-                                        visualDensity: VisualDensity.compact,
-                                        selected: isChecked,
-                                        showCheckmark: false,
-                                        selectedColor: kCalendarAiBlue.withValues(alpha: 0.16),
-                                        avatar: _ColorDot(color: dotColor, size: 7.5),
-                                        label: Row(
-                                          mainAxisSize: MainAxisSize.min,
-                                          children: [
-                                            ConstrainedBox(
-                                              constraints: const BoxConstraints(maxWidth: 165),
-                                              child: Text(
-                                                p.headline.trim().isNotEmpty ? p.headline.trim() : p.contentType,
-                                                maxLines: 1,
-                                                overflow: TextOverflow.ellipsis,
-                                                style: const TextStyle(fontSize: 11.5),
+                                      final metaLine = _pieceDetailedMeta(p, date);
+                                      final previewLine = _piecePreviewLine(p);
+                                      return Material(
+                                        color: isChecked
+                                            ? kCalendarAiBlue.withValues(alpha: 0.14)
+                                            : AppTheme.surface,
+                                        borderRadius: BorderRadius.circular(10),
+                                        child: InkWell(
+                                          key: Key('selectionSheet.piece.${p.id}'),
+                                          borderRadius: BorderRadius.circular(10),
+                                          onTap: () => _openPieceDetail(liveCal, p),
+                                          onLongPress: () => _togglePieceSelection(p.id),
+                                          child: Container(
+                                            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8.5),
+                                            decoration: BoxDecoration(
+                                              borderRadius: BorderRadius.circular(10),
+                                              border: Border.all(
+                                                color: isChecked
+                                                    ? kCalendarAiBlue.withValues(alpha: 0.65)
+                                                    : AppTheme.borderSubtle,
                                               ),
                                             ),
-                                            if (hasAi) ...[
-                                              const SizedBox(width: 4),
-                                              const Icon(Icons.auto_awesome_rounded, size: 12, color: kCalendarAiBlue),
-                                            ],
-                                          ],
+                                            child: Row(
+                                              crossAxisAlignment: CrossAxisAlignment.start,
+                                              children: [
+                                                Padding(
+                                                  padding: const EdgeInsets.only(top: 4),
+                                                  child: _ColorDot(color: dotColor, size: 8),
+                                                ),
+                                                const SizedBox(width: 9),
+                                                Expanded(
+                                                  child: Column(
+                                                    crossAxisAlignment: CrossAxisAlignment.start,
+                                                    children: [
+                                                      Text(
+                                                        p.headline.trim().isNotEmpty ? p.headline.trim() : p.contentType,
+                                                        maxLines: 2,
+                                                        overflow: TextOverflow.ellipsis,
+                                                        style: TextStyle(
+                                                          fontSize: 12.5,
+                                                          fontWeight: FontWeight.w700,
+                                                          height: 1.22,
+                                                          color: AppTheme.textPrimary,
+                                                        ),
+                                                      ),
+                                                      const SizedBox(height: 3),
+                                                      Text(
+                                                        metaLine,
+                                                        key: Key('selectionSheet.pieceMeta.${p.id}'),
+                                                        maxLines: 1,
+                                                        overflow: TextOverflow.ellipsis,
+                                                        style: TextStyle(
+                                                          fontSize: 10.5,
+                                                          fontWeight: FontWeight.w600,
+                                                          color: AppTheme.textSecondary,
+                                                        ),
+                                                      ),
+                                                      if (previewLine != null) ...[
+                                                        const SizedBox(height: 2.5),
+                                                        Text(
+                                                          previewLine,
+                                                          maxLines: 1,
+                                                          overflow: TextOverflow.ellipsis,
+                                                          style: TextStyle(
+                                                            fontSize: 10.5,
+                                                            color: AppTheme.textMuted,
+                                                          ),
+                                                        ),
+                                                      ],
+                                                    ],
+                                                  ),
+                                                ),
+                                                const SizedBox(width: 8),
+                                                Column(
+                                                  crossAxisAlignment: CrossAxisAlignment.end,
+                                                  mainAxisSize: MainAxisSize.min,
+                                                  children: [
+                                                    Icon(
+                                                      isChecked
+                                                          ? Icons.check_circle_rounded
+                                                          : Icons.chevron_right_rounded,
+                                                      size: 17,
+                                                      color: isChecked ? kCalendarAiBlue : AppTheme.textMuted,
+                                                    ),
+                                                    if (hasAi) ...[
+                                                      const SizedBox(height: 4),
+                                                      const Icon(Icons.auto_awesome_rounded, size: 12, color: kCalendarAiBlue),
+                                                    ],
+                                                  ],
+                                                ),
+                                              ],
+                                            ),
+                                          ),
                                         ),
-                                        onSelected: (on) {
-                                          setState(() {
-                                            if (on) {
-                                              _selectedIds.add(p.id);
-                                            } else {
-                                              _selectedIds.remove(p.id);
-                                            }
-                                          });
-                                        },
                                       );
                                     }(),
+                                  ],
                                 ],
                               ),
                             ],
@@ -439,6 +606,7 @@ class _BulkCalendarSelectionSheetState extends State<BulkCalendarSelectionSheet>
           ],
         ),
       ),
+    ),
     );
   }
 }

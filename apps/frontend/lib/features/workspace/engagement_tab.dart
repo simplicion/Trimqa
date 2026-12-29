@@ -150,6 +150,9 @@ class _EngagementTabState extends ConsumerState<EngagementTab> {
         child: _ExpandableEngageFab(
           isOpen: _fabExpanded,
           onToggle: () => setState(() => _fabExpanded = !_fabExpanded),
+          onClose: () {
+            if (_fabExpanded) setState(() => _fabExpanded = false);
+          },
           onExistingPost: () => _startExistingPostFlow(context),
           onCommentFunnel: () => _openRuleFormSheet(context, initialMode: AutomationCreationMode.commentFunnel),
         ),
@@ -872,12 +875,14 @@ class _ExpandableEngageFab extends StatelessWidget {
   const _ExpandableEngageFab({
     required this.isOpen,
     required this.onToggle,
+    required this.onClose,
     required this.onExistingPost,
     required this.onCommentFunnel,
   });
 
   final bool isOpen;
   final VoidCallback onToggle;
+  final VoidCallback onClose;
   final VoidCallback onExistingPost;
   final VoidCallback onCommentFunnel;
 
@@ -888,6 +893,7 @@ class _ExpandableEngageFab extends StatelessWidget {
       heroTag: 'engagement.fab.main',
       open: isOpen,
       onToggle: onToggle,
+      onClose: onClose,
       closedTooltip: 'Create Automation',
       openTooltip: 'Close options',
       showLabels: false,

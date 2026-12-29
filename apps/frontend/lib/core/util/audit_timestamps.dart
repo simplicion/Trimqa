@@ -16,6 +16,15 @@ String fmtAuditDateTime(DateTime dt) {
       : DateFormat('MMM d, yyyy, h:mm a').format(local);
 }
 
+/// Ultra-compact date & 24h time with vertical pipe separator: `29 Dec | 18:19`.
+String fmtCompactDateTimePipe(DateTime dt) {
+  final local = dt.toLocal();
+  final now = DateTime.now();
+  return local.year == now.year
+      ? DateFormat('d MMM | HH:mm').format(local)
+      : DateFormat('d MMM yy | HH:mm').format(local);
+}
+
 String fmtAuditDateShort(DateTime dt) {
   final local = dt.toLocal();
   final now = DateTime.now();

@@ -106,10 +106,16 @@ void main() {
           );
       await settle(tester);
 
-      // Bulk select and delete all items
-      await tester.ensureVisible(find.byKey(const Key('library.items.selectBtn')));
-      await tester.tap(find.byKey(const Key('library.items.selectBtn')));
+      expect(find.byKey(const Key('library.items.selectBtn')), findsNothing);
+      expect(find.byKey(const Key('library.folders.selectBtn')), findsNothing);
+
+      // Long-press item -> Select in sheet -> Select All & Delete
+      await tester.ensureVisible(find.text('Clip One.mp4').first);
+      await tester.longPress(find.text('Clip One.mp4').first);
       await settle(tester);
+      await tester.tap(find.byKey(const Key('library.sheet.select')));
+      await settle(tester);
+      expect(find.text('1 selected'), findsOneWidget);
       await tester.ensureVisible(find.byKey(const Key('library.items.selectAllBtn')));
       await tester.tap(find.byKey(const Key('library.items.selectAllBtn')));
       await settle(tester);
@@ -121,13 +127,17 @@ void main() {
       await settle(tester);
       expect(h.container.read(vaultItemsProvider).valueOrNull, isEmpty);
 
-      // Bulk select and delete all folders
-      await tester.ensureVisible(find.byKey(const Key('library.folders.selectBtn')));
-      await tester.tap(find.byKey(const Key('library.folders.selectBtn')));
+      // Long-press folder -> Select in sheet -> Select All & Delete
+      await tester.ensureVisible(find.text('Folder A').first);
+      await tester.longPress(find.text('Folder A').first);
       await settle(tester);
+      await tester.tap(find.byKey(const Key('library.folderSheet.select')));
+      await settle(tester);
+      expect(find.text('1 selected'), findsOneWidget);
       await tester.ensureVisible(find.byKey(const Key('library.folders.selectAllBtn')));
       await tester.tap(find.byKey(const Key('library.folders.selectAllBtn')));
       await settle(tester);
+      expect(find.text('2 selected'), findsOneWidget);
       await tester.ensureVisible(find.byKey(const Key('library.folders.deleteSelectedBtn')));
       await tester.tap(find.byKey(const Key('library.folders.deleteSelectedBtn')));
       await settle(tester);
@@ -241,8 +251,11 @@ void main() {
           );
       await settle(tester);
 
-      await tester.ensureVisible(find.text('Audio'));
-      await tester.tap(find.text('Audio'));
+      final filterDropdown = find.byKey(const Key('library.filterDropdown'));
+      await tester.ensureVisible(filterDropdown);
+      await tester.tap(filterDropdown);
+      await settle(tester);
+      await tester.tap(find.text('Audio').last);
       await settle(tester);
       expect(find.text('Voiceover Take.m4a'), findsOneWidget);
       expect(find.text('B-Roll.mp4'), findsNothing);

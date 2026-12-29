@@ -110,8 +110,11 @@ void main() {
       expect(find.text('Curiosity Pattern Interrupt'), findsOneWidget);
       expect(find.text('B-Roll Clip 1'), findsOneWidget);
 
-      await tester.ensureVisible(find.text('Scripts'));
-      await tester.tap(find.text('Scripts'));
+      final filterDropdown = find.byKey(const Key('library.filterDropdown'));
+      await tester.ensureVisible(filterDropdown);
+      await tester.tap(filterDropdown);
+      await settle(tester);
+      await tester.tap(find.text('Scripts').last);
       await settle(tester);
       expect(find.text('Curiosity Pattern Interrupt'), findsOneWidget);
       expect(find.text('B-Roll Clip 1'), findsNothing);

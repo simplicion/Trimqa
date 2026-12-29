@@ -1,8 +1,6 @@
 import 'package:flutter/material.dart';
 
-import '../../core/theme/app_decorations.dart';
 import '../../core/theme/app_theme.dart';
-import '../../core/theme/app_tokens.dart';
 import 'more_info_catalog.dart';
 
 /// Centralized, searchable, category-filtered documentation hub (`/more-info?topic=...`).

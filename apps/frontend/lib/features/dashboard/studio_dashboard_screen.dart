@@ -19,6 +19,7 @@ import '../../core/util/json.dart';
 import '../../core/widgets/ai_brand_icon.dart';
 import '../../core/widgets/common.dart';
 import '../../core/widgets/platform_brand_icon.dart';
+import '../../core/widgets/radial_arc_fab.dart';
 import '../../core/widgets/sync_indicator.dart';
 import '../../core/widgets/universal_skeleton.dart';
 import '../../data/models/creator_billing.dart';
@@ -1996,7 +1997,7 @@ class PostTile extends StatelessWidget {
 
 /// Icon-only expandable floating radial menu ("pizza arc") anchored at bottom-right of Home.
 /// Reveals Content, Trend Lab, and Shared Content icon buttons cleanly without text labels.
-class _HomeRadialFabMenu extends StatefulWidget {
+class _HomeRadialFabMenu extends StatelessWidget {
   const _HomeRadialFabMenu({
     required this.projectId,
     required this.sharedBadgeCount,
@@ -2012,177 +2013,39 @@ class _HomeRadialFabMenu extends StatefulWidget {
   final VoidCallback onOpenSharedContent;
 
   @override
-  State<_HomeRadialFabMenu> createState() => _HomeRadialFabMenuState();
-}
-
-class _HomeRadialFabMenuState extends State<_HomeRadialFabMenu>
-    with SingleTickerProviderStateMixin {
-  bool _open = false;
-  late final AnimationController _ctl = AnimationController(
-    vsync: this,
-    duration: const Duration(milliseconds: 220),
-  );
-  late final Animation<double> _curve = CurvedAnimation(
-    parent: _ctl,
-    curve: Curves.easeOutBack,
-    reverseCurve: Curves.easeInCubic,
-  );
-
-  @override
-  void dispose() {
-    _ctl.dispose();
-    super.dispose();
-  }
-
-  void _toggle() {
-    setState(() {
-      _open = !_open;
-      if (_open) {
-        _ctl.forward();
-      } else {
-        _ctl.reverse();
-      }
-    });
-  }
-
-  void _runAndClose(VoidCallback fn) {
-    if (_open) _toggle();
-    fn();
-  }
-
-  Widget _radialButton({
-    required Key key,
-    required IconData icon,
-    required Color color,
-    required String tooltip,
-    required Offset targetOffset,
-    required VoidCallback onTap,
-    int badgeCount = 0,
-  }) {
-    return AnimatedBuilder(
-      animation: _curve,
-      builder: (_, child) {
-        final t = _curve.value.clamp(0.0, 1.15);
-        return Positioned(
-          right: 4 + (-targetOffset.dx) * t,
-          bottom: 4 + (-targetOffset.dy) * t,
-          child: IgnorePointer(
-            ignoring: !_open,
-            child: Opacity(
-              opacity: _curve.value.clamp(0.0, 1.0),
-              child: Transform.scale(
-                scale: 0.4 + 0.6 * _curve.value.clamp(0.0, 1.0),
-                child: child,
-              ),
-            ),
-          ),
-        );
-      },
-      child: Stack(
-        clipBehavior: Clip.none,
-        children: [
-          Tooltip(
-            message: tooltip,
-            child: Material(
-              color: color,
-              elevation: 5,
-              shape: const CircleBorder(),
-              child: InkWell(
-                key: key,
-                customBorder: const CircleBorder(),
-                onTap: () => _runAndClose(onTap),
-                child: SizedBox(
-                  width: 46,
-                  height: 46,
-                  child: Icon(icon, color: Colors.white, size: 22),
-                ),
-              ),
-            ),
-          ),
-          if (badgeCount > 0)
-            Positioned(
-              right: -2,
-              top: -2,
-              child: Container(
-                padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1.5),
-                decoration: BoxDecoration(
-                  color: AppTheme.error,
-                  borderRadius: BorderRadius.circular(999),
-                ),
-                child: Text(
-                  badgeCount > 99 ? '99+' : '$badgeCount',
-                  style: const TextStyle(color: Colors.white, fontSize: 9, fontWeight: FontWeight.w800),
-                ),
-              ),
-            ),
-        ],
-      ),
-    );
-  }
-
-  @override
   Widget build(BuildContext context) {
-    final size = _open ? 160.0 : 56.0;
-    return SizedBox(
-      width: size,
-      height: size,
-      child: Stack(
-        clipBehavior: Clip.none,
-        alignment: Alignment.bottomRight,
-        children: [
-          _radialButton(
-            key: const Key('home.fab.content'),
-            icon: Icons.view_list_rounded,
-            color: AppTheme.primary,
-            tooltip: 'Content & Publishing',
-            targetOffset: const Offset(0, -86),
-            onTap: widget.onOpenContent,
-          ),
-          _radialButton(
-            key: const Key('home.fab.trendLab'),
-            icon: Icons.local_fire_department_rounded,
-            color: AppTheme.accent,
-            tooltip: 'Trend Lab',
-            targetOffset: const Offset(-61, -61),
-            onTap: widget.onOpenTrendLab,
-          ),
-          _radialButton(
-            key: const Key('home.fab.sharedContent'),
-            icon: Icons.share_rounded,
-            color: AppTheme.success,
-            tooltip: 'Shared Content',
-            targetOffset: const Offset(-86, 0),
-            badgeCount: widget.sharedBadgeCount,
-            onTap: widget.onOpenSharedContent,
-          ),
-          Stack(
-            clipBehavior: Clip.none,
-            children: [
-              FloatingActionButton(
-                key: const Key('home.radialFab'),
-                heroTag: 'home.radial.main',
-                tooltip: _open ? 'Close shortcuts' : 'Content, Trend Lab & Shared Content',
-                onPressed: _toggle,
-                child: Icon(_open ? Icons.close_rounded : Icons.grid_view_rounded),
-              ),
-              if (!_open && widget.sharedBadgeCount > 0)
-                Positioned(
-                  right: 0,
-                  top: 0,
-                  child: Container(
-                    width: 11,
-                    height: 11,
-                    decoration: BoxDecoration(
-                      color: AppTheme.success,
-                      shape: BoxShape.circle,
-                      border: Border.all(color: Colors.white, width: 1.5),
-                    ),
-                  ),
-                ),
-            ],
-          ),
-        ],
-      ),
+    return RadialArcFab(
+      mainButtonKey: const Key('home.radialFab'),
+      heroTag: 'home.radial.main',
+      closedIcon: Icons.grid_view_rounded,
+      closedTooltip: 'Content, Trend Lab & Shared Content',
+      openTooltip: 'Close shortcuts',
+      badgeCount: sharedBadgeCount,
+      showLabels: false,
+      items: [
+        RadialArcFabItem(
+          key: const Key('home.fab.content'),
+          icon: Icons.view_list_rounded,
+          color: AppTheme.primary,
+          tooltip: 'Content & Publishing',
+          onTap: onOpenContent,
+        ),
+        RadialArcFabItem(
+          key: const Key('home.fab.trendLab'),
+          icon: Icons.local_fire_department_rounded,
+          color: AppTheme.accent,
+          tooltip: 'Trend Lab',
+          onTap: onOpenTrendLab,
+        ),
+        RadialArcFabItem(
+          key: const Key('home.fab.sharedContent'),
+          icon: Icons.share_rounded,
+          color: AppTheme.success,
+          tooltip: 'Shared Content',
+          badgeCount: sharedBadgeCount,
+          onTap: onOpenSharedContent,
+        ),
+      ],
     );
   }
 }

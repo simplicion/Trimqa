@@ -1140,7 +1140,11 @@ router.delete('/jobs/:id', async (req: AuthenticatedRequest, res: Response) => {
         const projectId = (req.query.projectId ?? req.body?.projectId)
             ? String(req.query.projectId ?? req.body?.projectId)
             : undefined;
-        const out = await deleteUserRenderJob({ userId, jobId: String(req.params.id), projectId });
+        const deleteFamily =
+            req.query.family === 'true' ||
+            req.query.family === '1' ||
+            req.body?.family === true;
+        const out = await deleteUserRenderJob({ userId, jobId: String(req.params.id), projectId, deleteFamily });
         return res.json({ success: true, ...out });
     } catch (err) {
         return handleError(res, err);

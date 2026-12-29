@@ -223,8 +223,13 @@ void main() {
       ),
     );
 
-    await tester.tap(find.text('Cancel'));
-    await tester.tap(find.text('Cancel'));
+    // Tap card twice rapidly -> opens StudioVideoActionsSheet cleanly
+    await tester.tap(find.byKey(const Key('studio.renderCard.opt_render_pending_1')));
+    await tester.tap(find.byKey(const Key('studio.renderCard.opt_render_pending_1')));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 500));
+
+    await tester.tap(find.byKey(const Key('studioVideoActions.cancel')));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 500));
 
@@ -238,8 +243,11 @@ void main() {
     await tester.pump(const Duration(milliseconds: 500));
     expect(cancelApiCalls, 0);
 
-    // Tapping Cancel again -> Yes, Cancel confirms & proceeds
-    await tester.tap(find.text('Cancel'));
+    // Opening card -> Cancel Render -> Yes, Cancel confirms & proceeds
+    await tester.tap(find.byKey(const Key('studio.renderCard.opt_render_pending_1')));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 500));
+    await tester.tap(find.byKey(const Key('studioVideoActions.cancel')));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 500));
     await tester.tap(find.byKey(const Key('videoJob.confirmCancelBtn')));
