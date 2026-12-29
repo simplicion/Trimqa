@@ -31,11 +31,12 @@ void main() {
       'Studio': StudioScreen,
       'Home': StudioDashboardScreen,
     };
-    expect(find.descendant(of: find.byType(NavigationBar), matching: find.byTooltip('Calendar')), findsNothing);
-    expect(tester.widget<NavigationBar>(find.byType(NavigationBar)).destinations.length, 4);
+    final navBar = find.byKey(const Key('appShell.floatingNavBar'));
+    expect(find.descendant(of: navBar, matching: find.byTooltip('Calendar')), findsNothing);
+    expect(find.descendant(of: navBar, matching: find.byType(Tooltip)), findsNWidgets(4));
 
     for (final e in screens.entries) {
-      await tester.tap(find.descendant(of: find.byType(NavigationBar), matching: find.byTooltip(e.key)));
+      await tester.tap(find.descendant(of: navBar, matching: find.byTooltip(e.key)));
       await settle(tester);
       expect(find.byType(e.value), findsOneWidget, reason: '${e.key} tab');
       expectNoRoutingError();
@@ -85,7 +86,7 @@ void main() {
 
   appTest('Studio tab renders Video Editor and Auto Clipper Coming Soon cards side by side', (tester) async {
     await pumpApp(tester, seededBackend());
-    await tester.tap(find.descendant(of: find.byType(NavigationBar), matching: find.byTooltip('Studio')));
+    await tester.tap(find.descendant(of: find.byKey(const Key('appShell.floatingNavBar')), matching: find.byTooltip('Studio')));
     await settle(tester);
     expect(find.byType(StudioScreen), findsOneWidget);
     expect(find.text('AI 2D Studio'), findsWidgets);
@@ -169,7 +170,7 @@ void main() {
     await pumpApp(tester, b);
     expect(find.byType(StudioDashboardScreen), findsOneWidget);
 
-    final navBar = find.byType(NavigationBar);
+    final navBar = find.byKey(const Key('appShell.floatingNavBar'));
     expect(find.descendant(of: navBar, matching: find.text('26')), findsNothing);
     expect(find.descendant(of: navBar, matching: find.byTooltip('Inbox')), findsNothing);
     expect(find.descendant(of: navBar, matching: find.byTooltip('Engage')), findsOneWidget);
@@ -195,12 +196,8 @@ void main() {
     expect(find.text('Timeline Editor is Coming Soon'), findsOneWidget);
   });
 
-  appTest('bottom navigation bar is floating, icons-only, rounded capsule on both sides, with active pill', (tester) async {
+  appTest('bottom navigation bar is floating, icons-only, rounded capsule with full-slot sliding active pill', (tester) async {
     await pumpApp(tester, seededBackend());
-    final navBar = tester.widget<NavigationBar>(find.byType(NavigationBar));
-    expect(navBar.elevation, 0);
-    expect(navBar.surfaceTintColor, Colors.transparent);
-    expect(navBar.labelBehavior, NavigationDestinationLabelBehavior.alwaysHide);
 
     final scaffold = tester.widget<Scaffold>(find.byType(Scaffold).first);
     expect(scaffold.extendBody, isTrue);
@@ -211,6 +208,23 @@ void main() {
     expect(deco.borderRadius, BorderRadius.circular(999));
     expect(deco.border, isNotNull);
     expect(deco.boxShadow, isNotEmpty);
-    expect(tester.getSize(find.byKey(const Key('appShell.floatingNavBar'))).width, greaterThanOrEqualTo(320));
+
+    final barSize = tester.getSize(find.byKey(const Key('appShell.floatingNavBar')));
+    expect(barSize.width, greaterThanOrEqualTo(320));
+    final barSurfaceSize = tester.getSize(find.byKey(const Key('appShell.floatingNavBarSurface')));
+
+    // Active pill covers full slot breadth (~1/4 of bar inner width) and full inner height (top-to-bottom),
+    // and slides smoothly horizontally as tabs change.
+    final activePillFinder = find.byKey(const Key('appShell.navActivePill'));
+    expect(activePillFinder, findsOneWidget);
+    final homePillRect = tester.getRect(activePillFinder);
+    expect(homePillRect.height, closeTo(barSurfaceSize.height - 8, 2.5));
+    expect(homePillRect.width, closeTo((barSurfaceSize.width - 8) / 4, 2.5));
+
+    await tester.tap(find.descendant(of: find.byKey(const Key('appShell.floatingNavBar')), matching: find.byTooltip('Engage')));
+    await settle(tester);
+    final engagePillRect = tester.getRect(activePillFinder);
+    expect(engagePillRect.left, greaterThan(homePillRect.left + homePillRect.width - 2));
+    expect(engagePillRect.height, closeTo(homePillRect.height, 0.5));
   });
 }

@@ -111,8 +111,8 @@ void main() {
     tester,
   ) async {
     await pumpApp(tester, seededBackend());
-    final darkBar = tester.widget<NavigationBar>(find.byType(NavigationBar));
-    expect((darkBar.backgroundColor ?? Colors.transparent).computeLuminance(), lessThan(0.1));
+    final darkBar = tester.widget<Material>(find.byKey(const Key('appShell.floatingNavBarSurface')));
+    expect((darkBar.color ?? Colors.transparent).computeLuminance(), lessThan(0.1));
 
     await tester.tap(find.byKey(const Key('header.profileAvatar')));
     await settle(tester);
@@ -121,8 +121,8 @@ void main() {
     Navigator.of(tester.element(find.byKey(const Key('profile.theme.toggle')).last)).pop();
     await settle(tester);
 
-    final lightBar = tester.widget<NavigationBar>(find.byType(NavigationBar));
-    expect((lightBar.backgroundColor ?? Colors.black).computeLuminance(), greaterThan(0.8));
+    final lightBar = tester.widget<Material>(find.byKey(const Key('appShell.floatingNavBarSurface')));
+    expect((lightBar.color ?? Colors.black).computeLuminance(), greaterThan(0.8));
   });
 
   appTest(

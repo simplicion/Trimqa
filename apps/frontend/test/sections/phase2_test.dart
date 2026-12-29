@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:social_studio_mobile/core/providers.dart';
 import 'package:social_studio_mobile/data/models/autopilot.dart';
@@ -147,14 +148,20 @@ void main() {
       expect(find.text('To Post'), findsNothing);
       expect(find.text('Preview'), findsNothing);
       expect(find.text('Edit in Trimqa Studio'), findsNothing);
+      expect(find.text('MASTER SOP CREATIVE STRATEGY'), findsNothing);
+      expect(find.text('CALL TO ACTION'), findsNothing);
+      expect(find.text('HASHTAGS'), findsNothing);
+      expect(find.text('VISUAL BRIEF'), findsNothing);
       expect(find.text('AI Rewrite'), findsOneWidget);
-      expect(find.text('HOOK (SAY THIS)'), findsOneWidget);
-      expect(find.textContaining('1. Most people use water'), findsOneWidget);
       expect(find.textContaining('"schema"'), findsNothing);
 
-      await tester.ensureVisible(find.text('Design carousel slides'));
-      await tester.tap(find.text('Design carousel slides'));
+      await tester.ensureVisible(find.text('Design Carousel'));
+      await tester.tap(find.text('Design Carousel'));
       await settle(tester);
+      expect(find.text('Choose Template'), findsOneWidget);
+      for (final sw in tester.widgetList<SwitchListTile>(find.byType(SwitchListTile))) {
+        expect(sw.value, isTrue);
+      }
       await tester.tap(find.text('Design slides'));
       await settle(tester);
       expect(find.text('No image model is set up for this workspace'), findsOneWidget);

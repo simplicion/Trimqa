@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:ui' show ImageFilter;
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart' show HapticFeedback;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
@@ -164,74 +165,21 @@ class _AppShellState extends ConsumerState<AppShell> {
       ),
       bottomNavigationBar: SafeArea(
         top: false,
-        child: Container(
-          key: const Key('appShell.floatingNavBar'),
-          margin: const EdgeInsets.fromLTRB(20, 4, 20, 10),
-          decoration: BoxDecoration(
-            borderRadius: BorderRadius.circular(999),
-            border: Border.all(color: barBorder, width: 0.9),
-            boxShadow: [
-              BoxShadow(
-                color: Colors.black.withValues(alpha: isLight ? 0.10 : 0.42),
-                blurRadius: 20,
-                offset: const Offset(0, 6),
-              ),
-            ],
-          ),
-          child: ClipRRect(
-            borderRadius: BorderRadius.circular(999),
-            child: BackdropFilter(
-              filter: ImageFilter.blur(sigmaX: 16, sigmaY: 16),
-              child: NavigationBarTheme(
-                data: NavigationBarThemeData(
-                  height: 52,
-                  elevation: 0,
-                  backgroundColor: barSurface,
-                  surfaceTintColor: Colors.transparent,
-                  indicatorColor: selectedPill,
-                  indicatorShape: const StadiumBorder(),
-                  overlayColor: WidgetStateProperty.all(Colors.transparent),
-                  labelBehavior: NavigationDestinationLabelBehavior.alwaysHide,
-                  iconTheme: WidgetStateProperty.resolveWith((states) {
-                    final selected = states.contains(WidgetState.selected);
-                    return IconThemeData(
-                      size: selected ? 25 : 23,
-                      color: selected ? selectedIconColor : inactiveColor,
-                    );
-                  }),
-                ),
-                child: NavigationBar(
-                  selectedIndex: shell.currentIndex,
-                  backgroundColor: barSurface,
-                  surfaceTintColor: Colors.transparent,
-                  elevation: 0,
-                  animationDuration: const Duration(milliseconds: 220),
-                  labelBehavior: NavigationDestinationLabelBehavior.alwaysHide,
-                  indicatorColor: selectedPill,
-                  onDestinationSelected: (i) =>
-                      shell.goBranch(i, initialLocation: i == shell.currentIndex),
-                  destinations: [
-                    for (var i = 0; i < _destinations.length; i++)
-                      () {
-                        final (icon, activeIcon, label) = _destinations[i];
-                        final tourKey = shell.currentIndex == 0 ? keyForNavIndex(i) : null;
-                        final isSelected = shell.currentIndex == i;
-                        return NavigationDestination(
-                          tooltip: label,
-                          icon: !isSelected && tourKey != null
-                              ? KeyedSubtree(key: tourKey, child: Icon(icon))
-                              : Icon(icon),
-                          selectedIcon: isSelected && tourKey != null
-                              ? KeyedSubtree(key: tourKey, child: Icon(activeIcon))
-                              : Icon(activeIcon),
-                          label: label,
-                        );
-                      }(),
-                  ],
-                ),
-              ),
-            ),
-          ),
+        child: _FloatingSlidingNavBar(
+          currentIndex: shell.currentIndex,
+          destinations: _destinations,
+          tourKeys: [
+            for (var i = 0; i < _destinations.length; i++)
+              shell.currentIndex == 0 ? keyForNavIndex(i) : null,
+          ],
+          barSurface: barSurface,
+          barBorder: barBorder,
+          selectedPill: selectedPill,
+          selectedIconColor: selectedIconColor,
+          inactiveColor: inactiveColor,
+          isLight: isLight,
+          onSelect: (i) =>
+              shell.goBranch(i, initialLocation: i == shell.currentIndex),
         ),
       ),
         ),
@@ -254,6 +202,152 @@ class _AppShellState extends ConsumerState<AppShell> {
             ),
           ),
       ],
+    );
+  }
+}
+
+class _FloatingSlidingNavBar extends StatelessWidget {
+  const _FloatingSlidingNavBar({
+    required this.currentIndex,
+    required this.destinations,
+    required this.tourKeys,
+    required this.barSurface,
+    required this.barBorder,
+    required this.selectedPill,
+    required this.selectedIconColor,
+    required this.inactiveColor,
+    required this.isLight,
+    required this.onSelect,
+  });
+
+  final int currentIndex;
+  final List<(IconData, IconData, String)> destinations;
+  final List<GlobalKey?> tourKeys;
+  final Color barSurface;
+  final Color barBorder;
+  final Color selectedPill;
+  final Color selectedIconColor;
+  final Color inactiveColor;
+  final bool isLight;
+  final ValueChanged<int> onSelect;
+
+  @override
+  Widget build(BuildContext context) {
+    final safeIndex = currentIndex.clamp(0, destinations.length - 1);
+    final pillBorderColor = isLight
+        ? AppTheme.primary.withValues(alpha: 0.18)
+        : Colors.white.withValues(alpha: 0.10);
+
+    return Container(
+      key: const Key('appShell.floatingNavBar'),
+      height: 54,
+      margin: const EdgeInsets.fromLTRB(20, 4, 20, 10),
+      decoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(999),
+        border: Border.all(color: barBorder, width: 0.9),
+        boxShadow: [
+          BoxShadow(
+            color: Colors.black.withValues(alpha: isLight ? 0.10 : 0.42),
+            blurRadius: 20,
+            offset: const Offset(0, 6),
+          ),
+        ],
+      ),
+      child: ClipRRect(
+        borderRadius: BorderRadius.circular(999),
+        child: BackdropFilter(
+          filter: ImageFilter.blur(sigmaX: 16, sigmaY: 16),
+          child: Material(
+            key: const Key('appShell.floatingNavBarSurface'),
+            color: barSurface,
+            child: Padding(
+              padding: const EdgeInsets.all(4),
+              child: LayoutBuilder(
+                builder: (context, constraints) {
+                  final count = destinations.length;
+                  final slotWidth = constraints.maxWidth / count;
+                  return Stack(
+                    children: [
+                      AnimatedPositioned(
+                        key: const Key('appShell.navActivePill'),
+                        duration: const Duration(milliseconds: 280),
+                        curve: Curves.easeOutCubic,
+                        left: safeIndex * slotWidth,
+                        top: 0,
+                        bottom: 0,
+                        width: slotWidth,
+                        child: DecoratedBox(
+                          decoration: BoxDecoration(
+                            color: selectedPill,
+                            borderRadius: BorderRadius.circular(999),
+                            border: Border.all(color: pillBorderColor, width: 0.75),
+                          ),
+                        ),
+                      ),
+                      Row(
+                        children: [
+                          for (var i = 0; i < count; i++)
+                            () {
+                              final (icon, activeIcon, label) = destinations[i];
+                              final tourKey = i < tourKeys.length ? tourKeys[i] : null;
+                              final isSelected = safeIndex == i;
+                              Widget iconChild = AnimatedScale(
+                                scale: isSelected ? 1.12 : 1.0,
+                                duration: const Duration(milliseconds: 240),
+                                curve: Curves.easeOutBack,
+                                child: AnimatedSwitcher(
+                                  duration: const Duration(milliseconds: 180),
+                                  switchInCurve: Curves.easeOut,
+                                  switchOutCurve: Curves.easeIn,
+                                  transitionBuilder: (child, anim) => ScaleTransition(
+                                    scale: Tween<double>(begin: 0.85, end: 1.0).animate(anim),
+                                    child: FadeTransition(opacity: anim, child: child),
+                                  ),
+                                  child: Icon(
+                                    isSelected ? activeIcon : icon,
+                                    key: ValueKey('${label}_$isSelected'),
+                                    size: isSelected ? 25 : 23,
+                                    color: isSelected ? selectedIconColor : inactiveColor,
+                                  ),
+                                ),
+                              );
+                              if (tourKey != null) {
+                                iconChild = KeyedSubtree(key: tourKey, child: iconChild);
+                              }
+                              return Expanded(
+                                child: Tooltip(
+                                  message: label,
+                                  child: Semantics(
+                                    selected: isSelected,
+                                    button: true,
+                                    label: label,
+                                    child: Material(
+                                      type: MaterialType.transparency,
+                                      child: InkWell(
+                                        borderRadius: BorderRadius.circular(999),
+                                        splashColor: AppTheme.primary.withValues(alpha: 0.10),
+                                        highlightColor: Colors.transparent,
+                                        onTap: () {
+                                          HapticFeedback.selectionClick();
+                                          onSelect(i);
+                                        },
+                                        child: Center(child: iconChild),
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                              );
+                            }(),
+                        ],
+                      ),
+                    ],
+                  );
+                },
+              ),
+            ),
+          ),
+        ),
+      ),
     );
   }
 }

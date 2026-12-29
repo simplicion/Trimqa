@@ -89,7 +89,7 @@ void main() {
 
     expect(find.text('Bleeding gums'), findsOneWidget);
     expect(find.text('Bleeding means the gum is inflamed.'), findsOneWidget);
-    expect(find.text('Record with teleprompter'), findsOneWidget);
+    expect(find.text('Record'), findsOneWidget);
     expect(find.textContaining('Hook score'), findsNothing, reason: 'no score when the server sent none');
 
     await tester.tap(find.text('Shooting script'));

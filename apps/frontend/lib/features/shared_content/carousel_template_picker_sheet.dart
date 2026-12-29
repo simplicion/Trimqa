@@ -226,19 +226,9 @@ class _CarouselTemplatePickerSheetState extends ConsumerState<_CarouselTemplateP
           child: Row(
             children: [
               Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      'Carousel Templates',
-                      style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800, color: AppTheme.textPrimary),
-                    ),
-                    const SizedBox(height: 2),
-                    Text(
-                      'Tap any template to swipe 5–6 sample slides or create a custom template.',
-                      style: TextStyle(fontSize: 12.5, color: AppTheme.textSecondary),
-                    ),
-                  ],
+                child: Text(
+                  'Carousel Templates',
+                  style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800, color: AppTheme.textPrimary),
                 ),
               ),
               FilledButton.tonalIcon(

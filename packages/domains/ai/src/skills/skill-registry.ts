@@ -110,6 +110,10 @@ const COMPACT_DIRECTIVES: Record<string, { domains: string[]; compact: string }>
         domains: ['trend', 'reel', 'carousel', 'text'],
         compact: 'Convert signals/notes into audience tension + contrarian insight + actionable payoff without fabricating facts.',
     },
+    'text-post-engagement': {
+        domains: ['text', 'general', 'linkedin', 'facebook'],
+        compact: 'Write scroll-stopping text posts: punchy opening hook above the fold, short 1-2 line scannable paragraphs, concrete real insight, 1-3 tasteful contextual emojis as natural anchors (never emoji spam or fluff), and a genuine conversation-starting closing question.',
+    },
     'local-slm-json-prompting': {
         domains: ['local', 'reel', 'carousel', 'director', 'trend'],
         compact: 'Anchor every output to Brand Positioning, Audience, Pillars, and strict schema keys; zero markdown wrapping.',

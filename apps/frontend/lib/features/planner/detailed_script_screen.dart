@@ -179,7 +179,7 @@ class _DetailedScriptScreenState extends ConsumerState<DetailedScriptScreen> wit
           style: FilledButton.styleFrom(minimumSize: Size.fromHeight(48), padding: EdgeInsets.symmetric(horizontal: 10, vertical: 10)),
           onPressed: () => _record(brief),
           icon: Icon(Icons.videocam_rounded, size: 18),
-          label: FittedBox(fit: BoxFit.scaleDown, child: Text('Record with teleprompter', maxLines: 1, softWrap: false)),
+          label: FittedBox(fit: BoxFit.scaleDown, child: Text('Record', maxLines: 1, softWrap: false)),
         )),
       ],
     ),

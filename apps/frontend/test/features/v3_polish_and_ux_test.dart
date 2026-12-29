@@ -145,7 +145,7 @@ void main() {
 
     expect(find.text('Folder 1'), findsOneWidget);
     expect(find.text('Folder 4'), findsOneWidget);
-    expect(find.byType(NavigationBar), findsOneWidget);
+    expect(find.byKey(const Key('appShell.floatingNavBar')), findsOneWidget);
 
     await tester.longPress(find.text('Folder 1'));
     await settle(tester);
@@ -162,7 +162,7 @@ void main() {
     await tester.tap(find.text('Folder 1'));
     await settle(tester);
     expect(find.text('Vault Root'), findsNothing);
-    expect(find.byType(NavigationBar), findsNothing);
+    expect(find.byKey(const Key('appShell.floatingNavBar')), findsNothing);
     expect(find.text('Take 1.mp4'), findsOneWidget);
 
     // Tapping video item removes Open in Instagram Edits and shows Size Summary, Edit in Studio, Share, Move & Delete

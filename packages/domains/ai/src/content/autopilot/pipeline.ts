@@ -525,7 +525,7 @@ async function runHookScriptBatch(slots: WorkingSlot[], input: AutopilotRunInput
                 buildLanguageDirective(langSpec, langKey),
                 '',
                 skillRegistry.buildSkillDirectives({
-                    format: langKey === 'carousel' ? 'carousel' : 'reel',
+                    format: langKey === 'carousel' ? 'carousel' : langKey === 'textPost' ? 'text' : 'reel',
                     platform: subChunk[0]?.platforms?.[0],
                     goal: input.goals.join(' '),
                     mood: subChunk[0]?.mood,
@@ -699,6 +699,18 @@ async function runCopyBatch(pieces: AutopilotPiece[], input: AutopilotRunInput, 
                 brandHeader(input.brand),
                 buildLanguageDirective(langSpec, langKey),
                 'NOTE: Even if the video script/hook topic summary is in another language, write the caption, CTA, and hashtags strictly in the OUTPUT LANGUAGE above.',
+                '',
+                skillRegistry.buildSkillDirectives({
+                    format: langKey === 'carousel' ? 'carousel' : 'text',
+                    platform: subChunk[0]?.platforms?.[0],
+                    goal: input.goals.join(' '),
+                    maxSkills: 4,
+                }).promptBlock,
+                ...(subChunk.some((p) => p.format === 'text')
+                    ? [
+                        'TEXT POSTS: Write engaging, scannable short paragraphs with a bold first line and 1-3 tasteful contextual emojis so people stop, read, and reply.',
+                    ]
+                    : []),
                 '',
                 `Timezone for posting times: ${input.timezone}. Pick the best local time (HH:mm, 24h) for each platform and audience.`,
                 'Platform rules (caption length includes hashtags):',

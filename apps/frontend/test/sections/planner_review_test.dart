@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:social_studio_mobile/data/models/content_calendar.dart';
@@ -212,22 +214,54 @@ void main() {
       expect(find.byType(StudioDashboardScreen), findsOneWidget);
     });
 
-    appTest('piece status change PUTs to the piece', (tester) async {
-      final b = seededBackend()..json('PUT', '$sm/content-calendar/:id/pieces/:pieceId', {'piece': pieceJson()});
+    appTest('piece sheet omits Status dropdown & Master SOP card and keeps Why this is timely collapsed until tapped', (tester) async {
+      final trendPiece = {
+        ...pieceJson(),
+        'trend': {
+          'id': 'tr1',
+          'title': 'AI Workflow Spike',
+          'whyNow': 'Rising 3x this week in developer searches.',
+          'audienceQuestions': ['How do I start?'],
+          'sourceUrls': ['https://example.com/trend'],
+        },
+      };
+      final b = seededBackend()
+        ..json('GET', '$sm/content-calendar/:id', {'calendar': calendarJson(), 'pieces': [trendPiece]});
       await pumpApp(tester, b, location: '/planner/cal1');
       await tester.tap(find.text('2').first);
       await settle(tester);
       await tester.tap(find.text('3 myths about shipping'));
       await settle(tester);
-      await tester.tap(find.text('Ready').last);
+
+      expect(find.text('MASTER SOP CREATIVE STRATEGY'), findsNothing);
+      expect(find.text('Status'), findsNothing);
+      expect(find.text('WHY THIS IS TIMELY'), findsOneWidget);
+      expect(find.text('Rising 3x this week in developer searches.'), findsNothing);
+
+      await tester.tap(find.byKey(const Key('pieceSheet.whyTimelyToggle')));
       await settle(tester);
-      await tester.tap(find.text('In progress').last);
-      await settle(tester);
-      expect(b.last('PUT', '$sm/content-calendar/cal1/pieces/piece1')!.json, {'status': 'in_progress'});
+      expect(find.text('Rising 3x this week in developer searches.'), findsOneWidget);
     });
 
-    appTest('piece "View detailed script" button opens DetailedScriptScreen via /planner/script', (tester) async {
-      final b = seededBackend();
+    appTest('piece "View detailed script" opens DetailedScriptScreen with concise Record button', (tester) async {
+      final scriptedPiece = {
+        ...pieceJson(),
+        'videoScriptOrHooks': jsonEncode({
+          'schema': 'autopilot.v1',
+          'format': 'reel',
+          'spokenHook': 'Stop guessing your shipping pipeline',
+          'script': {
+            'hook': 'Stop guessing your shipping pipeline',
+            'body': [
+              {'beat': 'Myth one slows every release down.'},
+              {'beat': 'Myth two breaks CI caching.'},
+            ],
+            'cta': 'Follow for daily systems.',
+          },
+        }),
+      };
+      final b = seededBackend()
+        ..json('GET', '$sm/content-calendar/:id', {'calendar': calendarJson(), 'pieces': [scriptedPiece]});
       await pumpApp(tester, b, location: '/planner/cal1');
       await tester.tap(find.text('2').first);
       await settle(tester);
@@ -237,19 +271,52 @@ void main() {
       await tester.tap(find.text('View detailed script'));
       await settle(tester);
       expect(find.byType(DetailedScriptScreen), findsOneWidget);
+      expect(find.text('Record'), findsOneWidget);
+      expect(find.text('Record with teleprompter'), findsNothing);
     });
 
-    appTest('day sheet "Full script" button opens DetailedScriptScreen via /planner/script', (tester) async {
+    appTest('reel day card keeps only 3 buttons: Brief, Shoot, and Create with 2D Studio', (tester) async {
       final b = seededBackend();
       await pumpApp(tester, b, location: '/planner/cal1');
       await tester.tap(find.text('2').first);
       await settle(tester);
-      expect(find.text('Full script'), findsOneWidget);
-      expect(find.text('Shoot with Teleprompter'), findsOneWidget);
+      expect(find.text('Brief'), findsOneWidget);
+      expect(find.text('Shoot'), findsOneWidget);
       expect(find.text('Create with 2D Studio'), findsOneWidget);
-      await tester.tap(find.text('Full script'));
+      expect(find.text('Full script'), findsNothing);
+      expect(find.text('Shoot with Teleprompter'), findsNothing);
+    });
+
+    appTest('text post brief shows only Title, Content & Create Post opening composer prefilled as text post', (tester) async {
+      final textPiece = {
+        ...pieceJson(),
+        'id': 'piece_txt_1',
+        'contentType': 'Text Post',
+        'platform': 'linkedin',
+        'headline': '3 Lessons from 100 Shipped Features',
+        'adCopyFull': 'Shipping fast matters.\n\nKeep feedback loops short 🚀',
+        'videoScriptOrHooks': '',
+      };
+      final b = seededBackend()
+        ..json('GET', '$sm/content-calendar/:id', {'calendar': calendarJson(), 'pieces': [textPiece]});
+      await pumpApp(tester, b, location: '/planner/cal1');
+      await tester.tap(find.text('2').first);
       await settle(tester);
-      expect(find.byType(DetailedScriptScreen), findsOneWidget);
+      expect(find.text('Brief'), findsOneWidget);
+      expect(find.text('Shoot'), findsNothing);
+      expect(find.text('Create with 2D Studio'), findsNothing);
+      expect(find.text('Full script'), findsNothing);
+
+      await tester.tap(find.text('3 Lessons from 100 Shipped Features'));
+      await settle(tester);
+      expect(find.text('TITLE'), findsOneWidget);
+      expect(find.text('CONTENT'), findsOneWidget);
+      expect(find.byKey(const Key('pieceSheet.createTextPostBtn')), findsOneWidget);
+      expect(find.text('View detailed script'), findsNothing);
+
+      await tester.tap(find.byKey(const Key('pieceSheet.createTextPostBtn')));
+      await settle(tester);
+      expect(find.text('New post'), findsOneWidget);
     });
 
     appTest('day sheet "Create with 2D Studio" opens Create2dVideoSheet prefilled with calendar piece script', (tester) async {

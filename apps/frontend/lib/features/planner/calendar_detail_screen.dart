@@ -9,7 +9,6 @@ import '../../core/providers.dart';
 import '../../core/state/optimistic_ui.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/util/audit_timestamps.dart';
-import '../../core/widgets/ai_brand_icon.dart';
 import '../../core/widgets/ai_command_edit_bar.dart';
 import '../../core/widgets/common.dart';
 import '../../core/widgets/universal_skeleton.dart';
@@ -17,6 +16,8 @@ import '../../data/models/autopilot.dart';
 import '../../data/models/content_calendar.dart';
 import '../../data/models/platform.dart';
 import '../../data/models/social_account.dart';
+import '../../data/models/vault_item.dart';
+import '../library/vault_provider.dart';
 import '../projects/project_provider.dart';
 import 'carousel_sheet.dart';
 import 'piece_clips_section.dart';
@@ -1194,36 +1195,33 @@ class DayPieceCard extends StatelessWidget {
         );
       },
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        Row(children: [
-          StatusChip(
-            label: piece.contentType.isEmpty ? 'Post' : piece.contentType,
-            color: isVideo ? AppTheme.accent : isCarousel ? AppTheme.success : AppTheme.accentBlue,
-          ),
-          if (piece.status != PieceStatus.unknown) ...[
-            const SizedBox(width: 5),
-            StatusChip(label: piece.status.label, color: piece.status.color),
-          ],
-          if (!isCarousel && brief != null && brief.timedBeats.isNotEmpty) ...[
-            const SizedBox(width: 5),
-            StatusChip(label: 'Script ${brief.spokenSeconds.toStringAsFixed(0)}s', color: AppTheme.accent),
-          ],
-          if (piece.psychologicalJob?.isNotEmpty == true || brief?.psychologicalJob?.isNotEmpty == true) ...[
-            const SizedBox(width: 5),
-            Expanded(
-              child: Text(
-                '${piece.psychologicalJob ?? brief?.psychologicalJob}',
-                overflow: TextOverflow.ellipsis,
-                maxLines: 1,
-                style: TextStyle(fontSize: 10.5, color: AppTheme.primary, fontWeight: FontWeight.w600),
-              ),
+        SingleChildScrollView(
+          key: Key('dayPiece.tagsRow.${piece.id}'),
+          scrollDirection: Axis.horizontal,
+          child: Row(children: [
+            StatusChip(
+              label: piece.contentType.isEmpty ? 'Post' : piece.contentType,
+              color: isVideo ? AppTheme.accent : isCarousel ? AppTheme.success : AppTheme.accentBlue,
             ),
-          ],
-        ]),
+            if (!isCarousel && isVideo && brief != null && brief.timedBeats.isNotEmpty) ...[
+              const SizedBox(width: 5),
+              StatusChip(label: 'Script ${brief.spokenSeconds.toStringAsFixed(0)}s', color: AppTheme.accent),
+            ],
+            if (piece.postingTimeTz.isNotEmpty) ...[
+              const SizedBox(width: 5),
+              StatusChip(label: piece.postingTimeTz, color: AppTheme.textSecondary, icon: Icons.schedule_rounded),
+            ],
+            if (piece.platform.isNotEmpty) ...[
+              const SizedBox(width: 5),
+              StatusChip(label: piece.platform, color: AppTheme.accentBlue),
+            ],
+          ]),
+        ),
         const SizedBox(height: 6),
         Text(
           piece.headline.isEmpty ? '(No headline)' : piece.headline,
-          style: const TextStyle(fontSize: 14, fontWeight: FontWeight.bold),
-          maxLines: 2,
+          style: const TextStyle(fontSize: 13.5, fontWeight: FontWeight.bold),
+          maxLines: 1,
           overflow: TextOverflow.ellipsis,
         ),
         AuditMicroLine(
@@ -1382,70 +1380,36 @@ class DayPieceCard extends StatelessWidget {
           ),
         ],
         const SizedBox(height: 8),
-        Row(children: [
-          Expanded(
-            child: OutlinedButton.icon(
-              style: OutlinedButton.styleFrom(
-                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 7),
-                minimumSize: const Size(0, 35),
-              ),
-              onPressed: () {
-                Navigator.pop(context);
-                showModalBottomSheet<void>(
-                  context: context,
-                  useRootNavigator: true,
-                  isScrollControlled: true,
-                  backgroundColor: AppTheme.surface,
-                  builder: (_) => PieceSheet(calendar: calendar, piece: piece),
-                );
-              },
-              icon: const Icon(Icons.description_rounded, size: 14),
-              label: const FittedBox(
-                fit: BoxFit.scaleDown,
-                child: Text(
-                  'Brief',
-                  maxLines: 1,
-                  softWrap: false,
-                  style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
-                ),
+        SizedBox(
+          width: double.infinity,
+          child: OutlinedButton.icon(
+            style: OutlinedButton.styleFrom(
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+              minimumSize: const Size(0, 36),
+            ),
+            onPressed: () {
+              Navigator.pop(context);
+              showModalBottomSheet<void>(
+                context: context,
+                useRootNavigator: true,
+                isScrollControlled: true,
+                backgroundColor: AppTheme.surface,
+                builder: (_) => PieceSheet(calendar: calendar, piece: piece),
+              );
+            },
+            icon: const Icon(Icons.description_rounded, size: 14),
+            label: const FittedBox(
+              fit: BoxFit.scaleDown,
+              child: Text(
+                'Brief',
+                maxLines: 1,
+                softWrap: false,
+                style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
               ),
             ),
           ),
-          if (!isCarousel && (isVideo || brief?.hasScript == true)) ...[
-            const SizedBox(width: 7),
-            Expanded(
-              child: FilledButton.tonalIcon(
-                style: FilledButton.styleFrom(
-                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 7),
-                  minimumSize: const Size(0, 35),
-                  backgroundColor: AppTheme.primary.withValues(alpha: 0.15),
-                  foregroundColor: AppTheme.primary,
-                ),
-                onPressed: () {
-                  Navigator.pop(context);
-                  context.push(
-                    '/planner/script?calendarId=${calendar.id}&pieceId=${piece.id}',
-                    extra: {
-                      'piece': piece,
-                      'calendar': calendar,
-                    },
-                  );
-                },
-                icon: const Icon(Icons.menu_book_rounded, size: 14),
-                label: const FittedBox(
-                  fit: BoxFit.scaleDown,
-                  child: Text(
-                    'Full script',
-                    maxLines: 1,
-                    softWrap: false,
-                    style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
-                  ),
-                ),
-              ),
-            ),
-          ],
-        ]),
-        if (!isCarousel && (isVideo || brief?.hasScript == true)) ...[
+        ),
+        if (!isCarousel && isVideo) ...[
           const SizedBox(height: 6),
           Row(children: [
             Expanded(
@@ -1469,10 +1433,10 @@ class DayPieceCard extends StatelessWidget {
                 label: const FittedBox(
                   fit: BoxFit.scaleDown,
                   child: Text(
-                    'Shoot with Teleprompter',
+                    'Shoot',
                     maxLines: 1,
                     softWrap: false,
-                    style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700),
+                    style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700),
                   ),
                 ),
               ),
@@ -1776,34 +1740,6 @@ class _PieceSheetState extends ConsumerState<PieceSheet> {
     super.dispose();
   }
 
-  Future<void> _setStatus(PieceStatus s) async {
-    await ref.read(inFlightActionsProvider.notifier).runExclusive(
-      'calendar_piece:status:${_currentPiece.id}',
-      () async {
-        final prevStatus = _status;
-        if (mounted) setState(() => _status = s);
-        try {
-          final outcome = await ref.read(socialApiProvider).updatePiece(
-                widget.calendar.id,
-                _currentPiece.id,
-                {'status': s.id},
-              );
-          if (mounted) {
-            showMutation(context, outcome, 'Status updated');
-          }
-          ref.invalidate(calendarDetailProvider(widget.calendar.id));
-        } catch (e) {
-          if (mounted) {
-            setState(() => _status = prevStatus);
-            showError(context, e);
-          } else {
-            showGlobalError('Could not update status: ${errorText(e)}');
-          }
-        }
-      },
-    );
-  }
-
   Future<void> _saveChanges() async {
     setState(() => _saving = true);
     final tags = _hashtags.text
@@ -1896,16 +1832,63 @@ class _PieceSheetState extends ConsumerState<PieceSheet> {
           ]),
         );
 
+  Widget _buildAiCommandBar(String? projectId, String hintText) => AiCommandEditBar(
+        projectId: projectId,
+        contentType: 'calendar_piece',
+        hintText: hintText,
+        getCurrentContent: () => {
+          'headline': _headline.text,
+          'adCopyFull': _adCopy.text,
+          'videoScriptOrHooks': _script.text,
+          'callToAction': _cta.text,
+          'hashtags': _hashtags.text.split(RegExp(r'\s+')).where((e) => e.isNotEmpty).toList(),
+          'visualAssetsBrief': _visualBrief.text,
+        },
+        canUndo: _prevPieceBackup != null,
+        onUndo: () {
+          final prev = _prevPieceBackup;
+          if (prev != null) {
+            setState(() {
+              _headline.text = prev['headline'] ?? '';
+              _adCopy.text = prev['adCopyFull'] ?? '';
+              _script.text = prev['videoScriptOrHooks'] ?? '';
+              _cta.text = prev['callToAction'] ?? '';
+              _hashtags.text = prev['hashtags'] ?? '';
+              _visualBrief.text = prev['visualAssetsBrief'] ?? '';
+              _prevPieceBackup = null;
+            });
+          }
+        },
+        onTransformed: (updated, _) async {
+          _prevPieceBackup = {
+            'headline': _headline.text,
+            'adCopyFull': _adCopy.text,
+            'videoScriptOrHooks': _script.text,
+            'callToAction': _cta.text,
+            'hashtags': _hashtags.text,
+            'visualAssetsBrief': _visualBrief.text,
+          };
+          setState(() {
+            if (updated['headline'] != null) _headline.text = updated['headline'].toString();
+            if (updated['adCopyFull'] != null) _adCopy.text = updated['adCopyFull'].toString();
+            if (updated['videoScriptOrHooks'] != null) _script.text = updated['videoScriptOrHooks'].toString();
+            if (updated['callToAction'] != null) _cta.text = updated['callToAction'].toString();
+            if (updated['visualAssetsBrief'] != null) _visualBrief.text = updated['visualAssetsBrief'].toString();
+            if (updated['hashtags'] is List) _hashtags.text = (updated['hashtags'] as List).join(' ');
+            _isEditing = true;
+          });
+        },
+      );
+
   @override
   Widget build(BuildContext context) {
     final p = _currentPiece;
     final b = _brief;
     final projectId = widget.calendar.projectId ?? ref.watch(activeProjectProvider).valueOrNull?.id;
-
-    final psychJob = p.psychologicalJob ?? b?.psychologicalJob;
-    final designSys = p.designSystem ?? b?.designSystem;
-    final deliverable = p.whatContentDelivers ?? b?.whatContentDelivers;
-    final visDirection = p.visualDirection ?? b?.visualDirection;
+    final isTextPost = !_isCarousel && !_isVideoPiece;
+    final pieceClipList = _isVideoPiece
+        ? pieceClips(ref.watch(vaultItemsProvider).valueOrNull ?? const <VaultItem>[], p.id)
+        : const <VaultItem>[];
 
     return DraggableScrollableSheet(
       expand: false,
@@ -1915,7 +1898,12 @@ class _PieceSheetState extends ConsumerState<PieceSheet> {
         Row(
           children: [
             Expanded(
-              child: Text(p.headline.isEmpty ? '(No headline)' : p.headline, style: Theme.of(context).textTheme.titleLarge),
+              child: Text(
+                p.headline.isEmpty ? '(No headline)' : p.headline,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: Theme.of(context).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w700),
+              ),
             ),
             IconButton(
               tooltip: _isEditing ? 'Cancel editing' : 'Edit piece',
@@ -1925,19 +1913,40 @@ class _PieceSheetState extends ConsumerState<PieceSheet> {
           ],
         ),
         SizedBox(height: 8),
-        Wrap(spacing: 6, runSpacing: 6, children: [
-          if (p.platform.isNotEmpty) StatusChip(label: p.platform, color: AppTheme.accentBlue),
-          if (p.contentType.isNotEmpty)
-            StatusChip(
-              label: p.contentType,
-              color: _isCarousel ? AppTheme.success : AppTheme.accent,
-            ),
-          if (p.pillar.isNotEmpty) StatusChip(label: p.pillar, color: AppTheme.textSecondary),
-          StatusChip(label: fmtDate(p.dateScheduled), color: AppTheme.textSecondary, icon: Icons.event_rounded),
-          if (p.postingTimeTz.isNotEmpty) StatusChip(label: p.postingTimeTz, color: AppTheme.textSecondary, icon: Icons.schedule_rounded),
-          if (p.estimatedImpressions != null) StatusChip(label: '~${p.estimatedImpressions} impressions', color: AppTheme.textSecondary),
-          if (p.mood != null) StatusChip(label: p.mood!.replaceAll('_', ' '), color: AppTheme.accentBlue, icon: Icons.mood_rounded),
-        ]),
+        SingleChildScrollView(
+          key: const Key('pieceSheet.tagsRow'),
+          scrollDirection: Axis.horizontal,
+          child: Row(children: [
+            if (p.platform.isNotEmpty) ...[
+              StatusChip(label: p.platform, color: AppTheme.accentBlue),
+              const SizedBox(width: 6),
+            ],
+            if (p.contentType.isNotEmpty) ...[
+              StatusChip(
+                label: p.contentType,
+                color: _isCarousel ? AppTheme.success : _isVideoPiece ? AppTheme.accent : AppTheme.accentBlue,
+              ),
+              const SizedBox(width: 6),
+            ],
+            if (p.pillar.isNotEmpty) ...[
+              StatusChip(label: p.pillar, color: AppTheme.textSecondary),
+              const SizedBox(width: 6),
+            ],
+            StatusChip(label: fmtDate(p.dateScheduled), color: AppTheme.textSecondary, icon: Icons.event_rounded),
+            if (p.postingTimeTz.isNotEmpty) ...[
+              const SizedBox(width: 6),
+              StatusChip(label: p.postingTimeTz, color: AppTheme.textSecondary, icon: Icons.schedule_rounded),
+            ],
+            if (p.estimatedImpressions != null) ...[
+              const SizedBox(width: 6),
+              StatusChip(label: '~${p.estimatedImpressions} impressions', color: AppTheme.textSecondary),
+            ],
+            if (p.mood != null) ...[
+              const SizedBox(width: 6),
+              StatusChip(label: p.mood!.replaceAll('_', ' '), color: AppTheme.accentBlue, icon: Icons.mood_rounded),
+            ],
+          ]),
+        ),
         AuditMicroLine(
           padding: const EdgeInsets.only(top: 8),
           fontSize: 10,
@@ -1971,54 +1980,11 @@ class _PieceSheetState extends ConsumerState<PieceSheet> {
           SizedBox(height: 12),
         ],
         if (p.trend != null) ...[
-          TrendEvidenceCard(trend: p.trend!),
+          TrendEvidenceCard(trend: p.trend!, initiallyExpanded: false),
           SizedBox(height: 12),
         ],
 
-        // Master SOP Neuromarketing & Brand System Card
-        if (psychJob != null || designSys != null || deliverable != null || visDirection != null) ...[
-          Container(
-            padding: EdgeInsets.all(12),
-            decoration: BoxDecoration(
-              color: AppTheme.surfaceElevated,
-              borderRadius: BorderRadius.circular(10),
-              border: Border.all(color: AppTheme.primary.withValues(alpha: 0.3)),
-            ),
-            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              Row(children: [
-                const AiBrandIcon(size: 20, borderRadius: 6),
-                SizedBox(width: 8),
-                Text(
-                  'MASTER SOP CREATIVE STRATEGY',
-                  style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold, letterSpacing: 1.1, color: AppTheme.primary),
-                ),
-              ]),
-              SizedBox(height: 8),
-              Wrap(spacing: 6, runSpacing: 6, children: [
-                if (psychJob != null) StatusChip(label: psychJob, color: AppTheme.accent),
-                if (designSys != null) StatusChip(label: designSys, color: AppTheme.accentBlue),
-                if (deliverable != null) StatusChip(label: deliverable, color: AppTheme.success),
-              ]),
-              if (visDirection != null && visDirection.isNotEmpty) ...[
-                SizedBox(height: 8),
-                Text('Visual Direction: $visDirection',
-                    style: TextStyle(fontSize: 12, color: AppTheme.textSecondary, fontStyle: FontStyle.italic)),
-              ],
-            ]),
-          ),
-          SizedBox(height: 12),
-        ],
-
-        DropdownButtonFormField<PieceStatus>(
-          isExpanded: true,
-          initialValue: PieceStatus.settable.contains(_status) ? _status : null,
-          decoration: fieldDecoration('Status'),
-          items: [for (final s in PieceStatus.settable) DropdownMenuItem(value: s, child: Text(s.label, overflow: TextOverflow.ellipsis))],
-          onChanged: (s) => s == null || s == _status ? null : _setStatus(s),
-        ),
-        SizedBox(height: 12),
-
-        if (_isVideoPiece) ...[
+        if (_isVideoPiece && pieceClipList.isNotEmpty) ...[
           PieceClipsSection(
             piece: p,
             status: _status,
@@ -2030,125 +1996,32 @@ class _PieceSheetState extends ConsumerState<PieceSheet> {
           const SizedBox(height: 12),
         ],
 
-        if (!_isCarousel &&
-            (p.contentType.toLowerCase().contains('video') ||
-                p.contentType.toLowerCase().contains('reel') ||
-                p.contentType.toLowerCase().contains('short') ||
-                _prompterScript.trim().isNotEmpty ||
-                b?.hasScript == true)) ...[
-          FilledButton.tonalIcon(
-            style: FilledButton.styleFrom(
-              backgroundColor: AppTheme.primary.withValues(alpha: 0.15),
-              foregroundColor: AppTheme.primary,
-              padding: const EdgeInsets.symmetric(vertical: 12),
-            ),
-            onPressed: () {
-              Navigator.pop(context);
-              context.push(
-                '/planner/script?calendarId=${widget.calendar.id}&pieceId=${p.id}',
-                extra: {
-                  'piece': p,
-                  'calendar': widget.calendar,
-                },
-              );
-            },
-            icon: const Icon(Icons.menu_book_rounded, size: 18),
-            label: const Text('View detailed script'),
-          ),
-          const SizedBox(height: 10),
-        ],
-        if (_isCarousel && projectId != null) ...[
-          FilledButton.tonalIcon(
-            style: FilledButton.styleFrom(
-              backgroundColor: AppTheme.success.withValues(alpha: 0.15),
-              foregroundColor: AppTheme.success,
-              padding: const EdgeInsets.symmetric(vertical: 12),
-            ),
-            onPressed: () {
-              final hostCtx = Navigator.of(context, rootNavigator: true).context;
-              Navigator.pop(context);
-              showCarouselSheet(hostCtx, projectId: projectId, pieceId: p.id, title: p.headline);
-            },
-            icon: const Icon(Icons.view_carousel_rounded, size: 18),
-            label: const Text('Design carousel slides'),
-          ),
-          const SizedBox(height: 10),
-        ],
-
-        // AI Rewrite Button
-        FilledButton.tonalIcon(
-          onPressed: _regenerating ? null : _regenerateWithAi,
-          icon: _regenerating
-              ? const SizedBox(width: 14, height: 14, child: CircularProgressIndicator(strokeWidth: 2))
-              : Icon(Icons.auto_awesome_rounded, size: 16, color: AppTheme.primary),
-          label: Text(_regenerating ? 'AI Rewriting…' : 'AI Rewrite'),
-        ),
-        const SizedBox(height: 10),
-        AiCommandEditBar(
-          projectId: projectId,
-          contentType: 'calendar_piece',
-          hintText: 'Ask AI: "Turn into Tenglish", "Hindi native", "Better hook"...',
-          getCurrentContent: () => {
-            'headline': _headline.text,
-            'adCopyFull': _adCopy.text,
-            'videoScriptOrHooks': _script.text,
-            'callToAction': _cta.text,
-            'hashtags': _hashtags.text.split(RegExp(r'\s+')).where((e) => e.isNotEmpty).toList(),
-            'visualAssetsBrief': _visualBrief.text,
-          },
-          canUndo: _prevPieceBackup != null,
-          onUndo: () {
-            final b = _prevPieceBackup;
-            if (b != null) {
-              setState(() {
-                _headline.text = b['headline'] ?? '';
-                _adCopy.text = b['adCopyFull'] ?? '';
-                _script.text = b['videoScriptOrHooks'] ?? '';
-                _cta.text = b['callToAction'] ?? '';
-                _hashtags.text = b['hashtags'] ?? '';
-                _visualBrief.text = b['visualAssetsBrief'] ?? '';
-                _prevPieceBackup = null;
-              });
-            }
-          },
-          onTransformed: (updated, _) async {
-            _prevPieceBackup = {
-              'headline': _headline.text,
-              'adCopyFull': _adCopy.text,
-              'videoScriptOrHooks': _script.text,
-              'callToAction': _cta.text,
-              'hashtags': _hashtags.text,
-              'visualAssetsBrief': _visualBrief.text,
-            };
-            setState(() {
-              if (updated['headline'] != null) _headline.text = updated['headline'].toString();
-              if (updated['adCopyFull'] != null) _adCopy.text = updated['adCopyFull'].toString();
-              if (updated['videoScriptOrHooks'] != null) _script.text = updated['videoScriptOrHooks'].toString();
-              if (updated['callToAction'] != null) _cta.text = updated['callToAction'].toString();
-              if (updated['visualAssetsBrief'] != null) _visualBrief.text = updated['visualAssetsBrief'].toString();
-              if (updated['hashtags'] is List) _hashtags.text = (updated['hashtags'] as List).join(' ');
-              _isEditing = true;
-            });
-          },
-        ),
-
-        // Editable Form or Display Blocks
+        // Edit mode vs Piece-Type Specific Read Views
         if (_isEditing) ...[
-          SizedBox(height: 16),
-          TextField(controller: _headline, decoration: fieldDecoration('Headline')),
+          SizedBox(height: 8),
+          TextField(controller: _headline, decoration: fieldDecoration(isTextPost ? 'Title' : 'Headline')),
+          if (!_isCarousel && !isTextPost) ...[
+            SizedBox(height: 12),
+            if (_brief == null)
+              TextField(controller: _script, minLines: 2, maxLines: 6, decoration: fieldDecoration('Script / Hooks'))
+            else
+              Text('The hook and script were written by Autopilot. Use "AI Autopilot Rewrite" with an instruction to change them.'),
+          ],
           SizedBox(height: 12),
-          if (_brief == null)
-            TextField(controller: _script, minLines: 2, maxLines: 6, decoration: fieldDecoration('Script / Hooks'))
-          else
-            Text('The hook and script were written by Autopilot. Use "AI Autopilot Rewrite" with an instruction to change them.'),
-          SizedBox(height: 12),
-          TextField(controller: _adCopy, minLines: 4, maxLines: 10, decoration: fieldDecoration('Full Caption / Ad Copy')),
-          SizedBox(height: 12),
-          TextField(controller: _cta, decoration: fieldDecoration('Call to Action')),
-          SizedBox(height: 12),
-          TextField(controller: _hashtags, decoration: fieldDecoration('Hashtags')),
-          SizedBox(height: 12),
-          TextField(controller: _visualBrief, minLines: 2, maxLines: 4, decoration: fieldDecoration('Visual Brief')),
+          TextField(
+            controller: _adCopy,
+            minLines: 4,
+            maxLines: 10,
+            decoration: fieldDecoration(isTextPost ? 'Post Content' : 'Full Caption / Ad Copy'),
+          ),
+          if (!isTextPost && !_isCarousel) ...[
+            SizedBox(height: 12),
+            TextField(controller: _cta, decoration: fieldDecoration('Call to Action')),
+            SizedBox(height: 12),
+            TextField(controller: _hashtags, decoration: fieldDecoration('Hashtags')),
+            SizedBox(height: 12),
+            TextField(controller: _visualBrief, minLines: 2, maxLines: 4, decoration: fieldDecoration('Visual Brief')),
+          ],
           SizedBox(height: 16),
           ElevatedButton(
             onPressed: _saving ? null : _saveChanges,
@@ -2156,15 +2029,13 @@ class _PieceSheetState extends ConsumerState<PieceSheet> {
                 ? SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2))
                 : Text('Save Changes'),
           ),
-        ] else ...[
-          // 5-Slide Breakdown for Carousels
-          if (_isCarousel && b?.carouselSlides.isNotEmpty == true) ...[
-            SizedBox(height: 14),
+        ] else if (_isCarousel) ...[
+          if (b?.carouselSlides.isNotEmpty == true) ...[
             Row(children: [
               Icon(Icons.slideshow_rounded, size: 18, color: AppTheme.success),
               SizedBox(width: 8),
               Text(
-                'CAROUSEL SLIDE-BY-SLIDE BLUEPRINT',
+                'CAROUSEL SLIDES',
                 style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold, letterSpacing: 1.1, color: AppTheme.success),
               ),
             ]),
@@ -2179,19 +2050,17 @@ class _PieceSheetState extends ConsumerState<PieceSheet> {
                   border: Border.all(color: AppTheme.border.withValues(alpha: 0.4)),
                 ),
                 child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                  Row(children: [
-                    Container(
-                      padding: EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                      decoration: BoxDecoration(
-                        color: AppTheme.success.withValues(alpha: 0.2),
-                        borderRadius: BorderRadius.circular(4),
-                      ),
-                      child: Text(
-                        'Slide ${i + 1}${b.carouselSlides[i].role == null ? '' : ' · ${b.carouselSlides[i].role}'}',
-                        style: TextStyle(fontSize: 10, fontWeight: FontWeight.bold, color: AppTheme.success),
-                      ),
+                  Container(
+                    padding: EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                    decoration: BoxDecoration(
+                      color: AppTheme.success.withValues(alpha: 0.2),
+                      borderRadius: BorderRadius.circular(4),
                     ),
-                  ]),
+                    child: Text(
+                      'Slide ${i + 1}${b.carouselSlides[i].role == null ? '' : ' · ${b.carouselSlides[i].role}'}',
+                      style: TextStyle(fontSize: 10, fontWeight: FontWeight.bold, color: AppTheme.success),
+                    ),
+                  ),
                   SizedBox(height: 6),
                   Text(b.carouselSlides[i].headline, style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13)),
                   if (b.carouselSlides[i].body?.isNotEmpty == true) ...[
@@ -2205,7 +2074,159 @@ class _PieceSheetState extends ConsumerState<PieceSheet> {
               ),
             ],
           ],
-
+          _block('Caption', _adCopy.text),
+          const SizedBox(height: 14),
+          Row(children: [
+            if (projectId != null) ...[
+              Expanded(
+                child: FilledButton.tonalIcon(
+                  key: const Key('pieceSheet.designCarouselBtn'),
+                  style: FilledButton.styleFrom(
+                    backgroundColor: AppTheme.success.withValues(alpha: 0.15),
+                    foregroundColor: AppTheme.success,
+                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 12),
+                  ),
+                  onPressed: () {
+                    final hostCtx = Navigator.of(context, rootNavigator: true).context;
+                    Navigator.pop(context);
+                    showCarouselSheet(hostCtx, projectId: projectId, pieceId: p.id, title: p.headline);
+                  },
+                  icon: const Icon(Icons.view_carousel_rounded, size: 17),
+                  label: const FittedBox(
+                    fit: BoxFit.scaleDown,
+                    child: Text('Design Carousel', maxLines: 1, softWrap: false),
+                  ),
+                ),
+              ),
+              const SizedBox(width: 8),
+            ],
+            Expanded(
+              child: FilledButton.tonalIcon(
+                key: const Key('pieceSheet.aiRewriteBtn'),
+                style: FilledButton.styleFrom(
+                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 12),
+                ),
+                onPressed: _regenerating ? null : _regenerateWithAi,
+                icon: _regenerating
+                    ? const SizedBox(width: 14, height: 14, child: CircularProgressIndicator(strokeWidth: 2))
+                    : Icon(Icons.auto_awesome_rounded, size: 16, color: AppTheme.primary),
+                label: FittedBox(
+                  fit: BoxFit.scaleDown,
+                  child: Text(_regenerating ? 'Rewriting…' : 'AI Rewrite', maxLines: 1, softWrap: false),
+                ),
+              ),
+            ),
+          ]),
+          const SizedBox(height: 10),
+          _buildAiCommandBar(projectId, 'Ask AI: "Turn into Tenglish", "Translate to Hindi", "Punchier"...'),
+        ] else if (isTextPost) ...[
+          _block('Title', _headline.text),
+          _block('Content', _adCopy.text.isNotEmpty ? _adCopy.text : _script.text),
+          const SizedBox(height: 14),
+          Row(children: [
+            if (projectId != null) ...[
+              Expanded(
+                child: FilledButton.icon(
+                  key: const Key('pieceSheet.createTextPostBtn'),
+                  style: FilledButton.styleFrom(
+                    backgroundColor: AppTheme.primary,
+                    foregroundColor: Colors.white,
+                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 12),
+                  ),
+                  onPressed: () {
+                    final router = GoRouter.maybeOf(context);
+                    final tags = _hashtags.text.trim();
+                    final bodyText = _adCopy.text.trim().isNotEmpty ? _adCopy.text.trim() : _script.text.trim();
+                    final fullContent = tags.isNotEmpty && !bodyText.contains(tags)
+                        ? '$bodyText\n\n$tags'
+                        : bodyText;
+                    Navigator.pop(context);
+                    router?.push(
+                      '/posts/new?projectId=$projectId&calendarId=${widget.calendar.id}&pieceId=${p.id}',
+                      extra: {
+                        'title': _headline.text.trim(),
+                        'content': fullContent,
+                        'mediaType': 'text',
+                      },
+                    );
+                  },
+                  icon: const Icon(Icons.send_rounded, size: 17),
+                  label: const FittedBox(
+                    fit: BoxFit.scaleDown,
+                    child: Text('Create Post', maxLines: 1, softWrap: false),
+                  ),
+                ),
+              ),
+              const SizedBox(width: 8),
+            ],
+            Expanded(
+              child: FilledButton.tonalIcon(
+                key: const Key('pieceSheet.aiRewriteBtn'),
+                style: FilledButton.styleFrom(
+                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 12),
+                ),
+                onPressed: _regenerating ? null : _regenerateWithAi,
+                icon: _regenerating
+                    ? const SizedBox(width: 14, height: 14, child: CircularProgressIndicator(strokeWidth: 2))
+                    : Icon(Icons.auto_awesome_rounded, size: 16, color: AppTheme.primary),
+                label: FittedBox(
+                  fit: BoxFit.scaleDown,
+                  child: Text(_regenerating ? 'Rewriting…' : 'AI Rewrite', maxLines: 1, softWrap: false),
+                ),
+              ),
+            ),
+          ]),
+          const SizedBox(height: 10),
+          _buildAiCommandBar(projectId, 'Ask AI: "Turn into Tenglish", "Translate to Hindi", "More engaging"...'),
+        ] else ...[
+          // Reel / Video Piece
+          Row(children: [
+            if (_prompterScript.trim().isNotEmpty || b?.hasScript == true) ...[
+              Expanded(
+                child: FilledButton.tonalIcon(
+                  style: FilledButton.styleFrom(
+                    backgroundColor: AppTheme.primary.withValues(alpha: 0.15),
+                    foregroundColor: AppTheme.primary,
+                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 12),
+                  ),
+                  onPressed: () {
+                    Navigator.pop(context);
+                    context.push(
+                      '/planner/script?calendarId=${widget.calendar.id}&pieceId=${p.id}',
+                      extra: {
+                        'piece': p,
+                        'calendar': widget.calendar,
+                      },
+                    );
+                  },
+                  icon: const Icon(Icons.menu_book_rounded, size: 17),
+                  label: const FittedBox(
+                    fit: BoxFit.scaleDown,
+                    child: Text('View detailed script', maxLines: 1, softWrap: false),
+                  ),
+                ),
+              ),
+              const SizedBox(width: 8),
+            ],
+            Expanded(
+              child: FilledButton.tonalIcon(
+                key: const Key('pieceSheet.aiRewriteBtn'),
+                style: FilledButton.styleFrom(
+                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 12),
+                ),
+                onPressed: _regenerating ? null : _regenerateWithAi,
+                icon: _regenerating
+                    ? const SizedBox(width: 14, height: 14, child: CircularProgressIndicator(strokeWidth: 2))
+                    : Icon(Icons.auto_awesome_rounded, size: 16, color: AppTheme.primary),
+                label: FittedBox(
+                  fit: BoxFit.scaleDown,
+                  child: Text(_regenerating ? 'Rewriting…' : 'AI Rewrite', maxLines: 1, softWrap: false),
+                ),
+              ),
+            ),
+          ]),
+          const SizedBox(height: 10),
+          _buildAiCommandBar(projectId, 'Ask AI: "Turn into Tenglish", "Hindi native", "Better hook"...'),
           if (b case final br?) ..._briefBlocks(br) else _block('Script / hooks', _script.text),
           _block('Caption', _adCopy.text),
           _block('Call to action', _cta.text),
@@ -2219,66 +2240,119 @@ class _PieceSheetState extends ConsumerState<PieceSheet> {
 }
 
 /// Why a piece is timely: the trend it covers, the code-computed signal, what the audience asks, and the sources.
-class TrendEvidenceCard extends StatelessWidget {
-  const TrendEvidenceCard({super.key, required this.trend});
+class TrendEvidenceCard extends StatefulWidget {
+  const TrendEvidenceCard({super.key, required this.trend, this.initiallyExpanded = false});
   final PieceTrendInfo trend;
+  final bool initiallyExpanded;
+
+  @override
+  State<TrendEvidenceCard> createState() => _TrendEvidenceCardState();
+}
+
+class _TrendEvidenceCardState extends State<TrendEvidenceCard> {
+  late bool _expanded = widget.initiallyExpanded;
 
   @override
   Widget build(BuildContext context) {
+    final trend = widget.trend;
     return Container(
-      padding: EdgeInsets.all(12),
       decoration: BoxDecoration(
         color: AppTheme.surfaceElevated,
         borderRadius: BorderRadius.circular(10),
         border: Border.all(color: AppTheme.accent.withValues(alpha: 0.35)),
       ),
-      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        Row(children: [
-          Icon(Icons.local_fire_department_rounded, color: AppTheme.accent, size: 18),
-          SizedBox(width: 8),
-          Text('WHY THIS IS TIMELY', style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold, letterSpacing: 1.1, color: AppTheme.accent)),
-        ]),
-        SizedBox(height: 8),
-        Text(trend.title, style: TextStyle(fontWeight: FontWeight.w700, fontSize: 14)),
-        if (trend.whyNow.isNotEmpty) ...[
-          SizedBox(height: 4),
-          Text(trend.whyNow, style: TextStyle(fontSize: 13, color: AppTheme.textSecondary)),
-        ],
-        if (trend.signal != null) ...[
-          SizedBox(height: 8),
-          StatusChip(label: trend.signal!, color: AppTheme.accent, icon: Icons.insights_rounded),
-        ],
-        if (trend.audienceQuestions.isNotEmpty) ...[
-          SizedBox(height: 10),
-          Text('What people are asking', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: AppTheme.textMuted)),
-          SizedBox(height: 4),
-          for (final q in trend.audienceQuestions.take(3))
-            Padding(
-              padding: EdgeInsets.only(bottom: 2),
-              child: Text('• $q', style: TextStyle(fontSize: 13)),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          InkWell(
+            key: const Key('pieceSheet.whyTimelyToggle'),
+            borderRadius: BorderRadius.circular(10),
+            onTap: () => setState(() => _expanded = !_expanded),
+            child: Padding(
+              padding: const EdgeInsets.all(12),
+              child: Row(
+                children: [
+                  Icon(Icons.local_fire_department_rounded, color: AppTheme.accent, size: 18),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          'WHY THIS IS TIMELY',
+                          style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold, letterSpacing: 1.1, color: AppTheme.accent),
+                        ),
+                        if (!_expanded && trend.title.isNotEmpty) ...[
+                          const SizedBox(height: 2),
+                          Text(
+                            trend.title,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(fontSize: 12, color: AppTheme.textSecondary),
+                          ),
+                        ],
+                      ],
+                    ),
+                  ),
+                  Icon(
+                    _expanded ? Icons.expand_less_rounded : Icons.expand_more_rounded,
+                    size: 20,
+                    color: AppTheme.accent,
+                  ),
+                ],
+              ),
             ),
-        ],
-        if (trend.sourceUrls.isNotEmpty) ...[
-          SizedBox(height: 10),
-          Text('Sources', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: AppTheme.textMuted)),
-          for (final url in trend.sourceUrls.take(3))
-            InkWell(
-              onTap: () {
-                final uri = Uri.tryParse(url);
-                if (uri != null && (uri.scheme == 'https' || uri.scheme == 'http')) {
-                  launchUrl(uri, mode: LaunchMode.externalApplication).catchError((_) => false);
-                }
-              },
-              child: Padding(
-                padding: EdgeInsets.symmetric(vertical: 3),
-                child: Text(
-                  Uri.tryParse(url)?.host.replaceFirst('www.', '') ?? url,
-                  style: TextStyle(fontSize: 12, color: AppTheme.accentBlue, decoration: TextDecoration.underline),
-                ),
+          ),
+          if (_expanded)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(12, 0, 12, 12),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(trend.title, style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 14)),
+                  if (trend.whyNow.isNotEmpty) ...[
+                    const SizedBox(height: 4),
+                    Text(trend.whyNow, style: TextStyle(fontSize: 13, color: AppTheme.textSecondary)),
+                  ],
+                  if (trend.signal != null) ...[
+                    const SizedBox(height: 8),
+                    StatusChip(label: trend.signal!, color: AppTheme.accent, icon: Icons.insights_rounded),
+                  ],
+                  if (trend.audienceQuestions.isNotEmpty) ...[
+                    const SizedBox(height: 10),
+                    Text('What people are asking', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: AppTheme.textMuted)),
+                    const SizedBox(height: 4),
+                    for (final q in trend.audienceQuestions.take(3))
+                      Padding(
+                        padding: const EdgeInsets.only(bottom: 2),
+                        child: Text('• $q', style: const TextStyle(fontSize: 13)),
+                      ),
+                  ],
+                  if (trend.sourceUrls.isNotEmpty) ...[
+                    const SizedBox(height: 10),
+                    Text('Sources', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: AppTheme.textMuted)),
+                    for (final url in trend.sourceUrls.take(3))
+                      InkWell(
+                        onTap: () {
+                          final uri = Uri.tryParse(url);
+                          if (uri != null && (uri.scheme == 'https' || uri.scheme == 'http')) {
+                            launchUrl(uri, mode: LaunchMode.externalApplication).catchError((_) => false);
+                          }
+                        },
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(vertical: 3),
+                          child: Text(
+                            Uri.tryParse(url)?.host.replaceFirst('www.', '') ?? url,
+                            style: TextStyle(fontSize: 12, color: AppTheme.accentBlue, decoration: TextDecoration.underline),
+                          ),
+                        ),
+                      ),
+                  ],
+                ],
               ),
             ),
         ],
-      ]),
+      ),
     );
   }
 }

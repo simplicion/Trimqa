@@ -56,7 +56,7 @@ class _CarouselSheetState extends ConsumerState<CarouselSheet> {
   String _format = 'portrait';
   bool _useStockPhotos = true;
   bool _useCutouts = true;
-  bool _usePanoramic = false;
+  bool _usePanoramic = true;
   CarouselTemplateV2? _selectedTemplate;
 
   // V2 session or legacy CreativeJob
@@ -321,11 +321,6 @@ class _CarouselSheetState extends ConsumerState<CarouselSheet> {
   }
 
   List<Widget> _setup(BuildContext context) => [
-        Text(
-          'Pick a template or build from your own references. Rendered in Chromium with stock photos, cutouts & LinkedIn PDF.',
-          style: Theme.of(context).textTheme.bodyMedium,
-        ),
-        const SizedBox(height: 14),
         ListTile(
           key: const Key('carouselSheet.pickTemplateBtn'),
           tileColor: AppTheme.surface,
@@ -334,13 +329,13 @@ class _CarouselSheetState extends ConsumerState<CarouselSheet> {
             side: BorderSide(color: AppTheme.borderSubtle),
           ),
           leading: Icon(Icons.view_carousel_rounded, color: AppTheme.primary),
-          title: Text(_selectedTemplate?.name ?? 'Choose Carousel Template'),
-          subtitle: Text(
-            _selectedTemplate != null
-                ? '${_selectedTemplate!.category} · ${_selectedTemplate!.slideCountDefault} slides'
-                : 'Browse 10 flagship archetypes & custom templates',
-            style: const TextStyle(fontSize: 12),
-          ),
+          title: Text(_selectedTemplate?.name ?? 'Choose Template'),
+          subtitle: _selectedTemplate != null
+              ? Text(
+                  '${_selectedTemplate!.category} · ${_selectedTemplate!.slideCountDefault} slides',
+                  style: const TextStyle(fontSize: 12),
+                )
+              : null,
           trailing: const Icon(Icons.chevron_right_rounded),
           onTap: _pickTemplate,
         ),
