@@ -215,6 +215,12 @@ export async function checkWorkerResources(activeJobs: number, maxConcurrency: n
         }
     }
 
+    const hostFfmpegBin = (process.env.FFMPEG_PATH || 'ffmpeg').trim() || 'ffmpeg';
+    const hostFfmpegCheck = await runQuick(hostFfmpegBin, ['-version'], 5000);
+    if (!hostFfmpegCheck.ok) {
+        issues.push('host ffmpeg missing (required for fast HLS remux)');
+    }
+
     const r2Configured = Boolean(
         (process.env.CLOUDFLARE_R2_ENDPOINT || process.env.R2_ENDPOINT || '').trim() &&
             (process.env.CLOUDFLARE_R2_BUCKET_NAME || process.env.R2_BUCKET_NAME || '').trim()

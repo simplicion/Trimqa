@@ -6,9 +6,9 @@ set -euo pipefail
 APP_DIR="${APP_DIR:-/home/ubuntu/180socialstudio}"
 BRANCH="${BRANCH:-production}"
 
-echo "=== [1/5] Installing Docker, Node 20, pnpm, pm2, and tsx ==="
+echo "=== [1/5] Installing Docker, Host FFmpeg, Node 20, pnpm, pm2, and tsx ==="
 sudo apt-get update -y
-sudo apt-get install -y ca-certificates curl git tar gzip
+sudo apt-get install -y ca-certificates curl git tar gzip ffmpeg
 
 if ! command -v docker >/dev/null 2>&1; then
   curl -fsSL https://get.docker.com | sudo sh

@@ -245,6 +245,15 @@ export async function materializeHlsToMp4(
     let key = String(hlsMasterKeyOrUrl || '').trim();
     if (cfg.publicBaseUrl && key.startsWith(`${cfg.publicBaseUrl}/`)) {
         key = key.slice(cfg.publicBaseUrl.length + 1);
+    } else if (/^https?:\/\//i.test(key)) {
+        try {
+            key = new URL(key).pathname.replace(/^\/+/, '');
+            if (key.startsWith(`${cfg.bucket}/`)) {
+                key = key.slice(cfg.bucket.length + 1);
+            }
+        } catch {
+            // Keep original value if URL parsing fails
+        }
     }
     key = key.replace(/^\/+/, '');
     const basePrefix = key.endsWith('/master.m3u8')
@@ -298,16 +307,47 @@ export async function materializeHlsToMp4(
             ws.end();
         });
 
-        await fs.promises.mkdir(path.dirname(destMp4Path), { recursive: true });
-        await new Promise<void>((resolve, reject) => {
-            const proc = spawn('ffmpeg', ['-y', '-i', concatPath, '-c', 'copy', '-movflags', '+faststart', destMp4Path], {
-                stdio: ['ignore', 'ignore', 'pipe'],
+        const destDir = path.dirname(destMp4Path);
+        const destFile = path.basename(destMp4Path);
+        await fs.promises.mkdir(destDir, { recursive: true });
+        const ffmpegBin = (process.env.FFMPEG_PATH || 'ffmpeg').trim() || 'ffmpeg';
+        const runRemux = (bin: string, args: string[]) =>
+            new Promise<void>((resolve, reject) => {
+                const proc = spawn(bin, args, { stdio: ['ignore', 'ignore', 'pipe'] });
+                let stderr = '';
+                proc.stderr?.on('data', (d) => (stderr = (stderr + d.toString()).slice(-800)));
+                proc.on('close', (code) => (code === 0 ? resolve() : reject(new Error(`ffmpeg remux failed: ${stderr}`))));
+                proc.on('error', reject);
             });
-            let stderr = '';
-            proc.stderr?.on('data', (d) => (stderr = (stderr + d.toString()).slice(-800)));
-            proc.on('close', (code) => (code === 0 ? resolve() : reject(new Error(`ffmpeg remux failed: ${stderr}`))));
-            proc.on('error', reject);
-        });
+
+        try {
+            await runRemux(ffmpegBin, ['-y', '-i', concatPath, '-c', 'copy', '-movflags', '+faststart', destMp4Path]);
+        } catch (err: any) {
+            if (err?.code === 'ENOENT') {
+                const sandboxImage = (process.env.RENDER_SANDBOX_IMAGE || 'trimqa/render-sandbox:latest').trim();
+                await runRemux('docker', [
+                    'run',
+                    '--rm',
+                    '--entrypoint',
+                    'ffmpeg',
+                    '-v',
+                    `${workDir}:/hls_work:ro`,
+                    '-v',
+                    `${destDir}:/hls_dest`,
+                    sandboxImage,
+                    '-y',
+                    '-i',
+                    '/hls_work/combined.mp4',
+                    '-c',
+                    'copy',
+                    '-movflags',
+                    '+faststart',
+                    `/hls_dest/${destFile}`,
+                ]);
+            } else {
+                throw err;
+            }
+        }
 
         return destMp4Path;
     } finally {
