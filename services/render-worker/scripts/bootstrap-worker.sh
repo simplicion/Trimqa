@@ -42,22 +42,25 @@ pnpm install --frozen-lockfile || pnpm install
 pnpm db:generate
 (cd services/render-worker && npm install --no-audit --no-fund)
 
-echo "=== [4/5] Reclaiming Docker/APT space & building sandbox image (trimqa/render-sandbox:latest) ==="
+echo "=== [4/5] Preserving Docker layer cache, checking disk & building sandbox image (trimqa/render-sandbox:latest) ==="
 sudo apt-get clean || true
 sudo journalctl --vacuum-size=50M || true
 sudo rm -rf /var/lib/apt/lists/* /tmp/trimqa-render-* /tmp/trimqa-auth-* || true
 sudo docker container prune -f || true
-sudo docker image prune -af || true
-sudo docker builder prune -af || true
-sudo docker buildx prune -af || true
+AVAIL_GB=$(df -BG --output=avail / | tail -1 | tr -dc '0-9' || echo 20)
+if [ "${AVAIL_GB:-20}" -lt 6 ]; then
+  echo "Low disk (${AVAIL_GB}G free) — pruning unused Docker images before build..."
+  sudo docker image prune -af || true
+  sudo docker builder prune -af || true
+fi
 df -h /
 
-# Use classic builder (DOCKER_BUILDKIT=0) so ~12 GB BuildKit export/unpack double-buffering never exhausts 38 GB root disk.
+# Use classic builder (DOCKER_BUILDKIT=0) while keeping cached base layers for fast incremental rebuilds.
 sudo env DOCKER_BUILDKIT=0 docker build -t trimqa/render-sandbox:latest \
   -f services/render-worker/sandbox/Dockerfile.sandbox \
   services/render-worker/sandbox
 
-sudo docker builder prune -af || true
+sudo docker container prune -f || true
 sudo docker image prune -f || true
 df -h /
 
