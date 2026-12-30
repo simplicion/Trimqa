@@ -6,7 +6,15 @@ import Redis from 'ioredis';
 import { Worker } from 'bullmq';
 import { PrismaClient } from '../../../packages/db-social-studio/generated/client';
 import { SandboxRenderError, runIsolatedRenderJob, setWorkerPrismaClient } from './sandbox-runner';
-import { computeAutoHostContainerLimit, hasHostContainerHeadroom } from './host-container-semaphore';
+import { computeAutoHostContainerLimit, getHostContainerStatus, hasHostContainerHeadroom } from './host-container-semaphore';
+import {
+    SpotLifecycleWatcher,
+    isHostMarkedDraining,
+    markHostDraining,
+    publishWorkerNodePresence,
+    requeueInterruptedJobsForDrain,
+    resolveEc2InstanceId,
+} from './spot-lifecycle';
 import { checkWorkerResources, reportWorkerHeartbeat } from './health-check';
 import { startAuthSessionWorker } from './auth-sessions';
 import { startCharacterGenerationWorker } from './character-generator';
@@ -47,6 +55,9 @@ const RUNNING_STATUSES = ['PREPARING_SANDBOX', 'PLANNING', 'GENERATING_SCENES', 
 let activeJobs = 0;
 const activeJobIds = new Set<string>();
 let shuttingDown = false;
+let idleSinceMs: number | null = Date.now();
+let resolvedInstanceId: string | null = null;
+let publishPresenceRef: (() => Promise<void>) | null = null;
 let sandboxReadyCache: { ok: boolean; checkedAtMs: number } = { ok: false, checkedAtMs: 0 };
 let lastSandboxNotReadyLogMs = 0;
 
@@ -425,7 +436,9 @@ async function claimNextJob(): Promise<any | null> {
 
 async function processJob(job: any): Promise<void> {
     activeJobs++;
+    idleSinceMs = null;
     activeJobIds.add(String(job.id));
+    void publishPresenceRef?.();
     const jobStartMs = Date.now();
     const leaseTimer = setInterval(() => {
         void safeUpdateJob(job.id, { workerId: WORKER_ID, workerHeartbeatAt: new Date() }).catch(() => {});
@@ -644,6 +657,10 @@ async function processJob(job: any): Promise<void> {
         clearInterval(leaseTimer);
         activeJobIds.delete(String(job.id));
         activeJobs--;
+        if (activeJobs <= 0 && getHostContainerStatus().active <= 0) {
+            idleSinceMs = Date.now();
+        }
+        void publishPresenceRef?.();
         scheduleTickRef?.();
     }
 }
@@ -773,7 +790,10 @@ async function sweepStaleRenderTempDirs(maxAgeMs = 3 * 60 * 60 * 1000): Promise<
 }
 
 async function main() {
-    console.log(`[render-worker:${WORKER_ID}] Starting (maxConcurrency=${MAX_CONCURRENCY}, maxActivePerProject=${MAX_ACTIVE_PER_PROJECT})...`);
+    resolvedInstanceId = await resolveEc2InstanceId().catch(() => null);
+    console.log(
+        `[render-worker:${WORKER_ID}] Starting (maxConcurrency=${MAX_CONCURRENCY}, maxActivePerProject=${MAX_ACTIVE_PER_PROJECT}, ec2Instance=${resolvedInstanceId || 'non-ec2'})...`,
+    );
     await recoverOrphanedJobs(0);
     const redisUrl = process.env.REDIS_URL?.trim();
     let redisSub: Redis | null = null;
@@ -812,9 +832,36 @@ async function main() {
         console.log('[render-worker] Using Postgres polling queue.');
     }
 
+    const publishPresence = async () => {
+        const containerStatus = getHostContainerStatus();
+        const isBusy = activeJobs > 0 || containerStatus.active > 0;
+        if (isBusy) {
+            idleSinceMs = null;
+        } else if (idleSinceMs === null) {
+            idleSinceMs = Date.now();
+        }
+        await publishWorkerNodePresence(redisPubClient, {
+            workerId: WORKER_ID,
+            hostname: os.hostname(),
+            instanceId: resolvedInstanceId,
+            activeRenders: activeJobs,
+            activeContainers: containerStatus.active,
+            maxConcurrency: MAX_CONCURRENCY,
+            freeMemMb: containerStatus.freeMemMb,
+            draining: shuttingDown,
+            idleSinceMs,
+            updatedAtMs: Date.now(),
+        });
+    };
+    publishPresenceRef = publishPresence;
+
     let tickScheduled = false;
     const tick = async () => {
         if (shuttingDown) return;
+        if (await isHostMarkedDraining(redisPubClient, os.hostname(), resolvedInstanceId)) {
+            void shutdown('external-drain');
+            return;
+        }
         while (activeJobs < MAX_CONCURRENCY && !shuttingDown) {
             if (!hasMemoryHeadroomForSlot(activeJobs) || !hasHostContainerHeadroom()) {
                 console.warn(
@@ -868,12 +915,17 @@ async function main() {
         }
     };
     void runHealthCheck();
+    void publishPresence();
     const healthInterval = setInterval(() => void runHealthCheck(), 60_000);
+    const presenceInterval = setInterval(() => void publishPresence(), 15_000);
 
-    const shutdown = async () => {
+    const shutdown = async (reason = 'signal') => {
         if (shuttingDown) return;
         shuttingDown = true;
-        console.log(`[render-worker:${WORKER_ID}] Graceful drain started (activeJobs=${activeJobs})...`);
+        console.log(`[render-worker:${WORKER_ID}] Graceful drain started (${reason}, activeJobs=${activeJobs})...`);
+        await markHostDraining(redisPubClient, os.hostname(), resolvedInstanceId).catch(() => {});
+        await publishPresence().catch(() => {});
+        spotWatcher.stop();
         clearInterval(interval);
         clearInterval(orphanInterval);
         clearInterval(authInterval);
@@ -881,11 +933,29 @@ async function main() {
         clearInterval(carouselInterval);
         if (libraryCompInterval) clearInterval(libraryCompInterval);
         clearInterval(healthInterval);
+        clearInterval(presenceInterval);
 
-        const drainMaxMs = Math.max(5000, Number(process.env.RENDER_SHUTDOWN_DRAIN_MS || 45_000));
+        const isInterruption = reason === 'spot-itn' || reason === 'asg-terminating';
+        const drainMaxMs = Math.max(
+            5000,
+            Number(process.env.RENDER_SHUTDOWN_DRAIN_MS || (isInterruption ? 75_000 : 45_000)),
+        );
         const deadline = Date.now() + drainMaxMs;
         while (activeJobs > 0 && Date.now() < deadline) {
             await new Promise((r) => setTimeout(r, 500));
+        }
+
+        if (activeJobIds.size > 0) {
+            const requeued = await requeueInterruptedJobsForDrain({
+                db: prisma,
+                activeJobIds,
+                runningStatuses: RUNNING_STATUSES,
+                redis: redisPubClient,
+                queueKey: RENDER_QUEUE_KEY,
+            });
+            if (requeued > 0) {
+                console.warn(`[render-worker:${WORKER_ID}] Requeued ${requeued} interrupted job(s) back to QUEUED before exit.`);
+            }
         }
 
         if (bullWorker) {
@@ -901,8 +971,19 @@ async function main() {
         process.exit(0);
     };
 
-    process.on('SIGTERM', () => void shutdown());
-    process.on('SIGINT', () => void shutdown());
+    const spotWatcher = new SpotLifecycleWatcher({
+        hostname: os.hostname(),
+        instanceId: resolvedInstanceId,
+        redis: redisPubClient,
+        onDrainTriggered: async (notice) => {
+            console.warn(`[render-worker:${WORKER_ID}] Interruption/drain signal received (${notice.reason}: ${notice.action || 'n/a'}).`);
+            await shutdown(notice.reason);
+        },
+    });
+    spotWatcher.start();
+
+    process.on('SIGTERM', () => void shutdown('SIGTERM'));
+    process.on('SIGINT', () => void shutdown('SIGINT'));
 
     // Optional Redis wakeup loop for lower latency than polling (only pops when worker has spare capacity)
     if (redisSub) {

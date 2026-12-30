@@ -38,6 +38,7 @@ const videoAgentRoutes = videoAgentModule.default;
 const videoAgentInternalRouter = videoAgentModule.videoAgentInternalRouter;
 const { carouselInternalRouter } = require('./api/v1/social-media/creative/creative.routes');
 const { VideoAgentCalendarScheduler } = require('./api/v1/video-agent/video-agent-calendar.service');
+const { WorkerAutoscalerService } = require('./services/infra/worker-autoscaler.service');
 const { publicShareRouter } = require('./api/v1/social-media/share/share.routes');
 
 const app = express();
@@ -412,6 +413,11 @@ server.listen(Number(PORT), '0.0.0.0', 4096, () => {
         } catch (err: any) {
             console.warn('[Trimqa] Could not start VideoAgentCalendarScheduler:', err?.message || err);
         }
+        try {
+            WorkerAutoscalerService.start();
+        } catch (err: any) {
+            console.warn('[Trimqa] Could not start WorkerAutoscalerService:', err?.message || err);
+        }
     }
 });
 
@@ -421,6 +427,7 @@ const shutdown = (signal: string) => {
         const { SocialPublishScheduler } = require('@workspace/social-media');
         SocialPublishScheduler.stop?.();
         VideoAgentCalendarScheduler.stop?.();
+        WorkerAutoscalerService.stop?.();
     } catch {}
     server.close(async () => {
         await Promise.allSettled([

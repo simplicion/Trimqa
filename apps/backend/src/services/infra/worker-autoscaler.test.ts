@@ -1,0 +1,508 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {
+    WorkerAutoscalerConfig,
+    WorkerScalingInput,
+    evaluateWorkerScalingPlan,
+    isWithinPeakWindow,
+    WorkerAutoscalerService,
+} from './worker-autoscaler.service';
+
+const BASE_CONFIG: WorkerAutoscalerConfig = {
+    enabled: true,
+    region: 'us-east-1',
+    anchorInstanceId: 'i-anchor-1',
+    standbyInstanceId: 'i-standby-2',
+    asgName: 'trimqa-render-workers-asg',
+    peakHours: '18:00-23:30',
+    timeZone: 'Asia/Kolkata',
+    offPeakMinWorkers: 1,
+    peakMinWorkers: 2,
+    maxTotalWorkers: 18,
+    targetJobsPerWorker: 2,
+    idleCooldownMinutes: 15,
+    scaleUpCooldownSeconds: 120,
+    scaleDownCooldownSeconds: 300,
+    tickIntervalMs: 60_000,
+};
+
+// IST = UTC+05:30 -> 14:30 UTC is 20:00 IST (Peak) ; 04:30 UTC is 10:00 IST (Off-peak)
+const PEAK_NOW_MS = Date.parse('2026-12-30T14:30:00Z');
+const OFFPEAK_NOW_MS = Date.parse('2026-12-30T04:30:00Z');
+
+function baseInput(overrides: Partial<WorkerScalingInput> = {}): WorkerScalingInput {
+    return {
+        nowMs: OFFPEAK_NOW_MS,
+        queuedRenders: 0,
+        runningRenders: 0,
+        queuedMedia: 0,
+        queuedUrlImports: 0,
+        standbyInstance: {
+            instanceId: 'i-standby-2',
+            hostname: 'ip-172-31-9-93',
+            state: 'running',
+            busy: false,
+            busyReason: null,
+            idleSinceMs: OFFPEAK_NOW_MS - 20 * 60_000,
+        },
+        asgState: {
+            name: 'trimqa-render-workers-asg',
+            minSize: 0,
+            desiredCapacity: 0,
+            maxSize: 16,
+            instances: [],
+        },
+        lastScaleUpAtMs: 0,
+        lastScaleDownAtMs: 0,
+        quotaBackoffUntilMs: 0,
+        pinnedMinWorkers: null,
+        ...overrides,
+    };
+}
+
+test('isWithinPeakWindow evaluates IST evening hours and overnight windows accurately', () => {
+    // 20:00 IST inside 18:00-23:30 IST
+    assert.equal(isWithinPeakWindow(new Date('2026-12-30T14:30:00Z'), '18:00-23:30', 'Asia/Kolkata'), true);
+    // 17:59 IST outside 18:00-23:30 IST
+    assert.equal(isWithinPeakWindow(new Date('2026-12-30T12:29:00Z'), '18:00-23:30', 'Asia/Kolkata'), false);
+    // Midnight wrap-around: 23:00-02:00 IST tested at 01:15 IST (19:45 UTC previous day)
+    assert.equal(isWithinPeakWindow(new Date('2026-12-30T19:45:00Z'), '23:00-02:00', 'Asia/Kolkata'), true);
+    assert.equal(isWithinPeakWindow(new Date('2026-12-30T06:00:00Z'), '23:00-02:00', 'Asia/Kolkata'), false);
+});
+
+test('Off-peak idle stops standby Worker #2 cleanly after idleCooldownMinutes while keeping Anchor Worker #1', () => {
+    const plan = evaluateWorkerScalingPlan(baseInput(), BASE_CONFIG);
+    assert.equal(plan.peakActive, false);
+    assert.equal(plan.desiredTotalWorkers, 1);
+    assert.equal(plan.actions.stopStandby, true);
+    assert.equal(plan.actions.drainStandbyHost, 'ip-172-31-9-93');
+    assert.equal(plan.actions.startStandby, false);
+});
+
+test('Safety Gate: Off-peak NEVER stops standby Worker #2 when a render OR media HLS/URL job is active', () => {
+    const busyRender = evaluateWorkerScalingPlan(
+        baseInput({
+            standbyInstance: {
+                instanceId: 'i-standby-2',
+                hostname: 'ip-172-31-9-93',
+                state: 'running',
+                busy: true,
+                busyReason: 'active_render_or_container',
+                idleSinceMs: null,
+            },
+        }),
+        BASE_CONFIG,
+    );
+    assert.equal(busyRender.actions.stopStandby, false);
+    assert.match(String(busyRender.deferredReason), /standby_busy:active_render_or_container/);
+
+    const busyMedia = evaluateWorkerScalingPlan(
+        baseInput({
+            standbyInstance: {
+                instanceId: 'i-standby-2',
+                hostname: 'ip-172-31-9-93',
+                state: 'running',
+                busy: true,
+                busyReason: 'active_media_job',
+                idleSinceMs: null,
+            },
+        }),
+        BASE_CONFIG,
+    );
+    assert.equal(busyMedia.actions.stopStandby, false);
+    assert.match(String(busyMedia.deferredReason), /standby_busy:active_media_job/);
+});
+
+test('Safety Gate: Off-peak respects idleCooldownMinutes before stopping freshly idle standby Worker #2', () => {
+    const plan = evaluateWorkerScalingPlan(
+        baseInput({
+            standbyInstance: {
+                instanceId: 'i-standby-2',
+                hostname: 'ip-172-31-9-93',
+                state: 'running',
+                busy: false,
+                busyReason: null,
+                idleSinceMs: OFFPEAK_NOW_MS - 5 * 60_000, // only idle 5m < 15m threshold
+            },
+        }),
+        BASE_CONFIG,
+    );
+    assert.equal(plan.actions.stopStandby, false);
+    assert.equal(plan.deferredReason, 'standby_idle_cooldown_pending');
+});
+
+test('Evening peak window automatically pre-warms stopped standby Worker #2 even at 0 queue', () => {
+    const plan = evaluateWorkerScalingPlan(
+        baseInput({
+            nowMs: PEAK_NOW_MS,
+            standbyInstance: {
+                instanceId: 'i-standby-2',
+                hostname: 'ip-172-31-9-93',
+                state: 'stopped',
+                busy: false,
+                busyReason: null,
+                idleSinceMs: null,
+            },
+        }),
+        BASE_CONFIG,
+    );
+    assert.equal(plan.peakActive, true);
+    assert.equal(plan.desiredTotalWorkers, 2);
+    assert.equal(plan.actions.startStandby, true);
+    assert.equal(plan.actions.stopStandby, false);
+});
+
+test('Evening render burst (20 queued renders) starts standby #2 AND scales ASG out for Worker #3+ up to maxTotalWorkers', () => {
+    const plan = evaluateWorkerScalingPlan(
+        baseInput({
+            nowMs: PEAK_NOW_MS,
+            queuedRenders: 20,
+            runningRenders: 2,
+            standbyInstance: {
+                instanceId: 'i-standby-2',
+                hostname: 'ip-172-31-9-93',
+                state: 'stopped',
+                busy: false,
+                busyReason: null,
+                idleSinceMs: null,
+            },
+        }),
+        BASE_CONFIG,
+    );
+    // totalLoad = 20 + 2 = 22 -> ceil(22/2) = 11 total workers -> 2 base + 9 ASG
+    assert.equal(plan.desiredTotalWorkers, 11);
+    assert.equal(plan.actions.startStandby, true);
+    assert.equal(plan.actions.setAsgDesiredCapacity, 9);
+});
+
+test('Heavy Library HLS / URL import spike scales ASG Worker #3+ even with zero 2D renders', () => {
+    const plan = evaluateWorkerScalingPlan(
+        baseInput({
+            nowMs: OFFPEAK_NOW_MS,
+            queuedRenders: 0,
+            queuedMedia: 10,
+            queuedUrlImports: 6, // combined 16 -> effectiveBacklog 8 -> ceil(8/2) = 4 workers -> +2 ASG
+            standbyInstance: {
+                instanceId: 'i-standby-2',
+                hostname: 'ip-172-31-9-93',
+                state: 'running',
+                busy: true,
+                busyReason: 'active_media_job',
+                idleSinceMs: null,
+            },
+        }),
+        BASE_CONFIG,
+    );
+    assert.equal(plan.effectiveBacklog, 8);
+    assert.equal(plan.desiredTotalWorkers, 4);
+    assert.equal(plan.actions.setAsgDesiredCapacity, 2);
+});
+
+test('Partial safe scale-in: scales down idle ASG nodes while leaving busy ASG Worker #3 running untouched', () => {
+    const plan = evaluateWorkerScalingPlan(
+        baseInput({
+            nowMs: OFFPEAK_NOW_MS,
+            asgState: {
+                name: 'trimqa-render-workers-asg',
+                minSize: 0,
+                desiredCapacity: 3,
+                maxSize: 16,
+                instances: [
+                    { instanceId: 'i-asg-busy', hostname: 'ip-asg-busy', lifecycleState: 'InService', busy: true, idleSinceMs: null },
+                    { instanceId: 'i-asg-idle1', hostname: 'ip-asg-idle1', lifecycleState: 'InService', busy: false, idleSinceMs: OFFPEAK_NOW_MS - 25 * 60_000 },
+                    { instanceId: 'i-asg-idle2', hostname: 'ip-asg-idle2', lifecycleState: 'InService', busy: false, idleSinceMs: OFFPEAK_NOW_MS - 25 * 60_000 },
+                ],
+            },
+        }),
+        BASE_CONFIG,
+    );
+    // Only 2 idle nodes may scale in cleanly (desiredCapacity 3 -> 1), preserving i-asg-busy!
+    assert.equal(plan.actions.setAsgDesiredCapacity, 1);
+    assert.deepEqual(
+        plan.actions.drainAsgHosts.map((h) => h.instanceId),
+        ['i-asg-idle1', 'i-asg-idle2'],
+    );
+    // Standby Worker #2 MUST wait until ASG desired is 0 before stopping
+    assert.equal(plan.actions.stopStandby, false);
+});
+
+test('Freshly launched ASG node without presence yet is protected from premature scale-in inside startup grace window', () => {
+    const plan = evaluateWorkerScalingPlan(
+        baseInput({
+            nowMs: OFFPEAK_NOW_MS,
+            lastScaleUpAtMs: OFFPEAK_NOW_MS - 6 * 60_000, // scaled up 6m ago (past 5m hold, inside 15m idle cooldown)
+            asgState: {
+                name: 'trimqa-render-workers-asg',
+                minSize: 0,
+                desiredCapacity: 1,
+                maxSize: 16,
+                instances: [
+                    { instanceId: 'i-asg-fresh', hostname: 'ip-asg-fresh', lifecycleState: 'InService', busy: false, idleSinceMs: null },
+                ],
+            },
+        }),
+        BASE_CONFIG,
+    );
+    assert.equal(plan.actions.setAsgDesiredCapacity, null);
+    assert.equal(plan.deferredReason, 'asg_idle_cooldown_pending');
+});
+
+test('Anti-flapping hold & quota backoff prevent bounce and rapid AWS error retries', () => {
+    const holdPlan = evaluateWorkerScalingPlan(
+        baseInput({
+            lastScaleUpAtMs: OFFPEAK_NOW_MS - 60_000, // scaled up 60s ago (<300s hold)
+        }),
+        BASE_CONFIG,
+    );
+    assert.equal(holdPlan.actions.stopStandby, false);
+    assert.equal(holdPlan.deferredReason, 'scale_down_cooldown');
+
+    const backedOff = evaluateWorkerScalingPlan(
+        baseInput({
+            nowMs: PEAK_NOW_MS,
+            queuedRenders: 10,
+            standbyInstance: {
+                instanceId: 'i-standby-2',
+                hostname: 'ip-172-31-9-93',
+                state: 'stopped',
+                busy: false,
+                busyReason: null,
+                idleSinceMs: null,
+            },
+            quotaBackoffUntilMs: PEAK_NOW_MS + 5 * 60_000,
+        }),
+        BASE_CONFIG,
+    );
+    assert.equal(backedOff.actions.startStandby, false);
+    assert.equal(backedOff.actions.setAsgDesiredCapacity, null);
+    assert.equal(backedOff.deferredReason, 'quota_backoff_active');
+});
+
+test('Manual pin override enforces minimum worker count even off-peak with zero queue', () => {
+    const plan = evaluateWorkerScalingPlan(
+        baseInput({
+            pinnedMinWorkers: 4,
+            standbyInstance: {
+                instanceId: 'i-standby-2',
+                hostname: 'ip-172-31-9-93',
+                state: 'stopped',
+                busy: false,
+                busyReason: null,
+                idleSinceMs: null,
+            },
+        }),
+        BASE_CONFIG,
+    );
+    assert.equal(plan.desiredTotalWorkers, 4);
+    assert.equal(plan.actions.startStandby, true);
+    assert.equal(plan.actions.setAsgDesiredCapacity, 2);
+});
+
+function makeMockRedis(seed: Record<string, string> = {}, hashes: Record<string, Record<string, string>> = {}) {
+    const kv = new Map<string, string>(Object.entries(seed));
+    const lists = new Map<string, string[]>();
+    return {
+        status: 'ready',
+        kv,
+        lists,
+        async get(k: string) {
+            return kv.get(k) ?? null;
+        },
+        async set(k: string, v: string, _ex?: string, _ttl?: number, nx?: string) {
+            if (nx === 'NX' && kv.has(k)) return null;
+            kv.set(k, v);
+            return 'OK';
+        },
+        async del(k: string) {
+            return kv.delete(k) ? 1 : 0;
+        },
+        async llen(k: string) {
+            return (lists.get(k) || []).length;
+        },
+        async keys(pattern: string) {
+            const prefix = pattern.replace(/\*$/, '');
+            return Array.from(kv.keys()).filter((k) => k.startsWith(prefix));
+        },
+        async mget(...keys: string[]) {
+            return keys.map((k) => kv.get(k) ?? null);
+        },
+        async hgetall(k: string) {
+            return hashes[k] || {};
+        },
+    };
+}
+
+function makeMockDb(counts: { queuedRenders?: number; runningJobs?: Array<{ id: string; workerId?: string }>; queuedMedia?: number } = {}) {
+    return {
+        videoRenderJob: {
+            async count() {
+                return counts.queuedRenders ?? 0;
+            },
+            async findMany() {
+                return counts.runningJobs ?? [];
+            },
+        },
+        studioMediaAsset: {
+            async count() {
+                return counts.queuedMedia ?? 0;
+            },
+        },
+    };
+}
+
+test('WorkerAutoscalerService.runOnce handles AWS quota exception gracefully without crashing', async () => {
+    WorkerAutoscalerService.resetMemoryStateForTests();
+    const mockAdapters = {
+        ec2: {
+            async describeInstances() {
+                return [{ instanceId: 'i-standby-2', state: 'stopped', privateDnsName: 'ip-172-31-9-93.ec2.internal' }];
+            },
+            async startInstances() {
+                throw new Error('MaxSpotInstanceCountExceeded');
+            },
+            async stopInstances() {},
+        },
+        autoscaling: {
+            async describeGroup() {
+                return { name: 'trimqa-render-workers-asg', minSize: 0, desiredCapacity: 0, maxSize: 16, instances: [] };
+            },
+            async setDesiredCapacity() {},
+        },
+    };
+
+    const decision = await WorkerAutoscalerService.runOnce({
+        config: BASE_CONFIG,
+        adapters: mockAdapters,
+        nowMs: PEAK_NOW_MS,
+        skipLock: true,
+        db: makeMockDb(),
+        redisClient: makeMockRedis(),
+    });
+    assert.ok(decision);
+    assert.equal(decision?.actions.startStandby, true);
+    const snap = WorkerAutoscalerService.getStateSnapshot();
+    assert.match(String(snap.lastError), /MaxSpotInstanceCountExceeded/);
+    assert.ok(snap.quotaBackoffUntilMs > PEAK_NOW_MS);
+});
+
+test('End-to-End runOnce orchestration: cluster lock, peak scale-out -> off-peak drain flag BEFORE StopInstances, media-busy veto', async () => {
+    WorkerAutoscalerService.resetMemoryStateForTests();
+    let standbyStateStr: 'stopped' | 'running' = 'stopped';
+    let asgDesired = 0;
+    const calls: string[] = [];
+
+    const mockAdapters = {
+        ec2: {
+            async describeInstances() {
+                return [{ instanceId: 'i-standby-2', state: standbyStateStr, privateDnsName: 'ip-172-31-9-93.ec2.internal' }];
+            },
+            async startInstances(ids: string[]) {
+                calls.push(`start:${ids.join(',')}`);
+                standbyStateStr = 'running';
+            },
+            async stopInstances(ids: string[]) {
+                calls.push(`stop:${ids.join(',')}`);
+                standbyStateStr = 'stopped';
+            },
+        },
+        autoscaling: {
+            async describeGroup() {
+                return {
+                    name: 'trimqa-render-workers-asg',
+                    minSize: 0,
+                    desiredCapacity: asgDesired,
+                    maxSize: 16,
+                    instances:
+                        asgDesired > 0
+                            ? [{ instanceId: 'i-asg-3', hostname: 'ip-172-31-20-3', lifecycleState: 'InService', busy: false, idleSinceMs: null }]
+                            : [],
+                };
+            },
+            async setDesiredCapacity(_name: string, next: number) {
+                calls.push(`asg:${next}`);
+                asgDesired = next;
+            },
+        },
+    };
+
+    // 1. Concurrent second leader lock holder is skipped cleanly
+    const contendedRedis = makeMockRedis({ 'trimqa:autoscaler:lock': 'other-pid' });
+    const skipped = await WorkerAutoscalerService.runOnce({
+        config: BASE_CONFIG,
+        adapters: mockAdapters,
+        nowMs: PEAK_NOW_MS,
+        db: makeMockDb({ queuedRenders: 8 }),
+        redisClient: contendedRedis,
+    });
+    assert.equal(skipped, null);
+
+    // 2. Evening peak burst (8 queued renders) -> starts standby #2 AND sets ASG DesiredCapacity = 2 (Workers #3 & #4)
+    const liveRedis = makeMockRedis(
+        {
+            'trimqa:worker:draining:i-standby-2': '1',
+            'trimqa:worker:draining:ip-172-31-9-93': '1',
+        },
+        {
+            'trimqa:worker:nodes': {
+                'i-standby-2': JSON.stringify({
+                    workerId: 'ip-172-31-9-93-1',
+                    hostname: 'ip-172-31-9-93',
+                    instanceId: 'i-standby-2',
+                    activeRenders: 0,
+                    activeContainers: 0,
+                    idleSinceMs: OFFPEAK_NOW_MS,
+                    updatedAtMs: PEAK_NOW_MS,
+                }),
+            },
+        },
+    );
+    const scaleUp = await WorkerAutoscalerService.runOnce({
+        config: BASE_CONFIG,
+        adapters: mockAdapters,
+        nowMs: PEAK_NOW_MS,
+        db: makeMockDb({ queuedRenders: 8 }),
+        redisClient: liveRedis,
+    });
+    assert.equal(scaleUp?.actions.startStandby, true);
+    assert.equal(scaleUp?.actions.setAsgDesiredCapacity, 2);
+    // Starting standby clears stale draining keys immediately
+    assert.equal(liveRedis.kv.has('trimqa:worker:draining:i-standby-2'), false);
+    assert.equal(liveRedis.kv.has('trimqa:worker:draining:ip-172-31-9-93'), false);
+
+    // 3. Off-peak midnight later, ASG Worker #3 idle > 20m, Standby idle -> scales ASG to 0 FIRST
+    const offPeakLateMs = PEAK_NOW_MS + 6 * 60 * 60_000;
+    liveRedis.kv.set(
+        'trimqa:worker:media:ip-172-31-9-93',
+        JSON.stringify({ hostname: 'ip-172-31-9-93', activeJobs: 1, idleSinceMs: null, updatedAtMs: offPeakLateMs }),
+    );
+    const scaleInAsgOnly = await WorkerAutoscalerService.runOnce({
+        config: BASE_CONFIG,
+        adapters: mockAdapters,
+        nowMs: offPeakLateMs,
+        db: makeMockDb({ queuedRenders: 0 }),
+        redisClient: liveRedis,
+    });
+    assert.equal(scaleInAsgOnly?.actions.setAsgDesiredCapacity, 0);
+    // Standby has active media job so it is NOT stopped!
+    assert.equal(scaleInAsgOnly?.actions.stopStandby, false);
+    assert.equal(standbyStateStr, 'running');
+    assert.equal(liveRedis.kv.get('trimqa:worker:draining:i-asg-3'), '1');
+
+    // 4. Media job finishes and 20 minutes pass idle -> NOW Standby is marked draining and stopped cleanly!
+    const afterIdleMs = offPeakLateMs + 20 * 60_000;
+    liveRedis.kv.set(
+        'trimqa:worker:media:ip-172-31-9-93',
+        JSON.stringify({ hostname: 'ip-172-31-9-93', activeJobs: 0, idleSinceMs: offPeakLateMs + 1000, updatedAtMs: afterIdleMs }),
+    );
+    const stopStandbyPlan = await WorkerAutoscalerService.runOnce({
+        config: BASE_CONFIG,
+        adapters: mockAdapters,
+        nowMs: afterIdleMs,
+        db: makeMockDb({ queuedRenders: 0 }),
+        redisClient: liveRedis,
+    });
+    assert.equal(stopStandbyPlan?.actions.stopStandby, true);
+    assert.equal(standbyStateStr, 'stopped');
+    assert.equal(liveRedis.kv.get('trimqa:worker:draining:i-standby-2'), '1');
+    assert.deepEqual(calls, ['start:i-standby-2', 'asg:2', 'asg:0', 'stop:i-standby-2']);
+});

@@ -44,6 +44,47 @@ const RAW_GC_MIN_AGE_MS = 2 * 60 * 60 * 1000; // Orphan raw files > 2h old
 
 let shuttingDown = false;
 let activeJobs = 0;
+let idleSinceMs: number | null = Date.now();
+const HOST_NAME = os.hostname();
+const MEDIA_PRESENCE_KEY = `trimqa:worker:media:${HOST_NAME}`;
+const DRAIN_FLAG_KEY = `trimqa:worker:draining:${HOST_NAME}`;
+
+async function publishMediaPresence(): Promise<void> {
+    if (!redis || redis.status !== 'ready') return;
+    if (activeJobs > 0) {
+        idleSinceMs = null;
+    } else if (idleSinceMs === null) {
+        idleSinceMs = Date.now();
+    }
+    await redis
+        .set(
+            MEDIA_PRESENCE_KEY,
+            JSON.stringify({
+                hostname: HOST_NAME,
+                activeJobs,
+                idleSinceMs,
+                draining: shuttingDown,
+                updatedAtMs: Date.now(),
+            }),
+            'EX',
+            60,
+        )
+        .catch(() => {});
+}
+
+async function isNodeDraining(): Promise<boolean> {
+    if (shuttingDown) return true;
+    if (!redis || redis.status !== 'ready') return false;
+    try {
+        const val = await redis.get(DRAIN_FLAG_KEY);
+        if (val === '1' || val === 'true') {
+            shuttingDown = true;
+            await publishMediaPresence();
+            return true;
+        }
+    } catch {}
+    return false;
+}
 
 function formatBytesCompact(bytes: number): string {
     if (bytes <= 0) return '0 B';
@@ -104,6 +145,7 @@ async function processSingleAsset(assetId?: string): Promise<boolean> {
     }
 
     activeJobs++;
+    void publishMediaPresence();
     const workDir = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'trimqa-media-wk-'));
     const rawKey = String(candidate.rawR2Key || '');
     try {
@@ -259,6 +301,7 @@ async function processSingleAsset(assetId?: string): Promise<boolean> {
         }).catch(() => {});
     } finally {
         activeJobs--;
+        void publishMediaPresence();
         await bumpNamespaceVersion(`lib:${candidate.userId}`).catch(() => {});
         await fs.promises.rm(workDir, { recursive: true, force: true }).catch(() => {});
         if (lockHeld) await redis.del(lockKey).catch(() => {});
@@ -304,6 +347,7 @@ async function runWorkerSlot(slotId: number): Promise<void> {
         await blockingRedis.connect().catch(() => {});
     }
     while (!shuttingDown) {
+        if (await isNodeDraining()) break;
         try {
             let processed = false;
             if (blockingRedis && blockingRedis.status === 'ready') {
@@ -315,17 +359,19 @@ async function runWorkerSlot(slotId: number): Promise<void> {
                 if (popped && popped[1]) {
                     if (popped[0] === LIBRARY_URL_IMPORT_QUEUE_KEY) {
                         activeJobs++;
+                        void publishMediaPresence();
                         try {
                             processed = await LibraryUrlImportService.processQueuedJobById(popped[1]);
                         } finally {
                             activeJobs--;
+                            void publishMediaPresence();
                         }
                     } else {
                         processed = await processSingleAsset(popped[1]);
                     }
                 }
             }
-            if (!processed) {
+            if (!processed && !(await isNodeDraining())) {
                 processed = await processSingleAsset();
             }
             if (!processed) {
@@ -340,10 +386,16 @@ async function runWorkerSlot(slotId: number): Promise<void> {
 }
 
 async function main() {
-    console.log(`[media-worker] Starting with concurrency=${WORKER_CONCURRENCY}`);
+    console.log(`[media-worker] Starting with concurrency=${WORKER_CONCURRENCY} host=${HOST_NAME}`);
     void sweepAbandonedRawObjects();
-    setInterval(() => void sweepAbandonedRawObjects(), RAW_GC_INTERVAL_MS);
+    void publishMediaPresence();
+    const presenceTimer = setInterval(() => void publishMediaPresence(), 15_000);
+    presenceTimer.unref?.();
+    const gcTimer = setInterval(() => void sweepAbandonedRawObjects(), RAW_GC_INTERVAL_MS);
+    gcTimer.unref?.();
     await Promise.all(Array.from({ length: WORKER_CONCURRENCY }, (_, idx) => runWorkerSlot(idx + 1)));
+    clearInterval(presenceTimer);
+    clearInterval(gcTimer);
 }
 
 process.on('SIGINT', () => {

@@ -1423,4 +1423,23 @@ videoAgentInternalRouter.post('/jobs/:id/notify', async (req, res) => {
     }
 });
 
+videoAgentInternalRouter.get('/autoscaler/status', async (req, res) => {
+    try {
+        const secret = String(req.headers['x-render-worker-secret'] || '');
+        if (!verifyWorkerSecret(secret)) {
+            return res.status(401).json({ success: false, error: 'Unauthorized autoscaler inspection.' });
+        }
+        const { WorkerAutoscalerService, loadAutoscalerConfig } = await import(
+            '../../../services/infra/worker-autoscaler.service'
+        );
+        return res.json({
+            success: true,
+            config: loadAutoscalerConfig(),
+            state: WorkerAutoscalerService.getStateSnapshot(),
+        });
+    } catch (err) {
+        return handleError(res, err);
+    }
+});
+
 export default router;
