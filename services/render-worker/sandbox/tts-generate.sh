@@ -147,13 +147,17 @@ elif req_voice.startswith("edge_"):
 
 if not effective_style:
     if lang_kind == "hinglish":
-        effective_style = "Speak in crisp, natural conversational Indian Hinglish tone; pronounce Hindi words authentically and English words clearly."
+        effective_style = "Speak in an upbeat, energetic, crisp modern Indian Hinglish creator tone (~155 WPM) with punchy conversational flow, authentic Hindi pronunciation, clear English tech words, and zero sluggish pauses."
     elif lang_kind == "devanagari":
-        effective_style = "Speak in clear, natural conversational Hindi with authentic Indian pronunciation."
+        effective_style = "Speak in an energetic, clear conversational Hindi creator tone (~155 WPM) with authentic Indian pronunciation and tight phrasing."
     elif lang_kind == "regional_indic" and regional_info:
-        effective_style = f"Speak clearly and naturally in {regional_info[0]} with native Indian accent."
+        effective_style = f"Speak clearly with upbeat conversational energy (~150 WPM) in {regional_info[0]} with native Indian accent."
     elif lang_kind == "indian_en" or req_voice.startswith("gemini_in_"):
-        effective_style = "Speak in warm, crisp modern Indian English studio tone."
+        effective_style = "Speak in a crisp, upbeat modern Indian English creator tone (~155 WPM) with confident energy and tight phrasing."
+    else:
+        effective_style = "Speak in an upbeat, confident, crisp creator tone (~155 WPM) with engaging energy and zero sluggish pauses."
+elif not re.search(r"slow|calm|meditat|soothing|whisper|lullaby|wpm|fast|upbeat|energetic|pace", effective_style, re.I):
+    effective_style = f"{effective_style} Deliver with upbeat creator energy (~155 WPM) and crisp articulation."
 
 def try_gemini(speaker: str, style: str, body_text: str) -> bool:
     if not speaker:
@@ -220,7 +224,7 @@ def try_gemini(speaker: str, style: str, body_text: str) -> bool:
 def pick_edge_voice() -> str:
     explicit_edge = {
         "edge_in_prabhat": "en-IN-PrabhatNeural",
-        "edge_in_neerja": "en-IN-NeerjaNeural",
+        "edge_in_neerja": "en-IN-NeerjaExpressiveNeural",
         "edge_in_madhur": "hi-IN-MadhurNeural",
         "edge_in_swara": "hi-IN-SwaraNeural",
     }
@@ -231,9 +235,9 @@ def pick_edge_voice() -> str:
     if lang_kind == "devanagari":
         return "hi-IN-SwaraNeural" if is_female else "hi-IN-MadhurNeural"
     if lang_kind == "hinglish":
-        return "en-IN-NeerjaNeural" if is_female else "en-IN-PrabhatNeural"
+        return "en-IN-NeerjaExpressiveNeural" if is_female else "en-IN-PrabhatNeural"
     if lang_kind == "indian_en" or req_voice.startswith("gemini_in_"):
-        return "en-IN-NeerjaNeural" if is_female else "en-IN-PrabhatNeural"
+        return "en-IN-NeerjaExpressiveNeural" if is_female else "en-IN-PrabhatNeural"
     return "en-US-AvaNeural" if is_female else "en-US-AndrewNeural"
 
 def try_edge_tts(body_text: str) -> bool:
@@ -241,10 +245,12 @@ def try_edge_tts(body_text: str) -> bool:
     if not os.path.exists(edge_bin):
         return False
     voice_name = pick_edge_voice()
+    want_slow = bool(re.search(r"\b(slow|calm|meditat|soothing|whisper)\b", req_style, re.I))
+    rate_arg = "+0%" if want_slow else "+14%"
     tmp_mp3 = out_wav + ".edge.mp3"
     try:
         rc = subprocess.run(
-            [edge_bin, "--voice", voice_name, "--text", body_text, "--write-media", tmp_mp3],
+            [edge_bin, "--voice", voice_name, f"--rate={rate_arg}", "--text", body_text, "--write-media", tmp_mp3],
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
             timeout=60,
@@ -304,13 +310,55 @@ def run_piper(body_text: str) -> bool:
     print(f"[tts-generate] Piper error ({proc.returncode}): {proc.stderr[:250]}", file=sys.stderr)
     return False
 
+def finalize_wav_pacing(wav_path: str, spoken_text: str, style_hint: str) -> None:
+    """Trims dead >0.45s silences and enforces crisp minimum creator pacing (>= 135 WPM) unless slow/calm requested."""
+    if not os.path.exists(wav_path) or os.path.getsize(wav_path) <= 44:
+        return
+    if re.search(r"\b(slow|calm|meditat|soothing|whisper)\b", style_hint or "", re.I):
+        return
+    words = len(re.findall(r"\S+", spoken_text or ""))
+    if words < 6:
+        return
+    try:
+        import wave
+        with wave.open(wav_path, "rb") as w:
+            dur = w.getnframes() / float(max(1, w.getframerate()))
+        if dur <= 0.4:
+            return
+        wpm = words / (dur / 60.0)
+        filters = [
+            "silenceremove=start_periods=1:start_silence=0.05:start_threshold=-45dB:stop_periods=-1:stop_duration=0.45:stop_threshold=-42dB"
+        ]
+        if wpm < 134.0:
+            tempo = min(1.18, max(1.05, 148.0 / max(60.0, wpm)))
+            filters.append(f"atempo={tempo:.3f}")
+        tmp_paced = wav_path + ".paced.wav"
+        rc = subprocess.run(
+            ["ffmpeg", "-y", "-i", wav_path, "-af", ",".join(filters), "-ar", "24000", "-ac", "1", "-c:a", "pcm_s16le", tmp_paced],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            timeout=60,
+        )
+        if rc.returncode == 0 and os.path.exists(tmp_paced) and os.path.getsize(tmp_paced) > 44:
+            os.replace(tmp_paced, wav_path)
+            print(f"[tts-generate] Pacing normalized (raw_wpm={wpm:.0f} -> target ~148-158 WPM)", flush=True)
+        elif os.path.exists(tmp_paced):
+            os.remove(tmp_paced)
+    except Exception:
+        pass
+
+
 if gemini_speaker and try_gemini(gemini_speaker, effective_style, text):
+    finalize_wav_pacing(out_wav, text, effective_style)
     sys.exit(0)
 if try_edge_tts(text):
+    finalize_wav_pacing(out_wav, text, effective_style)
     sys.exit(0)
 if gemini_speaker is None and req_voice.startswith("edge_") and try_gemini("Kore" if is_female else "Puck", effective_style, text):
+    finalize_wav_pacing(out_wav, text, effective_style)
     sys.exit(0)
 if run_piper(text):
+    finalize_wav_pacing(out_wav, text, effective_style)
     sys.exit(0)
 sys.exit(1)
 PY

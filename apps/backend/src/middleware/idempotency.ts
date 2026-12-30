@@ -73,9 +73,12 @@ export function createIdempotencyMiddleware(options: { useRedis?: boolean; ttlMs
         const now = Date.now();
         pruneMemoryStores(now);
 
+        const authHdr = String(req.get('authorization') || '').trim();
         const userScope = (req as any).user?.id
             ? `u:${String((req as any).user.id)}`
-            : `a:${hashValue(String(req.get('authorization') || 'anon')).slice(0, 16)}`;
+            : authHdr
+                ? `a:${hashValue(authHdr).slice(0, 16)}`
+                : `ip:${hashValue(String(req.ip || req.socket?.remoteAddress || 'anon')).slice(0, 16)}`;
         const compositeKey = `${userScope}:${req.method.toUpperCase()}:${pathLower}:${hashValue(idempotencyKey).slice(0, 24)}`;
         const bodyHash = hashValue(req.body ?? {});
 

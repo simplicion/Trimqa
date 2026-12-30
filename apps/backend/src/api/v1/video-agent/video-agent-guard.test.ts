@@ -1,4 +1,6 @@
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
 import { test } from 'node:test';
 import { prisma } from '@workspace/db';
 import {
@@ -877,4 +879,62 @@ test('parseQuotaResetInfo matches OpenRouter key limit & toPublicJob surfaces ex
         queuedAt: now,
     });
     assert.ok(pub.errorMessage?.includes('CLI native addon could not load'));
+
+    // Completed jobs NEVER leak logsSnippet tails like "[render-final] Completed /workspace/out/final.mp4" as errorMessage
+    const completedPub = toPublicJob({
+        id: 'job_done_1',
+        provider: 'GITHUB_COPILOT',
+        prompt: "Google's 15 New Free AI Tools",
+        status: 'COMPLETED',
+        errorCode: null,
+        errorMessage: null,
+        logsSnippet: '[enhance-media] Post-render polish: 1080x1920\n[render-final] Completed /workspace/out/final.mp4\n',
+        queuedAt: now,
+    });
+    assert.equal(completedPub.errorCode, null);
+    assert.equal(completedPub.errorMessage, null);
+});
+
+test('computeRevisionPlan invalidates cached voice for "improve and use good voice model" and slow-voice prompts', () => {
+    const baseIns = {
+        inputMode: 'script',
+        aspectRatio: '9:16',
+        style: 'clean_white_orange',
+        voiceMode: 'ai_voice',
+        voiceId: 'ryan',
+    };
+
+    for (const revPrompt of [
+        'improve and use good voice model',
+        'use better voice model and faster pace',
+        'voice is too slow and lazy speed up',
+        'fix pronunciation and narration',
+    ]) {
+        const plan = computeRevisionPlan({
+            parentJobId: 'job_parent_voice',
+            hasSourceCheckpoint: true,
+            prompt: revPrompt,
+            prevInstructions: baseIns,
+            nextInstructions: { ...baseIns },
+        });
+        assert.equal(
+            plan.preserveVoiceAndCaptions,
+            false,
+            `Prompt "${revPrompt}" must trigger fresh TTS synthesis (preserveVoiceAndCaptions=false)`,
+        );
+    }
+});
+
+test('sandbox CLI grants Copilot /workspace + /opt path access and run-job mirrors .trimqa context + blocks placeholder ship', () => {
+    const cliShPath = path.resolve(process.cwd(), '../../services/render-worker/sandbox/run-agent-cli.sh');
+    const fallbackCliPath = path.resolve(process.cwd(), 'services/render-worker/sandbox/run-agent-cli.sh');
+    const cliSh = fs.readFileSync(fs.existsSync(cliShPath) ? cliShPath : fallbackCliPath, 'utf8');
+    assert.ok(cliSh.includes('copilot -p "$PROMPT_TEXT" --allow-all --add-dir /workspace --add-dir /opt'));
+
+    const jobShPath = path.resolve(process.cwd(), '../../services/render-worker/sandbox/run-job.sh');
+    const fallbackJobPath = path.resolve(process.cwd(), 'services/render-worker/sandbox/run-job.sh');
+    const jobSh = fs.readFileSync(fs.existsSync(jobShPath) ? jobShPath : fallbackJobPath, 'utf8');
+    assert.ok(jobSh.includes('/workspace/project/.trimqa'));
+    assert.ok(jobSh.includes('AGENT_NO_OUTPUT'));
+    assert.ok(jobSh.includes('VIDEO_ANALYSIS.md'));
 });

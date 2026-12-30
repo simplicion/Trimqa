@@ -1658,6 +1658,10 @@ export async function createRenderJob(params: {
 }
 
 function extractPublicFailureReason(row: any): string | null {
+    const status = String(row?.status || '').toUpperCase();
+    if (status && status !== 'FAILED' && status !== 'CANCELLED') {
+        return null;
+    }
     const rawMsg = typeof row?.errorMessage === 'string' ? row.errorMessage.trim() : '';
     const isGeneric =
         !rawMsg ||
@@ -1684,9 +1688,17 @@ function extractPublicFailureReason(row: any): string | null {
     const lines = cleaned
         .split('\n')
         .map((l) => l.trim())
-        .filter((l) => l && !/^=+$/.test(l) && !/^>/.test(l) && !/^at\s+/.test(l));
+        .filter(
+            (l) =>
+                l &&
+                !/^=+$/.test(l) &&
+                !/^>/.test(l) &&
+                !/^at\s+/.test(l) &&
+                !/^\[render-final\]\s*Completed\b/i.test(l) &&
+                !/^\[enhance-media\]\s*Post-render/i.test(l)
+        );
     const priorityLine =
-        lines.find((l) => /^(?:error|failed|fatal|exception|unprocess|remotion|ffmpeg)/i.test(l)) ||
+        lines.find((l) => /^(?:error|failed|fatal|exception|unprocess|remotion|ffmpeg|agent_no_output)/i.test(l)) ||
         lines[lines.length - 1] ||
         lines[0];
     const summary = (priorityLine || rawMsg)
@@ -1745,8 +1757,8 @@ export function toPublicJob(row: any) {
         progressPercent: Number(row.progressPercent || 0),
         progressMessage: row.progressMessage || null,
         attemptCount: Number(row.attemptCount || 0),
-        errorCode: row.errorCode || null,
-        errorMessage: extractPublicFailureReason(row),
+        errorCode: row.status === 'FAILED' ? (row.errorCode || null) : null,
+        errorMessage: row.status === 'FAILED' ? extractPublicFailureReason(row) : null,
         outputVideoUrl: row.outputVideoUrl || null,
         outputThumbnailUrl: row.outputThumbnailUrl || null,
         hasSourceBundle: Boolean(row.sourceBundleKey),
@@ -2554,7 +2566,7 @@ export interface RevisionPlan {
 }
 
 const VOICE_SCRIPT_REWRITE_RE =
-    /\b(change|rewrite|new|replace|edit|update|fix|shorten|lengthen)\s+(the\s+)?(script|voiceover|narration|voice|dialogue|speech|audio\s*script)\b/i;
+    /\b(?:(?:change|rewrite|new|replace|edit|update|fix|improve|upgrade|use|switch|make|adjust|boost|speed\s*up|slow\s*down|faster|slower|better|good|natural|energetic|crisp)\b[^.!?\n]{0,45}\b(?:script|voiceover|narration|voice\s*model|voice|audio|tts|speech|dialogue|accent|pronunciation|speed|tempo|pace|latency)|(?:voice\s*model|voiceover|audio\s*speed|speaking\s*(?:slow|fast|lazy)|too\s*slow|lazy\s*voice|good\s*voice|better\s*voice))\b/i;
 
 function normalizeStringList(val: unknown): string[] {
     return Array.isArray(val) ? val.map((x) => String(x || '').trim()).filter(Boolean).sort() : [];

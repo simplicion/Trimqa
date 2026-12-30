@@ -146,7 +146,20 @@ test('all 21 VOICE_CATALOG voices route cleanly across English, Indian EN, Hingl
 
     // 6. Explicit Edge IN voices stay bound to exact neural voices
     assert.equal(byTag.get('edge_prabhat')!.edge, 'en-IN-PrabhatNeural');
-    assert.equal(byTag.get('edge_neerja')!.edge, 'en-IN-NeerjaNeural');
+    assert.equal(byTag.get('edge_neerja')!.edge, 'en-IN-NeerjaExpressiveNeural');
     assert.equal(byTag.get('edge_madhur')!.edge, 'hi-IN-MadhurNeural');
     assert.equal(byTag.get('edge_swara')!.edge, 'hi-IN-SwaraNeural');
+
+    // 7. Default Hinglish style demands crisp ~155 WPM energetic creator delivery & tts-generate enforces DSP rate floor
+    const hgAuto = byTag.get('hg:auto')!;
+    assert.ok(hgAuto.style.includes('155 WPM') && hgAuto.style.includes('energetic'));
+
+    const rawTtsPath = [
+        path.resolve(process.cwd(), '../../services/render-worker/sandbox/tts-generate.sh'),
+        path.resolve(process.cwd(), 'services/render-worker/sandbox/tts-generate.sh'),
+    ].find((p) => fs.existsSync(p))!;
+    const rawTts = fs.readFileSync(rawTtsPath, 'utf8');
+    assert.ok(rawTts.includes('"+14%"') || rawTts.includes('+14%'));
+    assert.ok(rawTts.includes('finalize_wav_pacing'));
+    assert.ok(rawTts.includes('silenceremove='));
 });

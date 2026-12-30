@@ -1,5 +1,7 @@
 import { execFile } from 'child_process';
+import fs from 'fs';
 import os from 'os';
+import path from 'path';
 import Redis from 'ioredis';
 import { Worker } from 'bullmq';
 import { PrismaClient } from '../../../packages/db-social-studio/generated/client';
@@ -740,6 +742,35 @@ async function recoverOrphanedJobs(graceMs = 0): Promise<void> {
     }
 }
 
+const MIN_FREE_MB_FOR_EXTRA_SLOT = Math.max(600, Number(process.env.RENDER_MIN_FREE_MB_FOR_EXTRA_SLOT || 1200));
+
+function hasMemoryHeadroomForSlot(currentActiveJobs: number): boolean {
+    if (currentActiveJobs <= 0) return true;
+    const freeMb = os.freemem() / (1024 * 1024);
+    if (freeMb < MIN_FREE_MB_FOR_EXTRA_SLOT) {
+        return false;
+    }
+    return true;
+}
+
+async function sweepStaleRenderTempDirs(maxAgeMs = 3 * 60 * 60 * 1000): Promise<void> {
+    try {
+        const tmpRoot = os.tmpdir();
+        const entries = await fs.promises.readdir(tmpRoot).catch(() => []);
+        const cutoff = Date.now() - maxAgeMs;
+        for (const name of entries) {
+            if (!name.startsWith('trimqa-job-') && !name.startsWith('trimqa-render-')) continue;
+            const fullPath = path.join(tmpRoot, name);
+            try {
+                const st = await fs.promises.stat(fullPath);
+                if (st.mtimeMs < cutoff) {
+                    await fs.promises.rm(fullPath, { recursive: true, force: true }).catch(() => {});
+                }
+            } catch {}
+        }
+    } catch {}
+}
+
 async function main() {
     console.log(`[render-worker:${WORKER_ID}] Starting (maxConcurrency=${MAX_CONCURRENCY}, maxActivePerProject=${MAX_ACTIVE_PER_PROJECT})...`);
     await recoverOrphanedJobs(0);
@@ -784,6 +815,12 @@ async function main() {
     const tick = async () => {
         if (shuttingDown) return;
         while (activeJobs < MAX_CONCURRENCY && !shuttingDown) {
+            if (!hasMemoryHeadroomForSlot(activeJobs)) {
+                console.warn(
+                    `[render-worker] Deferring extra concurrent slot (activeJobs=${activeJobs}, freeMem=${Math.round(os.freemem() / (1024 * 1024))}MB < ${MIN_FREE_MB_FOR_EXTRA_SLOT}MB)`
+                );
+                break;
+            }
             const job = await claimNextJob().catch((err) => {
                 console.error('[render-worker] claimNextJob error:', err?.message || err);
                 return null;
@@ -801,9 +838,13 @@ async function main() {
         });
     };
 
+    await sweepStaleRenderTempDirs();
     const effectivePollMs = redisSub ? Math.max(POLL_INTERVAL_MS, 6000) : POLL_INTERVAL_MS;
     const interval = setInterval(() => void tick(), effectivePollMs);
-    const orphanInterval = setInterval(() => void recoverOrphanedJobs(ORPHAN_ACTIVE_GRACE_MS), ORPHAN_CHECK_INTERVAL_MS);
+    const orphanInterval = setInterval(() => {
+        void recoverOrphanedJobs(ORPHAN_ACTIVE_GRACE_MS);
+        void sweepStaleRenderTempDirs();
+    }, ORPHAN_CHECK_INTERVAL_MS);
     void tick();
     const authInterval = startAuthSessionWorker(prisma);
     const characterGenInterval = startCharacterGenerationWorker(prisma);

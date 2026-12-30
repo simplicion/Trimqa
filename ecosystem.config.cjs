@@ -22,7 +22,7 @@ module.exports = {
       name: '180socialstudio-backend',
       script: 'apps/backend/src/server.ts',
       interpreter: 'node',
-      node_args: `--import ${path.join(__dirname, 'node_modules/tsx/dist/loader.mjs')}`,
+      node_args: `--max-old-space-size=768 --import ${path.join(__dirname, 'node_modules/tsx/dist/loader.mjs')}`,
       cwd: __dirname,
       exec_mode: 'cluster',
       instances: 'max',
@@ -101,8 +101,9 @@ module.exports = {
     ...(fs.existsSync(path.join(__dirname, 'apps/backend/src/workers/media-worker.ts'))
       ? [{
           name: '180socialstudio-media-worker',
-          script: 'node_modules/.bin/tsx',
-          args: 'apps/backend/src/workers/media-worker.ts',
+          script: 'apps/backend/src/workers/media-worker.ts',
+          interpreter: 'node',
+          node_args: `--max-old-space-size=512 --import ${path.join(__dirname, 'node_modules/tsx/dist/loader.mjs')}`,
           cwd: __dirname,
           exec_mode: 'fork',
           instances: 1,
@@ -111,6 +112,7 @@ module.exports = {
           max_memory_restart: '900M',
           env: {
             NODE_ENV: 'production',
+            PRISMA_CONNECTION_LIMIT: '4',
             MEDIA_WORKER_CONCURRENCY: be.MEDIA_WORKER_CONCURRENCY || '1',
             ...pick(
               'DATABASE_URL',
@@ -136,8 +138,9 @@ module.exports = {
     ...(be.VIDEO_AGENT_VAULT_KEY && fs.existsSync(path.join(__dirname, 'services/render-worker/src/index.ts'))
       ? [{
           name: '180socialstudio-render-worker',
-          script: 'node_modules/.bin/tsx',
-          args: 'services/render-worker/src/index.ts',
+          script: 'services/render-worker/src/index.ts',
+          interpreter: 'node',
+          node_args: `--max-old-space-size=512 --import ${path.join(__dirname, 'node_modules/tsx/dist/loader.mjs')}`,
           cwd: __dirname,
           exec_mode: 'fork',
           instances: 1,
@@ -146,6 +149,7 @@ module.exports = {
           max_memory_restart: '900M',
           env: {
             NODE_ENV: 'production',
+            PRISMA_CONNECTION_LIMIT: '6',
             BACKEND_INTERNAL_URL: be.BACKEND_INTERNAL_URL || 'http://127.0.0.1:4005',
             ...pick(
               'DATABASE_URL',

@@ -22,6 +22,7 @@ import {
     calculatePlanAmountInr,
     parseBillingMetadata,
     resolveProjectEntitlements,
+    warmCachedProjectEntitlements,
     type ProjectBillingSummary,
     type UnclaimedExtraSlot,
 } from '@workspace/social-media';
@@ -205,6 +206,9 @@ export class SocialBillingService {
 
     private static async buildProjectBillingFields(user: any, projects: any[], nowMs: number) {
         const resolved = resolveProjectEntitlements(user, projects, nowMs);
+        if (user?.id) {
+            void warmCachedProjectEntitlements(String(user.id), resolved).catch(() => {});
+        }
         // Best-effort sync of Project.billingSlotType and Project.billingPausedAt audit fields
         const projModel = (prisma as any).project;
         if (typeof projModel?.update === 'function') {

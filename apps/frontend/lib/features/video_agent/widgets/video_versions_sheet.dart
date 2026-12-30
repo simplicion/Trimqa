@@ -163,7 +163,7 @@ class StudioVideoActionsSheet extends ConsumerWidget {
                 ],
               ),
               const SizedBox(height: 14),
-              if (job.isFailed || (job.errorMessage?.trim().isNotEmpty ?? false)) ...[
+              if (job.isFailed) ...[
                 Container(
                   key: const Key('studioVideoActions.errorBox'),
                   padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),

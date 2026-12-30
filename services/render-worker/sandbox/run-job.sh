@@ -51,11 +51,31 @@ if [ -d /workspace/style/references ]; then
 fi
 cd /workspace/project
 
-# Balance exposure/beauty, cancel background voice noise (DeepFilterNet3), and upscale sub-HD sources
+# Balance exposure/beauty, cancel background voice noise (DeepFilterNet3), upscale sub-HD sources,
+# and run multimodal visual + audio analysis into VIDEO_ANALYSIS.md / ASSET_ANALYSIS.md
 # unless sandbox-runner reused the identical pre-enhanced checkpoint cache (`reuseCachedMedia: true`).
 if [ -f /workspace/assets/MANIFEST.json ] && ! grep -q '"reuseCachedMedia": true' /workspace/REQUEST.json 2>/dev/null; then
-  printf '{"percent":19,"status":"PLANNING","message":"Checking quality, cleaning voice & upscaling assets..."}\n' > "${OUT_DIR:-/workspace/out}/progress.json" || true
+  printf '{"percent":19,"status":"PLANNING","message":"Analyzing attached videos, voice & asset quality..."}\n' > "${OUT_DIR:-/workspace/out}/progress.json" || true
   /usr/local/bin/enhance-media --pre --assets-dir /workspace/assets --public-dir /workspace/project/public --request /workspace/REQUEST.json || true
+fi
+
+# Mirror request, project context, styles, and analyzed asset manifests directly inside CWD (/workspace/project/.trimqa)
+# so even strictly CWD-sandboxed CLIs always read every context/video analysis file without permission denials.
+mkdir -p /workspace/project/.trimqa
+for ctx_src in /workspace/REQUEST.json /workspace/PROJECT_CONTEXT.md /workspace/style/STYLE.md /workspace/assets/MANIFEST.json /workspace/assets/ENHANCEMENT_REPORT.json /workspace/assets/CLIPS_ANALYSIS.json /workspace/assets/merged_transcript.json /workspace/assets/VIDEO_ANALYSIS.md /workspace/assets/ASSET_ANALYSIS.md /workspace/assets/stock/STOCK_MANIFEST.json; do
+  if [ -f "$ctx_src" ]; then
+    cp -f "$ctx_src" "/workspace/project/.trimqa/$(basename "$ctx_src")" || true
+  fi
+done
+if [ -d /workspace/style/references ]; then
+  mkdir -p /workspace/project/.trimqa/style_references
+  cp -rf /workspace/style/references/* /workspace/project/.trimqa/style_references/ 2>/dev/null || true
+fi
+chmod -R a+r /workspace/project/.trimqa 2>/dev/null || true
+
+STARTER_COMP_SHA=""
+if [ -f /opt/template-remotion/src/Composition.tsx ] && [ -f /workspace/project/src/Composition.tsx ]; then
+  STARTER_COMP_SHA=$(sha256sum /opt/template-remotion/src/Composition.tsx | awk '{print $1}' || true)
 fi
 
 PROMPT_FILE="/workspace/agent_prompt.txt"
@@ -111,17 +131,17 @@ Requirements:
    - If `ai_voice` (default) and no spoken user narration was attached: check script language (Pure US English, Indian English, Hinglish [Romanized Hindi + English], Devanagari Hindi, Tamil/Telugu/Bengali/Marathi/Gujarati/etc.) per `/opt/video-skills/base-voice-language-intelligence.md`. Never pass Hindi/Hinglish/regional Indian narration to US Piper voices (`ryan`, `amy`, `lessac`) — `tts-generate` auto-routes incompatible voices natively, or choose `--voice auto` / `gemini_in_ananya` / `gemini_in_kabir` / `gemini_in_aarav` / `gemini_in_meera` / `edge_in_neerja` / `edge_in_prabhat` / `edge_in_madhur` / `edge_in_swara`:
      `tts-generate --voice <auto|gemini_in_kabir|gemini_in_ananya|gemini_in_aarav|gemini_in_meera|edge_in_prabhat|edge_in_neerja|gemini_kore|...> --text-file /workspace/project/script.txt --out /workspace/project/vo.wav` (add `--style "<dialect & mood>"`).
      Then run `/usr/local/bin/whisper-transcribe --audio /workspace/project/vo.wav --out /workspace/project/captions.json` so kinetic word captions stay 100% synced to the exact spoken words.
-6. ATTACHED FOOTAGE, NATIVE ASPECT RATIO, MULTI-CLIP UNDERSTANDING & MEMORY SAFETY:
-   - Check `/workspace/assets/CLIPS_ANALYSIS.json`, `/workspace/assets/ENHANCEMENT_REPORT.json`, and `/workspace/assets/MANIFEST.json`.
+6. ATTACHED FOOTAGE, MULTIMODAL VIDEO UNDERSTANDING & RECREATION MODE:
+   - FIRST check `/workspace/project/.trimqa/VIDEO_ANALYSIS.md` (and `/workspace/assets/VIDEO_ANALYSIS.md`), `CLIPS_ANALYSIS.json`, `ENHANCEMENT_REPORT.json`, and `ASSET_ANALYSIS.md` whenever ANY video/image/audio is attached! Also inspect the `4x3` contact sheet images in `public/clips_meta/clip_XX_sheet.jpg` if your CLI supports vision.
+   - **CRITICAL DISTINCTION — RECREATE REFERENCE vs. EDIT CLIP:**
+     - If the user prompt asks to **recreate, clone, replicate, rebuild, copy, or match 3D animations / motion effects / style** from the attached video (`recreate this video exact same 3d animation`, `same effects`, `style reference`, etc.), treat the attached `.mp4` and its `VIDEO_ANALYSIS.md` as a **visual & 3D animation blueprint**: rebuild EVERY 3D/camera/shader/card/lighting/caption/timing beat from scratch using Three.js (`threeStage.ts`, `@react-three/fiber`, `rapierRig.ts`), GSAP (`gsapTimeline.ts`), and crisp Remotion components (plus fresh narration `vo.wav` or synced script) matching the analyzed choreography! Do NOT return starter template text or passively re-export the raw input clip untouched.
+     - Otherwise, when `inputMode` is `video`: the uploaded video dictates composition duration (`ENHANCEMENT_REPORT.json` / `CLIPS_ANALYSIS.json`). Use `public/clips_meta/...` + `enhanced_*` clips in `<OffthreadVideo>` and overlay crisp 2D motion callout cards, lower thirds, and synced captions.
    - **NATIVE ASPECT RATIO RULE:** If `instructions.aspectRatio` is `"original"` (or unset in `video` mode), read the primary source clip's `width` and `height` from `ENHANCEMENT_REPORT.json` / `CLIPS_ANALYSIS.json` and set Remotion `<Composition>` width & height to match that exact original aspect ratio (scaling proportionally if sub-HD) so source clips are NEVER cropped or letterboxed.
    - **MULTI-CLIP MODE (`CLIPS_ANALYSIS.json` `clipCount > 1`):**
-     - Read `/workspace/assets/CLIPS_ANALYSIS.json`, inspect each clip's `contactSheet` (`public/clips_meta/clip_XX_sheet.jpg`) and `transcriptText` so you understand what happens in every clip.
-     - **Arrange & Merge Intelligently:** Order/sequence clips into the strongest creator story (Hook -> Context -> Value/Demo -> Proof -> CTA) using `<Series>` over the normalized `publicFile` clips OR using `merged_clips.mp4` (`merged_transcript.json`) when sequential order fits best.
-     - Trim dead gaps cleanly, layer crisp 2D motion callout cards, lower thirds, and synced captions across cuts.
-   - When `instructions.enhanceMedia` is enabled (default `true`), attached user videos/audio/images have ALREADY been quality-inspected, background voice noise removed via **DeepFilterNet3**, brightness/color beauty balanced, loudness mastered to `-14 LUFS`, and normalized into `public/` (`enhancedPath`).
+     - Read `./.trimqa/CLIPS_ANALYSIS.json` and `./.trimqa/VIDEO_ANALYSIS.md` so you understand every clip's visuals, motion, and spoken transcript.
+     - Order/sequence clips into the strongest story using `<Series>` over `publicFile` clips OR `merged_clips.mp4` (`merged_transcript.json`).
    - Prefer `enhancedPath` (already in `/workspace/project/public/` with `staticFile(...)`) for `<OffthreadVideo>` and `/usr/local/bin/whisper-transcribe` so you never waste time re-cleaning noisy raw audio.
    - Always use Remotion `<OffthreadVideo>` (never `<Video>` across multi-minute clips) so frame accuracy stays locked within 4 GB RAM.
-   - Enhance attached talking-head reels with dynamic framing (punch-in zoom keyframes, floating 2D motion callout cards, animated SVG diagrams/charts, kinetic bilingual captions synced to their actual speech, hook banner, and clean CTA).
 7. Build crisp 2D motion graphics (kinetic typography, animated SVG/charts, clean easing, safe-zone spacing) and render the final video to /workspace/out/final.mp4 (H.264, yuv420p, 30fps, stereo AAC audio, -movflags +faststart).
 8. Update `src/Composition.tsx` / `src/Root.tsx` (and copy any needed assets into `public/` so `staticFile()` works), run `npx tsc --noEmit`, inspect **frame 0 (`--frame=0`) plus 1-2 hero stills** via `npx remotion still` with `--log=error` to prove frame 0 is NEVER blank, and then run **`/usr/local/bin/render-final src/index.ts Main`** synchronously in the foreground (do NOT spawn background render polling loops, do NOT call `npx remotion render` manually when `/usr/local/bin/render-final` already handles `--gl`, `+faststart`, final upscale/beauty polish, `thumb.jpg`, and `ffprobe` in one fast pass).
 9. SPEAKING CHARACTER, OPT-IN STOCK MEDIA, BGM, SFX & VIDEO EFFECTS (CRITICAL RESPECT RULES):
@@ -159,9 +179,23 @@ while [ ! -s "${OUT_DIR:-/workspace/out}/final.mp4" ] && [ "$wait_secs" -lt 600 
   wait_secs=$((wait_secs + 3))
 done
 
-# Deterministic host render fallback: if CLI built the Remotion project and exited cleanly before rendering final.mp4, run render-final directly
+# Guard against phantom success on untouched starter placeholder template ("Trimqa 2D Studio")
+IS_RESUME_OR_REV=0
+if grep -qE '"isResume":\s*true|"isRevision":\s*true' /workspace/REQUEST.json 2>/dev/null; then
+  IS_RESUME_OR_REV=1
+fi
+CURRENT_COMP_SHA=""
+if [ -f /workspace/project/src/Composition.tsx ]; then
+  CURRENT_COMP_SHA=$(sha256sum /workspace/project/src/Composition.tsx | awk '{print $1}' || true)
+fi
+if [ ! -s "${OUT_DIR:-/workspace/out}/final.mp4" ] && [ "$IS_RESUME_OR_REV" -eq 0 ] && [ -n "$STARTER_COMP_SHA" ] && [ "$CURRENT_COMP_SHA" = "$STARTER_COMP_SHA" ]; then
+  echo "AGENT_NO_OUTPUT: AI CLI exited cleanly without editing /workspace/project/src/Composition.tsx (refusing to ship untouched starter placeholder)." >&2
+  exit 4
+fi
+
+# Deterministic host render fallback: if CLI built custom Remotion scenes and exited cleanly before rendering final.mp4, run render-final directly
 if [ ! -s "${OUT_DIR:-/workspace/out}/final.mp4" ] && [ -f /workspace/project/src/index.ts ]; then
-  echo "[run-job] Agent exited cleanly before final.mp4 completed; executing /usr/local/bin/render-final fallback..."
+  echo "[run-job] Agent built custom scenes cleanly before final.mp4 completed; executing /usr/local/bin/render-final fallback..."
   cd /workspace/project
   /usr/local/bin/render-final src/index.ts Main || true
 fi

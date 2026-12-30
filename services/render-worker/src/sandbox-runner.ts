@@ -169,7 +169,7 @@ export async function tryReuseCachedPreEnhancedAssets(params: {
             if (!fs.existsSync(pubPath) || fs.statSync(pubPath).size <= 0) return null;
         }
 
-        for (const f of ['MANIFEST.json', 'ENHANCEMENT_REPORT.json', 'CLIPS_ANALYSIS.json', 'merged_transcript.json']) {
+        for (const f of ['MANIFEST.json', 'ENHANCEMENT_REPORT.json', 'CLIPS_ANALYSIS.json', 'merged_transcript.json', 'VIDEO_ANALYSIS.md', 'ASSET_ANALYSIS.md']) {
             const src = path.join(cacheDir, f);
             if (fs.existsSync(src)) {
                 await fs.promises.copyFile(src, path.join(params.assetsDir, f));
@@ -419,24 +419,165 @@ export function runDockerContainer(
 
     const allowedGeminiVoices = new Set(['Kore', 'Puck', 'Charon', 'Aoede', 'Fenrir', 'Sulafat']);
 
-function startHostGeminiTtsProxy(socketPath: string): Promise<{ close: () => Promise<void> } | null> {
-    const apiKey = (process.env.GEMINI_API_KEY || '').trim();
-    if (!apiKey) return Promise.resolve(null);
+function wrapPcm24kMonoWav(pcm: Buffer, sampleRate = 24000): Buffer {
+    if (pcm.length >= 12 && pcm.subarray(0, 4).toString('ascii') === 'RIFF') {
+        return pcm;
+    }
+    const header = Buffer.alloc(44);
+    header.write('RIFF', 0);
+    header.writeUInt32LE(36 + pcm.length, 4);
+    header.write('WAVE', 8);
+    header.write('fmt ', 12);
+    header.writeUInt32LE(16, 16); // PCM chunk size
+    header.writeUInt16LE(1, 20); // PCM format
+    header.writeUInt16LE(1, 22); // mono
+    header.writeUInt32LE(sampleRate, 24);
+    header.writeUInt32LE(sampleRate * 2, 28); // byte rate
+    header.writeUInt16LE(2, 32); // block align
+    header.writeUInt16LE(16, 34); // bits per sample
+    header.write('data', 36);
+    header.writeUInt32LE(pcm.length, 40);
+    return Buffer.concat([header, pcm]);
+}
 
-    let callCount = 0;
-    const maxCalls = 30;
+function startHostGeminiTtsProxy(socketPath: string): Promise<{ close: () => Promise<void> } | null> {
+    const geminiKey = (process.env.GEMINI_API_KEY || '').trim();
+    const openaiKey = (process.env.OPENAI_API_KEY || '').trim();
+    if (!geminiKey && !openaiKey) return Promise.resolve(null);
+
+    let ttsCallCount = 0;
+    let visionCallCount = 0;
+    const maxTtsCalls = 36;
+    const maxVisionCalls = 12;
+
     const server = http.createServer(async (req, res) => {
-        if (req.method !== 'POST' || req.url !== '/tts') {
+        if (req.method !== 'POST' || (req.url !== '/tts' && req.url !== '/analyze-media')) {
             res.writeHead(404);
             res.end('Not found');
             return;
         }
-        if (callCount >= maxCalls) {
+
+        if (req.url === '/analyze-media') {
+            if (visionCallCount >= maxVisionCalls) {
+                res.writeHead(429);
+                res.end('Vision analysis per-job quota exceeded');
+                return;
+            }
+            visionCallCount += 1;
+            try {
+                const chunks: Buffer[] = [];
+                let totalLen = 0;
+                for await (const ch of req) {
+                    const b = Buffer.from(ch);
+                    totalLen += b.length;
+                    if (totalLen > 6 * 1024 * 1024) {
+                        res.writeHead(413);
+                        res.end('Payload too large');
+                        return;
+                    }
+                    chunks.push(b);
+                }
+                const parsed = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+                const promptText = String(parsed.prompt || '').trim().slice(0, 12_000);
+                const rawImages: Array<{ mimeType?: string; dataBase64?: string }> = Array.isArray(parsed.images)
+                    ? parsed.images.slice(0, 8)
+                    : [];
+                if (!promptText) {
+                    res.writeHead(400);
+                    res.end('Missing prompt');
+                    return;
+                }
+
+                if (geminiKey) {
+                    const parts: any[] = [{ text: promptText }];
+                    for (const img of rawImages) {
+                        const b64 = String(img?.dataBase64 || '').trim();
+                        if (!b64) continue;
+                        parts.push({
+                            inlineData: {
+                                mimeType: String(img?.mimeType || 'image/jpeg'),
+                                data: b64,
+                            },
+                        });
+                    }
+                    for (const model of ['gemini-3.5-flash', 'gemini-2.5-flash']) {
+                        const gRes = await fetch(
+                            `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`,
+                            {
+                                method: 'POST',
+                                headers: { 'x-goog-api-key': geminiKey, 'Content-Type': 'application/json' },
+                                body: JSON.stringify({
+                                    contents: [{ role: 'user', parts }],
+                                    generationConfig: { temperature: 0.2, maxOutputTokens: 2800 },
+                                }),
+                            },
+                        ).catch(() => null);
+                        if (gRes && gRes.ok) {
+                            const gJson: any = await gRes.json().catch(() => null);
+                            const outText = (gJson?.candidates?.[0]?.content?.parts || [])
+                                .map((p: any) => p?.text || '')
+                                .join('')
+                                .trim();
+                            if (outText) {
+                                const body = JSON.stringify({ ok: true, model, analysis: outText });
+                                res.writeHead(200, { 'Content-Type': 'application/json', 'Content-Length': String(Buffer.byteLength(body)) });
+                                res.end(body);
+                                return;
+                            }
+                        }
+                    }
+                }
+
+                if (openaiKey) {
+                    const content: any[] = [{ type: 'text', text: promptText }];
+                    for (const img of rawImages) {
+                        const b64 = String(img?.dataBase64 || '').trim();
+                        if (!b64) continue;
+                        const mime = String(img?.mimeType || 'image/jpeg');
+                        content.push({ type: 'image_url', image_url: { url: `data:${mime};base64,${b64}` } });
+                    }
+                    const oRes = await fetch('https://api.openai.com/v1/chat/completions', {
+                        method: 'POST',
+                        headers: { Authorization: `Bearer ${openaiKey}`, 'Content-Type': 'application/json' },
+                        body: JSON.stringify({
+                            model: 'gpt-4o-mini',
+                            messages: [{ role: 'user', content }],
+                            max_tokens: 2400,
+                            temperature: 0.2,
+                        }),
+                    }).catch(() => null);
+                    if (oRes && oRes.ok) {
+                        const oJson: any = await oRes.json().catch(() => null);
+                        const outText = String(oJson?.choices?.[0]?.message?.content || '').trim();
+                        if (outText) {
+                            const body = JSON.stringify({ ok: true, model: 'gpt-4o-mini', analysis: outText });
+                            res.writeHead(200, { 'Content-Type': 'application/json', 'Content-Length': String(Buffer.byteLength(body)) });
+                            res.end(body);
+                            return;
+                        }
+                    }
+                }
+
+                res.writeHead(502);
+                res.end('Multimodal vision analysis unavailable');
+            } catch (err: any) {
+                res.writeHead(500);
+                res.end(String(err?.message || 'Analyze proxy error').slice(0, 300));
+            }
+            return;
+        }
+
+        if (!geminiKey) {
+            res.writeHead(503);
+            res.end('Gemini TTS API key not configured');
+            return;
+        }
+        if (ttsCallCount >= maxTtsCalls) {
             res.writeHead(429);
             res.end('TTS per-job quota exceeded');
             return;
         }
-        callCount += 1;
+        ttsCallCount += 1;
 
         try {
             const chunks: Buffer[] = [];
@@ -452,7 +593,7 @@ function startHostGeminiTtsProxy(socketPath: string): Promise<{ close: () => Pro
             const text = String(parsed.text || '').trim().slice(0, 4500);
             const rawVoice = String(parsed.voice || 'Kore').trim();
             const voice = allowedGeminiVoices.has(rawVoice) ? rawVoice : 'Kore';
-            const style = String(parsed.style || '').trim().slice(0, 220);
+            const style = String(parsed.style || '').trim().slice(0, 260);
             if (!text) {
                 res.writeHead(400);
                 res.end('Missing text');
@@ -464,41 +605,79 @@ function startHostGeminiTtsProxy(socketPath: string): Promise<{ close: () => Pro
                 contentItem.annotations = [{ type: 'speech_metadata', style }];
             }
 
-            const apiRes = await fetch('https://generativelanguage.googleapis.com/v1beta/interactions', {
-                method: 'POST',
-                headers: {
-                    'x-goog-api-key': apiKey,
-                    'Content-Type': 'application/json',
+            let lastStatus = 502;
+            let lastErr = '';
+
+            // Cascade 1: Interactions TTS models with retry on transient 429/5xx
+            for (const model of ['gemini-3.8-flash-tts', 'gemini-3.1-flash-tts-preview']) {
+                for (let attempt = 0; attempt < 2; attempt++) {
+                    const apiRes = await fetch('https://generativelanguage.googleapis.com/v1beta/interactions', {
+                        method: 'POST',
+                        headers: { 'x-goog-api-key': geminiKey, 'Content-Type': 'application/json' },
+                        body: JSON.stringify({
+                            model,
+                            input: [{ type: 'user_input', content: [contentItem] }],
+                            response_format: { type: 'audio' },
+                            generation_config: { speech_config: [{ voice }] },
+                            store: false,
+                        }),
+                    }).catch(() => null);
+
+                    if (apiRes && apiRes.ok) {
+                        const json: any = await apiRes.json().catch(() => null);
+                        const audioBlock = (json?.steps || [])
+                            .flatMap((s: any) => s?.content || [])
+                            .find((c: any) => c?.type === 'audio' && c?.data);
+                        if (audioBlock?.data) {
+                            const wavBuf = wrapPcm24kMonoWav(Buffer.from(audioBlock.data, 'base64'));
+                            res.writeHead(200, { 'Content-Type': 'audio/wav', 'Content-Length': String(wavBuf.length) });
+                            res.end(wavBuf);
+                            return;
+                        }
+                    } else if (apiRes) {
+                        lastStatus = apiRes.status;
+                        lastErr = await apiRes.text().catch(() => '');
+                        if (apiRes.status === 429 || apiRes.status >= 500) {
+                            await new Promise((r) => setTimeout(r, (attempt + 1) * 900 + Math.round(Math.random() * 350)));
+                            continue;
+                        }
+                    }
+                    break;
+                }
+            }
+
+            // Cascade 2: generateContent AUDIO fallback (gemini-2.5-flash-preview-tts)
+            const styledPrompt = style ? `${style}:\n${text}` : text;
+            const gcRes = await fetch(
+                'https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-preview-tts:generateContent',
+                {
+                    method: 'POST',
+                    headers: { 'x-goog-api-key': geminiKey, 'Content-Type': 'application/json' },
+                    body: JSON.stringify({
+                        contents: [{ parts: [{ text: styledPrompt }] }],
+                        generationConfig: {
+                            responseModalities: ['AUDIO'],
+                            speechConfig: { voiceConfig: { prebuiltVoiceConfig: { voiceName: voice } } },
+                        },
+                    }),
                 },
-                body: JSON.stringify({
-                    model: 'gemini-3.8-flash-tts',
-                    input: [{ type: 'user_input', content: [contentItem] }],
-                    response_format: { type: 'audio' },
-                    generation_config: { speech_config: [{ voice }] },
-                    store: false,
-                }),
-            });
-
-            if (!apiRes.ok) {
-                const errTxt = await apiRes.text().catch(() => '');
-                res.writeHead(apiRes.status);
-                res.end(errTxt.slice(0, 400));
-                return;
+            ).catch(() => null);
+            if (gcRes && gcRes.ok) {
+                const gcJson: any = await gcRes.json().catch(() => null);
+                const inline = (gcJson?.candidates?.[0]?.content?.parts || []).find((p: any) => p?.inlineData?.data)?.inlineData;
+                if (inline?.data) {
+                    const wavBuf = wrapPcm24kMonoWav(Buffer.from(inline.data, 'base64'));
+                    res.writeHead(200, { 'Content-Type': 'audio/wav', 'Content-Length': String(wavBuf.length) });
+                    res.end(wavBuf);
+                    return;
+                }
+            } else if (gcRes) {
+                lastStatus = gcRes.status;
+                lastErr = await gcRes.text().catch(() => lastErr);
             }
 
-            const json: any = await apiRes.json();
-            const audioBlock = (json?.steps || [])
-                .flatMap((s: any) => s?.content || [])
-                .find((c: any) => c?.type === 'audio' && c?.data);
-
-            if (!audioBlock?.data) {
-                res.writeHead(502);
-                res.end('No audio returned by Gemini TTS');
-                return;
-            }
-            const wavBuf = Buffer.from(audioBlock.data, 'base64');
-            res.writeHead(200, { 'Content-Type': 'audio/wav', 'Content-Length': String(wavBuf.length) });
-            res.end(wavBuf);
+            res.writeHead(lastStatus);
+            res.end((lastErr || 'Gemini TTS failed').slice(0, 400));
         } catch (err: any) {
             res.writeHead(500);
             res.end(String(err?.message || 'TTS proxy error').slice(0, 300));

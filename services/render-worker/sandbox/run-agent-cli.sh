@@ -30,7 +30,7 @@ PROMPT_TEXT="$(cat "$PROMPT_FILE")"
 case "$PROVIDER" in
   CLAUDE_CODE)
     if command -v claude >/dev/null 2>&1; then
-      claude --dangerously-skip-permissions -p "$PROMPT_TEXT" </dev/null
+      claude --dangerously-skip-permissions --add-dir /workspace --add-dir /opt -p "$PROMPT_TEXT" </dev/null
       exit $?
     fi
     echo "ERROR: claude CLI is not installed in sandbox image." >&2; exit 127
@@ -90,7 +90,7 @@ case "$PROVIDER" in
     ;;
   GITHUB_COPILOT)
     if command -v copilot >/dev/null 2>&1; then
-      copilot -p "$PROMPT_TEXT" --allow-all-tools </dev/null
+      copilot -p "$PROMPT_TEXT" --allow-all --add-dir /workspace --add-dir /opt </dev/null
       exit $?
     fi
     echo "ERROR: copilot CLI is not installed in sandbox image." >&2; exit 127
@@ -99,7 +99,7 @@ case "$PROVIDER" in
     if command -v gemini >/dev/null 2>&1; then
       mkdir -p "${HOME:-/home/renderuser}/.gemini"
       if [ ! -f "${HOME:-/home/renderuser}/.gemini/trustedFolders.json" ]; then
-        printf '{"%s":"TRUST_FOLDER"}\n' "$TRUST_DIR" > "${HOME:-/home/renderuser}/.gemini/trustedFolders.json"
+        printf '{"%s":"TRUST_FOLDER","/workspace":"TRUST_FOLDER","/opt":"TRUST_FOLDER"}\n' "$TRUST_DIR" > "${HOME:-/home/renderuser}/.gemini/trustedFolders.json"
       fi
       gemini -p "$PROMPT_TEXT" --approval-mode=yolo </dev/null
       exit $?

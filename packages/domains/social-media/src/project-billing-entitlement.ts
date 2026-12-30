@@ -1,4 +1,4 @@
-import { getNamespaceVersion, getOrSetCacheJson, prisma as defaultPrisma } from '@workspace/db';
+import { cacheSetJson, getNamespaceVersion, getOrSetCacheJson, getSharedCacheAdapter, prisma as defaultPrisma } from '@workspace/db';
 
 export const MONTHLY_PRICE_INR = 1499;
 export const DAILY_BASE_DAYS = 28;
@@ -289,6 +289,40 @@ export async function getCachedProjectEntitlements(
         ...cached,
         byProjectId,
     };
+}
+
+/**
+ * Populates the shared `billing:entitlements` cache directly from an already-computed
+ * `ResolvedProjectEntitlements` result (eliminating duplicate user/project DB reads after `getBillingStatus`).
+ */
+export async function warmCachedProjectEntitlements(
+    userId: string,
+    resolved: ResolvedProjectEntitlements,
+    ver?: string,
+): Promise<void> {
+    if (!userId || !resolved) return;
+    const hasAdapter = Boolean(getSharedCacheAdapter());
+    const inTestWithoutCache =
+        !hasAdapter &&
+        process.env.ENABLE_TEST_CACHE !== '1' &&
+        (process.env.NODE_ENV === 'test' || process.execArgv.includes('--test'));
+    if (inTestWithoutCache) return;
+
+    const nsVer = ver || (await getNamespaceVersion(`billing:${userId}`).catch(() => '1'));
+    await cacheSetJson(
+        `billing:entitlements:v${nsVer}:${userId}`,
+        {
+            baseAccess: resolved.baseAccess,
+            ordered: resolved.ordered,
+            unclaimedExtraSlots: resolved.unclaimedExtraSlots,
+            unclaimedExtraSlotsCount: resolved.unclaimedExtraSlotsCount,
+            pausedExtraProjectsCount: resolved.pausedExtraProjectsCount,
+            activeExtraProjectsCount: resolved.activeExtraProjectsCount,
+            totalReactivateAllInr: resolved.totalReactivateAllInr,
+        },
+        20,
+        5,
+    ).catch(() => {});
 }
 
 /**

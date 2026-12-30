@@ -47,7 +47,7 @@ app.set('trust proxy', 1);
 
 // Security & Performance
 app.use(helmet({ crossOriginResourcePolicy: { policy: 'cross-origin' } }));
-app.use(compression());
+app.use(compression({ threshold: 2048 }));
 
 // CORS configuration for mobile and web studios
 const allowedOrigins = process.env.CLIENT_URL
@@ -106,16 +106,16 @@ app.use(
     })
 );
 
-// Body Parsing
+// Body Parsing (capped at 5mb globally to prevent multi-connection V8 heap DoS; binary uploads use multipart / R2 presign)
 app.use(
     express.json({
-        limit: '50mb',
+        limit: '5mb',
         verify: (req: any, res, buf) => {
             req.rawBody = buf;
         },
     })
 );
-app.use(express.urlencoded({ extended: true, limit: '50mb' }));
+app.use(express.urlencoded({ extended: true, limit: '5mb' }));
 app.use(idempotencyMiddleware);
 
 // Static file serving for uploads (enforce nosniff + attachment for non-media files)

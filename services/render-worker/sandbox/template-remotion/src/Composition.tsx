@@ -16,8 +16,8 @@ export const MainComposition: React.FC<MainCompositionProps> = ({
   const { fps } = useVideoConfig();
 
   const titleSpring = spring({ frame, fps, config: { damping: 14, stiffness: 120 } });
-  const subtitleOpacity = interpolate(frame, [18, 38], [0, 1], { extrapolateRight: 'clamp' });
-  const barWidth = interpolate(frame, [8, 45], [0, 260], { extrapolateRight: 'clamp' });
+  const subtitleOpacity = interpolate(frame, [0, 24], [0.92, 1], { extrapolateRight: 'clamp' });
+  const barWidth = interpolate(frame, [0, 36], [140, 260], { extrapolateRight: 'clamp' });
 
   return (
     <AbsoluteFill
@@ -32,8 +32,8 @@ export const MainComposition: React.FC<MainCompositionProps> = ({
     >
       <div
         style={{
-          transform: `translateY(${(1 - titleSpring) * 40}px) scale(${0.92 + titleSpring * 0.08})`,
-          opacity: titleSpring,
+          transform: `translateY(${(1 - titleSpring) * 16}px) scale(${0.97 + titleSpring * 0.03})`,
+          opacity: 0.94 + titleSpring * 0.06,
           textAlign: 'center',
         }}
       >

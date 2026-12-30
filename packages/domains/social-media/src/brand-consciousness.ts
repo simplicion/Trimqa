@@ -1,4 +1,4 @@
-import { prisma } from '@workspace/db';
+import { bumpNamespaceVersion, getNamespaceVersion, getOrSetCacheJson, prisma } from '@workspace/db';
 import { z } from 'zod';
 
 /**
@@ -844,9 +844,28 @@ async function findOwnedProject(db: BrandDb, projectId: string, userId: string) 
 }
 
 export async function getProjectBrandConsciousness(projectId: string, userId: string, db: BrandDb = defaultDb()): Promise<BrandConsciousnessWithPrompt> {
-    const project = await findOwnedProject(db, projectId, userId);
-    const row = await db.brandVoiceProfile.findFirst({ where: { projectId: project.id, userId } });
-    return withPrompt(readBrandConsciousness(project, row), row ? metaObject(row) : {});
+    if (db !== (prisma as unknown as BrandDb)) {
+        const project = await findOwnedProject(db, projectId, userId);
+        const row = await db.brandVoiceProfile.findFirst({ where: { projectId: project.id, userId } });
+        return withPrompt(readBrandConsciousness(project, row), row ? metaObject(row) : {});
+    }
+
+    const ns = `brand:${userId}:${projectId}`;
+    const ver = await getNamespaceVersion(ns).catch(() => '1');
+    const cached = await getOrSetCacheJson<{ base: BrandConsciousness; extraMeta: Record<string, any> }>(
+        `brand:profile:v${ver}:${userId}:${projectId}`,
+        60,
+        async () => {
+            const project = await findOwnedProject(db, projectId, userId);
+            const row = await db.brandVoiceProfile.findFirst({ where: { projectId: project.id, userId } });
+            return {
+                base: readBrandConsciousness(project, row),
+                extraMeta: row ? metaObject(row) : {},
+            };
+        },
+        { l1CapSec: 15 },
+    );
+    return withPrompt({ ...cached.base }, cached.extraMeta);
 }
 
 export async function updateProjectBrandConsciousness(
@@ -872,5 +891,6 @@ export async function applyProjectBrandPatch(
     const saved = row
         ? await db.brandVoiceProfile.update({ where: { id: row.id }, data: { ...columns, metadata } })
         : await db.brandVoiceProfile.create({ data: { userId, projectId: project.id, ...columns, metadata } });
+    await bumpNamespaceVersion(`brand:${userId}:${project.id}`).catch(() => {});
     return withPrompt(readBrandConsciousness(project, saved), saved ? metaObject(saved) : {});
 }

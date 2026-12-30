@@ -391,10 +391,88 @@ def build_video_filter_chain(
 def sync_pre_cache_to_project(assets_dir: Path, project_dir: Path) -> None:
     cache_dir = project_dir / ".trimqa_cache"
     cache_dir.mkdir(parents=True, exist_ok=True)
-    for name in ("MANIFEST.json", "ENHANCEMENT_REPORT.json", "CLIPS_ANALYSIS.json", "merged_transcript.json"):
+    for name in ("MANIFEST.json", "ENHANCEMENT_REPORT.json", "CLIPS_ANALYSIS.json", "merged_transcript.json", "VIDEO_ANALYSIS.md", "ASSET_ANALYSIS.md"):
         src = assets_dir / name
         if src.exists():
             shutil.copyfile(src, cache_dir / name)
+
+
+def call_host_vision_analyzer(prompt_text: str, image_paths: List[Path]) -> Optional[str]:
+    """Calls the host Unix socket /analyze-media proxy (Gemini/OpenAI Vision, zero API keys in sandbox)."""
+    import base64
+    import http.client
+    import socket
+
+    sock_path = "/workspace/.tts.sock"
+    if not os.path.exists(sock_path) or not image_paths:
+        return None
+    images_payload = []
+    for p in image_paths[:8]:
+        if not p.exists():
+            continue
+        try:
+            raw = p.read_bytes()
+            if len(raw) > 2_500_000:
+                continue
+            ext = p.suffix.lower().lstrip(".")
+            mime = "image/png" if ext == "png" else ("image/webp" if ext == "webp" else "image/jpeg")
+            images_payload.append({"mimeType": mime, "dataBase64": base64.b64encode(raw).decode("ascii")})
+        except Exception:
+            continue
+    if not images_payload:
+        return None
+
+    try:
+        class UnixHTTPConn(http.client.HTTPConnection):
+            def __init__(self, path_s: str):
+                super().__init__("localhost", timeout=90)
+                self.unix_path = path_s
+            def connect(self):
+                s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+                s.settimeout(90)
+                s.connect(self.unix_path)
+                self.sock = s
+
+        conn = UnixHTTPConn(sock_path)
+        body = json.dumps({"prompt": prompt_text, "images": images_payload})
+        conn.request("POST", "/analyze-media", body=body, headers={"Content-Type": "application/json"})
+        resp = conn.getresponse()
+        raw = resp.read().decode("utf-8", errors="ignore")
+        if resp.status == 200:
+            parsed = json.loads(raw)
+            ans = str(parsed.get("analysis") or "").strip()
+            if ans:
+                return ans
+    except Exception as exc:
+        print(f"[enhance-media] Host vision breakdown skipped: {exc}", flush=True)
+    return None
+
+
+def detect_scene_cuts(clip_path: Path) -> List[float]:
+    """Detects major scene cut timestamps in seconds via FFmpeg scene threshold."""
+    rc, _, err = run_cmd(
+        ["ffmpeg", "-hide_banner", "-i", str(clip_path), "-vf", "select='gt(scene,0.28)',showinfo", "-f", "null", "-"],
+        timeout=90,
+    )
+    cuts: List[float] = []
+    for m in re.finditer(r"pts_time:([\d.]+)", err or ""):
+        t = round(float(m.group(1)), 2)
+        if not cuts or (t - cuts[-1]) >= 0.35:
+            cuts.append(t)
+    return cuts[:30]
+
+
+def detect_recreate_intent(request_path: str = "/workspace/REQUEST.json") -> Tuple[bool, str]:
+    try:
+        req = json.loads(Path(request_path).read_text(encoding="utf-8"))
+        prompt = str(req.get("prompt") or "")
+        recreate_re = re.compile(
+            r"\b(recreate|replicate|exact\s*same|clone|copy\s*(?:this|the)|mimic|rebuild|match\s*(?:animation|3d|effect|style)|same\s*3d|same\s*animation|like\s*this\s*video)\b",
+            re.I,
+        )
+        return (bool(recreate_re.search(prompt)), prompt)
+    except Exception:
+        return (False, "")
 
 
 def enhance_pre_assets(assets_dir: Path, public_dir: Path, flags: Dict[str, Any]) -> Dict[str, Any]:
@@ -600,6 +678,27 @@ def enhance_pre_assets(assets_dir: Path, public_dir: Path, flags: Dict[str, Any]
                 }
                 report["assets"].append({"filename": src.name, "category": "image", **entry["enhancement"]})
 
+    img_entries = [
+        e for e in manifest
+        if (str(e.get("category") or "").lower() == "image" or Path(str(e.get("path") or "")).suffix.lower() in IMAGE_EXTS)
+        and Path(str(e.get("enhancedPath") or e.get("path") or "")).exists()
+    ]
+    if img_entries:
+        img_paths = [Path(str(e.get("enhancedPath") or e.get("path"))) for e in img_entries[:6]]
+        _, u_prompt = detect_recreate_intent()
+        img_analysis = call_host_vision_analyzer(
+            f"Analyze these user-attached image assets for a Remotion 2D/3D video creator.\nPrompt: {u_prompt[:800]}\n"
+            f"Filenames: {[p.name for p in img_paths]}\n"
+            f"For each image summarize: subject/UI layout, colors (hex), readable text/OCR, and how to feature or recreate it cleanly in motion scenes.",
+            img_paths,
+        )
+        asset_md = ["# Attached Image Asset Breakdown", ""]
+        for idx_i, e in enumerate(img_entries, start=1):
+            asset_md.append(f"- Image {idx_i}: `{e.get('filename')}` -> `public/{e.get('publicFile') or ''}`")
+        if img_analysis:
+            asset_md.extend(["", "## Vision Description", "", img_analysis])
+        (assets_dir / "ASSET_ANALYSIS.md").write_text("\n".join(asset_md) + "\n", encoding="utf-8")
+
     manifest_path.write_text(json.dumps(manifest, indent=2), encoding="utf-8")
     multi_report = prepare_multiclip_intelligence(manifest, assets_dir, public_dir, flags)
     if multi_report:
@@ -660,11 +759,12 @@ def prepare_multiclip_intelligence(
 
         sheet_rel = f"clips_meta/clip_{clip_num:02d}_sheet.jpg"
         sheet_abs = public_dir / sheet_rel
-        step = max(0.08, 3.0 / max(1.0, dur))
+        step = max(0.08, 12.0 / max(1.0, dur))
         run_cmd(
-            ["ffmpeg", "-y", "-i", str(clip_path), "-vf", f"fps={step:.4f},scale=360:-2,tile=3x1", "-frames:v", "1", "-q:v", "4", str(sheet_abs)],
+            ["ffmpeg", "-y", "-i", str(clip_path), "-vf", f"fps={step:.4f},scale=420:-2,tile=4x3", "-frames:v", "1", "-q:v", "3", str(sheet_abs)],
             timeout=90,
         )
+        scene_cuts = detect_scene_cuts(clip_path)
 
         transcript_text = ""
         transcript_rel: Optional[str] = None
@@ -699,10 +799,45 @@ def prepare_multiclip_intelligence(
             "height": probe.get("height"),
             "hasAudio": bool(probe.get("hasAudio")),
             "contactSheet": f"public/{sheet_rel}" if sheet_abs.exists() else None,
+            "sceneCutsSec": scene_cuts,
             "transcriptFile": transcript_rel,
             "transcriptText": transcript_text,
         })
         offset_sec += dur
+
+    # Generate multimodal visual/3D/motion analysis breakdown for all CLIs inside VIDEO_ANALYSIS.md
+    is_recreate, user_prompt = detect_recreate_intent()
+    sheet_images = [public_dir / str(c["contactSheet"]).replace("public/", "", 1) for c in clips_meta if c.get("contactSheet")]
+    vision_prompt = (
+        f"You are analyzing user-attached reference/source video contact sheets (4x3 grid of sequential chronological keyframes) for a 2D/3D Remotion + Three.js engineering CLI.\n"
+        f"User prompt: {user_prompt[:1200]}\n"
+        f"Intent hint: {'RECREATE_3D_OR_MOTION_FROM_SCRATCH (user asked to recreate the exact visual/3D animations & effects!)' if is_recreate else 'VIDEO_EDIT_OR_BROLL'}\n"
+        f"Clip metadata: {json.dumps([{k: c.get(k) for k in ('filename','durationSec','width','height','sceneCutsSec','transcriptText')} for c in clips_meta], ensure_ascii=False)}\n\n"
+        f"Produce concise, structured markdown giving ANY code agent complete blueprint fidelity:\n"
+        f"1. **Visual Aesthetic, Color Palette (exact hex guesses) & Typography** (background, accents, card fills, fonts, shadows/borders).\n"
+        f"2. **3D/2D Animation, Camera & Effects Choreography** (exact camera moves: dolly, orbit, 3D perspective/rotateY/rotateX, floating cards, particles/glows, PBR materials, spring easing, transitions).\n"
+        f"3. **Scene-by-Scene Frame Breakdown** (start-end timestamps, what enters, text/headlines shown, caption styling, pacing).\n"
+        f"4. **Implementation Strategy for Remotion + Three.js**: Specify which modules (`threeStage.ts`, `@react-three/fiber`, `gsapTimeline.ts`, `shortcraftPrimitives.tsx`) to use and what `Composition.tsx` must render."
+    )
+    vision_md = call_host_vision_analyzer(vision_prompt, sheet_images) if sheet_images else None
+    video_md_parts = [
+        "# Attached Video Multimodal Frame & Audio Breakdown",
+        f"- **Detected Intent:** `{'recreate_reference' if is_recreate else 'edit_or_overlay_clip'}`",
+        f"- **Clip Count:** {len(clips_meta)} · Total Duration: {round(offset_sec, 2)}s",
+        "",
+    ]
+    for c in clips_meta:
+        video_md_parts.append(
+            f"### Clip {c['clipIndex']}: `{c['filename']}` ({c['width']}x{c['height']}, {c['durationSec']}s, cuts={c.get('sceneCutsSec')})"
+        )
+        if c.get("contactSheet"):
+            video_md_parts.append(f"- 12-frame Contact Sheet: `{c['contactSheet']}`")
+        if c.get("transcriptText"):
+            video_md_parts.append(f"- Spoken Transcript: {c['transcriptText']}")
+        video_md_parts.append("")
+    if vision_md:
+        video_md_parts.extend(["## Vision Frame-by-Frame & 3D Effect Analysis", "", vision_md, ""])
+    (assets_dir / "VIDEO_ANALYSIS.md").write_text("\n".join(video_md_parts), encoding="utf-8")
 
     merged_public: Optional[str] = None
     if len(clips_meta) >= 2:
