@@ -8,7 +8,10 @@ BRANCH="${BRANCH:-production}"
 
 echo "=== [1/5] Installing Docker, Host FFmpeg, Node 20, pnpm, pm2, and tsx ==="
 sudo apt-get update -y
-sudo apt-get install -y ca-certificates curl git tar gzip ffmpeg
+sudo apt-get install -y ca-certificates curl git tar gzip ffmpeg python3 python-is-python3
+if ! command -v python >/dev/null 2>&1 && command -v python3 >/dev/null 2>&1; then
+  sudo ln -sf "$(command -v python3)" /usr/local/bin/python
+fi
 
 if ! command -v docker >/dev/null 2>&1; then
   curl -fsSL https://get.docker.com | sudo sh
@@ -131,7 +134,7 @@ fi
 pm2 startOrReload ecosystem.config.cjs --only 180socialstudio-render-worker --update-env || \
   pm2 start ecosystem.config.cjs --only 180socialstudio-render-worker
 
-if grep -q '^ENABLE_MEDIA_WORKER=true' "${APP_DIR}/apps/backend/.env" 2>/dev/null; then
+if grep -qE '^ENABLE_MEDIA_WORKER="?true"?' "${APP_DIR}/apps/backend/.env" 2>/dev/null; then
   pm2 startOrReload ecosystem.config.cjs --only 180socialstudio-media-worker --update-env || \
     pm2 start ecosystem.config.cjs --only 180socialstudio-media-worker
 fi
