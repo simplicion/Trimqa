@@ -20,8 +20,9 @@ module.exports = {
   apps: [
     {
       name: '180socialstudio-backend',
-      script: 'node_modules/.bin/tsx',
-      args: 'apps/backend/src/server.ts',
+      script: 'apps/backend/src/server.ts',
+      interpreter: 'node',
+      node_args: `--import ${path.join(__dirname, 'node_modules/tsx/dist/loader.mjs')}`,
       cwd: __dirname,
       exec_mode: 'cluster',
       instances: 'max',
