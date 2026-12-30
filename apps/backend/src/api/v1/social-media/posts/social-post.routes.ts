@@ -10,13 +10,15 @@ const router = Router();
 router.get('/', async (req: Request, res: Response) => {
     try {
         const { projectId, status, calendarId, isEvergreen, limit, offset } = req.query;
+        const safeLimit = Math.min(Math.max(1, Number(limit) || 50), 100);
+        const safeOffset = Math.max(0, Number(offset) || 0);
         const posts = await SocialPostService.listPosts({
             projectId: projectId as string,
             status: status as string,
             calendarId: calendarId as string,
             isEvergreen: isEvergreen === 'true' ? true : isEvergreen === 'false' ? false : undefined,
-            limit: limit ? parseInt(limit as string) : 50,
-            offset: offset ? parseInt(offset as string) : 0
+            limit: safeLimit,
+            offset: safeOffset
         });
         res.json({ success: true, posts });
     } catch (error: any) {

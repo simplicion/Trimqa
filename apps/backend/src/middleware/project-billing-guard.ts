@@ -38,6 +38,24 @@ export async function requireActiveProjectBilling(req: Request, res: Response, n
     }
 
     try {
+        // Reuse billing summary already loaded by `requireActiveSubscriptionOrPass` on this request when available
+        const cachedBilling = (req as any).__billingStatus;
+        const projectsBilling: Array<any> | undefined = Array.isArray(cachedBilling?.projectsBilling)
+            ? cachedBilling.projectsBilling
+            : undefined;
+        if (projectsBilling) {
+            const matched = projectsBilling.find((p) => String(p?.projectId) === projectId);
+            if (matched) {
+                if (matched.isPaused) {
+                    throw new ProjectPausedBillingError({
+                        projectId: String(matched.projectId),
+                        name: String(matched.name || 'Untitled Project'),
+                        pauseReason: matched.pauseReason || 'EXTRA_PROJECT_UNPAID',
+                    });
+                }
+                return next();
+            }
+        }
         await assertProjectActiveForBilling(prisma, String(userId), projectId);
         return next();
     } catch (err: any) {

@@ -3,9 +3,11 @@ import { redis } from '../../config/redis';
 
 const memorySessions = new Map<string, string[]>();
 const revokedSessions = new Set<string>();
+const revokedBeforeMap = new Map<string, number>();
 const KEY_PREFIX = 'auth:active-sessions:v2:';
 const LEGACY_KEY_PREFIX = 'auth:active-session:v1:';
 const REVOKED_KEY_PREFIX = 'auth:revoked-sid:v1:';
+const REVOKED_BEFORE_PREFIX = 'auth:revoked-before:v1:';
 const TTL_SECONDS = 365 * 24 * 60 * 60;
 const MAX_SESSIONS_PER_USER = 25;
 
@@ -101,26 +103,63 @@ export async function setActiveSession(userId: string, sid: string): Promise<voi
   await writeSessionList(userId, next);
 }
 
+async function readRevokedBeforeSec(userId: string): Promise<number> {
+  const mem = revokedBeforeMap.get(userId) || 0;
+  if (redis && redis.status === 'ready') {
+    try {
+      const raw = await redis.get(`${REVOKED_BEFORE_PREFIX}${userId}`);
+      const num = raw ? Number(raw) : 0;
+      if (Number.isFinite(num) && num > mem) {
+        revokedBeforeMap.set(userId, num);
+        return num;
+      }
+    } catch {}
+  }
+  return mem;
+}
+
 /**
  * Checks whether a session ID is active for the user.
- * Never auto-evicts concurrent logins; only explicitly logged-out sessions return false.
+ * Enforces explicit logout/password-reset revocation durably without re-hydrating unknown/revoked SIDs.
  */
-export async function isSessionActive(userId: string, sid?: string): Promise<boolean> {
-  if (!sid) return true;
+export async function isSessionActive(userId: string, sid?: string, tokenIatSec?: number): Promise<boolean> {
+  if (!sid) {
+    if (userId && typeof tokenIatSec === 'number') {
+      const cutoff = await readRevokedBeforeSec(userId);
+      if (cutoff > 0 && tokenIatSec <= cutoff) return false;
+    }
+    return true;
+  }
   if (!userId) return false;
   if (await isSidRevoked(sid)) return false;
 
-  const list = await readSessionList(userId);
-  if (list.includes(sid)) return true;
+  const cutoff = await readRevokedBeforeSec(userId);
+  if (cutoff > 0 && (typeof tokenIatSec !== 'number' || tokenIatSec <= cutoff)) {
+    return false;
+  }
 
-  // Re-hydrate after an ephemeral server/Redis restart for a valid non-revoked JWT.
-  await setActiveSession(userId, sid);
-  return true;
+  const list = await readSessionList(userId);
+  if (list.length > 0) {
+    return list.includes(sid);
+  }
+
+  // When Redis has been restarted/evicted or memory store was empty, disallow unknown sids
+  // unless no Redis session list exists AND this process isn't tracking any sessions for this user.
+  // Rejecting unregistered sids when Redis is ready closes revoked-session rehydration attacks.
+  if (redis && redis.status === 'ready') {
+    return false;
+  }
+  return memorySessions.has(userId) ? false : cutoff === 0;
 }
 
 export async function clearActiveSession(userId: string, sid?: string): Promise<void> {
   if (!userId) return;
   if (!sid) {
+    const nowSec = Math.floor(Date.now() / 1000);
+    revokedBeforeMap.set(userId, nowSec);
+    if (redis && redis.status === 'ready') {
+      await redis.set(`${REVOKED_BEFORE_PREFIX}${userId}`, String(nowSec), 'EX', TTL_SECONDS).catch(() => {});
+    }
     const existing = await readSessionList(userId);
     for (const s of existing) {
       await markSidRevoked(s);
@@ -137,4 +176,5 @@ export async function clearActiveSession(userId: string, sid?: string): Promise<
 export function __clearActiveSessionsForTest(): void {
   memorySessions.clear();
   revokedSessions.clear();
+  revokedBeforeMap.clear();
 }

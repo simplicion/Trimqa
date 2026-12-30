@@ -31,9 +31,38 @@ if (!process.env.DATABASE_URL || process.env.DATABASE_URL.trim().length === 0) {
   process.env.DATABASE_URL = 'postgresql://pitchin_admin:dummy_local_pass@localhost:5432/180socialstudio_db?sslmode=disable';
 }
 
+/**
+ * Ensures every Prisma client process bounds its Postgres connection pool so clustered
+ * PM2 instances + workers stay safely inside RDS db.t4g.micro (~100 connection ceiling).
+ */
+export function buildBoundedDatabaseUrl(rawUrl: string): string {
+  const trimmed = String(rawUrl || '').trim();
+  if (!trimmed) return trimmed;
+  try {
+    const u = new URL(trimmed);
+    const overrideLimit = process.env.PRISMA_CONNECTION_LIMIT?.trim();
+    const existingLimit = u.searchParams.get('connection_limit');
+    if (overrideLimit) {
+      u.searchParams.set('connection_limit', overrideLimit);
+    } else if (!existingLimit || Number(existingLimit) > 12) {
+      u.searchParams.set('connection_limit', process.env.NODE_ENV === 'production' ? '10' : '8');
+    }
+    if (!u.searchParams.has('pool_timeout')) {
+      u.searchParams.set('pool_timeout', process.env.PRISMA_POOL_TIMEOUT?.trim() || '15');
+    }
+    return u.toString();
+  } catch {
+    return trimmed;
+  }
+}
+
+const EFFECTIVE_DATABASE_URL = buildBoundedDatabaseUrl(process.env.DATABASE_URL);
+
 import { PrismaClient, Prisma } from '../generated/client';
 
 export { PrismaClient, Prisma };
+export * from './cache';
+export * from './locks';
 
 export const requestContext = new AsyncLocalStorage<{ userId?: string, [key: string]: any }>();
 
@@ -47,8 +76,8 @@ const globalForPrisma = globalThis as unknown as {
 export const prisma =
   globalForPrisma.socialStudioPrisma ??
   new PrismaClient({
-    datasources: process.env.DATABASE_URL
-      ? { db: { url: process.env.DATABASE_URL } }
+    datasources: EFFECTIVE_DATABASE_URL
+      ? { db: { url: EFFECTIVE_DATABASE_URL } }
       : undefined,
     log: process.env.NODE_ENV === 'development' ? ['warn', 'error'] : ['error'],
   });

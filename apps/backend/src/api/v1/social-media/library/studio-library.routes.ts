@@ -16,6 +16,7 @@ import {
     deletePrefixFromR2,
     getR2ObjectStream,
     getR2PublicUrl,
+    headR2Object,
     initR2MultipartUpload,
     isR2Configured,
     materializeHlsToMp4,
@@ -156,12 +157,26 @@ router.post('/uploads/multipart/complete', async (req: Request, res: Response) =
             const out = await completeR2MultipartUpload(key, uploadId, parts);
             publicUrl = out.publicUrl;
         }
-        const done = await StudioLibraryService.markCloudUploadComplete(userId, {
-            assetId,
-            rawKey: key,
-            publicUrl,
-            sizeBytes: b.sizeBytes != null ? Number(b.sizeBytes) : undefined,
-        });
+        const head = await headR2Object(key).catch(() => null);
+        if (!head) {
+            throw new SocialDomainError('UPLOAD_NOT_FOUND', 404, 'Uploaded file was not found in cloud storage.');
+        }
+        let done: Awaited<ReturnType<typeof StudioLibraryService.markCloudUploadComplete>>;
+        try {
+            done = await StudioLibraryService.markCloudUploadComplete(userId, {
+                assetId,
+                rawKey: key,
+                publicUrl,
+                sizeBytes: b.sizeBytes != null ? Number(b.sizeBytes) : undefined,
+                verifiedSizeBytes: head.sizeBytes,
+            });
+        } catch (err) {
+            // If user lied about sizeBytes and exceeded file/account quota, delete the oversized R2 object immediately
+            if (err instanceof SocialDomainError && (err.statusCode === 413 || err.code === 'FILE_TOO_LARGE' || err.code === 'STORAGE_QUOTA_EXCEEDED')) {
+                await deleteObjectFromR2(key).catch(() => {});
+            }
+            throw err;
+        }
         if (
             (done.asset?.compressionStatus === 'media_queued' || done.asset?.compressionStatus === 'queued') &&
             redis &&

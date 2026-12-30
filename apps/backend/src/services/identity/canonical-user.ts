@@ -1,5 +1,5 @@
 import crypto from 'crypto';
-import { prisma } from '@workspace/db';
+import { prisma, cacheDel, getOrSetCacheJson } from '@workspace/db';
 
 export const FREE_TRIAL_DAYS = 3;
 export const FREE_TRIAL_DURATION_MS = FREE_TRIAL_DAYS * 24 * 60 * 60 * 1000;
@@ -62,6 +62,14 @@ export interface CanonicalUserRecord {
     trialEndDate?: Date | string | null;
 }
 
+export async function invalidateCanonicalUserCache(userId?: string | null, ssoId?: string | null, email?: string | null): Promise<void> {
+    const keys: string[] = [];
+    if (userId) keys.push(`user:canon:v1:id:${userId}`);
+    if (ssoId) keys.push(`user:canon:v1:id:${ssoId}`);
+    if (email) keys.push(`user:canon:v1:email:${String(email).trim().toLowerCase()}`);
+    if (keys.length > 0) await cacheDel(...keys);
+}
+
 /**
  * Resolves the single canonical User row by primary id, external 180 Core `ssoId`, or lowercase email.
  * Automatically links an external `ssoId` onto a matching user by email so legacy SSO IDs and Trimqa
@@ -72,6 +80,7 @@ export async function resolveCanonicalUser(
     dbClient: any = prisma
 ): Promise<CanonicalUserRecord | null> {
     const db = dbClient as any;
+    const isDefaultPrisma = dbClient === prisma;
     const candidateId = input.userId && input.userId !== 'undefined' && input.userId !== 'null'
         ? String(input.userId).trim()
         : undefined;
@@ -82,6 +91,32 @@ export async function resolveCanonicalUser(
         ? candidateId.toLowerCase()
         : undefined;
     const effectiveEmail = normalizedEmail || emailFromId;
+
+    // Fast cached read path for default middleware/billing lookups (no profile write needed)
+    if (isDefaultPrisma && !input.updateProfile && candidateId) {
+        const cacheKey = `user:canon:v1:id:${candidateId}`;
+        const cached = await getOrSetCacheJson<CanonicalUserRecord | null>(
+            cacheKey,
+            60,
+            async () => resolveCanonicalUserUncached(input, db, candidateId, effectiveEmail),
+            { l1CapSec: 5, shouldCache: (u) => Boolean(u && u.id) },
+        );
+        if (cached) return cached;
+    }
+
+    const res = await resolveCanonicalUserUncached(input, db, candidateId, effectiveEmail);
+    if (isDefaultPrisma && res?.id && input.updateProfile) {
+        await invalidateCanonicalUserCache(res.id, res.ssoId, res.email);
+    }
+    return res;
+}
+
+async function resolveCanonicalUserUncached(
+    input: ResolveCanonicalUserInput,
+    db: any,
+    candidateId: string | undefined,
+    effectiveEmail: string | undefined,
+): Promise<CanonicalUserRecord | null> {
 
     let user: CanonicalUserRecord | null = null;
 

@@ -1,4 +1,4 @@
-import { prisma } from '@workspace/db';
+import { bumpNamespaceVersion, getNamespaceVersion, getOrSetCacheJson, prisma } from '@workspace/db';
 
 function normalizeProjId(projectId?: string | null): string {
     return String(projectId || '').trim();
@@ -138,6 +138,21 @@ export async function loadProjectVideoContextAndMemory(params: {
     projectId?: string | null;
 }): Promise<ProjectVideoLearningContext> {
     const scopedProjectId = normalizeProjId(params.projectId);
+    const ns = `va_learning:${params.userId}:${scopedProjectId || '_root'}`;
+    const ver = await getNamespaceVersion(ns).catch(() => '1');
+    return getOrSetCacheJson<ProjectVideoLearningContext>(
+        `va:learning:v${ver}:${params.userId}:${scopedProjectId || '_root'}`,
+        45,
+        () => loadProjectVideoContextAndMemoryUncached(params.userId, scopedProjectId),
+        { l1CapSec: 10 },
+    );
+}
+
+async function loadProjectVideoContextAndMemoryUncached(
+    userId: string,
+    scopedProjectId: string,
+): Promise<ProjectVideoLearningContext> {
+    const params = { userId, projectId: scopedProjectId };
     const db = prisma as any;
 
     let brandContext: ProjectVideoBrandContext | null = null;
@@ -147,55 +162,58 @@ export async function loadProjectVideoContextAndMemory(params: {
     let preferredStyleName: string | null = null;
 
     if (scopedProjectId) {
-        try {
-            // Reuse canonical @workspace/social-media & @workspace/ai brand consciousness helpers when loaded
-            // eslint-disable-next-line @typescript-eslint/no-var-requires
-            const { getProjectBrandConsciousness } = require('@workspace/social-media');
-            // eslint-disable-next-line @typescript-eslint/no-var-requires
-            const { getProjectContentLanguages } = require('@workspace/ai/content/multilingual');
-            const profile = await getProjectBrandConsciousness(scopedProjectId, params.userId).catch(() => null);
-            if (profile) {
-                const langs = getProjectContentLanguages(profile);
-                const videoLang = langs?.video;
-                const textLang = langs?.textPost || langs?.carousel;
-                brandContext = {
-                    projectId: scopedProjectId,
-                    projectName: String(profile.projectName || profile.name || 'Project'),
-                    tone: String(profile.tone || 'Clear & Engaging'),
-                    targetAudience: String(profile.targetAudience || ''),
-                    spokenLanguage: videoLang
-                        ? { code: String(videoLang.code), label: String(videoLang.label), script: String(videoLang.script) }
-                        : undefined,
-                    textLanguage: textLang
-                        ? { code: String(textLang.code), label: String(textLang.label), script: String(textLang.script) }
-                        : undefined,
-                    forbiddenWords: Array.isArray(profile.forbiddenWords) ? profile.forbiddenWords.map(String) : [],
-                    visualStyleSummary: typeof profile.visualSummary === 'string' ? profile.visualSummary : undefined,
-                    promptContext:
-                        typeof profile.toPromptContext === 'function'
-                            ? String(profile.toPromptContext({ includeVisual: true, includeMissing: false })).slice(0, 1400)
+        const loadBrandProfile = async () => {
+            try {
+                // Reuse canonical @workspace/social-media & @workspace/ai brand consciousness helpers when loaded
+                // eslint-disable-next-line @typescript-eslint/no-var-requires
+                const { getProjectBrandConsciousness } = require('@workspace/social-media');
+                // eslint-disable-next-line @typescript-eslint/no-var-requires
+                const { getProjectContentLanguages } = require('@workspace/ai/content/multilingual');
+                const profile = await getProjectBrandConsciousness(scopedProjectId, params.userId).catch(() => null);
+                if (profile) {
+                    const langs = getProjectContentLanguages(profile);
+                    const videoLang = langs?.video;
+                    const textLang = langs?.textPost || langs?.carousel;
+                    return {
+                        projectId: scopedProjectId,
+                        projectName: String(profile.projectName || profile.name || 'Project'),
+                        tone: String(profile.tone || 'Clear & Engaging'),
+                        targetAudience: String(profile.targetAudience || ''),
+                        spokenLanguage: videoLang
+                            ? { code: String(videoLang.code), label: String(videoLang.label), script: String(videoLang.script) }
                             : undefined,
-                };
+                        textLanguage: textLang
+                            ? { code: String(textLang.code), label: String(textLang.label), script: String(textLang.script) }
+                            : undefined,
+                        forbiddenWords: Array.isArray(profile.forbiddenWords) ? profile.forbiddenWords.map(String) : [],
+                        visualStyleSummary: typeof profile.visualSummary === 'string' ? profile.visualSummary : undefined,
+                        promptContext:
+                            typeof profile.toPromptContext === 'function'
+                                ? String(profile.toPromptContext({ includeVisual: true, includeMissing: false })).slice(0, 1400)
+                                : undefined,
+                    };
+                }
+            } catch {
+                // Fallback lightweight lookup if workspace packages aren't initialized in unit tests
+                const proj = await db.project
+                    ?.findFirst?.({ where: { id: scopedProjectId, userId: params.userId }, select: { id: true, name: true } })
+                    .catch(() => null);
+                if (proj) {
+                    return {
+                        projectId: scopedProjectId,
+                        projectName: String(proj.name || 'Project'),
+                        tone: 'Clear & Engaging',
+                        targetAudience: '',
+                        forbiddenWords: [],
+                    };
+                }
             }
-        } catch {
-            // Fallback lightweight lookup if workspace packages aren't initialized in unit tests
-            const proj = await db.project
-                ?.findFirst?.({ where: { id: scopedProjectId, userId: params.userId }, select: { id: true, name: true } })
-                .catch(() => null);
-            if (proj) {
-                brandContext = {
-                    projectId: scopedProjectId,
-                    projectName: String(proj.name || 'Project'),
-                    tone: 'Clear & Engaging',
-                    targetAudience: '',
-                    forbiddenWords: [],
-                };
-            }
-        }
+            return null;
+        };
 
-        // Strict per-project AgentMemory preferences
-        const memoryRows: any[] =
-            (await db.agentMemory
+        const [resolvedBrand, memoryRows, memStyle] = await Promise.all([
+            loadBrandProfile(),
+            db.agentMemory
                 ?.findMany?.({
                     where: {
                         userId: params.userId,
@@ -206,9 +224,19 @@ export async function loadProjectVideoContextAndMemory(params: {
                     orderBy: [{ weight: 'desc' }, { updatedAt: 'desc' }],
                     take: 12,
                 })
-                .catch(() => [])) || [];
+                .catch(() => []) ?? [],
+            db.videoAgentStyle
+                ?.findFirst?.({
+                    where: { userId: params.userId, projectId: scopedProjectId, learnedNotesMd: { not: null } },
+                    orderBy: [{ isDefault: 'desc' }, { lastUsedAt: 'desc' }],
+                    select: { learnedNotesMd: true, preferredVoiceId: true, preferredAspectRatio: true },
+                })
+                .catch(() => null) ?? null,
+        ]);
 
-        for (const row of memoryRows) {
+        brandContext = resolvedBrand;
+
+        for (const row of memoryRows || []) {
             const line = String(row?.text || '').trim();
             if (line && !bullets.includes(line)) bullets.push(line);
             const p = row?.payload && typeof row.payload === 'object' ? (row.payload as Record<string, unknown>) : null;
@@ -222,20 +250,39 @@ export async function loadProjectVideoContextAndMemory(params: {
                 preferredStyleName = p.style;
             }
         }
+
+        if (memStyle?.preferredVoiceId && !preferredVoiceId && memStyle.preferredVoiceId !== 'auto') {
+            preferredVoiceId = String(memStyle.preferredVoiceId);
+        }
+        if (memStyle?.preferredAspectRatio && !preferredAspectRatio) {
+            preferredAspectRatio = String(memStyle.preferredAspectRatio);
+        }
+
+        const combinedMdParts: string[] = [];
+        if (bullets.length > 0) {
+            combinedMdParts.push(bullets.map((b) => `- ${b}`).join('\n'));
+        }
+        if (memStyle?.learnedNotesMd && String(memStyle.learnedNotesMd).trim()) {
+            combinedMdParts.push(String(memStyle.learnedNotesMd).trim());
+        }
+
+        return {
+            projectId: scopedProjectId,
+            brandContext,
+            learnedPreferencesMd: combinedMdParts.length > 0 ? combinedMdParts.join('\n') : null,
+            preferredVoiceId,
+            preferredAspectRatio,
+            preferredStyleName,
+            preferenceBullets: bullets,
+        };
     }
 
-    // Strict per-project learned style notes from VideoAgentStyle
+    // Root workspace fallback (no projectId)
     const memStyle =
         (await db.videoAgentStyle
             ?.findFirst?.({
-                where: { userId: params.userId, projectId: scopedProjectId, isDefault: true, learnedNotesMd: { not: null } },
-                select: { learnedNotesMd: true, preferredVoiceId: true, preferredAspectRatio: true },
-            })
-            .catch(() => null)) ||
-        (await db.videoAgentStyle
-            ?.findFirst?.({
                 where: { userId: params.userId, projectId: scopedProjectId, learnedNotesMd: { not: null } },
-                orderBy: { lastUsedAt: 'desc' },
+                orderBy: [{ isDefault: 'desc' }, { lastUsedAt: 'desc' }],
                 select: { learnedNotesMd: true, preferredVoiceId: true, preferredAspectRatio: true },
             })
             .catch(() => null));
@@ -409,5 +456,6 @@ export async function recordVideoPreferenceSignal(params: {
         }
     }
 
+    await bumpNamespaceVersion(`va_learning:${params.userId}:${scopedProjectId || '_root'}`);
     return { recordedCount };
 }

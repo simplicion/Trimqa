@@ -10,7 +10,7 @@ import {
     transformContentWithAI,
     ModelPurpose,
 } from '@workspace/ai';
-import { prisma } from '@workspace/db';
+import { getSharedCacheAdapter, prisma } from '@workspace/db';
 import {
     CarouselDesignRequestSchema,
     ContentLanguageSpecSchema,
@@ -50,9 +50,15 @@ const TRIAL_CAP_USD = Math.max(0.05, Number(process.env.AI_TRIAL_CAP_USD || 0.15
 const memStore = new Map<string, { value: string; expiresAt: number }>();
 
 async function storeGet(key: string): Promise<string | null> {
-    if (redis) {
+    if (redis && redis.status === 'ready') {
         try {
             return await redis.get(key);
+        } catch {}
+    }
+    const adapter = getSharedCacheAdapter();
+    if (adapter) {
+        try {
+            return await adapter.get(key);
         } catch {}
     }
     const entry = memStore.get(key);
@@ -65,9 +71,16 @@ async function storeGet(key: string): Promise<string | null> {
 }
 
 async function storeSet(key: string, value: string, ttlSec: number): Promise<void> {
-    if (redis) {
+    if (redis && redis.status === 'ready') {
         try {
             await redis.set(key, value, 'EX', ttlSec);
+            return;
+        } catch {}
+    }
+    const adapter = getSharedCacheAdapter();
+    if (adapter) {
+        try {
+            await adapter.setEx(key, value, ttlSec);
             return;
         } catch {}
     }
@@ -75,11 +88,17 @@ async function storeSet(key: string, value: string, ttlSec: number): Promise<voi
 }
 
 async function storeIncrWithTtl(key: string, ttlSec: number): Promise<number> {
-    if (redis) {
+    if (redis && redis.status === 'ready') {
         try {
             const count = await redis.incr(key);
             if (count === 1) await redis.expire(key, ttlSec);
             return count;
+        } catch {}
+    }
+    const adapter = getSharedCacheAdapter();
+    if (adapter) {
+        try {
+            return await adapter.incrEx(key, ttlSec);
         } catch {}
     }
     const now = Date.now();
@@ -94,7 +113,7 @@ async function storeIncrWithTtl(key: string, ttlSec: number): Promise<number> {
 }
 
 async function storeIncrFloatWithTtl(key: string, delta: number, ttlSec: number): Promise<number> {
-    if (redis) {
+    if (redis && redis.status === 'ready') {
         try {
             const next = await redis.incrbyfloat(key, delta);
             await redis.expire(key, ttlSec);
@@ -160,7 +179,7 @@ export function createCloudAiRouter(deps: CloudAiRouterDeps = {}): Router {
         }
     });
 
-    const enforceAiRateAndBudget = async (req: Request, res: Response): Promise<{ spendKey: string; userId: string } | null> => {
+    const enforceAiRateAndBudget = async (req: Request, res: Response): Promise<{ spendKey: string; userId: string; reservedUsd?: number } | null> => {
         const user = (req as any).user || {};
         const userId = String(user.id || user.email || 'anonymous');
 
@@ -176,11 +195,47 @@ export function createCloudAiRouter(deps: CloudAiRouterDeps = {}): Router {
         }
 
         const billing = await checkBilling(userId, user.email).catch(() => null);
-        const isTrial = Boolean(billing && (billing as any).status === 'trial' && !(billing as any).hasActiveSubscription);
+        const isTrial = Boolean(
+            billing &&
+            ((billing as any).isTrial || (billing as any).status === 'trial') &&
+            !(billing as any).hasActiveSubscription,
+        );
         const budgetCapUsd = isTrial ? TRIAL_CAP_USD : PAID_MONTHLY_CAP_USD;
         const spendKey = `ai:spend:${userId}:${monthBucket()}`;
+        const reserveCostUsd = 0.005;
+
+        // Atomic Redis Lua check-and-reserve eliminates concurrent burst overspend beyond cap.
+        const adapter = getSharedCacheAdapter();
+        if (!deps.getSpend && !deps.incrSpend && ((redis && redis.status === 'ready') || adapter?.evalScript)) {
+            const lua = `
+                local cur = tonumber(redis.call("get", KEYS[1]) or "0")
+                local resv = tonumber(ARGV[1])
+                local cap = tonumber(ARGV[2])
+                if cur + resv > cap then
+                    return -1
+                end
+                local next = redis.call("incrbyfloat", KEYS[1], resv)
+                redis.call("expire", KEYS[1], tonumber(ARGV[3]))
+                return next
+            `;
+            const out = redis && redis.status === 'ready'
+                ? await redis.eval(lua, 1, spendKey, String(reserveCostUsd), String(budgetCapUsd), String(40 * 24 * 3600)).catch(() => null)
+                : await adapter!.evalScript!(lua, 1, spendKey, String(reserveCostUsd), String(budgetCapUsd), String(40 * 24 * 3600)).catch(() => null);
+            if (Number(out) === -1) {
+                res.status(429).json({
+                    success: false,
+                    code: 'BUDGET_EXCEEDED',
+                    error: isTrial
+                        ? 'Your free-trial AI allowance has been reached. Upgrade your plan to continue.'
+                        : 'Monthly AI fair-use allowance reached. Allowance resets next billing month.',
+                });
+                return null;
+            }
+            return { spendKey, userId, reservedUsd: Number(out) >= 0 ? reserveCostUsd : 0 };
+        }
+
         const currentSpendUsd = await getSpend(spendKey);
-        if (currentSpendUsd >= budgetCapUsd) {
+        if (currentSpendUsd + reserveCostUsd > budgetCapUsd) {
             res.status(429).json({
                 success: false,
                 code: 'BUDGET_EXCEEDED',
@@ -190,7 +245,16 @@ export function createCloudAiRouter(deps: CloudAiRouterDeps = {}): Router {
             });
             return null;
         }
-        return { spendKey, userId };
+        // Synchronously reserve spend before yielding to LLM call so burst parallel requests cannot bypass budget
+        await storeIncrFloatWithTtl(spendKey, reserveCostUsd, 40 * 24 * 3600);
+        return { spendKey, userId, reservedUsd: reserveCostUsd };
+    };
+
+    const finalizeSpend = async (gate: { spendKey: string; reservedUsd?: number }, actualUsd: number) => {
+        const delta = actualUsd - (gate.reservedUsd || 0);
+        if (Math.abs(delta) > 0.000001) {
+            await incrSpend(gate.spendKey, delta, 40 * 24 * 3600);
+        }
     };
 
     router.post('/complete', async (req: Request, res: Response) => {
@@ -296,7 +360,7 @@ export function createCloudAiRouter(deps: CloudAiRouterDeps = {}): Router {
                 approxTokens(effectiveSystem + userPrompt),
                 approxTokens(result.text),
             );
-            await incrSpend(spendKey, estCost, 40 * 24 * 3600);
+            await finalizeSpend(gate, estCost);
 
             if (cacheHash && result.text.trim()) {
                 await cacheSet(cacheHash, result.text, policy.cacheTtlSec);
@@ -464,7 +528,7 @@ export function createCloudAiRouter(deps: CloudAiRouterDeps = {}): Router {
             const gate = await enforceAiRateAndBudget(req, res);
             if (!gate) return;
             const designSpec = await designCarouselFromPrompt({ companyId: userId, request: parsed.data });
-            await incrSpend(gate.spendKey, 0.001, 40 * 24 * 3600);
+            await finalizeSpend(gate, 0.001);
             return res.json({ success: true, designSpec });
         } catch (err) {
             return sendRouteError(res, err, 'cloud-ai-carousel-template-preview');
@@ -476,6 +540,8 @@ export function createCloudAiRouter(deps: CloudAiRouterDeps = {}): Router {
         try {
             const userId = (req as any).user?.id;
             if (!userId) return res.status(401).json({ success: false, code: 'UNAUTHORIZED', error: 'Authentication required' });
+            const gate = await enforceAiRateAndBudget(req, res);
+            if (!gate) return;
             const projectId = typeof req.body?.projectId === 'string' ? req.body.projectId.trim() : '';
             const name = typeof req.body?.name === 'string' ? req.body.name.trim() : '';
             const rawPrompt = typeof req.body?.prompt === 'string' ? req.body.prompt.trim() : '';
@@ -491,6 +557,7 @@ export function createCloudAiRouter(deps: CloudAiRouterDeps = {}): Router {
                     companyId: userId,
                     request: CarouselDesignRequestSchema.parse({ prompt: rawPrompt || name, slides: [] }),
                 });
+            await finalizeSpend(gate, req.body?.designSpec ? 0 : 0.001);
 
             const slugBase = name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 48) || 'carousel-tpl';
             const slug = `${slugBase}-${Date.now().toString(36).slice(-4)}`;

@@ -61,11 +61,23 @@ export async function protect(req: AuthenticatedRequest, res: Response, next: Ne
         const tokenUserId = decoded.id || decoded.userId || decoded.sub;
         const tokenEmail = decoded.email ? String(decoded.email).trim().toLowerCase() : undefined;
 
+        if (decoded?.purpose && decoded.purpose !== 'access') {
+            return res.status(401).json({
+                success: false,
+                code: 'INVALID_TOKEN_PURPOSE',
+                error: 'This verification token cannot be used for API authentication.',
+            });
+        }
+
         if (!tokenUserId && !tokenEmail) {
             return res.status(401).json({ success: false, error: 'Invalid token subject.' });
         }
 
-        if (decoded.sid && tokenUserId && !(await isSessionActive(String(tokenUserId), String(decoded.sid)))) {
+        if (
+            decoded.sid &&
+            tokenUserId &&
+            !(await isSessionActive(String(tokenUserId), String(decoded.sid), typeof decoded.iat === 'number' ? decoded.iat : undefined))
+        ) {
             return res.status(401).json({
                 success: false,
                 code: 'SESSION_REVOKED',

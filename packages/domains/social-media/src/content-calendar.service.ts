@@ -1,4 +1,4 @@
-import { prisma, requestContext } from '@workspace/db';
+import { prisma, requestContext, getOrSetCacheJson } from '@workspace/db';
 import { aiContentService, expandAutopilotFields } from '@workspace/ai';
 import { SocialProjectService } from './social-project.service';
 import { getDb } from './publishing/http';
@@ -22,13 +22,15 @@ export class ContentCalendarService {
 
     static async listCalendars(limit: number = 10, offset: number = 0, explicitUserId?: string, projectId?: string) {
         const userId = tenantOf(explicitUserId);
+        const safeLimit = Math.min(Math.max(1, Number(limit) || 10), 100);
+        const safeOffset = Math.max(0, Number(offset) || 0);
         const where: any = { userId };
         if (projectId) where.projectId = projectId;
         const calendars: any[] = await getDb().contentCalendar.findMany({
             where,
             orderBy: { createdAt: 'desc' },
-            skip: offset,
-            take: limit
+            skip: safeOffset,
+            take: safeLimit
         });
 
         const mappedCalendars = calendars.map(c => {

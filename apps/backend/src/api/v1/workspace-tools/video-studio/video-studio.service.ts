@@ -40,6 +40,9 @@ export class VideoStudioService {
   ): Promise<VideoStudioProjectRecord> {
     const id = data.id || crypto.randomUUID();
     const existing = projectStore.get(id);
+    if (existing && existing.userId !== userId) {
+      throw Object.assign(new Error("Forbidden: project belongs to another account."), { status: 403, statusCode: 403 });
+    }
 
     const record: VideoStudioProjectRecord = {
       id,

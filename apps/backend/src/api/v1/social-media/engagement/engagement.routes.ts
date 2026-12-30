@@ -194,7 +194,7 @@ router.post('/sync', async (req: Request, res: Response) => {
         const [commentsResult, dmsResult, linkedInResult] = await Promise.all([
             MetaEngagementPoller.pollActiveComments({ userId, force: true }).catch((e: any) => ({ error: String(e?.message || e) })),
             SocialInboxService.syncConversations({ userId, projectId }).catch((e: any) => ({ error: String(e?.message || e) })),
-            LinkedInCommentPoller.pollActivePosts().catch((e: any) => ({ error: String(e?.message || e) })),
+            LinkedInCommentPoller.pollActivePosts({ userId, projectId }).catch((e: any) => ({ error: String(e?.message || e) })),
         ]);
         res.json({ success: true, comments: commentsResult, dms: dmsResult, linkedin: linkedInResult });
     } catch (error: any) {

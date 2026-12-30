@@ -1,0 +1,7 @@
+__pycache__/
+*.pyc
+*.pyo
+template-remotion/node_modules/
+template-remotion/.remotion/
+template-remotion/out/
+.git/

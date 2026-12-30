@@ -57,10 +57,10 @@ export class LinkedInCommentPoller {
     private static readonly MIN_POLL_INTERVAL_MS = 180_000; // 3 min per account to avoid burning LinkedIn rate limits
 
     /**
-     * Polls comments across all active LinkedIn engagement rules.
+     * Polls comments across active LinkedIn engagement rules (scoped to userId/projectId when called on-demand).
      * Safe to run repeatedly; uses database deduplication to prevent double execution.
      */
-    static async pollActivePosts(): Promise<LinkedInPollResult> {
+    static async pollActivePosts(opts?: { userId?: string; projectId?: string }): Promise<LinkedInPollResult> {
         const db = getDb();
         const result: LinkedInPollResult = {
             accountsChecked: 0,
@@ -71,10 +71,12 @@ export class LinkedInCommentPoller {
             errors: [],
         };
 
-        // 1. Find all active rules that could apply to LinkedIn
+        // 1. Find active rules that could apply to LinkedIn
         const activeRules = await db.socialEngagementRule.findMany({
             where: {
                 status: 'active',
+                ...(opts?.userId ? { userId: String(opts.userId) } : {}),
+                ...(opts?.projectId ? { projectId: String(opts.projectId) } : {}),
                 OR: [
                     { triggerType: 'comment_keyword' },
                     { triggerType: 'comment_any' },

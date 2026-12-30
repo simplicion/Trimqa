@@ -1,7 +1,7 @@
 import crypto from 'crypto';
-import { Router, Request, Response } from 'express';
+import { Router, Request, Response, NextFunction } from 'express';
 import jwt from 'jsonwebtoken';
-import { prisma } from '@workspace/db';
+import { prisma, getSharedCacheAdapter } from '@workspace/db';
 import { redis } from '../config/redis';
 import { protect, AuthenticatedRequest } from '../middleware/auth';
 import { requireActiveSubscriptionOrPass } from '../middleware/creator-access-guard';
@@ -10,6 +10,7 @@ import { clearActiveSession, createSessionId, isSessionActive, setActiveSession 
 import {
     FREE_TRIAL_DURATION_MS,
     createFreeTrialWelcomeNotification,
+    invalidateCanonicalUserCache,
     resolveCanonicalUser,
     serializePublicUser,
 } from '../services/identity/canonical-user';
@@ -19,6 +20,53 @@ import { issueOtp, OtpError, verifyOtp } from '../services/auth/otp.service';
 
 const router = Router();
 const pendingGoogleCodes = new Map<string, { userId: string; email: string; expiresAtMs: number }>();
+const authRateMemory = new Map<string, { count: number; resetAtMs: number }>();
+
+function createAuthRateLimiter(bucketName: string, maxPerWindow: number, windowSec = 60) {
+    return async (req: Request, res: Response, next: NextFunction) => {
+        try {
+            const ip = String(req.ip || req.socket?.remoteAddress || 'unknown').trim();
+            const rawEmail = typeof req.body?.email === 'string' ? req.body.email.trim().toLowerCase() : '';
+            const scope = rawEmail ? `${ip}:${rawEmail}` : ip;
+            const key = `auth:rl:${bucketName}:${scope}`;
+
+            const adapter = getSharedCacheAdapter();
+            let count = 0;
+            if (adapter) {
+                count = await adapter.incrEx(key, windowSec);
+            } else {
+                const now = Date.now();
+                if (authRateMemory.size > 10_000) authRateMemory.clear();
+                const entry = authRateMemory.get(key);
+                if (!entry || entry.resetAtMs <= now) {
+                    authRateMemory.set(key, { count: 1, resetAtMs: now + windowSec * 1000 });
+                    count = 1;
+                } else {
+                    entry.count += 1;
+                    count = entry.count;
+                }
+            }
+
+            if (count > maxPerWindow) {
+                res.setHeader('Retry-After', String(windowSec));
+                return res.status(429).json({
+                    success: false,
+                    code: 'RATE_LIMITED',
+                    error: 'Too many authentication attempts. Please wait a minute and try again.',
+                    retryAfterSec: windowSec,
+                });
+            }
+        } catch {
+            // Non-blocking fallback
+        }
+        return next();
+    };
+}
+
+const otpSendLimiter = createAuthRateLimiter('otp-send', 6, 60);
+const otpVerifyLimiter = createAuthRateLimiter('otp-verify', 12, 60);
+const loginLimiter = createAuthRateLimiter('login', 15, 60);
+const resetPasswordLimiter = createAuthRateLimiter('reset-pw', 10, 60);
 
 function getJwtSecret(): string {
     const s = process.env.JWT_SECRET || process.env.JWT_ACCESS_SECRET;
@@ -147,6 +195,7 @@ async function mintTokens(user: any, existingSid?: string) {
         email: user.email,
         role: 'user',
         name: user.name || user.username || user.email,
+        purpose: 'access',
         sid,
     };
 
@@ -197,7 +246,7 @@ router.get('/config', (_req: Request, res: Response) => {
 });
 
 // POST /api/auth/signup/send-otp
-router.post('/signup/send-otp', async (req: Request, res: Response) => {
+router.post('/signup/send-otp', otpSendLimiter, async (req: Request, res: Response) => {
     try {
         const email = typeof req.body?.email === 'string' ? req.body.email.trim().toLowerCase() : '';
         if (!email || !isValidEmail(email)) {
@@ -229,7 +278,7 @@ router.post('/signup/send-otp', async (req: Request, res: Response) => {
 });
 
 // POST /api/auth/signup/verify-otp
-router.post('/signup/verify-otp', async (req: Request, res: Response) => {
+router.post('/signup/verify-otp', otpVerifyLimiter, async (req: Request, res: Response) => {
     try {
         const email = typeof req.body?.email === 'string' ? req.body.email.trim().toLowerCase() : '';
         const otp = typeof req.body?.otp === 'string' ? req.body.otp.trim() : '';
@@ -342,7 +391,7 @@ router.post('/signup/complete', async (req: Request, res: Response) => {
 });
 
 // POST /api/auth/login (Email & Password verification against Trimqa DB)
-router.post('/login', async (req: Request, res: Response) => {
+router.post('/login', loginLimiter, async (req: Request, res: Response) => {
     try {
         const { email, password } = req.body || {};
         if (!email || typeof email !== 'string' || !email.trim()) {
@@ -772,7 +821,7 @@ router.post('/onboarding/project', protect, requireActiveSubscriptionOrPass, asy
 });
 
 // POST /api/auth/forgot-password (Sends 6-digit password reset OTP via email)
-router.post('/forgot-password', async (req: Request, res: Response) => {
+router.post('/forgot-password', otpSendLimiter, async (req: Request, res: Response) => {
     try {
         const email = typeof req.body?.email === 'string' ? req.body.email.trim().toLowerCase() : '';
         if (!email || !isValidEmail(email)) {
@@ -798,7 +847,7 @@ router.post('/forgot-password', async (req: Request, res: Response) => {
 });
 
 // POST /api/auth/forgot-password/verify-otp
-router.post('/forgot-password/verify-otp', async (req: Request, res: Response) => {
+router.post('/forgot-password/verify-otp', otpVerifyLimiter, async (req: Request, res: Response) => {
     try {
         const email = typeof req.body?.email === 'string' ? req.body.email.trim().toLowerCase() : '';
         const otp = typeof req.body?.otp === 'string' ? req.body.otp.trim() : '';
@@ -825,7 +874,7 @@ router.post('/forgot-password/verify-otp', async (req: Request, res: Response) =
 });
 
 // POST /api/auth/reset-password
-router.post('/reset-password', async (req: Request, res: Response) => {
+router.post('/reset-password', resetPasswordLimiter, async (req: Request, res: Response) => {
     try {
         const resetToken = typeof req.body?.resetToken === 'string' ? req.body.resetToken.trim() : '';
         const newPassword = req.body?.newPassword ?? req.body?.password;
@@ -864,6 +913,7 @@ router.post('/reset-password', async (req: Request, res: Response) => {
             },
         });
         await clearActiveSession(String(user.id));
+        await invalidateCanonicalUserCache(String(user.id), user.ssoId, user.email);
 
         return res.json({
             success: true,
@@ -898,7 +948,14 @@ router.get('/me', protect, async (req: AuthenticatedRequest, res: Response) => {
             createIfMissing: true,
         });
 
-        const projectCount = await getUserProjectCount(String(canonical?.id || userId || 'user_active'));
+        const billingStatus = await SocialBillingService.getBillingStatus(
+            String(canonical?.id || userId || 'user_active'),
+            canonical?.email || email,
+            { skipPendingVerify: true },
+        );
+        const projectCount = Array.isArray((billingStatus as any).projectsBilling)
+            ? (billingStatus as any).projectsBilling.length
+            : await getUserProjectCount(String(canonical?.id || userId || 'user_active'));
         const userObj = serializePublicUser(
             canonical || {
                 id: userId || 'user_active',
@@ -907,8 +964,6 @@ router.get('/me', protect, async (req: AuthenticatedRequest, res: Response) => {
             },
             { projectCount },
         );
-
-        const billingStatus = await SocialBillingService.getBillingStatus(userObj.id, userObj.email);
         const isPaid = Boolean(billingStatus.hasActiveSubscription || billingStatus.hasActivePass);
         const canAccess = Boolean(billingStatus.canAccess);
         const subscriptionStatus = isPaid

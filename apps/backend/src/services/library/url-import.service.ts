@@ -178,22 +178,103 @@ export async function defaultCompressForLibrary(params: {
     });
 }
 
+async function fetchWithSafeRedirects(
+    rawUrl: string,
+    init: { method?: string; headers?: Record<string, string>; timeoutMs?: number },
+    maxHops = 5,
+): Promise<Response> {
+    let current = rawUrl;
+    for (let hop = 0; hop <= maxHops; hop++) {
+        await assertSafePublicUrl(current);
+        const resp = await fetch(current, {
+            method: init.method || 'GET',
+            redirect: 'manual',
+            headers: init.headers,
+            signal: AbortSignal.timeout(init.timeoutMs ?? 60_000),
+        });
+        if (resp.status >= 300 && resp.status < 400) {
+            const loc = resp.headers.get('location');
+            await resp.body?.cancel().catch(() => {});
+            if (!loc) {
+                throw new Error(`HTTP ${resp.status} redirect without Location header`);
+            }
+            current = new URL(loc, current).toString();
+            continue;
+        }
+        return resp;
+    }
+    throw new Error('Too many HTTP redirects while downloading media');
+}
+
+async function streamResponseToFileWithCap(
+    resp: Response,
+    destPath: string,
+    maxBytes: number,
+): Promise<{ contentType: string; sizeBytes: number }> {
+    const contentType = String(resp.headers.get('content-type') || '').toLowerCase();
+    const contentLength = Number(resp.headers.get('content-length') || 0);
+    if (Number.isFinite(contentLength) && contentLength > maxBytes) {
+        await resp.body?.cancel().catch(() => {});
+        throw new Error(`Downloaded file exceeds the ${Math.round(maxBytes / (1024 * 1024))} MB limit.`);
+    }
+    if (!resp.body) {
+        const buf = Buffer.from(await resp.arrayBuffer());
+        if (buf.length === 0) throw new Error('Downloaded file was empty.');
+        if (buf.length > maxBytes) throw new Error(`Downloaded file exceeds the ${Math.round(maxBytes / (1024 * 1024))} MB limit.`);
+        await fs.promises.writeFile(destPath, buf);
+        return { contentType, sizeBytes: buf.length };
+    }
+
+    const reader = resp.body.getReader();
+    const out = fs.createWriteStream(destPath);
+    let total = 0;
+    try {
+        while (true) {
+            const { done, value } = await reader.read();
+            if (done) break;
+            if (value && value.byteLength > 0) {
+                total += value.byteLength;
+                if (total > maxBytes) {
+                    await reader.cancel().catch(() => {});
+                    out.destroy();
+                    await fs.promises.unlink(destPath).catch(() => {});
+                    throw new Error(`Downloaded file exceeds the ${Math.round(maxBytes / (1024 * 1024))} MB limit.`);
+                }
+                if (!out.write(value)) {
+                    await new Promise<void>((resolve, reject) => {
+                        out.once('drain', resolve);
+                        out.once('error', reject);
+                    });
+                }
+            }
+        }
+        await new Promise<void>((resolve, reject) => {
+            out.end(() => resolve());
+            out.once('error', reject);
+        });
+    } catch (err) {
+        out.destroy();
+        await fs.promises.unlink(destPath).catch(() => {});
+        throw err;
+    }
+    if (total === 0) {
+        await fs.promises.unlink(destPath).catch(() => {});
+        throw new Error('Downloaded file was empty.');
+    }
+    return { contentType, sizeBytes: total };
+}
+
 async function downloadPublicUrlToFile(url: string, destPath: string, maxBytes = MAX_SINGLE_LIBRARY_FILE_BYTES): Promise<{ contentType: string; sizeBytes: number }> {
-    await assertSafePublicUrl(url);
-    const resp = await fetch(url, {
-        redirect: 'follow',
+    const resp = await fetchWithSafeRedirects(url, {
+        method: 'GET',
         headers: { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/126.0 Safari/537.36' },
-        signal: AbortSignal.timeout(60_000),
+        timeoutMs: 60_000,
     });
     if (!resp.ok) {
+        await resp.body?.cancel().catch(() => {});
         throw new Error(`HTTP ${resp.status} while downloading media`);
     }
-    const contentType = String(resp.headers.get('content-type') || '').toLowerCase();
-    const buf = Buffer.from(await resp.arrayBuffer());
-    if (buf.length === 0) throw new Error('Downloaded file was empty.');
-    if (buf.length > maxBytes) throw new Error('Downloaded file exceeds the 1 GB limit.');
-    await fs.promises.writeFile(destPath, buf);
-    return { contentType, sizeBytes: buf.length };
+    return streamResponseToFileWithCap(resp, destPath, maxBytes);
 }
 
 function extFromMime(mime: string, fallbackType: 'video' | 'audio' | 'image'): string {
@@ -308,11 +389,10 @@ export async function defaultResolveAndDownloadUrl(params: {
         const directAudioExt = ['.mp3', '.m4a', '.wav', '.aac', '.ogg', '.flac'].includes(pathExt);
         const directImageExt = ['.png', '.jpg', '.jpeg', '.webp', '.gif'].includes(pathExt);
 
-        const head = await fetch(resolvedUrl, {
+        const head = await fetchWithSafeRedirects(resolvedUrl, {
             method: 'HEAD',
-            redirect: 'follow',
             headers: { 'User-Agent': 'Mozilla/5.0 (compatible; TrimqaBot/1.0)' },
-            signal: AbortSignal.timeout(8_000),
+            timeoutMs: 8_000,
         });
         const ct = String(head.headers.get('content-type') || '').toLowerCase();
         const isMediaMime = ct.startsWith('video/') || ct.startsWith('audio/') || ct.startsWith('image/');
@@ -383,19 +463,24 @@ export async function defaultResolveAndDownloadUrl(params: {
                 for (let idx = 0; idx < wantedCandidates.length; idx++) {
                     const c = wantedCandidates[idx];
                     try {
-                        await assertSafePublicUrl(c.url);
-                        const resp = await fetch(c.url, {
+                        const resp = await fetchWithSafeRedirects(c.url, {
+                            method: 'GET',
                             headers: {
                                 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/133.0.0.0 Safari/537.36',
                                 ...(c.headers || {}),
                             },
-                            signal: AbortSignal.timeout(45_000),
+                            timeoutMs: 45_000,
                         });
-                        if (!resp.ok) continue;
-                        const buf = Buffer.from(await resp.arrayBuffer());
-                        if (buf.length < 1024 || buf.length > 500 * 1024 * 1024) continue;
+                        if (!resp.ok) {
+                            await resp.body?.cancel().catch(() => {});
+                            continue;
+                        }
                         const dst = path.join(params.workDir, `${String(idx + 1).padStart(2, '0')}_fallback${c.ext || '.mp4'}`);
-                        await fs.promises.writeFile(dst, buf);
+                        const dl = await streamResponseToFileWithCap(resp, dst, MAX_SINGLE_LIBRARY_FILE_BYTES);
+                        if (dl.sizeBytes < 1024) {
+                            await fs.promises.unlink(dst).catch(() => {});
+                            continue;
+                        }
                         dlPaths.push({ path: dst, type: c.type, title: c.title });
                     } catch {}
                 }
@@ -591,6 +676,17 @@ export class LibraryUrlImportService {
             if (!ownedFolder) {
                 throw new SocialDomainError('NOT_FOUND', 404, 'Target folder not found.');
             }
+        }
+
+        const activeForUser = Array.from(jobs.values()).filter(
+            (j) => j.userId === params.userId && (j.status === 'queued' || j.status === 'downloading' || j.status === 'processing'),
+        );
+        if (activeForUser.length >= 3) {
+            throw new SocialDomainError(
+                'TOO_MANY_IMPORTS',
+                429,
+                'Up to 3 simultaneous URL imports are allowed at once. Wait for one to finish.',
+            );
         }
 
         const usage = await getUserStorageUsage(params.userId, deps.db);

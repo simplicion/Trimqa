@@ -26,6 +26,9 @@ import { decryptCredentialBundle, encryptCredentialBundle } from './vault';
 import { PrismaClient } from '../../../packages/db-social-studio/generated/client';
 
 let sharedWorkerPrisma: any = null;
+export function setWorkerPrismaClient(client: any): void {
+    sharedWorkerPrisma = client;
+}
 function getWorkerPrisma(): any {
     if (!sharedWorkerPrisma) {
         sharedWorkerPrisma = new PrismaClient();

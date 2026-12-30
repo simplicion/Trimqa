@@ -8,7 +8,18 @@ const invalid = (message: string) => new SocialDomainError('VALIDATION_FAILED', 
 const TRIGGERS = ['comment_keyword', 'comment_any', 'dm_inbound', 'mention'];
 const MODES = ['contains', 'exact', 'regex'];
 
-/** Shape checks shared by create/update: enums, keyword limits, regex that compiles and stays short, https deliverable. */
+/** Rejects catastrophic-backtracking regex shapes (nested quantifiers, quantified alternations, excessive wildcards). */
+export function isUnsafeRegexPattern(pattern: string): boolean {
+    if (!pattern || pattern.length > 200) return true;
+    // Detect nested quantifiers like (a+)+, (.*a)*, (\w+)+, (a|aa)+, (.+){2,}
+    if (/(\((?:[^()\\]|\\.)*[+*?]\s*(?:[^()\\]|\\.)*\)|\[(?:[^\]\\]|\\.)+\])[+*{]/.test(pattern)) return true;
+    if (/\([^)]*\|[^)]*\)[+*{]/.test(pattern)) return true;
+    if (/(\.\*|\.\+).*(\.\*|\.\+)/.test(pattern)) return true;
+    if (/\\[1-9]/.test(pattern)) return true; // backreferences cause exponential backtracking
+    return false;
+}
+
+/** Shape checks shared by create/update: enums, keyword limits, safe regex compilation, https deliverable. */
 function validateRuleShape(dto: Partial<CreateEngagementRuleDTO> & { status?: string }) {
     if (dto.status !== undefined && !['active', 'paused', 'archived'].includes(dto.status)) throw invalid('status must be active, paused or archived');
     if (dto.triggerType !== undefined && !TRIGGERS.includes(dto.triggerType)) throw invalid(`triggerType must be one of ${TRIGGERS.join(', ')}`);
@@ -18,6 +29,9 @@ function validateRuleShape(dto: Partial<CreateEngagementRuleDTO> & { status?: st
         for (const k of dto.triggerKeywords) {
             if (typeof k !== 'string' || k.length > 200) throw invalid('each keyword must be a string of at most 200 characters');
             if (dto.matchMode === 'regex') {
+                if (isUnsafeRegexPattern(k)) {
+                    throw invalid(`unsafe regular expression pattern rejected (ReDoS protection): ${k}`);
+                }
                 try { new RegExp(k, 'i'); } catch { throw invalid(`invalid regular expression: ${k}`); }
             }
         }

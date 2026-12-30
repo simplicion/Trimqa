@@ -166,21 +166,26 @@ export async function verifyOtp(
         const actualBuf = Buffer.from(candidateHash, 'hex');
         const match = expectedBuf.length === actualBuf.length && crypto.timingSafeEqual(expectedBuf, actualBuf);
         if (!match) {
-            const nextAttempts = Number(record.attempts || 0) + 1;
-            await db.authOtpCode.update({
-                where: { id: record.id },
-                data: {
-                    attempts: nextAttempts,
-                    ...(nextAttempts >= MAX_ATTEMPTS ? { consumedAt: now } : {}),
-                },
-            }).catch(() => {});
+            // Atomic conditional increment so parallel brute-force attempts cannot exceed MAX_ATTEMPTS
+            const incRes = await db.authOtpCode.updateMany({
+                where: { id: record.id, consumedAt: null, attempts: { lt: MAX_ATTEMPTS } },
+                data: { attempts: { increment: 1 } },
+            }).catch(() => ({ count: 0 }));
+            if (Number(incRes?.count || 0) === 0 || Number(record.attempts || 0) + 1 >= MAX_ATTEMPTS) {
+                await db.authOtpCode.update({ where: { id: record.id }, data: { consumedAt: now } }).catch(() => {});
+                throw new OtpError('Too many wrong attempts. Request a new verification code.', 'OTP_ATTEMPTS_EXCEEDED', 429);
+            }
             throw new OtpError('Incorrect verification code. Please try again.', 'INVALID_OTP', 400);
         }
 
-        await db.authOtpCode.update({
-            where: { id: record.id },
+        // Atomic single-use OTP consumption so concurrent requests cannot reuse the same OTP
+        const consumed = await db.authOtpCode.updateMany({
+            where: { id: record.id, consumedAt: null, attempts: { lt: MAX_ATTEMPTS } },
             data: { consumedAt: now },
         });
+        if (Number(consumed?.count ?? 1) === 0) {
+            throw new OtpError('Verification code already used or locked. Request a new code.', 'OTP_ALREADY_USED', 400);
+        }
         return { verified: true };
     }
 

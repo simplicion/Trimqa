@@ -1,4 +1,4 @@
-import { prisma } from '@workspace/db';
+import { bumpNamespaceVersion, getNamespaceVersion, getOrSetCacheJson, prisma } from '@workspace/db';
 import { VideoAgentError, normalizeProjectId } from './video-agent.service';
 import { assertSafeSkillInstructions } from './video-agent-guard';
 import {
@@ -71,18 +71,31 @@ function customToPublic(row: any): PublicVideoSkill {
     };
 }
 
+async function loadCustomVideoSkillsCached(userId: string, scopedProjectId: string): Promise<any[]> {
+    const db = prisma as any;
+    if (typeof db.videoAgentSkill?.findMany !== 'function') return [];
+    const ns = `va_skills:${userId}:${scopedProjectId || '_root'}`;
+    const ver = await getNamespaceVersion(ns).catch(() => '1');
+    return getOrSetCacheJson<any[]>(
+        `va:custom_skills:v${ver}:${userId}:${scopedProjectId || '_root'}`,
+        60,
+        () =>
+            db.videoAgentSkill.findMany({
+                where: { userId, projectId: scopedProjectId, NOT: { category: 'carousel_template' } },
+                orderBy: { createdAt: 'desc' },
+            }),
+        { l1CapSec: 10 },
+    );
+}
+
 export async function listUserVideoSkills(params: {
     userId: string;
     projectId?: string | null;
     search?: string;
     category?: string;
 }): Promise<{ skills: PublicVideoSkill[]; categories: typeof SKILL_CATEGORIES }> {
-    const db = prisma as any;
     const scopedProjectId = normalizeProjectId(params.projectId);
-    const customRows: any[] = await db.videoAgentSkill.findMany({
-        where: { userId: params.userId, projectId: scopedProjectId, NOT: { category: 'carousel_template' } },
-        orderBy: { createdAt: 'desc' },
-    });
+    const customRows: any[] = await loadCustomVideoSkillsCached(params.userId, scopedProjectId);
 
     const combined: PublicVideoSkill[] = [
         ...BUILT_IN_VIDEO_SKILLS.map(builtInToPublic),
@@ -156,6 +169,7 @@ export async function createCustomVideoSkill(params: {
             tags,
         },
     });
+    await bumpNamespaceVersion(`va_skills:${params.userId}:${scopedProjectId || '_root'}`);
     return customToPublic(row);
 }
 
@@ -196,6 +210,7 @@ export async function updateCustomVideoSkill(params: {
                 : {}),
         },
     });
+    await bumpNamespaceVersion(`va_skills:${params.userId}:${scopedProjectId || '_root'}`);
     return customToPublic(updated);
 }
 
@@ -218,6 +233,7 @@ export async function deleteCustomVideoSkill(params: {
         throw new VideoAgentError(404, 'SKILL_NOT_FOUND', 'Custom skill not found.');
     }
     await db.videoAgentSkill.delete({ where: { id: existing.id } });
+    await bumpNamespaceVersion(`va_skills:${params.userId}:${scopedProjectId || '_root'}`);
     return { deleted: true, id: existing.id };
 }
 
@@ -257,15 +273,10 @@ export async function resolveSkillsForJob(params: {
     const seen = new Set(resolved.map((s) => s.slug));
 
     if (customIds.length > 0) {
-        const db = prisma as any;
         const scopedProjectId = normalizeProjectId(params.projectId);
-        const rows: any[] = await db.videoAgentSkill.findMany({
-            where: {
-                id: { in: customIds },
-                userId: params.userId,
-                projectId: scopedProjectId,
-            },
-        });
+        const allCustom = await loadCustomVideoSkillsCached(params.userId, scopedProjectId);
+        const customIdSet = new Set(customIds);
+        const rows = allCustom.filter((r: any) => customIdSet.has(String(r?.id)));
         for (const row of rows) {
             if (!seen.has(row.slug)) {
                 seen.add(row.slug);

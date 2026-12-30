@@ -2,7 +2,7 @@
  * Unified per-platform media/video listing, aggregate Home platform summaries,
  * scoped video comments triage, and direct platform comment interactions (like & reply).
  */
-import { prisma } from '@workspace/db';
+import { getOrSetCacheJson, prisma } from '@workspace/db';
 import { CraftPlatform, toCraftPlatform } from '@workspace/ai/content/craft';
 import { LinkedInAdapter } from '../adapters/linkedin.adapter';
 import { MetaAdapter, InstagramPublisher } from '../adapters/meta.adapter';
@@ -674,61 +674,71 @@ export class PlatformVideosService {
 
     /**
      * Fast 4-platform summary cards for the Home Screen (Facebook, Instagram, LinkedIn, YouTube).
+     * Cached in Redis (180s) with single-flight coalescing so 1,000 concurrent app opens do not fan out into Graph/YouTube API storms.
      */
     static async getHomePlatformSummaries(params: { userId: string; projectId: string; range?: string }): Promise<PlatformHomeSummary[]> {
         const userId = requireUserId(params.userId);
-        await this.resolveProject(userId, params.projectId);
         const range = this.normalizeAnalyticsRange(params.range);
-        const platforms: CraftPlatform[] = ['instagram', 'youtube', 'linkedin', 'facebook'];
-        const results = await Promise.all(
-            platforms.map(async (plat): Promise<PlatformHomeSummary> => {
-                const audienceTerm: 'subscribers' | 'followers' = plat === 'youtube' ? 'subscribers' : 'followers';
-                const contentTerm: 'videos' | 'posts' = plat === 'youtube' ? 'videos' : 'posts';
-                try {
-                    const data = await this.listPlatformVideos(plat, {
-                        userId,
-                        projectId: params.projectId,
-                        range,
-                    });
-                    const rangeStartMs = data.rangeStart ? Date.parse(data.rangeStart) : null;
-                    const rangeEndMs = Date.parse(data.rangeEnd) || Date.now();
-                    return {
-                        platform: plat,
-                        connected: data.connected,
-                        audienceTerm,
-                        contentTerm,
-                        totalViews: data.totalViews,
-                        totalLikes: data.totalLikes,
-                        totalComments: data.totalComments,
-                        totalShares: data.totalShares,
-                        totalVideosUploaded: data.totalVideosUploaded,
-                        followersCount: data.followersCount,
-                        engagementRate: data.engagementRate,
-                        growthRatePct: data.growthRatePct,
-                        viewsSeries: buildViewsSeries(data.items || [], rangeStartMs, rangeEndMs),
-                        latestVideo: data.latestVideo,
-                    };
-                } catch {
-                    return {
-                        platform: plat,
-                        connected: false,
-                        audienceTerm,
-                        contentTerm,
-                        totalViews: 0,
-                        totalLikes: 0,
-                        totalComments: 0,
-                        totalShares: 0,
-                        totalVideosUploaded: 0,
-                        followersCount: 0,
-                        engagementRate: 0,
-                        growthRatePct: null,
-                        viewsSeries: [0, 0, 0, 0, 0, 0, 0],
-                        latestVideo: null,
-                    };
-                }
-            }),
+        const cacheKey = `home:plat_summaries:v1:${userId}:${params.projectId}:${range}`;
+
+        return getOrSetCacheJson(
+            cacheKey,
+            180,
+            async () => {
+                await this.resolveProject(userId, params.projectId);
+                const platforms: CraftPlatform[] = ['instagram', 'youtube', 'linkedin', 'facebook'];
+                const results = await Promise.all(
+                    platforms.map(async (plat): Promise<PlatformHomeSummary> => {
+                        const audienceTerm: 'subscribers' | 'followers' = plat === 'youtube' ? 'subscribers' : 'followers';
+                        const contentTerm: 'videos' | 'posts' = plat === 'youtube' ? 'videos' : 'posts';
+                        try {
+                            const data = await this.listPlatformVideos(plat, {
+                                userId,
+                                projectId: params.projectId,
+                                range,
+                            });
+                            const rangeStartMs = data.rangeStart ? Date.parse(data.rangeStart) : null;
+                            const rangeEndMs = Date.parse(data.rangeEnd) || Date.now();
+                            return {
+                                platform: plat,
+                                connected: data.connected,
+                                audienceTerm,
+                                contentTerm,
+                                totalViews: data.totalViews,
+                                totalLikes: data.totalLikes,
+                                totalComments: data.totalComments,
+                                totalShares: data.totalShares,
+                                totalVideosUploaded: data.totalVideosUploaded,
+                                followersCount: data.followersCount,
+                                engagementRate: data.engagementRate,
+                                growthRatePct: data.growthRatePct,
+                                viewsSeries: buildViewsSeries(data.items || [], rangeStartMs, rangeEndMs),
+                                latestVideo: data.latestVideo,
+                            };
+                        } catch {
+                            return {
+                                platform: plat,
+                                connected: false,
+                                audienceTerm,
+                                contentTerm,
+                                totalViews: 0,
+                                totalLikes: 0,
+                                totalComments: 0,
+                                totalShares: 0,
+                                totalVideosUploaded: 0,
+                                followersCount: 0,
+                                engagementRate: 0,
+                                growthRatePct: null,
+                                viewsSeries: [0, 0, 0, 0, 0, 0, 0],
+                                latestVideo: null,
+                            };
+                        }
+                    }),
+                );
+                return results;
+            },
+            { l1CapSec: 15 },
         );
-        return results;
     }
 
     /**

@@ -63,7 +63,7 @@ router.use('/brand-voice', requireActiveProjectBilling, brandVoiceRoutes);
 router.use('/inbox', requireActiveProjectBilling, socialInboxRoutes);
 router.use('/engagement', requireActiveProjectBilling, engagementRoutes);
 router.use('/manager', requireActiveProjectBilling, managerRoutes);
-router.use('/library', studioLibraryRoutes);
+router.use('/library', requireActiveProjectBilling, studioLibraryRoutes);
 router.use('/shared-content', requireActiveProjectBilling, sharedContentRoutes);
 router.use('/share', shareRoutes);
 router.use('/caption-templates', captionTemplatesRoutes);

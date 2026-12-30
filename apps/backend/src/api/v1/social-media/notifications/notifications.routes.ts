@@ -6,7 +6,7 @@
  *   POST /read   Marks selected IDs (or all) as read
  */
 import { Router, Request, Response } from 'express';
-import { prisma } from '@workspace/db';
+import { bumpNamespaceVersion, getNamespaceVersion, getOrSetCacheJson, prisma } from '@workspace/db';
 import { z } from 'zod';
 import { NotificationService } from '../../../../services/notifications/notification.service';
 
@@ -70,44 +70,59 @@ export function createNotificationsRouter(dbOverride?: any) {
                     },
                 ];
             }
-            const [rawItems, unreadCount] = await Promise.all([
-                db().notification.findMany({
-                    where: searchQuery ? where : baseWhere,
-                    orderBy: [{ createdAt: 'desc' }],
-                    take: typeFilter || searchQuery ? 50 : limit,
-                }),
-                typeof db().notification.count === 'function'
-                    ? db().notification.count({ where: { ...baseWhere, isRead: false } })
-                    : Promise.resolve(0),
-            ]);
-            const filtered = (Array.isArray(rawItems) ? rawItems : []).filter((n: any) => {
-                if (searchQuery) {
-                    const hay = `${String(n?.title || '')} ${String(n?.message || '')}`.toLowerCase();
-                    if (!hay.includes(searchQuery)) return false;
-                }
-                if (typeFilter && typeFilter !== 'all') {
-                    const t = String(n?.type || '').toLowerCase();
-                    if (typeFilter === 'failed') {
-                        return t.includes('failed') || t.includes('skipped') || t.includes('error') || t.includes('quota_paused');
+
+            const loadNotifs = async () => {
+                const [rawItems, unreadCount] = await Promise.all([
+                    db().notification.findMany({
+                        where: searchQuery ? where : baseWhere,
+                        orderBy: [{ createdAt: 'desc' }],
+                        take: typeFilter || searchQuery ? 50 : limit,
+                    }),
+                    typeof db().notification.count === 'function'
+                        ? db().notification.count({ where: { ...baseWhere, isRead: false } })
+                        : Promise.resolve(0),
+                ]);
+                const filtered = (Array.isArray(rawItems) ? rawItems : []).filter((n: any) => {
+                    if (searchQuery) {
+                        const hay = `${String(n?.title || '')} ${String(n?.message || '')}`.toLowerCase();
+                        if (!hay.includes(searchQuery)) return false;
                     }
-                    if (typeFilter === 'automation') {
-                        return t.includes('auto_') || t.includes('automation_') || t.includes('calendar');
+                    if (typeFilter && typeFilter !== 'all') {
+                        const t = String(n?.type || '').toLowerCase();
+                        if (typeFilter === 'failed') {
+                            return t.includes('failed') || t.includes('skipped') || t.includes('error') || t.includes('quota_paused');
+                        }
+                        if (typeFilter === 'automation') {
+                            return t.includes('auto_') || t.includes('automation_') || t.includes('calendar');
+                        }
+                        if (typeFilter === 'studio') {
+                            return t.includes('video_') || t.includes('library');
+                        }
+                        if (typeFilter === 'published') {
+                            return t === 'auto_post_published' || t.includes('publish') || t === 'post_outlier';
+                        }
+                        return t === typeFilter;
                     }
-                    if (typeFilter === 'studio') {
-                        return t.includes('video_') || t.includes('library');
-                    }
-                    if (typeFilter === 'published') {
-                        return t === 'auto_post_published' || t.includes('publish') || t === 'post_outlier';
-                    }
-                    return t === typeFilter;
-                }
-                return true;
-            });
-            const items = filtered.slice(0, limit);
-            const resolvedUnread = typeof db().notification.count === 'function'
-                ? unreadCount
-                : items.filter((n: any) => !n.isRead).length;
-            return res.json({ success: true, items, unreadCount: resolvedUnread });
+                    return true;
+                });
+                const items = filtered.slice(0, limit);
+                const resolvedUnread = typeof db().notification.count === 'function'
+                    ? unreadCount
+                    : items.filter((n: any) => !n.isRead).length;
+                return { success: true, items, unreadCount: resolvedUnread };
+            };
+
+            if (!dbOverride && !searchQuery) {
+                const ver = await getNamespaceVersion(`notif:${userId}`);
+                const cached = await getOrSetCacheJson(
+                    `notif:list:v${ver}:${userId}:${projectId || 'all'}:${typeFilter || 'all'}:${limit}`,
+                    12,
+                    loadNotifs,
+                    { l1CapSec: 3 },
+                );
+                return res.json(cached);
+            }
+            return res.json(await loadNotifs());
         } catch (err: any) {
             console.error('[notifications.routes] list failed:', err?.message || err);
             return res.status(500).json({ success: false, error: 'Could not load notifications.' });

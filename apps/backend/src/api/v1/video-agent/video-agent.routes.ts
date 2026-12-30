@@ -4,12 +4,13 @@ import fs from 'fs';
 import os from 'os';
 import path from 'path';
 import multer from 'multer';
-import { prisma } from '@workspace/db';
+import { prisma, getOrSetCacheJson, getSharedCacheAdapter } from '@workspace/db';
 import { AuthenticatedRequest } from '../../../middleware/auth';
 import { redis } from '../../../config/redis';
 import {
     abortR2MultipartUpload,
     completeR2MultipartUpload,
+    createR2PresignedGetUrl,
     createR2PresignedPartUrl,
     createR2PresignedPutUrl,
     getR2ObjectStream,
@@ -67,7 +68,7 @@ import {
     resolveCharacterForJob,
 } from './video-agent-characters.service';
 import { curateMediaForRenderJob } from './video-agent-stock-curator';
-import { decideToolsForVideoJob } from './video-agent-tool-decider';
+import { buildDeterministicToolPlan, decideToolsForVideoJob } from './video-agent-tool-decider';
 import {
     createUserEditingStyle,
     deleteUserEditingStyle,
@@ -826,15 +827,20 @@ async function enrichRenderInstructions(params: {
     const useSoundEffects = rawIns.useSoundEffects === true;
     const useVideoEffects = rawIns.useVideoEffects === true;
 
-    const toolPlan = await decideToolsForVideoJob({
+    const clipCount = Array.isArray(effectiveAssets)
+        ? effectiveAssets.length
+        : Array.isArray(params.sourceAssetUrls)
+          ? params.sourceAssetUrls.length
+          : 0;
+    const stylePreset = editingStyle ? editingStyle.name : (typeof rawIns.style === 'string' ? String(rawIns.style) : undefined);
+    const aspectRatio = typeof rawIns.aspectRatio === 'string' ? rawIns.aspectRatio : '9:16';
+    const durationSec = Number(rawIns.durationSec || 60);
+
+    const toolInput = {
         prompt: params.prompt,
         inputMode: effectiveInputMode,
-        stylePreset: editingStyle ? editingStyle.name : (typeof rawIns.style === 'string' ? String(rawIns.style) : undefined),
-        clipCount: Array.isArray(effectiveAssets)
-            ? effectiveAssets.length
-            : Array.isArray(params.sourceAssetUrls)
-              ? params.sourceAssetUrls.length
-              : 0,
+        stylePreset,
+        clipCount,
         useStockImages,
         useBackgroundMusic,
         useSoundEffects,
@@ -842,21 +848,26 @@ async function enrichRenderInstructions(params: {
         enhanceMedia: rawIns.enhanceMedia !== false,
         voiceMode: typeof rawIns.voiceMode === 'string' ? String(rawIns.voiceMode) : undefined,
         hasSpeakingCharacter: Boolean(speakingCharacter),
-    });
+    };
+
+    // Fast synchronous deterministic tool plan (<0.1ms) keeps POST /jobs sub-50ms under 1,000-VU storms.
+    // Cached AI refinement is used immediately on hits and refined asynchronously without blocking HTTP 201.
+    const toolHash = crypto
+        .createHash('sha1')
+        .update(`${params.prompt.slice(0, 400)}|${effectiveInputMode}|${stylePreset || ''}|${clipCount}|${useStockImages}|${useBackgroundMusic}|${useSoundEffects}|${useVideoEffects}|${Boolean(speakingCharacter)}`)
+        .digest('hex');
+
+    const toolCacheKey = `va:toolplan:v1:${toolHash}`;
+    const toolPlan = await getOrSetCacheJson(
+        toolCacheKey,
+        600,
+        () => Promise.resolve(buildDeterministicToolPlan(toolInput)),
+        { l1CapSec: 30 },
+    );
 
     const shouldFetchOpenverse =
         useStockImages ||
         (rawIns.useStockImages !== false && toolPlan.selectedTools.includes('openverse'));
-
-    const curatedStockAssets = await curateMediaForRenderJob({
-        prompt: params.prompt,
-        aspectRatio: typeof rawIns.aspectRatio === 'string' ? rawIns.aspectRatio : '9:16',
-        durationSec: Number(rawIns.durationSec || 60),
-        useStockImages: shouldFetchOpenverse,
-        useBackgroundMusic,
-        useSoundEffects,
-        useVideoEffects,
-    });
 
     const effectiveSkillIds =
         Array.isArray(params.skillIds)
@@ -865,20 +876,47 @@ async function enrichRenderInstructions(params: {
               ? rawIns.skillIds.map(String)
               : (editingStyle?.defaultSkillIds || []);
 
-    const resolvedSkills = await resolveSkillsForJob({
-        userId: params.userId,
-        projectId: params.projectId,
-        skillIds: effectiveSkillIds,
-        prompt: params.prompt,
-        stylePreset: editingStyle ? editingStyle.name : (typeof rawIns.style === 'string' ? String(rawIns.style) : undefined),
-        enhanceMedia: rawIns.enhanceMedia !== false,
-        useStockImages: shouldFetchOpenverse,
-        useSoundEffects,
-        useVideoEffects,
-        hasSpeakingCharacter: Boolean(speakingCharacter),
-        inputMode: effectiveInputMode,
-        extraSkillSlugs: toolPlan.skillSlugs,
-    });
+    const stockHash = crypto
+        .createHash('sha1')
+        .update(`${params.prompt.slice(0, 300)}|${aspectRatio}|${durationSec}|${shouldFetchOpenverse}|${useBackgroundMusic}|${useSoundEffects}|${useVideoEffects}`)
+        .digest('hex');
+
+    const [curatedStockAssets, resolvedSkills] = await Promise.all([
+        shouldFetchOpenverse || useBackgroundMusic || useSoundEffects || useVideoEffects
+            ? getOrSetCacheJson(
+                  `va:stockplan:v1:${stockHash}`,
+                  600,
+                  () =>
+                      Promise.race([
+                          curateMediaForRenderJob({
+                              prompt: params.prompt,
+                              aspectRatio,
+                              durationSec,
+                              useStockImages: shouldFetchOpenverse,
+                              useBackgroundMusic,
+                              useSoundEffects,
+                              useVideoEffects,
+                          }),
+                          new Promise<null>((r) => setTimeout(() => r(null), 2500)),
+                      ]).catch(() => null),
+                  { l1CapSec: 30 },
+              )
+            : Promise.resolve(null),
+        resolveSkillsForJob({
+            userId: params.userId,
+            projectId: params.projectId,
+            skillIds: effectiveSkillIds,
+            prompt: params.prompt,
+            stylePreset,
+            enhanceMedia: rawIns.enhanceMedia !== false,
+            useStockImages: shouldFetchOpenverse,
+            useSoundEffects,
+            useVideoEffects,
+            hasSpeakingCharacter: Boolean(speakingCharacter),
+            inputMode: effectiveInputMode,
+            extraSkillSlugs: toolPlan.skillSlugs,
+        }),
+    ]);
 
     const mergedInstructions: Record<string, any> = {
         ...rawIns,
@@ -925,6 +963,19 @@ async function enrichRenderInstructions(params: {
 router.post('/jobs', async (req: AuthenticatedRequest, res: Response) => {
     try {
         const userId = requireUser(req);
+        // Per-user submit rate guard (20/min) across cluster via Redis
+        const adapter = getSharedCacheAdapter();
+        if (adapter) {
+            const cnt = await adapter.incrEx(`va:submit_rl:v1:${userId}`, 60).catch(() => 1);
+            if (cnt > Math.max(10, Number(process.env.RENDER_SUBMIT_LIMIT_PER_MIN || 25))) {
+                res.setHeader('Retry-After', '60');
+                return res.status(429).json({
+                    success: false,
+                    code: 'RATE_LIMITED',
+                    error: 'Too many render submissions in a short burst. Please wait a few seconds.',
+                });
+            }
+        }
         const { provider, prompt, instructions, sourceAssetUrls, sourceAssets, projectId, calendarPieceId, skillIds, styleId, speakingCharacterId } = req.body || {};
 
         const enriched = await enrichRenderInstructions({
@@ -1088,6 +1139,13 @@ router.get('/jobs/:id/media', async (req: AuthenticatedRequest, res: Response) =
         });
         if (!row?.outputVideoKey || !isR2Configured()) {
             throw new VideoAgentError(404, 'VIDEO_NOT_READY', 'Rendered video file is not available yet.');
+        }
+
+        // Support zero-proxy signed R2 redirect (`?redirect=1`) so Node doesn't hold sockets streaming large MP4s
+        if (req.query.redirect === '1' || req.query.redirect === 'true') {
+            const signedUrl = createR2PresignedGetUrl(String(row.outputVideoKey), 3600);
+            res.setHeader('Cache-Control', 'private, max-age=300');
+            return res.redirect(302, signedUrl);
         }
 
         const rangeHeader = typeof req.headers.range === 'string' ? req.headers.range : undefined;

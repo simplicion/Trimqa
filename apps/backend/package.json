@@ -16,6 +16,7 @@
         "@workspace/social-media": "workspace:*",
         "@workspace/video-contracts": "workspace:*",
         "@workspace/video-engine-runtime": "workspace:*",
+        "bullmq": "^6.9.8",
         "compression": "^1.8.1",
         "cors": "^2.8.5",
         "dotenv": "^16.4.7",

@@ -104,9 +104,19 @@ export class EngagementMatcher {
                     }
                 }
             } else if (matchMode === 'regex') {
+                if (
+                    kw.length > 200 ||
+                    /(\((?:[^()\\]|\\.)*[+*?]\s*(?:[^()\\]|\\.)*\)|\[(?:[^\]\\]|\\.)+\])[+*{]/.test(kw) ||
+                    /\([^)]*\|[^)]*\)[+*{]/.test(kw) ||
+                    /\\[1-9]/.test(kw)
+                ) {
+                    if (normalizedText.includes(normalizedKw)) return true;
+                    continue;
+                }
                 try {
+                    const sample = text.length > 2000 ? text.slice(0, 2000) : text;
                     const regex = new RegExp(kw, 'i');
-                    if (regex.test(text)) return true;
+                    if (regex.test(sample)) return true;
                 } catch {
                     // Invalid regex fallback to substring
                     if (normalizedText.includes(normalizedKw)) return true;

@@ -1,7 +1,15 @@
-import { prisma, requestContext } from '@workspace/db';
+import {
+    prisma,
+    requestContext,
+    bumpNamespaceVersion,
+    getNamespaceVersion,
+    getOrSetCacheJson,
+    withAtomicUserTransaction,
+    withDistributedUserLock,
+} from '@workspace/db';
 import { getDb } from './publishing/http';
 import { PlatformVideosService } from './platform-team/platform-videos.service';
-import { LIBRARY_QUOTA_BYTES } from './studio-library.service';
+import { LIBRARY_QUOTA_BYTES, StudioLibraryService } from './studio-library.service';
 import { SAFE_ACCOUNT_SELECT, SocialDomainError, notFound } from './tenant-scope';
 import { SocialTokenVault } from './publishing/token-vault';
 import {
@@ -79,169 +87,227 @@ export class SocialProjectLimitError extends Error {
     }
 }
 
-const userProjectCreateLocks = new Map<string, Promise<unknown>>();
 export async function withUserProjectLock<T>(userId: string, fn: () => Promise<T>): Promise<T> {
-    const key = String(userId).trim();
-    const prev = userProjectCreateLocks.get(key) ?? Promise.resolve();
-    const run = prev.catch(() => undefined).then(fn);
-    const tracked = run.catch(() => undefined).finally(() => {
-        if (userProjectCreateLocks.get(key) === tracked) {
-            userProjectCreateLocks.delete(key);
-        }
-    });
-    userProjectCreateLocks.set(key, tracked);
-    return run;
+    return withDistributedUserLock(userId, fn);
 }
 
 export class SocialProjectService {
     /**
-     * Lists all social media projects with eager loaded real-time metrics
+     * Lists all social media projects with eager loaded real-time metrics (cached + SQL grouped counts).
      */
     static async listProjects(filters?: { search?: string; status?: string; limit?: number; offset?: number; userId?: string }) {
         const userId = filters?.userId || (requestContext.getStore()?.userId as string);
         if (!userId) throw new Error('Authentication required');
 
-        const where: any = {
-            userId,
-            projectType: 'social_media',
-            deletedAt: null
-        };
+        const limit = Math.min(Math.max(1, Number(filters?.limit) || 50), 100);
+        const offset = Math.max(0, Number(filters?.offset) || 0);
+        const hasSearch = Boolean(filters?.search && String(filters.search).trim().length > 0);
+        const statusFilter = filters?.status && filters.status !== 'all' ? String(filters.status) : 'all';
 
-        if (filters?.status && filters.status !== 'all') {
-            where.status = filters.status;
-        }
+        const loadUncached = async () => {
+            const where: any = {
+                userId,
+                projectType: 'social_media',
+                deletedAt: null,
+            };
+            if (statusFilter !== 'all') where.status = statusFilter;
+            if (hasSearch) {
+                where.OR = [
+                    { name: { contains: filters!.search, mode: 'insensitive' } },
+                    { description: { contains: filters!.search, mode: 'insensitive' } },
+                ];
+            }
 
-        if (filters?.search) {
-            where.OR = [
-                { name: { contains: filters.search, mode: 'insensitive' } },
-                { description: { contains: filters.search, mode: 'insensitive' } }
-            ];
-        }
+            const projModel = (prisma as any).project;
+            const postModel = (prisma as any).socialPost;
+            const useGroupBy = typeof postModel?.groupBy === 'function';
 
-        const limit = filters?.limit || 50;
-        const offset = filters?.offset || 0;
-
-        const [projects, total] = await Promise.all([
-            (prisma as any).project.findMany({
-                where,
-                take: limit,
-                skip: offset,
-                orderBy: { updatedAt: 'desc' },
-                include: {
-                    socialAccounts: {
-                        select: {
-                            id: true,
-                            platform: true,
-                            accountName: true,
-                            username: true,
-                            profileImageUrl: true,
-                            reauthRequired: true,
-                            capabilities: true
-                        }
+            const [projects, total] = await Promise.all([
+                projModel.findMany({
+                    where,
+                    take: limit,
+                    skip: offset,
+                    orderBy: { updatedAt: 'desc' },
+                    include: {
+                        socialAccounts: {
+                            select: {
+                                id: true,
+                                platform: true,
+                                accountName: true,
+                                username: true,
+                                profileImageUrl: true,
+                                reauthRequired: true,
+                                capabilities: true,
+                            },
+                        },
+                        brandVoiceProfile: true,
+                        ...(!useGroupBy
+                            ? {
+                                  socialPosts: {
+                                      select: { id: true, status: true, scheduledFor: true, createdAt: true },
+                                  },
+                              }
+                            : {}),
                     },
-                    brandVoiceProfile: true,
-                    socialPosts: {
-                        select: {
-                            id: true,
-                            status: true,
-                            scheduledFor: true,
-                            createdAt: true
-                        }
-                    }
-                }
-            }),
-            (prisma as any).project.count({ where })
-        ]);
+                }),
+                projModel.count({ where }),
+            ]);
 
-        const now = new Date();
-        const startOfWeek = new Date(now);
-        startOfWeek.setDate(now.getDate() - now.getDay());
-        const endOfWeek = new Date(startOfWeek);
-        endOfWeek.setDate(startOfWeek.getDate() + 7);
+            const now = new Date();
+            const projIds = projects.map((p: any) => String(p.id));
+            const countsByProj = new Map<string, { total: number; published: number; scheduled: number }>();
 
-        let entitlements: ReturnType<typeof resolveProjectEntitlements> | null = null;
-        try {
-            if (typeof (prisma as any).user?.findUnique === 'function' && typeof (prisma as any).project?.findMany === 'function') {
-                const [user, allUserProjects] = await Promise.all([
-                    (prisma as any).user.findUnique({ where: { id: userId } }),
-                    (prisma as any).project.findMany({
-                        where: { userId, projectType: 'social_media', deletedAt: null },
-                        orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
-                    }),
+            if (useGroupBy && projIds.length > 0) {
+                const [statusGroups, upcomingRows] = await Promise.all([
+                    postModel
+                        .groupBy({
+                            by: ['projectId', 'status'],
+                            where: { userId, projectId: { in: projIds } },
+                            _count: { id: true },
+                        })
+                        .catch(() => []),
+                    postModel
+                        .groupBy({
+                            by: ['projectId'],
+                            where: {
+                                userId,
+                                projectId: { in: projIds },
+                                status: { not: 'scheduled' },
+                                scheduledFor: { gte: now },
+                            },
+                            _count: { id: true },
+                        })
+                        .catch(() => []),
                 ]);
-                if (user) {
-                    entitlements = resolveProjectEntitlements(user, allUserProjects, now.getTime());
+                for (const row of statusGroups || []) {
+                    const pid = String(row.projectId || '');
+                    const entry = countsByProj.get(pid) || { total: 0, published: 0, scheduled: 0 };
+                    const c = Number(row._count?.id || 0);
+                    entry.total += c;
+                    if (row.status === 'published') entry.published += c;
+                    if (row.status === 'scheduled') entry.scheduled += c;
+                    countsByProj.set(pid, entry);
+                }
+                for (const row of upcomingRows || []) {
+                    const pid = String(row.projectId || '');
+                    const entry = countsByProj.get(pid) || { total: 0, published: 0, scheduled: 0 };
+                    entry.scheduled += Number(row._count?.id || 0);
+                    countsByProj.set(pid, entry);
                 }
             }
-        } catch (_) {}
 
-        const enriched = projects.map((p: any) => {
-            const posts = p.socialPosts || [];
+            let entitlements: ReturnType<typeof resolveProjectEntitlements> | null = null;
+            try {
+                if (typeof (prisma as any).user?.findUnique === 'function' && typeof projModel?.findMany === 'function') {
+                    const allUserProjects =
+                        !hasSearch && statusFilter === 'all' && offset === 0 && projects.length < limit
+                            ? projects
+                            : await projModel.findMany({
+                                  where: { userId, projectType: 'social_media', deletedAt: null },
+                                  orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
+                              });
+                    const user = await (prisma as any).user.findUnique({ where: { id: userId } });
+                    if (user) {
+                        entitlements = resolveProjectEntitlements(user, allUserProjects, now.getTime());
+                    }
+                }
+            } catch (_) {}
 
-            const scheduledCount = posts.filter((post: any) => 
-                post.status === 'scheduled' || (post.scheduledFor && new Date(post.scheduledFor) >= now)
-            ).length;
+            const enriched = projects.map((p: any) => {
+                let scheduledCount = 0;
+                let publishedCount = 0;
+                let totalPosts = 0;
 
-            const publishedCount = posts.filter((post: any) => post.status === 'published').length;
-            const billingStatus = entitlements?.byProjectId.get(String(p.id)) || {
-                projectId: String(p.id),
-                name: p.name,
-                slotIndex: 0,
-                slotKind: 'base' as const,
-                status: 'active' as const,
-                isActive: true,
-                isPaused: false,
-                pauseReason: null,
-                extraAccessExpiresAt: p.extraAccessExpiresAt ? new Date(p.extraAccessExpiresAt).toISOString() : null,
-                monthlyPriceInr: 0,
-                canSelectForPayment: false,
-            };
+                if (useGroupBy) {
+                    const c = countsByProj.get(String(p.id));
+                    if (c) {
+                        scheduledCount = c.scheduled;
+                        publishedCount = c.published;
+                        totalPosts = c.total;
+                    }
+                } else {
+                    const posts = p.socialPosts || [];
+                    scheduledCount = posts.filter(
+                        (post: any) => post.status === 'scheduled' || (post.scheduledFor && new Date(post.scheduledFor) >= now),
+                    ).length;
+                    publishedCount = posts.filter((post: any) => post.status === 'published').length;
+                    totalPosts = posts.length;
+                }
 
-            return {
-                id: p.id,
-                name: p.name,
-                description: p.description,
-                status: p.status,
-                priority: p.priority,
-                startDate: p.startDate,
-                deadline: p.deadline,
-                ownerId: p.ownerId,
-                socialServices: p.socialServices || ['content_calendar', 'publishing', 'analytics'],
-                socialSettings: p.socialSettings || {},
-                setupCompleted: (p.socialSettings as any)?.projectSetupCompleted !== false,
-                setupStep: typeof (p.socialSettings as any)?.setupStep === 'number' ? (p.socialSettings as any).setupStep : 2,
-                socialAccounts: p.socialAccounts || [],
-                brandVoiceProfile: p.brandVoiceProfile,
-                billingStatus,
-                metrics: {
-                    scheduledPosts: scheduledCount,
-                    publishedPosts: publishedCount,
-                    totalPosts: posts.length
-                },
-                createdAt: p.createdAt,
-                updatedAt: p.updatedAt
-            };
-        });
+                const billingStatus = entitlements?.byProjectId.get(String(p.id)) || {
+                    projectId: String(p.id),
+                    name: p.name,
+                    slotIndex: 0,
+                    slotKind: 'base' as const,
+                    status: 'active' as const,
+                    isActive: true,
+                    isPaused: false,
+                    pauseReason: null,
+                    extraAccessExpiresAt: p.extraAccessExpiresAt ? new Date(p.extraAccessExpiresAt).toISOString() : null,
+                    monthlyPriceInr: 0,
+                    canSelectForPayment: false,
+                };
 
-        const billingSummary = entitlements
-            ? {
-                  baseIncludedProjects: BASE_INCLUDED_PROJECTS,
-                  extraProjectPriceInr: EXTRA_PROJECT_PRICE_INR,
-                  unclaimedExtraSlotsCount: entitlements.unclaimedExtraSlotsCount,
-                  pausedExtraProjectsCount: entitlements.pausedExtraProjectsCount,
-                  activeExtraProjectsCount: entitlements.activeExtraProjectsCount,
-                  totalReactivateAllInr: entitlements.totalReactivateAllInr,
-              }
-            : {
-                  baseIncludedProjects: BASE_INCLUDED_PROJECTS,
-                  extraProjectPriceInr: EXTRA_PROJECT_PRICE_INR,
-                  unclaimedExtraSlotsCount: 0,
-                  pausedExtraProjectsCount: 0,
-                  activeExtraProjectsCount: 0,
-                  totalReactivateAllInr: 0,
-              };
+                return {
+                    id: p.id,
+                    name: p.name,
+                    description: p.description,
+                    status: p.status,
+                    priority: p.priority,
+                    startDate: p.startDate,
+                    deadline: p.deadline,
+                    ownerId: p.ownerId,
+                    socialServices: p.socialServices || ['content_calendar', 'publishing', 'analytics'],
+                    socialSettings: p.socialSettings || {},
+                    setupCompleted: (p.socialSettings as any)?.projectSetupCompleted !== false,
+                    setupStep: typeof (p.socialSettings as any)?.setupStep === 'number' ? (p.socialSettings as any).setupStep : 2,
+                    socialAccounts: p.socialAccounts || [],
+                    brandVoiceProfile: p.brandVoiceProfile,
+                    billingStatus,
+                    metrics: {
+                        scheduledPosts: scheduledCount,
+                        publishedPosts: publishedCount,
+                        totalPosts,
+                    },
+                    createdAt: p.createdAt,
+                    updatedAt: p.updatedAt,
+                };
+            });
 
-        return { projects: enriched, total, billingSummary };
+            const billingSummary = entitlements
+                ? {
+                      baseIncludedProjects: BASE_INCLUDED_PROJECTS,
+                      extraProjectPriceInr: EXTRA_PROJECT_PRICE_INR,
+                      unclaimedExtraSlotsCount: entitlements.unclaimedExtraSlotsCount,
+                      pausedExtraProjectsCount: entitlements.pausedExtraProjectsCount,
+                      activeExtraProjectsCount: entitlements.activeExtraProjectsCount,
+                      totalReactivateAllInr: entitlements.totalReactivateAllInr,
+                  }
+                : {
+                      baseIncludedProjects: BASE_INCLUDED_PROJECTS,
+                      extraProjectPriceInr: EXTRA_PROJECT_PRICE_INR,
+                      unclaimedExtraSlotsCount: 0,
+                      pausedExtraProjectsCount: 0,
+                      activeExtraProjectsCount: 0,
+                      totalReactivateAllInr: 0,
+                  };
+
+            return { projects: enriched, total, billingSummary };
+        };
+
+        if (hasSearch || statusFilter !== 'all' || offset > 0) {
+            return loadUncached();
+        }
+        const [projVer, billVer] = await Promise.all([
+            getNamespaceVersion(`proj:${userId}`),
+            getNamespaceVersion(`billing:${userId}`),
+        ]);
+        return getOrSetCacheJson(
+            `proj:list:vp${projVer}:vb${billVer}:${userId}:${limit}`,
+            20,
+            loadUncached,
+            { l1CapSec: 3 },
+        );
     }
 
     static async getProjectById(projectId: string, explicitUserId?: string) {
@@ -324,9 +390,9 @@ export class SocialProjectService {
         if (!data?.name || typeof data.name !== 'string' || !data.name.trim()) throw new Error('Project name is required');
         const brand = brandPatchFromCreateBody(data);
 
-        const project = await withUserProjectLock(userId, async () => {
-            const projModel = (prisma as any).project;
-            const userModel = (prisma as any).user;
+        const project = await withAtomicUserTransaction(prisma, userId, async (txDb) => {
+            const projModel = txDb.project || (prisma as any).project;
+            const userModel = txDb.user || (prisma as any).user;
             let consumedSlot: ReturnType<typeof getActiveUnclaimedExtraSlots>[number] | null = null;
             let userRecord: any = null;
 
@@ -363,8 +429,8 @@ export class SocialProjectService {
                 socialServices: ['content_calendar', 'short_form_video', 'publishing'],
                 socialSettings: {
                     ...(data.settings || {}),
-                    approvalRequired: false
-                }
+                    approvalRequired: false,
+                },
             };
 
             if (consumedSlot) {
@@ -373,35 +439,30 @@ export class SocialProjectService {
                 createData.lastPaidSessionId = consumedSlot.sessionId || null;
             }
 
-            const runCreateAndConsume = async (txProj: any, txUser: any) => {
-                const created = await txProj.create({ data: createData });
-                if (consumedSlot && userRecord && typeof txUser?.update === 'function') {
-                    const currentMeta = parseBillingMetadata(userRecord.billingMetadata);
-                    const rawSlots = Array.isArray(currentMeta.unclaimedExtraSlots)
-                        ? currentMeta.unclaimedExtraSlots
-                        : [];
-                    const remaining = rawSlots.filter((s: any) => s?.id !== consumedSlot?.id);
-                    await txUser.update({
-                        where: { id: userRecord.id },
-                        data: {
-                            billingMetadata: {
-                                ...currentMeta,
-                                unclaimedExtraSlots: remaining,
-                            },
+            const created = await projModel.create({ data: createData });
+            if (consumedSlot && userRecord && typeof userModel?.update === 'function') {
+                const currentMeta = parseBillingMetadata(userRecord.billingMetadata);
+                const rawSlots = Array.isArray(currentMeta.unclaimedExtraSlots)
+                    ? currentMeta.unclaimedExtraSlots
+                    : [];
+                const remaining = rawSlots.filter((s: any) => s?.id !== consumedSlot?.id);
+                await userModel.update({
+                    where: { id: userRecord.id },
+                    data: {
+                        billingMetadata: {
+                            ...currentMeta,
+                            unclaimedExtraSlots: remaining,
                         },
-                    });
-                }
-                return created;
-            };
-
-            if (consumedSlot && typeof (prisma as any).$transaction === 'function') {
-                return (prisma as any).$transaction(async (tx: any) =>
-                    runCreateAndConsume(tx.project || projModel, tx.user || userModel)
-                );
+                    },
+                });
             }
-
-            return runCreateAndConsume(projModel, userModel);
+            return created;
         });
+
+        await Promise.all([
+            bumpNamespaceVersion(`billing:${userId}`),
+            bumpNamespaceVersion(`proj:${userId}`),
+        ]);
 
         const { columns, metadata } = mergeBrandPatch(project, null, brand.patch, brand.extraMetadata);
         await (prisma as any).brandVoiceProfile.create({
@@ -427,6 +488,12 @@ export class SocialProjectService {
         const userId = explicitUserId || (requestContext.getStore()?.userId as string);
         if (!userId) throw new Error('Authentication required');
 
+        const windowCheck = PlatformVideosService.resolveAnalyticsWindow(rawRange, new Date());
+        const ver = await getNamespaceVersion(`dash:${userId}:${projectId}`);
+        return getOrSetCacheJson(
+            `dash:metrics:v${ver}:${userId}:${projectId}:${windowCheck.range}`,
+            20,
+            async () => {
         const db = getDb() || (prisma as any);
         const now = new Date();
         const window = PlatformVideosService.resolveAnalyticsWindow(rawRange, now);
@@ -461,26 +528,21 @@ export class SocialProjectService {
             }
         };
 
-        const ACTIVE_RENDER_STATUSES = ['QUEUED', 'PREPARING_SANDBOX', 'PLANNING', 'GENERATING_SCENES', 'RENDERING', 'UPLOADING'];
+        const ACTIVE_RENDER_STATUSES = new Set(['QUEUED', 'PREPARING_SANDBOX', 'PLANNING', 'GENERATING_SCENES', 'RENDERING', 'UPLOADING']);
 
         const [
             project,
-            postsScheduledThisWeek,
-            postsScheduledThisMonth,
+            nonPublishedPosts,
             publishedPostsInRange,
-            postsDraftCount,
-            publishingFailures,
             unreadInboxCount,
             upcomingPosts,
-            videosRendered,
-            activeRenders,
-            failedRenders,
+            renderJobsRows,
             calendarPieces,
             autoPostRows,
             activeRulesRows,
             leadsInRange,
             projectAssets,
-            accountAssets,
+            storageUsage,
             indexedEntries,
             engineAccounts,
             brandRulesLearned,
@@ -491,24 +553,15 @@ export class SocialProjectService {
                 where: { id: projectId, userId },
                 select: { id: true, name: true, status: true, projectType: true, socialSettings: true },
             }),
-            safeCount(() =>
-                db.socialPost.count({
+            safeFindMany(() =>
+                db.socialPost.findMany({
                     where: {
                         userId,
                         projectId,
-                        scheduledFor: { gte: startOfWeek, lte: endOfWeek },
-                        status: { in: ['scheduled', 'approved'] },
+                        status: { in: ['draft', 'failed', 'scheduled', 'approved'] },
                     },
-                }),
-            ),
-            safeCount(() =>
-                db.socialPost.count({
-                    where: {
-                        userId,
-                        projectId,
-                        scheduledFor: { gte: now },
-                        status: { in: ['scheduled', 'approved'] },
-                    },
+                    select: { status: true, scheduledFor: true },
+                    take: 1000,
                 }),
             ),
             safeFindMany(() =>
@@ -520,16 +573,7 @@ export class SocialProjectService {
                         ...(publishedWindowFilter ? { publishedAt: publishedWindowFilter } : {}),
                     },
                     select: { id: true, calendarPieceId: true, metadata: true },
-                }),
-            ),
-            safeCount(() =>
-                db.socialPost.count({
-                    where: { userId, projectId, status: 'draft' },
-                }),
-            ),
-            safeCount(() =>
-                db.socialPost.count({
-                    where: { userId, projectId, status: 'failed' },
+                    take: 1000,
                 }),
             ),
             safeCount(() =>
@@ -560,33 +604,11 @@ export class SocialProjectService {
                     },
                 }),
             ),
-            safeCount(() =>
-                db.videoRenderJob?.count?.({
-                    where: {
-                        userId,
-                        projectId,
-                        status: 'COMPLETED',
-                        ...(createdWindowFilter ? { completedAt: createdWindowFilter } : {}),
-                    },
-                }),
-            ),
-            safeCount(() =>
-                db.videoRenderJob?.count?.({
-                    where: {
-                        userId,
-                        projectId,
-                        status: { in: ACTIVE_RENDER_STATUSES },
-                    },
-                }),
-            ),
-            safeCount(() =>
-                db.videoRenderJob?.count?.({
-                    where: {
-                        userId,
-                        projectId,
-                        status: 'FAILED',
-                        ...(createdWindowFilter ? { updatedAt: createdWindowFilter } : {}),
-                    },
+            safeFindMany(() =>
+                db.videoRenderJob?.findMany?.({
+                    where: { userId, projectId },
+                    select: { status: true, completedAt: true, updatedAt: true },
+                    take: 500,
                 }),
             ),
             safeFindMany(() =>
@@ -596,18 +618,21 @@ export class SocialProjectService {
                         calendar: { projectId, userId },
                     },
                     select: { status: true, contentType: true, dateScheduled: true },
+                    take: 1000,
                 }),
             ),
             safeFindMany(() =>
                 db.videoCalendarAutomation?.findMany?.({
                     where: { userId, projectId },
                     select: { status: true, enabled: true },
+                    take: 500,
                 }),
             ),
             safeFindMany(() =>
                 db.socialEngagementRule?.findMany?.({
                     where: { userId, projectId },
                     select: { id: true, status: true },
+                    take: 200,
                 }),
             ),
             safeFindMany(() =>
@@ -619,20 +644,22 @@ export class SocialProjectService {
                         ...(createdWindowFilter ? { createdAt: createdWindowFilter } : {}),
                     },
                     select: { status: true },
+                    take: 1000,
                 }),
             ),
             safeFindMany(() =>
                 db.studioMediaAsset?.findMany?.({
                     where: { userId, projectId, deletedAt: null },
                     select: { type: true, fileSizeBytes: true, rawSizeBytes: true, r2Key: true, rawR2Key: true },
+                    take: 2000,
                 }),
             ),
-            safeFindMany(() =>
-                db.studioMediaAsset?.findMany?.({
-                    where: { userId, deletedAt: null },
-                    select: { fileSizeBytes: true, rawSizeBytes: true, r2Key: true, rawR2Key: true },
-                }),
-            ),
+            StudioLibraryService.getStorageUsage(userId).catch(() => ({
+                quotaBytes: LIBRARY_QUOTA_BYTES,
+                usedBytes: 0,
+                remainingBytes: LIBRARY_QUOTA_BYTES,
+                assetCount: 0,
+            })),
             safeCount(() =>
                 db.mediaIndexEntry?.count?.({
                     where: { userId, projectId },
@@ -671,6 +698,39 @@ export class SocialProjectService {
         ]);
 
         if (!project || project.projectType !== 'social_media') throw new Error('Project not found');
+
+        let postsScheduledThisWeek = 0;
+        let postsScheduledThisMonth = 0;
+        let postsDraftCount = 0;
+        let publishingFailures = 0;
+        for (const p of nonPublishedPosts) {
+            const st = String(p.status || '');
+            if (st === 'draft') postsDraftCount += 1;
+            else if (st === 'failed') publishingFailures += 1;
+            else if ((st === 'scheduled' || st === 'approved') && p.scheduledFor) {
+                const ms = new Date(p.scheduledFor).getTime();
+                if (ms >= startOfWeek.getTime() && ms <= endOfWeek.getTime()) postsScheduledThisWeek += 1;
+                if (ms >= now.getTime()) postsScheduledThisMonth += 1;
+            }
+        }
+
+        let videosRendered = 0;
+        let activeRenders = 0;
+        let failedRenders = 0;
+        const winStartMs = createdWindowFilter ? createdWindowFilter.gte.getTime() : null;
+        const winEndMs = createdWindowFilter ? createdWindowFilter.lte.getTime() : null;
+        const inWin = (d: any) => {
+            if (!winStartMs || !winEndMs) return true;
+            if (!d) return false;
+            const ms = new Date(d).getTime();
+            return ms >= winStartMs && ms <= winEndMs;
+        };
+        for (const j of renderJobsRows) {
+            const st = String(j.status || '');
+            if (st === 'COMPLETED' && inWin(j.completedAt)) videosRendered += 1;
+            else if (ACTIVE_RENDER_STATUSES.has(st)) activeRenders += 1;
+            else if (st === 'FAILED' && inWin(j.updatedAt)) failedRenders += 1;
+        }
 
         const postsPublishedThisMonth = publishedPostsInRange.length;
         const autoPostedCount = publishedPostsInRange.filter((p: any) => {
@@ -775,13 +835,7 @@ export class SocialProjectService {
                 projectUsedBytes += sz > 0 ? sz : rawSz;
             }
         }
-        let accountUsedBytes = 0;
-        for (const asset of accountAssets) {
-            if (!asset.r2Key && !asset.rawR2Key) continue;
-            const sz = Number(asset.fileSizeBytes || 0);
-            const rawSz = Number(asset.rawSizeBytes || 0);
-            accountUsedBytes += sz > 0 ? sz : rawSz;
-        }
+        const accountUsedBytes = Number(storageUsage?.usedBytes || 0);
 
         // AI CLI Engines connected & cooldown state
         const connectedEngines = engineAccounts.filter((a: any) => String(a.status || '').toUpperCase() === 'CONNECTED');
@@ -885,9 +939,13 @@ export class SocialProjectService {
             attentionItems,
             upcomingContent: upcomingPosts,
         };
+            },
+            { l1CapSec: 3 },
+        );
     }
 
     static async getProjectActivityFeed(projectId: string, limit: number = 25, explicitUserId?: string) {
+        const safeLimit = Math.min(Math.max(1, Number(limit) || 25), 100);
         const userId = explicitUserId || (requestContext.getStore()?.userId as string);
         if (!userId) throw new Error('Authentication required');
 
@@ -901,7 +959,7 @@ export class SocialProjectService {
 
         const posts = await (prisma as any).socialPost.findMany({
             where: { userId, projectId },
-            take: limit,
+            take: safeLimit,
             orderBy: { updatedAt: 'desc' },
             select: { id: true, title: true, status: true, versionNumber: true, updatedAt: true, createdAt: true }
         });
@@ -1105,14 +1163,13 @@ export class SocialProjectService {
         const userId = explicitUserId || (requestContext.getStore()?.userId as string);
         if (!userId) throw new Error('Authentication required');
 
-        return withUserProjectLock(userId, async () => {
-            const db = prisma as any;
-            const existing = await db.project.findUnique({ where: { id: projectId } });
+        const res = await withAtomicUserTransaction(prisma, userId, async (txDb) => {
+            const existing = await txDb.project.findUnique({ where: { id: projectId } });
             if (!existing || existing.userId !== userId || existing.projectType !== 'social_media') {
                 throw new Error('Project not found');
             }
 
-            const accounts = await db.socialAccount.findMany({
+            const accounts = await txDb.socialAccount.findMany({
                 where: { projectId, userId },
                 select: { id: true }
             });
@@ -1123,28 +1180,24 @@ export class SocialProjectService {
                 } catch (_) {}
             }
 
-            const runDelete = async (txDb: any) => {
-                if (!existing.deletedAt) {
-                    await releaseProjectBillingSlotOnDelete(txDb, userId, projectId);
-                }
-                if (accounts.length > 0 && typeof txDb.socialAccount?.deleteMany === 'function') {
-                    await txDb.socialAccount.deleteMany({
-                        where: { projectId, userId }
-                    });
-                }
-                return txDb.project.update({
-                    where: { id: projectId },
-                    data: { deletedAt: new Date(), extraAccessExpiresAt: null, lastPaidSessionId: null }
-                });
-            };
-
-            if (typeof db.$transaction === 'function') {
-                return db.$transaction(async (tx: any) =>
-                    runDelete(tx.project ? tx : db)
-                );
+            if (!existing.deletedAt) {
+                await releaseProjectBillingSlotOnDelete(txDb, userId, projectId);
             }
-            return runDelete(db);
+            if (accounts.length > 0 && typeof txDb.socialAccount?.deleteMany === 'function') {
+                await txDb.socialAccount.deleteMany({
+                    where: { projectId, userId }
+                });
+            }
+            return txDb.project.update({
+                where: { id: projectId },
+                data: { deletedAt: new Date(), extraAccessExpiresAt: null, lastPaidSessionId: null }
+            });
         });
+        await Promise.all([
+            bumpNamespaceVersion(`billing:${userId}`),
+            bumpNamespaceVersion(`proj:${userId}`),
+        ]);
+        return res;
     }
 
     /**
@@ -1156,9 +1209,8 @@ export class SocialProjectService {
         const userId = explicitUserId || (requestContext.getStore()?.userId as string);
         if (!userId) throw new SocialDomainError('UNAUTHENTICATED', 401, 'Authentication required');
 
-        return withUserProjectLock(userId, async () => {
-            const db = prisma as any;
-            const existing = await db.project.findFirst({
+        const out = await withAtomicUserTransaction(prisma, userId, async (txDb) => {
+            const existing = await txDb.project.findFirst({
                 where: { id: projectId, userId, projectType: 'social_media', deletedAt: null },
             });
             if (!existing) throw notFound('Project');
@@ -1176,28 +1228,15 @@ export class SocialProjectService {
             }
 
             const now = new Date();
-            let releaseResult = { restoredExtraSlot: false, slotExpiresAt: null as string | null, releasedFromProjectId: null as string | null };
-
-            const runDiscard = async (txDb: any) => {
-                releaseResult = await releaseProjectBillingSlotOnDelete(txDb, userId, projectId, now.getTime());
-                await txDb.project.update({
-                    where: { id: projectId },
-                    data: {
-                        deletedAt: now,
-                        extraAccessExpiresAt: null,
-                        lastPaidSessionId: null,
-                    },
-                });
-            };
-
-            if (typeof db.$transaction === 'function') {
-                await db.$transaction(async (tx: any) =>
-                    runDiscard(tx.project ? tx : db),
-                );
-            } else {
-                await runDiscard(db);
-            }
-
+            const releaseResult = await releaseProjectBillingSlotOnDelete(txDb, userId, projectId, now.getTime());
+            await txDb.project.update({
+                where: { id: projectId },
+                data: {
+                    deletedAt: now,
+                    extraAccessExpiresAt: null,
+                    lastPaidSessionId: null,
+                },
+            });
             return {
                 discarded: true,
                 projectId,
@@ -1205,6 +1244,11 @@ export class SocialProjectService {
                 slotExpiresAt: releaseResult.slotExpiresAt,
             };
         });
+        await Promise.all([
+            bumpNamespaceVersion(`billing:${userId}`),
+            bumpNamespaceVersion(`proj:${userId}`),
+        ]);
+        return out;
     }
 
     static async getProjectBrandConsciousness(projectId: string, explicitUserId?: string): Promise<BrandConsciousnessWithPrompt> {

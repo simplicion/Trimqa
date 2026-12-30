@@ -6,6 +6,7 @@
  * never overwritten. Soft deletes immediately reclaim R2 quota and return keys to purge from R2.
  */
 import crypto from 'node:crypto';
+import { getOrSetCacheJson, bumpNamespaceVersion, getNamespaceVersion, withAtomicUserTransaction } from '@workspace/db';
 import { getDb } from './publishing/http';
 import { SocialDomainError, notFound, requireUserId } from './tenant-scope';
 
@@ -122,25 +123,67 @@ export class StudioLibraryService {
     static async getStorageUsage(userId: string): Promise<LibraryStorageSummary> {
         requireUserId(userId);
         const db = getDb() as any;
-        const rows: any[] = await db.studioMediaAsset.findMany({
-            where: { userId, deletedAt: null },
-            select: { fileSizeBytes: true, rawSizeBytes: true, compressionStatus: true, r2Key: true, rawR2Key: true },
-        });
-        let usedBytes = 0;
-        let assetCount = 0;
-        for (const r of rows) {
-            if (!r.r2Key && !r.rawR2Key) continue;
-            assetCount += 1;
-            const size = Number(r.fileSizeBytes || 0);
-            const rawSize = Number(r.rawSizeBytes || 0);
-            usedBytes += size > 0 ? size : rawSize;
-        }
-        return {
-            quotaBytes: LIBRARY_QUOTA_BYTES,
-            usedBytes,
-            remainingBytes: Math.max(0, LIBRARY_QUOTA_BYTES - usedBytes),
-            assetCount,
-        };
+        const ver = await getNamespaceVersion(`lib:${userId}`);
+        return getOrSetCacheJson(
+            `lib:usage:v${ver}:${userId}`,
+            20,
+            async () => {
+                // Fast aggregate in Postgres instead of fetching all rows into JS memory
+                if (typeof db.studioMediaAsset?.aggregate === 'function') {
+                    const baseWhere = {
+                        userId,
+                        deletedAt: null,
+                        OR: [{ r2Key: { not: null } }, { rawR2Key: { not: null } }],
+                    };
+                    const [withCompressed, rawOnly] = await Promise.all([
+                        db.studioMediaAsset.aggregate({
+                            where: { ...baseWhere, fileSizeBytes: { gt: BigInt(0) } },
+                            _sum: { fileSizeBytes: true },
+                            _count: { id: true },
+                        }),
+                        db.studioMediaAsset.aggregate({
+                            where: { ...baseWhere, fileSizeBytes: { lte: BigInt(0) } },
+                            _sum: { rawSizeBytes: true },
+                            _count: { id: true },
+                        }),
+                    ]);
+                    const usedBytes =
+                        Number(withCompressed?._sum?.fileSizeBytes || 0) +
+                        Number(rawOnly?._sum?.rawSizeBytes || 0);
+                    const assetCount =
+                        Number(withCompressed?._count?.id || 0) +
+                        Number(rawOnly?._count?.id || 0);
+                    return {
+                        quotaBytes: LIBRARY_QUOTA_BYTES,
+                        usedBytes,
+                        remainingBytes: Math.max(0, LIBRARY_QUOTA_BYTES - usedBytes),
+                        assetCount,
+                    };
+                }
+
+                // Fallback for minimal mock DBs in unit tests
+                const rows: any[] = await db.studioMediaAsset.findMany({
+                    where: { userId, deletedAt: null },
+                    select: { fileSizeBytes: true, rawSizeBytes: true, compressionStatus: true, r2Key: true, rawR2Key: true },
+                });
+                let usedBytes = 0;
+                let assetCount = 0;
+                for (const r of rows) {
+                    if (!r.r2Key && !r.rawR2Key) continue;
+                    assetCount += 1;
+                    const size = Number(r.fileSizeBytes || 0);
+                    const rawSize = Number(r.rawSizeBytes || 0);
+                    usedBytes += size > 0 ? size : rawSize;
+                }
+                return {
+                    quotaBytes: LIBRARY_QUOTA_BYTES,
+                    usedBytes,
+                    remainingBytes: Math.max(0, LIBRARY_QUOTA_BYTES - usedBytes),
+                    assetCount,
+                };
+            },
+            { l1CapSec: 3 },
+        );
     }
 
     static async reserveCloudUpload(
@@ -178,101 +221,150 @@ export class StudioLibraryService {
         }
 
         const db = getDb() as any;
-        const foreign = await db.studioMediaAsset.findFirst({ where: { id: assetId, NOT: { userId } }, select: { id: true } });
-        if (foreign) throw new SocialDomainError('ID_CONFLICT', 409, 'Asset id belongs to another account.');
+        const result = await withAtomicUserTransaction(db, userId, async (txDb) => {
+            const foreign = await txDb.studioMediaAsset.findFirst({ where: { id: assetId, NOT: { userId } }, select: { id: true } });
+            if (foreign) throw new SocialDomainError('ID_CONFLICT', 409, 'Asset id belongs to another account.');
 
-        const existingOwn = await db.studioMediaAsset.findFirst({ where: { id: assetId, userId } });
-        const existingCounted = existingOwn && !existingOwn.deletedAt && (existingOwn.r2Key || existingOwn.rawR2Key)
-            ? Number(existingOwn.fileSizeBytes || existingOwn.rawSizeBytes || 0)
-            : 0;
-        const usage = await this.getStorageUsage(userId);
-        const projectedUsed = Math.max(0, usage.usedBytes - existingCounted) + sizeBytes;
-        if (projectedUsed > LIBRARY_QUOTA_BYTES) {
-            throw new SocialDomainError(
-                'STORAGE_QUOTA_EXCEEDED',
-                413,
-                '2 GB Library storage limit reached. Delete some files from your Library to upload more.',
-            );
-        }
+            const existingOwn = await txDb.studioMediaAsset.findFirst({ where: { id: assetId, userId } });
+            const existingCounted = existingOwn && !existingOwn.deletedAt && (existingOwn.r2Key || existingOwn.rawR2Key)
+                ? Number(existingOwn.fileSizeBytes || existingOwn.rawSizeBytes || 0)
+                : 0;
+            const usageRows: any[] = await txDb.studioMediaAsset.findMany({
+                where: { userId, deletedAt: null },
+                select: { fileSizeBytes: true, rawSizeBytes: true, r2Key: true, rawR2Key: true },
+            });
+            let liveUsed = 0;
+            let liveCount = 0;
+            for (const r of usageRows) {
+                if (!r.r2Key && !r.rawR2Key) continue;
+                liveCount += 1;
+                const s = Number(r.fileSizeBytes || 0);
+                liveUsed += s > 0 ? s : Number(r.rawSizeBytes || 0);
+            }
+            const projectedUsed = Math.max(0, liveUsed - existingCounted) + sizeBytes;
+            if (projectedUsed > LIBRARY_QUOTA_BYTES) {
+                throw new SocialDomainError(
+                    'STORAGE_QUOTA_EXCEEDED',
+                    413,
+                    '2 GB Library storage limit reached. Delete some files from your Library to upload more.',
+                );
+            }
 
-        const rawR2Key = `library-raw/${userId}/${assetId}/${safeFilename}`;
-        const mimeType = str(input.mimeType, 120) ?? 'application/octet-stream';
-        const displayName = str(input.name, 200) ?? safeFilename;
-        const deviceId = input.deviceId ? str(input.deviceId, 128) : null;
+            const rawR2Key = `library-raw/${userId}/${assetId}/${safeFilename}`;
+            const mimeType = str(input.mimeType, 120) ?? 'application/octet-stream';
+            const displayName = str(input.name, 200) ?? safeFilename;
+            const deviceId = input.deviceId ? str(input.deviceId, 128) : null;
 
-        const data = {
-            projectId,
-            folderId,
-            name: displayName,
-            type,
-            durationMs,
-            fileSizeBytes: BigInt(Math.round(sizeBytes)),
-            rawSizeBytes: BigInt(Math.round(sizeBytes)),
-            compressedSizeBytes: BigInt(0),
-            mimeType,
-            rawR2Key,
-            r2Key: null as string | null,
-            r2Url: null as string | null,
-            hlsMasterKey: null as string | null,
-            hlsMasterUrl: null as string | null,
-            thumbnailKey: null as string | null,
-            thumbnailUrl: null as string | null,
-            compressionStatus: 'uploading',
-            compressionError: null as string | null,
-            ...(deviceId ? { deviceId } : {}),
-            deletedAt: null,
-        };
+            const data = {
+                projectId,
+                folderId,
+                name: displayName,
+                type,
+                durationMs,
+                fileSizeBytes: BigInt(Math.round(sizeBytes)),
+                rawSizeBytes: BigInt(Math.round(sizeBytes)),
+                compressedSizeBytes: BigInt(0),
+                mimeType,
+                rawR2Key,
+                r2Key: null as string | null,
+                r2Url: null as string | null,
+                hlsMasterKey: null as string | null,
+                hlsMasterUrl: null as string | null,
+                thumbnailKey: null as string | null,
+                thumbnailUrl: null as string | null,
+                compressionStatus: 'uploading',
+                compressionError: null as string | null,
+                ...(deviceId ? { deviceId } : {}),
+                deletedAt: null,
+            };
 
-        const row = existingOwn
-            ? await db.studioMediaAsset.update({ where: { id: assetId }, data })
-            : await db.studioMediaAsset.create({ data: { id: assetId, userId, ...data } });
+            const row = existingOwn
+                ? await txDb.studioMediaAsset.update({ where: { id: assetId }, data })
+                : await txDb.studioMediaAsset.create({ data: { id: assetId, userId, ...data } });
 
-        return {
-            asset: plain(row),
-            rawR2Key,
-            safeFilename,
-            mimeType,
-            usage: {
-                quotaBytes: LIBRARY_QUOTA_BYTES,
-                usedBytes: projectedUsed,
-                remainingBytes: Math.max(0, LIBRARY_QUOTA_BYTES - projectedUsed),
-                assetCount: usage.assetCount + (existingOwn && !existingOwn.deletedAt ? 0 : 1),
-            },
-        };
+            return {
+                asset: plain(row),
+                rawR2Key,
+                safeFilename,
+                mimeType,
+                usage: {
+                    quotaBytes: LIBRARY_QUOTA_BYTES,
+                    usedBytes: projectedUsed,
+                    remainingBytes: Math.max(0, LIBRARY_QUOTA_BYTES - projectedUsed),
+                    assetCount: liveCount + (existingOwn && !existingOwn.deletedAt ? 0 : 1),
+                },
+            };
+        });
+        await bumpNamespaceVersion(`lib:${userId}`);
+        return result;
     }
 
     static async markCloudUploadComplete(
         userId: string,
-        input: { assetId: string; rawKey: string; publicUrl: string; sizeBytes?: number },
+        input: { assetId: string; rawKey: string; publicUrl: string; sizeBytes?: number; verifiedSizeBytes?: number },
     ) {
         requireUserId(userId);
         const assetId = id(input.assetId, 'assetId');
         const db = getDb() as any;
-        const existing = await db.studioMediaAsset.findFirst({ where: { id: assetId, userId } });
-        if (!existing) throw notFound('Library asset');
-        const expectedPrefix = `library-raw/${userId}/${assetId}/`;
-        if (!String(input.rawKey || '').startsWith(expectedPrefix) || String(input.rawKey).includes('..')) {
-            throw new SocialDomainError('FORBIDDEN', 403, 'Invalid raw storage key.');
-        }
+        const result = await withAtomicUserTransaction(db, userId, async (txDb) => {
+            const existing = await txDb.studioMediaAsset.findFirst({ where: { id: assetId, userId } });
+            if (!existing) throw notFound('Library asset');
+            const expectedPrefix = `library-raw/${userId}/${assetId}/`;
+            if (!String(input.rawKey || '').startsWith(expectedPrefix) || String(input.rawKey).includes('..')) {
+                throw new SocialDomainError('FORBIDDEN', 403, 'Invalid raw storage key.');
+            }
 
-        const size = int(input.sizeBytes ?? Number(existing.rawSizeBytes || existing.fileSizeBytes || 0));
-        // Tiny non-media text/doc assets (< 64 KB) don't benefit from worker re-encoding — mark ready right away
-        const skipCompress = existing.type === 'note' || (existing.type === 'document' && size < 65_536);
+            // Prefer authoritative R2 HeadObject byte count whenever provided
+            const size = int(
+                input.verifiedSizeBytes != null
+                    ? input.verifiedSizeBytes
+                    : (input.sizeBytes ?? Number(existing.rawSizeBytes || existing.fileSizeBytes || 0)),
+            );
+            if (size > MAX_SINGLE_LIBRARY_FILE_BYTES) {
+                throw new SocialDomainError('FILE_TOO_LARGE', 413, 'Uploaded file exceeds the 300 MB limit.');
+            }
 
-        const row = await db.studioMediaAsset.update({
-            where: { id: assetId },
-            data: {
-                rawR2Key: input.rawKey,
-                r2Key: skipCompress ? input.rawKey : null,
-                r2Url: skipCompress ? input.publicUrl : null,
-                rawSizeBytes: BigInt(size),
-                fileSizeBytes: BigInt(size),
-                compressionStatus: skipCompress ? 'ready' : 'media_queued',
-                compressionError: null,
-                deletedAt: null,
-            },
+            const existingCounted = existing && !existing.deletedAt && (existing.r2Key || existing.rawR2Key)
+                ? Number(existing.fileSizeBytes || existing.rawSizeBytes || 0)
+                : 0;
+            const usageRows: any[] = await txDb.studioMediaAsset.findMany({
+                where: { userId, deletedAt: null },
+                select: { fileSizeBytes: true, rawSizeBytes: true, r2Key: true, rawR2Key: true },
+            });
+            let liveUsed = 0;
+            for (const r of usageRows) {
+                if (!r.r2Key && !r.rawR2Key) continue;
+                const s = Number(r.fileSizeBytes || 0);
+                liveUsed += s > 0 ? s : Number(r.rawSizeBytes || 0);
+            }
+            if (Math.max(0, liveUsed - existingCounted) + size > LIBRARY_QUOTA_BYTES) {
+                throw new SocialDomainError(
+                    'STORAGE_QUOTA_EXCEEDED',
+                    413,
+                    'Actual uploaded file size exceeds your 2 GB Library storage quota.',
+                );
+            }
+
+            // Tiny non-media text/doc assets (< 64 KB) don't benefit from worker re-encoding — mark ready right away
+            const skipCompress = existing.type === 'note' || (existing.type === 'document' && size < 65_536);
+
+            const row = await txDb.studioMediaAsset.update({
+                where: { id: assetId },
+                data: {
+                    rawR2Key: input.rawKey,
+                    r2Key: skipCompress ? input.rawKey : null,
+                    r2Url: skipCompress ? input.publicUrl : null,
+                    rawSizeBytes: BigInt(size),
+                    fileSizeBytes: BigInt(size),
+                    compressionStatus: skipCompress ? 'ready' : 'media_queued',
+                    compressionError: null,
+                    deletedAt: null,
+                },
+            });
+            return plain(row);
         });
-        return { asset: plain(row), usage: await this.getStorageUsage(userId) };
+        await bumpNamespaceVersion(`lib:${userId}`);
+        return { asset: result, usage: await this.getStorageUsage(userId) };
     }
 
     static async abortCloudUpload(userId: string, assetIdInput: string) {
@@ -770,8 +862,8 @@ export class StudioLibraryService {
             else await db.studioMediaFolder.create({ data: { ...f, userId, projectId } });
         }
         for (const i of itemRows) {
-            const existing = await db.studioMediaAsset.findFirst({ where: { id: i.id, userId }, select: { id: true, r2Key: true, r2Url: true, fileSizeBytes: true, durationMs: true, compressionStatus: true } });
-            const hasCloudFile = Boolean(existing?.r2Key);
+            const existing = await db.studioMediaAsset.findFirst({ where: { id: i.id, userId }, select: { id: true, r2Key: true, rawR2Key: true, r2Url: true, fileSizeBytes: true, durationMs: true, compressionStatus: true } });
+            const hasCloudFile = Boolean(existing?.r2Key || existing?.rawR2Key);
             const data = {
                 ...i,
                 // Preserve server-tracked compressed byte size & duration once cloud-backed

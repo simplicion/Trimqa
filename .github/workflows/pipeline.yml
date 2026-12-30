@@ -60,6 +60,7 @@ jobs:
       ci: ${{ steps.detect.outputs.ci }}
       backend: ${{ steps.detect.outputs.backend }}
       render_worker: ${{ steps.detect.outputs.render_worker }}
+      render_worker_sandbox: ${{ steps.detect.outputs.render_worker_sandbox }}
       marketing: ${{ steps.detect.outputs.marketing }}
       android: ${{ steps.detect.outputs.android }}
       director: ${{ steps.detect.outputs.director }}
@@ -82,6 +83,7 @@ jobs:
           CI=false
           BACKEND=false
           WORKER=false
+          WORKER_SANDBOX=false
           MARKETING=false
           ANDROID=false
           DIRECTOR=false
@@ -97,11 +99,11 @@ jobs:
           elif [ "$EVENT" = "workflow_dispatch" ] && [ "$TARGET" != "auto" ]; then
             case "$TARGET" in
               all)
-                CI=true; BACKEND=true; WORKER=true; MARKETING=true; ANDROID=true ;;
+                CI=true; BACKEND=true; WORKER=true; WORKER_SANDBOX=true; MARKETING=true; ANDROID=true ;;
               backend)
                 CI=true; BACKEND=true ;;
               render_worker)
-                CI=true; WORKER=true ;;
+                CI=true; WORKER=true; WORKER_SANDBOX=true ;;
               marketing)
                 MARKETING=true ;;
               android)
@@ -126,7 +128,7 @@ jobs:
             fi
 
             if [ "$FILES" = "ALL" ]; then
-              CI=true; BACKEND=true; WORKER=true; MARKETING=true; ANDROID=true; DIRECTOR=true
+              CI=true; BACKEND=true; WORKER=true; WORKER_SANDBOX=true; MARKETING=true; ANDROID=true; DIRECTOR=true
             else
               echo "Changed files:"
               echo "$FILES"
@@ -138,6 +140,9 @@ jobs:
               fi
               if echo "$FILES" | grep -qE '^(services/render-worker/|packages/video-contracts/|apps/backend/src/api/v1/video-agent/video-agent-skills-catalog\.ts|\.github/workflows/pipeline\.yml)'; then
                 WORKER=true
+              fi
+              if echo "$FILES" | grep -qE '^(services/render-worker/sandbox/|services/render-worker/scripts/bootstrap-worker\.sh)'; then
+                WORKER_SANDBOX=true
               fi
               if echo "$FILES" | grep -qE '^(apps/marketing/|\.github/workflows/pipeline\.yml)'; then
                 MARKETING=true
@@ -159,6 +164,7 @@ jobs:
             echo "ci=$CI"
             echo "backend=$BACKEND"
             echo "render_worker=$WORKER"
+            echo "render_worker_sandbox=$WORKER_SANDBOX"
             echo "marketing=$MARKETING"
             echo "android=$ANDROID"
             echo "director=$DIRECTOR"
@@ -452,7 +458,7 @@ jobs:
       (needs.ci.result == 'success' || needs.ci.result == 'skipped') &&
       ((github.event_name == 'push' && github.ref == 'refs/heads/production') || github.event_name == 'workflow_dispatch')
     runs-on: ubuntu-latest
-    timeout-minutes: 50
+    timeout-minutes: 60
 
     steps:
       - name: Deploy & Build Sandbox via SSH
@@ -463,6 +469,7 @@ jobs:
           GH_PULL_TOKEN: ${{ github.token }}
           VIDEO_AGENT_VAULT_KEY: ${{ secrets.VIDEO_AGENT_VAULT_KEY }}
           RENDER_WORKER_SECRET: ${{ secrets.RENDER_WORKER_SECRET }}
+          SKIP_SANDBOX_BUILD: ${{ needs.changes.outputs.render_worker_sandbox != 'true' && '1' || '0' }}
         run: |
           if [ -z "$HOST" ] || [ -z "$SSH_PRIVATE_KEY" ]; then
             echo "::error::Missing RENDER_WORKER_HOST or RENDER_WORKER_SSH_KEY/EC2_SSH_KEY repository secret."
@@ -480,6 +487,7 @@ jobs:
             printf "export VAULT_B64=%q\n" "$VAULT_B64"
             printf "export WORKER_SEC_B64=%q\n" "$WORKER_SEC_B64"
             printf "export GH_AUTH_B64=%q\n" "$GH_AUTH_B64"
+            printf "export SKIP_SANDBOX_BUILD=%q\n" "$SKIP_SANDBOX_BUILD"
             cat << 'EOF'
             set -e
             set +x
@@ -505,9 +513,9 @@ jobs:
             unset VAULT_B64 WORKER_SEC_B64
             chmod 600 apps/backend/.env
 
-            SKIP_GIT_SYNC=1 bash services/render-worker/scripts/bootstrap-worker.sh
+            SKIP_GIT_SYNC=1 SKIP_SANDBOX_BUILD="${SKIP_SANDBOX_BUILD:-0}" bash services/render-worker/scripts/bootstrap-worker.sh
           EOF
-          } | ssh -o StrictHostKeyChecking=no -o ConnectTimeout=20 -i ~/.ssh/worker_key "$USER@$HOST" "bash -l -s"
+          } | ssh -o StrictHostKeyChecking=no -o ConnectTimeout=20 -o ServerAliveInterval=30 -o ServerAliveCountMax=20 -i ~/.ssh/worker_key "$USER@$HOST" "bash -l -s"
 
   # ---------------------------------------------------------------------------
   # 6. Verify SEO & Deploy Marketing Site to Cloudflare Workers

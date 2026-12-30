@@ -43,25 +43,54 @@ pnpm db:generate
 (cd services/render-worker && npm install --no-audit --no-fund)
 
 echo "=== [4/5] Preserving Docker layer cache, checking disk & building sandbox image (trimqa/render-sandbox:latest) ==="
+SANDBOX_IMAGE="${RENDER_SANDBOX_IMAGE:-trimqa/render-sandbox:latest}"
+SANDBOX_REPO="${SANDBOX_IMAGE%:*}"
+STAGING_IMAGE="${SANDBOX_REPO}:staging"
+SKIP_SANDBOX_BUILD="${SKIP_SANDBOX_BUILD:-0}"
+
 sudo apt-get clean || true
 sudo journalctl --vacuum-size=50M || true
-sudo rm -rf /var/lib/apt/lists/* /tmp/trimqa-render-* /tmp/trimqa-auth-* || true
+sudo rm -rf /var/lib/apt/lists/* || true
+sudo find /tmp -maxdepth 1 \( -name 'trimqa-render-*' -o -name 'trimqa-auth-*' \) -mmin +240 -exec rm -rf {} + 2>/dev/null || true
 sudo docker container prune -f || true
-AVAIL_GB=$(df -BG --output=avail / | tail -1 | tr -dc '0-9' || echo 20)
-if [ "${AVAIL_GB:-20}" -lt 6 ]; then
-  echo "Low disk (${AVAIL_GB}G free) — pruning unused Docker images before build..."
-  sudo docker image prune -af || true
-  sudo docker builder prune -af || true
+
+IMAGE_EXISTS=0
+if sudo docker image inspect "${SANDBOX_IMAGE}" >/dev/null 2>&1; then
+  IMAGE_EXISTS=1
 fi
-df -h /
 
-# Use classic builder (DOCKER_BUILDKIT=0) while keeping cached base layers for fast incremental rebuilds.
-sudo env DOCKER_BUILDKIT=0 docker build -t trimqa/render-sandbox:latest \
-  -f services/render-worker/sandbox/Dockerfile.sandbox \
-  services/render-worker/sandbox
+if [ "${SKIP_SANDBOX_BUILD}" = "1" ] && [ "${IMAGE_EXISTS}" = "1" ]; then
+  echo "Skipping Docker build (SKIP_SANDBOX_BUILD=1 and ${SANDBOX_IMAGE} already present)."
+  sudo docker image prune -f || true
+else
+  if [ "${SKIP_SANDBOX_BUILD}" = "1" ] && [ "${IMAGE_EXISTS}" = "0" ]; then
+    echo "SKIP_SANDBOX_BUILD=1 requested, but ${SANDBOX_IMAGE} is missing — building now."
+  fi
 
-sudo docker container prune -f || true
-sudo docker image prune -f || true
+  sudo docker image prune -f || true
+  sudo docker builder prune -f || true
+  AVAIL_GB=$(df -BG --output=avail / | tail -1 | tr -dc '0-9' || echo 20)
+  if [ "${AVAIL_GB:-20}" -lt 4 ]; then
+    echo "Critical low disk (${AVAIL_GB}G free) — pruning unused Docker images before build..."
+    sudo docker image prune -af || true
+    sudo docker builder prune -af || true
+  fi
+  df -h /
+
+  # Build into :staging with classic builder cache, verify core tools, then promote atomically to :latest.
+  # Live :latest remains intact if a build is interrupted.
+  sudo env DOCKER_BUILDKIT=0 docker build -t "${STAGING_IMAGE}" \
+    -f services/render-worker/sandbox/Dockerfile.sandbox \
+    services/render-worker/sandbox
+
+  sudo docker run --rm --entrypoint /bin/sh "${STAGING_IMAGE}" -c \
+    "node --version && ffmpeg -version >/dev/null && test -x /usr/local/bin/run-job.sh && test -x /usr/local/bin/tts-generate && test -x /usr/local/bin/render-final && test -f /opt/video-tools/CAPABILITIES.json"
+
+  sudo docker tag "${STAGING_IMAGE}" "${SANDBOX_IMAGE}"
+  sudo docker rmi "${STAGING_IMAGE}" || true
+  sudo docker container prune -f || true
+  sudo docker image prune -f || true
+fi
 df -h /
 
 echo "=== [5/5] Starting render-worker via PM2 ==="

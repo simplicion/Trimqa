@@ -1,8 +1,9 @@
 import { execFile } from 'child_process';
 import os from 'os';
 import Redis from 'ioredis';
+import { Worker } from 'bullmq';
 import { PrismaClient } from '../../../packages/db-social-studio/generated/client';
-import { SandboxRenderError, runIsolatedRenderJob } from './sandbox-runner';
+import { SandboxRenderError, runIsolatedRenderJob, setWorkerPrismaClient } from './sandbox-runner';
 import { checkWorkerResources, reportWorkerHeartbeat } from './health-check';
 import { startAuthSessionWorker } from './auth-sessions';
 import { startCharacterGenerationWorker } from './character-generator';
@@ -11,8 +12,25 @@ import { startLibraryCompressionWorker } from './library-compressor';
 import { parseWorkerQuotaError } from './quota-parser';
 import { getProviderDisplayName, providerPriorityRank } from './adapters/types';
 
-const prisma = new PrismaClient() as any;
+function boundedWorkerDbUrl(): string | undefined {
+    const raw = process.env.DATABASE_URL?.trim();
+    if (!raw) return undefined;
+    try {
+        const u = new URL(raw);
+        if (!u.searchParams.has('connection_limit')) u.searchParams.set('connection_limit', '6');
+        if (!u.searchParams.has('pool_timeout')) u.searchParams.set('pool_timeout', '15');
+        return u.toString();
+    } catch {
+        return raw;
+    }
+}
+
+const workerDbUrl = boundedWorkerDbUrl();
+const prisma = new PrismaClient(workerDbUrl ? { datasources: { db: { url: workerDbUrl } } } : undefined) as any;
+setWorkerPrismaClient(prisma);
+const WORKER_ID = process.env.RENDER_WORKER_ID || `${os.hostname()}-${process.pid}`;
 const RENDER_QUEUE_KEY = 'trimqa:video_agent:render_queue';
+const RENDER_BULLMQ_NAME = 'trimqa-video-agent-render';
 const DEFAULT_CONCURRENCY = os.cpus().length >= 4 && os.totalmem() >= 6_500_000_000 ? 2 : 1;
 const MAX_CONCURRENCY = Math.max(1, Number(process.env.MAX_CONCURRENT_RENDERS || DEFAULT_CONCURRENCY));
 const MAX_ACTIVE_PER_USER = Math.max(1, Number(process.env.MAX_ACTIVE_RENDERS_PER_USER || 2));
@@ -20,6 +38,7 @@ const MAX_ACTIVE_PER_PROJECT = 1;
 const POLL_INTERVAL_MS = Math.max(1000, Number(process.env.RENDER_POLL_INTERVAL_MS || 3000));
 const ORPHAN_CHECK_INTERVAL_MS = 60_000;
 const ORPHAN_ACTIVE_GRACE_MS = 90_000;
+const WORKER_LEASE_STALE_MS = 180_000;
 const RUNNING_STATUSES = ['PREPARING_SANDBOX', 'PLANNING', 'GENERATING_SCENES', 'RENDERING', 'UPLOADING'];
 
 let activeJobs = 0;
@@ -270,17 +289,11 @@ export async function tryFailoverProjectJobOnQuota(
 
 export async function claimNextEligibleJob(
     db: any,
-    opts: { maxActivePerUser?: number; now?: Date } = {}
+    opts: { maxActivePerUser?: number; now?: Date; workerId?: string } = {}
 ): Promise<any | null> {
     const now = opts.now ?? new Date();
     const maxPerUser = opts.maxActivePerUser ?? MAX_ACTIVE_PER_USER;
-
-    const candidates: any[] = await db.videoRenderJob.findMany({
-        where: { status: 'QUEUED' },
-        orderBy: [{ queuedAt: 'asc' }, { id: 'asc' }],
-        take: 50,
-    });
-    if (!candidates || candidates.length === 0) return null;
+    const workerId = opts.workerId || WORKER_ID;
 
     // Count actively rendering jobs strictly per project (max 1 active build per project)
     // AND per user so multiple projects can progress while a single project stays strictly FIFO.
@@ -295,6 +308,42 @@ export async function claimNextEligibleJob(
         const pKey = projectScopeKey(r.userId, r.projectId);
         activeByProject.set(pKey, (activeByProject.get(pKey) || 0) + 1);
     }
+
+    // Fair round-robin selection across ALL 1,000+ queued jobs in Postgres (eliminates take: 50 starvation)
+    let candidates: any[] = [];
+    if (typeof db.$queryRawUnsafe === 'function') {
+        try {
+            candidates = await db.$queryRawUnsafe(
+                `
+                WITH ranked AS (
+                    SELECT j.*,
+                           ROW_NUMBER() OVER (
+                               PARTITION BY j."userId", COALESCE(j."projectId", '')
+                               ORDER BY j."queuedAt" ASC, j.id ASC
+                           ) AS project_rank
+                    FROM "video_render_jobs" j
+                    WHERE j.status = 'QUEUED'
+                )
+                SELECT *
+                FROM ranked
+                WHERE project_rank = 1
+                ORDER BY "queuedAt" ASC, id ASC
+                LIMIT 100
+                `
+            );
+        } catch {
+            candidates = [];
+        }
+    }
+
+    if (!candidates || candidates.length === 0) {
+        candidates = await db.videoRenderJob.findMany({
+            where: { status: 'QUEUED' },
+            orderBy: [{ queuedAt: 'asc' }, { id: 'asc' }],
+            take: 500,
+        });
+    }
+    if (!candidates || candidates.length === 0) return null;
 
     for (const candidate of candidates) {
         const pKey = projectScopeKey(candidate.userId, candidate.projectId);
@@ -319,7 +368,6 @@ export async function claimNextEligibleJob(
                 now,
             });
             if (!switched.switched) {
-                // No available fallback in this project right now: mark FAILED cleanly so it doesn't block queued jobs from other providers
                 await db.videoRenderJob.updateMany({
                     where: { id: candidate.id, status: 'QUEUED' },
                     data: {
@@ -334,17 +382,18 @@ export async function claimNextEligibleJob(
                 });
                 continue;
             }
-            // Reload updated candidate so claim runs with fallback provider/account
             const updatedCandidate = await db.videoRenderJob.findUnique({ where: { id: candidate.id } }).catch(() => null);
             if (!updatedCandidate || updatedCandidate.status !== 'QUEUED') continue;
             Object.assign(candidate, updatedCandidate);
         }
 
-        // Atomic claim so concurrent ticks/workers never double-claim
+        // Atomic claim with worker lease identity so multi-worker nodes never double-claim or overwrite each other
         const claimed = await db.videoRenderJob.updateMany({
             where: { id: candidate.id, status: 'QUEUED' },
             data: {
                 status: 'PREPARING_SANDBOX',
+                workerId,
+                workerHeartbeatAt: now,
                 startedAt: now,
                 attemptCount: { increment: 1 },
                 progressPercent: Math.max(5, Number(candidate.progressPercent || 0)),
@@ -375,6 +424,9 @@ async function processJob(job: any): Promise<void> {
     activeJobs++;
     activeJobIds.add(String(job.id));
     const jobStartMs = Date.now();
+    const leaseTimer = setInterval(() => {
+        void safeUpdateJob(job.id, { workerId: WORKER_ID, workerHeartbeatAt: new Date() }).catch(() => {});
+    }, 30_000);
     try {
         const account = await prisma.userVideoAgentAccount.findUnique({ where: { id: job.agentAccountId } });
         if (!account || account.status !== 'CONNECTED') {
@@ -586,6 +638,7 @@ async function processJob(job: any): Promise<void> {
             await notifyBackend(job.id);
         }
     } finally {
+        clearInterval(leaseTimer);
         activeJobIds.delete(String(job.id));
         activeJobs--;
         scheduleTickRef?.();
@@ -595,22 +648,39 @@ async function processJob(job: any): Promise<void> {
 export async function recoverOrphanedJobsWithDeps(
     db: any,
     listRunningContainers: () => Promise<Set<string>>,
-    options: { graceMs?: number; now?: Date; inFlightIds?: Set<string>; onRecovered?: () => void } = {}
+    options: {
+        graceMs?: number;
+        now?: Date;
+        inFlightIds?: Set<string>;
+        workerId?: string;
+        leaseStaleMs?: number;
+        onRecovered?: () => void;
+    } = {}
 ): Promise<number> {
     const now = options.now ?? new Date();
     const graceMs = options.graceMs ?? 0;
     const inFlightIds = options.inFlightIds ?? new Set<string>();
+    const currentWorkerId = options.workerId || WORKER_ID;
+    const leaseStaleMs = options.leaseStaleMs ?? WORKER_LEASE_STALE_MS;
     const runningDescriptors = await listRunningContainers();
 
     const stuck = await db.videoRenderJob.findMany({
         where: {
             status: { in: RUNNING_STATUSES },
         },
-        select: { id: true, status: true, startedAt: true },
+        select: { id: true, status: true, startedAt: true, workerId: true, workerHeartbeatAt: true },
     });
     let recovered = 0;
     for (const j of stuck) {
         if (isContainerRunningForJob(String(j.id), runningDescriptors, inFlightIds)) continue;
+        // Multi-worker safety: never kill another live worker's active render while its lease heartbeat is fresh
+        const jobOwner = j.workerId ? String(j.workerId) : null;
+        if (jobOwner && jobOwner !== currentWorkerId) {
+            const hbMs = j.workerHeartbeatAt ? new Date(j.workerHeartbeatAt).getTime() : 0;
+            if (hbMs > 0 && now.getTime() - hbMs < leaseStaleMs) {
+                continue;
+            }
+        }
         if (graceMs > 0 && j.startedAt && now.getTime() - new Date(j.startedAt).getTime() < graceMs) {
             continue;
         }
@@ -671,23 +741,36 @@ async function recoverOrphanedJobs(graceMs = 0): Promise<void> {
 }
 
 async function main() {
-    console.log(`[render-worker] Starting (maxConcurrency=${MAX_CONCURRENCY}, maxActivePerProject=${MAX_ACTIVE_PER_PROJECT})...`);
+    console.log(`[render-worker:${WORKER_ID}] Starting (maxConcurrency=${MAX_CONCURRENCY}, maxActivePerProject=${MAX_ACTIVE_PER_PROJECT})...`);
     await recoverOrphanedJobs(0);
-    const redisUrl = process.env.REDIS_URL;
+    const redisUrl = process.env.REDIS_URL?.trim();
     let redisSub: Redis | null = null;
-    if (redisUrl && !redisUrl.includes('127.0.0.1') && !redisUrl.includes('localhost')) {
+    let bullWorker: Worker | null = null;
+    if (redisUrl) {
         try {
             redisSub = new Redis(redisUrl, {
                 maxRetriesPerRequest: null,
                 lazyConnect: true,
-                retryStrategy: (times) => (times > 2 ? null : 1000),
+                retryStrategy: (times) => (times > 3 ? 5000 : 1000),
             });
             redisSub.on('error', () => {});
             await redisSub.connect();
-            redisPubClient = redisSub.duplicate({ lazyConnect: true, retryStrategy: (t) => (t > 2 ? null : 1000) });
+            redisPubClient = redisSub.duplicate({ lazyConnect: true, retryStrategy: (t) => (t > 3 ? 5000 : 1000) });
             redisPubClient.on('error', () => {});
             await redisPubClient.connect().catch(() => {});
-            console.log('[render-worker] Connected to Redis queue.');
+
+            bullWorker = new Worker(
+                RENDER_BULLMQ_NAME,
+                async () => {
+                    scheduleTickRef?.();
+                },
+                {
+                    connection: redisSub.duplicate({ maxRetriesPerRequest: null, enableReadyCheck: false }),
+                    concurrency: MAX_CONCURRENCY,
+                },
+            );
+            bullWorker.on('error', () => {});
+            console.log('[render-worker] Connected to Redis + BullMQ queue.');
         } catch {
             redisSub?.disconnect();
             redisSub = null;
@@ -718,7 +801,8 @@ async function main() {
         });
     };
 
-    const interval = setInterval(() => void tick(), POLL_INTERVAL_MS);
+    const effectivePollMs = redisSub ? Math.max(POLL_INTERVAL_MS, 6000) : POLL_INTERVAL_MS;
+    const interval = setInterval(() => void tick(), effectivePollMs);
     const orphanInterval = setInterval(() => void recoverOrphanedJobs(ORPHAN_ACTIVE_GRACE_MS), ORPHAN_CHECK_INTERVAL_MS);
     void tick();
     const authInterval = startAuthSessionWorker(prisma);
@@ -745,7 +829,9 @@ async function main() {
     const healthInterval = setInterval(() => void runHealthCheck(), 60_000);
 
     const shutdown = async () => {
+        if (shuttingDown) return;
         shuttingDown = true;
+        console.log(`[render-worker:${WORKER_ID}] Graceful drain started (activeJobs=${activeJobs})...`);
         clearInterval(interval);
         clearInterval(orphanInterval);
         clearInterval(authInterval);
@@ -753,6 +839,16 @@ async function main() {
         clearInterval(carouselInterval);
         if (libraryCompInterval) clearInterval(libraryCompInterval);
         clearInterval(healthInterval);
+
+        const drainMaxMs = Math.max(5000, Number(process.env.RENDER_SHUTDOWN_DRAIN_MS || 45_000));
+        const deadline = Date.now() + drainMaxMs;
+        while (activeJobs > 0 && Date.now() < deadline) {
+            await new Promise((r) => setTimeout(r, 500));
+        }
+
+        if (bullWorker) {
+            await bullWorker.close().catch(() => {});
+        }
         if (redisPubClient) {
             await redisPubClient.quit().catch(() => {});
         }
@@ -766,10 +862,14 @@ async function main() {
     process.on('SIGTERM', () => void shutdown());
     process.on('SIGINT', () => void shutdown());
 
-    // Optional Redis wakeup loop for lower latency than polling
+    // Optional Redis wakeup loop for lower latency than polling (only pops when worker has spare capacity)
     if (redisSub) {
         while (!shuttingDown) {
             try {
+                if (activeJobs >= MAX_CONCURRENCY) {
+                    await new Promise((r) => setTimeout(r, 500));
+                    continue;
+                }
                 await redisSub.blpop(RENDER_QUEUE_KEY, 5);
                 void tick();
             } catch {

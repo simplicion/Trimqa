@@ -1,6 +1,15 @@
 import crypto from 'crypto';
-import { prisma } from '@workspace/db';
-import { resolveCanonicalUser } from '../../../../services/identity/canonical-user';
+import {
+    prisma,
+    bumpNamespaceVersion,
+    cacheGetRaw,
+    cacheSetRaw,
+    getNamespaceVersion,
+    getOrSetCacheJson,
+    hasStubbedPrismaDelegates,
+    withAtomicUserTransaction,
+} from '@workspace/db';
+import { invalidateCanonicalUserCache, resolveCanonicalUser } from '../../../../services/identity/canonical-user';
 import { NotificationService } from '../../../../services/notifications/notification.service';
 import {
     BASE_INCLUDED_PROJECTS,
@@ -90,17 +99,55 @@ function formatRemainingDuration(msRemaining: number): string {
     return `${Math.max(1, seconds)}s left`;
 }
 
-const userBillingLocks = new Map<string, Promise<unknown>>();
-async function withUserBillingLock<T>(key: string, fn: () => Promise<T>): Promise<T> {
-    const prev = userBillingLocks.get(key) ?? Promise.resolve();
-    const run = prev.catch(() => undefined).then(fn);
-    const tracked = run.catch(() => undefined).finally(() => {
-        if (userBillingLocks.get(key) === tracked) {
-            userBillingLocks.delete(key);
+function hasRealSettledLedger(txDb: any): boolean {
+    if (!txDb?.billingSettledSession || typeof txDb.billingSettledSession.create !== 'function') return false;
+    // When unit tests stub prisma.user/project in-memory without stubbing billingSettledSession,
+    // avoid hitting unreachable external RDS via the unstubbed delegate.
+    if (hasStubbedPrismaDelegates(txDb) && !('_modelName' in txDb.billingSettledSession) && Object.getPrototypeOf(txDb.billingSettledSession) !== Object.prototype) {
+        return false;
+    }
+    return true;
+}
+
+async function isSessionAlreadySettled(txDb: any, sessionId?: string): Promise<boolean> {
+    if (!sessionId) return false;
+    const redisHit = await cacheGetRaw(`bill:settled:v1:${sessionId}`);
+    if (redisHit === '1') return true;
+    if (hasRealSettledLedger(txDb)) {
+        const existing = await txDb.billingSettledSession.findUnique({ where: { sessionId }, select: { id: true } }).catch(() => null);
+        if (existing) {
+            await cacheSetRaw(`bill:settled:v1:${sessionId}`, '1', 365 * 24 * 3600, 60);
+            return true;
         }
-    });
-    userBillingLocks.set(key, tracked);
-    return run;
+    }
+    return false;
+}
+
+async function recordSettledSession(
+    txDb: any,
+    params: { sessionId?: string; userId: string; checkoutKind: string; amountInr: number; metadata?: any },
+): Promise<'recorded' | 'duplicate'> {
+    if (!params.sessionId) return 'recorded';
+    if (hasRealSettledLedger(txDb)) {
+        try {
+            await txDb.billingSettledSession.create({
+                data: {
+                    sessionId: params.sessionId,
+                    userId: params.userId,
+                    checkoutKind: params.checkoutKind,
+                    amountInr: Math.max(0, Math.round(Number(params.amountInr || 0))),
+                    metadata: params.metadata || {},
+                },
+            });
+        } catch (err: any) {
+            if (err?.code === 'P2002') {
+                await cacheSetRaw(`bill:settled:v1:${params.sessionId}`, '1', 365 * 24 * 3600, 60);
+                return 'duplicate';
+            }
+        }
+    }
+    await cacheSetRaw(`bill:settled:v1:${params.sessionId}`, '1', 365 * 24 * 3600, 60);
+    return 'recorded';
 }
 
 export class SocialBillingService {
@@ -208,53 +255,106 @@ export class SocialBillingService {
     }
 
     static async checkAccess(userId: string, userEmail?: string): Promise<SocialBillingStatus> {
-        return this.getBillingStatus(userId, userEmail);
+        return this.getBillingStatus(userId, userEmail, { skipPendingVerify: true });
     }
 
-    static async getBillingStatus(userId: string, userEmail?: string): Promise<SocialBillingStatus> {
-        let user = await this.resolveUser(userId, userEmail);
-        let metadata = parseBillingMetadata(user?.billingMetadata);
-        let pass = metadata.creatorPass;
-        const now = Date.now();
+    static async getBillingStatus(
+        userId: string,
+        userEmail?: string,
+        opts?: { skipPendingVerify?: boolean },
+    ): Promise<SocialBillingStatus> {
+        const resolveKey = String(userId || userEmail || 'creator_user').trim();
+        const ver = await getNamespaceVersion(`billing:${resolveKey}`);
+        const skipPending = Boolean(opts?.skipPendingVerify);
 
-        const hasActiveStoredPass = Boolean(pass?.expiresAt && new Date(pass.expiresAt).getTime() > now);
-        const activatedBaseIds = new Set<string>(
-            Array.isArray(pass?.activatedSessionIds) ? pass.activatedSessionIds : []
-        );
-        const activatedExtraIds = new Set<string>(
-            Array.isArray(metadata.activatedExtraSessionIds) ? metadata.activatedExtraSessionIds : []
-        );
-        const pendingSessions: Array<any> = Array.isArray(metadata.pendingCheckoutSessions)
-            ? metadata.pendingCheckoutSessions
-            : [];
-        if (pendingSessions.length > 0) {
-            const cutoff = now - 24 * 60 * 60 * 1000;
-            const recentPending = pendingSessions
-                .filter((s) => {
-                    if (!s?.sessionId) return false;
-                    if (s.createdAt && new Date(s.createdAt).getTime() <= cutoff) return false;
-                    const kind = s.checkoutKind || 'base';
-                    if (kind === 'base' && (hasActiveStoredPass || activatedBaseIds.has(s.sessionId))) return false;
-                    if (kind !== 'base' && activatedExtraIds.has(s.sessionId)) return false;
-                    return true;
-                })
-                .slice(-5)
-                .reverse();
-            for (const pending of recentPending) {
-                try {
-                    const verified = await this.verifyCheckoutSession(
-                        pending.sessionId,
-                        pending.userId || user.id,
-                        userEmail || user.email
-                    );
-                    if (verified.settled) {
-                        user = await this.resolveUser(user.id, userEmail || user.email);
-                        metadata = parseBillingMetadata(user?.billingMetadata);
-                        pass = metadata.creatorPass;
-                    }
-                } catch (_) {}
+        const refreshTiming = (status: SocialBillingStatus): SocialBillingStatus => {
+            const now = Date.now();
+            const targetIso = status.trialEndDate || status.subscriptionEndDate;
+            if (!targetIso) return { ...status, serverNow: new Date(now).toISOString() };
+            const endMs = new Date(targetIso).getTime();
+            if (!Number.isFinite(endMs) || endMs <= now) {
+                return status;
             }
-        }
+            const msRemaining = endMs - now;
+            const remainingLabel = formatRemainingDuration(msRemaining);
+            const hoursRemaining = Math.max(0, Math.floor(msRemaining / (1000 * 60 * 60)));
+            return {
+                ...status,
+                serverNow: new Date(now).toISOString(),
+                remainingLabel,
+                hoursRemaining,
+                ...(status.isTrial
+                    ? {
+                          trialSecondsRemaining: Math.max(0, Math.floor(msRemaining / 1000)),
+                          trialDaysRemaining: Math.max(1, Math.ceil(msRemaining / (1000 * 60 * 60 * 24))),
+                      }
+                    : {}),
+            };
+        };
+
+        const cacheKey = `billing:status:v${ver}:${resolveKey}:${skipPending ? 'fast' : 'full'}`;
+        const computed = await getOrSetCacheJson<SocialBillingStatus>(
+            cacheKey,
+            skipPending ? 30 : 15,
+            async () => {
+                let user = await this.resolveUser(userId, userEmail);
+                let metadata = parseBillingMetadata(user?.billingMetadata);
+                let pass = metadata.creatorPass;
+                const now = Date.now();
+
+                const hasActiveStoredPass = Boolean(pass?.expiresAt && new Date(pass.expiresAt).getTime() > now);
+                const activatedBaseIds = new Set<string>(
+                    Array.isArray(pass?.activatedSessionIds) ? pass.activatedSessionIds : []
+                );
+                const activatedExtraIds = new Set<string>(
+                    Array.isArray(metadata.activatedExtraSessionIds) ? metadata.activatedExtraSessionIds : []
+                );
+                const pendingSessions: Array<any> = !skipPending && Array.isArray(metadata.pendingCheckoutSessions)
+                    ? metadata.pendingCheckoutSessions
+                    : [];
+                if (pendingSessions.length > 0) {
+                    const cutoff = now - 24 * 60 * 60 * 1000;
+                    const recentPending = pendingSessions
+                        .filter((s) => {
+                            if (!s?.sessionId) return false;
+                            if (s.createdAt && new Date(s.createdAt).getTime() <= cutoff) return false;
+                            const kind = s.checkoutKind || 'base';
+                            if (kind === 'base' && (hasActiveStoredPass || activatedBaseIds.has(s.sessionId))) return false;
+                            if (kind !== 'base' && activatedExtraIds.has(s.sessionId)) return false;
+                            return true;
+                        })
+                        .slice(-5)
+                        .reverse();
+                    for (const pending of recentPending) {
+                        try {
+                            const verified = await this.verifyCheckoutSession(
+                                pending.sessionId,
+                                pending.userId || user.id,
+                                userEmail || user.email
+                            );
+                            if (verified.settled) {
+                                user = await this.resolveUser(user.id, userEmail || user.email);
+                                metadata = parseBillingMetadata(user?.billingMetadata);
+                                pass = metadata.creatorPass;
+                            }
+                        } catch (_) {}
+                    }
+                }
+
+                return this.computeBillingStatusForUser(user, metadata, pass, now);
+            },
+            { l1CapSec: 5 },
+        );
+
+        return refreshTiming(computed);
+    }
+
+    private static async computeBillingStatusForUser(
+        user: any,
+        metadata: any,
+        pass: any,
+        now: number,
+    ): Promise<SocialBillingStatus> {
 
         const userProjects = await this.loadUserProjects(user.id);
         const projectBillingFields = await this.buildProjectBillingFields(user, userProjects, now);
@@ -458,10 +558,12 @@ export class SocialBillingService {
             userEmail?: string;
         }
     ) {
-        const lockKey = String(userId || options.userEmail || 'creator_user').trim().toLowerCase();
-        return withUserBillingLock(lockKey, async () => {
-            const db = prisma as any;
-            const user = await this.resolveUser(userId, options.userEmail);
+        const initialUser = await this.resolveUser(userId, options.userEmail);
+        const lockKey = String(initialUser?.id || userId || options.userEmail || 'creator_user').trim();
+        const result = await withAtomicUserTransaction(prisma, lockKey, async (txDb) => {
+            const user = typeof txDb?.user?.findUnique === 'function' && initialUser?.id
+                ? (await txDb.user.findUnique({ where: { id: initialUser.id } })) || initialUser
+                : await this.resolveUser(userId, options.userEmail);
             const now = Date.now();
 
             const currentMeta = parseBillingMetadata(user?.billingMetadata);
@@ -470,8 +572,8 @@ export class SocialBillingService {
                 ? existingPass.activatedSessionIds
                 : [];
 
-            if (options.sessionId && activatedSessionIds.includes(options.sessionId)) {
-                return existingPass;
+            if (options.sessionId && (activatedSessionIds.includes(options.sessionId) || await isSessionAlreadySettled(txDb, options.sessionId))) {
+                return existingPass || { status: 'ACTIVE', sessionId: options.sessionId };
             }
 
             const requestedDays = Math.max(1, options.days || 1);
@@ -492,6 +594,17 @@ export class SocialBillingService {
             }
 
             const calculatedAmount = calculatePlanAmountInr(type, days);
+
+            const recStatus = await recordSettledSession(txDb, {
+                sessionId: options.sessionId,
+                userId: String(user.id),
+                checkoutKind: type,
+                amountInr: options.amount || calculatedAmount,
+                metadata: { days, transactionId: options.transactionId || null },
+            });
+            if (recStatus === 'duplicate') {
+                return existingPass || { status: 'ACTIVE', sessionId: options.sessionId };
+            }
 
             const nextSessionIds = options.sessionId
                 ? [...activatedSessionIds, options.sessionId].slice(-50)
@@ -530,7 +643,7 @@ export class SocialBillingService {
             };
 
             try {
-                await db.user.update({
+                await txDb.user.update({
                     where: { id: user.id },
                     data: {
                         billingMetadata: updatedMetadata,
@@ -551,8 +664,15 @@ export class SocialBillingService {
                 console.error('[SocialBillingService] Failed to update user billingMetadata:', dbErr);
             }
 
-            return newPassData;
+            return { newPassData, user };
         });
+        await Promise.all([
+            bumpNamespaceVersion(`billing:${lockKey}`),
+            bumpNamespaceVersion(`billing:${userId}`),
+            bumpNamespaceVersion(`proj:${lockKey}`),
+            invalidateCanonicalUserCache(lockKey, (result as any)?.user?.ssoId, (result as any)?.user?.email),
+        ]);
+        return (result as any)?.newPassData || result;
     }
 
     static async activateExtraProjects(
@@ -567,22 +687,46 @@ export class SocialBillingService {
             userEmail?: string;
         }
     ) {
-        const lockKey = String(userId || options.userEmail || 'creator_user').trim().toLowerCase();
-        return withUserBillingLock(lockKey, async () => {
-            const db = prisma as any;
-            const user = await this.resolveUser(userId, options.userEmail);
+        const initialUser = await this.resolveUser(userId, options.userEmail);
+        const lockKey = String(initialUser?.id || userId || options.userEmail || 'creator_user').trim();
+        const out = await withAtomicUserTransaction(prisma, lockKey, async (txDb) => {
+            const user = typeof txDb?.user?.findUnique === 'function' && initialUser?.id
+                ? (await txDb.user.findUnique({ where: { id: initialUser.id } })) || initialUser
+                : await this.resolveUser(userId, options.userEmail);
             const now = Date.now();
             const currentMeta = parseBillingMetadata(user?.billingMetadata);
             const activatedExtraIds: string[] = Array.isArray(currentMeta.activatedExtraSessionIds)
                 ? currentMeta.activatedExtraSessionIds
                 : [];
 
-            if (options.sessionId && activatedExtraIds.includes(options.sessionId)) {
+            if (options.sessionId && (activatedExtraIds.includes(options.sessionId) || await isSessionAlreadySettled(txDb, options.sessionId))) {
                 return {
                     alreadyActivated: true,
                     checkoutKind: options.checkoutKind,
                     activatedProjectIds: options.projectIds || [],
                     unclaimedExtraSlots: Array.isArray(currentMeta.unclaimedExtraSlots) ? currentMeta.unclaimedExtraSlots : [],
+                    user,
+                };
+            }
+
+            const paidCountPreview =
+                options.checkoutKind === 'extra_projects'
+                    ? Math.max(1, options.projectIds?.length || 1)
+                    : Math.max(1, Math.min(50, Math.floor(Number(options.slotCount) || 1)));
+            const recStatus = await recordSettledSession(txDb, {
+                sessionId: options.sessionId,
+                userId: String(user.id),
+                checkoutKind: options.checkoutKind,
+                amountInr: options.amount || calculateExtraProjectsAmountInr(paidCountPreview),
+                metadata: { projectIds: options.projectIds || [], slotCount: options.slotCount || 0 },
+            });
+            if (recStatus === 'duplicate') {
+                return {
+                    alreadyActivated: true,
+                    checkoutKind: options.checkoutKind,
+                    activatedProjectIds: options.projectIds || [],
+                    unclaimedExtraSlots: Array.isArray(currentMeta.unclaimedExtraSlots) ? currentMeta.unclaimedExtraSlots : [],
+                    user,
                 };
             }
 
@@ -593,92 +737,84 @@ export class SocialBillingService {
                 : [];
             let nextUnclaimedSlots = [...existingSlots];
 
-            const applyDbUpdates = async (txDb: any) => {
-                if (options.checkoutKind === 'extra_projects') {
-                    const uniqueIds = Array.from(
-                        new Set((options.projectIds || []).map((id) => String(id).trim()).filter(Boolean))
-                    );
-                    if (uniqueIds.length > 0 && typeof txDb.project?.findMany === 'function') {
-                        const owned = await txDb.project.findMany({
-                            where: { id: { in: uniqueIds }, userId: user.id, deletedAt: null },
-                        });
-                        for (const proj of owned || []) {
-                            const existingExpMs = proj.extraAccessExpiresAt
-                                ? new Date(proj.extraAccessExpiresAt).getTime()
-                                : 0;
-                            const baseMs = Number.isFinite(existingExpMs) && existingExpMs > now ? existingExpMs : now;
-                            const nextExpiry = new Date(baseMs + durationMs);
-                            if (typeof txDb.project?.update === 'function') {
-                                await txDb.project.update({
-                                    where: { id: proj.id },
-                                    data: {
-                                        extraAccessExpiresAt: nextExpiry,
-                                        billingSlotType: 'extra',
-                                        billingPausedAt: null,
-                                        lastPaidSessionId: options.sessionId || null,
-                                    },
-                                });
-                            }
-                            activatedProjectIds.push(String(proj.id));
+            if (options.checkoutKind === 'extra_projects') {
+                const uniqueIds = Array.from(
+                    new Set((options.projectIds || []).map((id) => String(id).trim()).filter(Boolean))
+                );
+                if (uniqueIds.length > 0 && typeof txDb.project?.findMany === 'function') {
+                    const owned = await txDb.project.findMany({
+                        where: { id: { in: uniqueIds }, userId: user.id, deletedAt: null },
+                    });
+                    for (const proj of owned || []) {
+                        const existingExpMs = proj.extraAccessExpiresAt
+                            ? new Date(proj.extraAccessExpiresAt).getTime()
+                            : 0;
+                        const baseMs = Number.isFinite(existingExpMs) && existingExpMs > now ? existingExpMs : now;
+                        const nextExpiry = new Date(baseMs + durationMs);
+                        if (typeof txDb.project?.update === 'function') {
+                            await txDb.project.update({
+                                where: { id: proj.id },
+                                data: {
+                                    extraAccessExpiresAt: nextExpiry,
+                                    billingSlotType: 'extra',
+                                    billingPausedAt: null,
+                                    lastPaidSessionId: options.sessionId || null,
+                                },
+                            });
                         }
-                    }
-                } else if (options.checkoutKind === 'new_extra_slot') {
-                    const count = Math.max(1, Math.min(50, Math.floor(Number(options.slotCount) || 1)));
-                    const expiresAtIso = new Date(now + durationMs).toISOString();
-                    const grantedAtIso = new Date(now).toISOString();
-                    for (let i = 0; i < count; i++) {
-                        nextUnclaimedSlots.push({
-                            id: crypto.randomUUID(),
-                            sessionId: options.sessionId || `slot_${now}_${i}`,
-                            expiresAt: expiresAtIso,
-                            grantedAt: grantedAtIso,
-                            amountInr: EXTRA_PROJECT_PRICE_INR,
-                        });
+                        activatedProjectIds.push(String(proj.id));
                     }
                 }
+            } else if (options.checkoutKind === 'new_extra_slot') {
+                const count = Math.max(1, Math.min(50, Math.floor(Number(options.slotCount) || 1)));
+                const expiresAtIso = new Date(now + durationMs).toISOString();
+                const grantedAtIso = new Date(now).toISOString();
+                for (let i = 0; i < count; i++) {
+                    nextUnclaimedSlots.push({
+                        id: crypto.randomUUID(),
+                        sessionId: options.sessionId || `slot_${now}_${i}`,
+                        expiresAt: expiresAtIso,
+                        grantedAt: grantedAtIso,
+                        amountInr: EXTRA_PROJECT_PRICE_INR,
+                    });
+                }
+            }
 
-                const nextSessionIds = options.sessionId
-                    ? [...activatedExtraIds, options.sessionId].slice(-100)
-                    : activatedExtraIds;
+            const nextSessionIds = options.sessionId
+                ? [...activatedExtraIds, options.sessionId].slice(-100)
+                : activatedExtraIds;
 
-                const remainingPending = Array.isArray(currentMeta.pendingCheckoutSessions)
-                    ? currentMeta.pendingCheckoutSessions.filter((s: any) => !options.sessionId || s?.sessionId !== options.sessionId)
-                    : [];
+            const remainingPending = Array.isArray(currentMeta.pendingCheckoutSessions)
+                ? currentMeta.pendingCheckoutSessions.filter((s: any) => !options.sessionId || s?.sessionId !== options.sessionId)
+                : [];
 
-                const paidCount =
-                    options.checkoutKind === 'extra_projects'
-                        ? Math.max(1, activatedProjectIds.length || (options.projectIds?.length || 1))
-                        : Math.max(1, Math.floor(Number(options.slotCount) || 1));
+            const paidCount =
+                options.checkoutKind === 'extra_projects'
+                    ? Math.max(1, activatedProjectIds.length || (options.projectIds?.length || 1))
+                    : Math.max(1, Math.floor(Number(options.slotCount) || 1));
 
-                await txDb.user.update({
-                    where: { id: user.id },
-                    data: {
-                        billingMetadata: {
-                            ...currentMeta,
-                            unclaimedExtraSlots: nextUnclaimedSlots,
-                            activatedExtraSessionIds: nextSessionIds,
-                            pendingCheckoutSessions: remainingPending,
-                            lastExtraPayment: {
-                                sessionId: options.sessionId || null,
-                                transactionId: options.transactionId || null,
-                                checkoutKind: options.checkoutKind,
-                                projectIds: activatedProjectIds,
-                                slotCount: options.checkoutKind === 'new_extra_slot' ? paidCount : 0,
-                                amount: options.amount || calculateExtraProjectsAmountInr(paidCount),
-                                currency: 'INR',
-                                status: 'CAPTURED',
-                                capturedAt: new Date(now).toISOString(),
-                            },
+            await txDb.user.update({
+                where: { id: user.id },
+                data: {
+                    billingMetadata: {
+                        ...currentMeta,
+                        unclaimedExtraSlots: nextUnclaimedSlots,
+                        activatedExtraSessionIds: nextSessionIds,
+                        pendingCheckoutSessions: remainingPending,
+                        lastExtraPayment: {
+                            sessionId: options.sessionId || null,
+                            transactionId: options.transactionId || null,
+                            checkoutKind: options.checkoutKind,
+                            projectIds: activatedProjectIds,
+                            slotCount: options.checkoutKind === 'new_extra_slot' ? paidCount : 0,
+                            amount: options.amount || calculateExtraProjectsAmountInr(paidCount),
+                            currency: 'INR',
+                            status: 'CAPTURED',
+                            capturedAt: new Date(now).toISOString(),
                         },
                     },
-                });
-            };
-
-            if (typeof db.$transaction === 'function') {
-                await db.$transaction(async (tx: any) => applyDbUpdates(tx.user ? tx : db));
-            } else {
-                await applyDbUpdates(db);
-            }
+                },
+            });
 
             const slotDelta = Math.max(0, nextUnclaimedSlots.length - existingSlots.length);
             if (activatedProjectIds.length > 0 || (options.checkoutKind === 'new_extra_slot' && slotDelta > 0)) {
@@ -705,8 +841,17 @@ export class SocialBillingService {
                 checkoutKind: options.checkoutKind,
                 activatedProjectIds,
                 unclaimedExtraSlots: nextUnclaimedSlots,
+                user,
             };
         });
+        await Promise.all([
+            bumpNamespaceVersion(`billing:${lockKey}`),
+            bumpNamespaceVersion(`billing:${userId}`),
+            bumpNamespaceVersion(`proj:${lockKey}`),
+            invalidateCanonicalUserCache(lockKey, (out as any)?.user?.ssoId, (out as any)?.user?.email),
+        ]);
+        const { user: _ignored, ...cleanOut } = out as any;
+        return cleanOut;
     }
 
     static async createCheckout(
@@ -750,6 +895,16 @@ export class SocialBillingService {
         let title = isMonthly ? 'Trimqa Creator Monthly' : `Creator Custom Pass (${days} Days)`;
         let mode: 'subscription' | 'payment' = isMonthly ? 'subscription' : 'payment';
         let planId = isMonthly ? 'plan_pro_monthly' : 'daily_pass';
+
+        if (checkoutKind === 'extra_projects' || checkoutKind === 'new_extra_slot') {
+            const baseStatus = await this.getBillingStatus(canonicalUserId, userEmail, { skipPendingVerify: true });
+            if (!baseStatus.canAccess) {
+                throw Object.assign(
+                    new Error('Activate or renew your Base Plan first, or pay for Base Plan + Extra Projects together.'),
+                    { statusCode: 400, code: 'BASE_PLAN_REQUIRED' },
+                );
+            }
+        }
 
         if (checkoutKind === 'extra_projects' || checkoutKind === 'base_and_extra') {
             if (rawProjectIds.length === 0) {
@@ -1347,10 +1502,12 @@ export class SocialBillingService {
         action: 'claimed' | 'completed' | 'skipped' = 'completed',
         userEmail?: string
     ) {
-        const lockKey = String(userId || userEmail || 'creator_user').trim().toLowerCase();
-        return withUserBillingLock(lockKey, async () => {
-            const db = prisma as any;
-            const user = await this.resolveUser(userId, userEmail);
+        const initialUser = await this.resolveUser(userId, userEmail);
+        const lockKey = String(initialUser?.id || userId || userEmail || 'creator_user').trim();
+        const res = await withAtomicUserTransaction(prisma, lockKey, async (txDb) => {
+            const user = typeof txDb?.user?.findUnique === 'function' && initialUser?.id
+                ? (await txDb.user.findUnique({ where: { id: initialUser.id } })) || initialUser
+                : await this.resolveUser(userId, userEmail);
             const currentMeta = parseBillingMetadata(user?.billingMetadata);
             const nowIso = new Date().toISOString();
             const claimedAt = currentMeta.welcomeTourClaimedAt || nowIso;
@@ -1366,8 +1523,8 @@ export class SocialBillingService {
                 welcomeTourLastAction: action,
             };
 
-            if (user?.id && typeof db.user?.update === 'function') {
-                await db.user
+            if (user?.id && typeof txDb?.user?.update === 'function') {
+                await txDb.user
                     .update({
                         where: { id: user.id },
                         data: { billingMetadata: updatedMeta },
@@ -1381,5 +1538,8 @@ export class SocialBillingService {
                 welcomeTourSeen: Boolean(completedAt),
             };
         });
+        await bumpNamespaceVersion(`billing:${lockKey}`);
+        await bumpNamespaceVersion(`billing:${userId}`);
+        return res;
     }
 }

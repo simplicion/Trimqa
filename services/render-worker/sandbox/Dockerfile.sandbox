@@ -133,33 +133,12 @@ RUN userdel -r node 2>/dev/null || true \
     && mkdir -p /workspace/project /workspace/out /opt/template-remotion \
     && chown -R renderuser:renderuser /workspace /home/renderuser /opt/template-remotion
 
-# Pre-warmed starter Remotion + Three.js template so jobs skip npm install at runtime
-COPY template-remotion /opt/template-remotion
-RUN cd /opt/template-remotion \
-    && npm install --no-audit --no-fund \
-    && npm run typecheck \
-    && chown -R renderuser:renderuser /opt/template-remotion
-
 # Install DeepFilterNet3 static CPU Rust binary for studio-grade 48kHz voice noise cancellation
 RUN curl -fsSL "https://github.com/Rikorose/DeepFilterNet/releases/download/v0.5.6/deep-filter-0.5.6-x86_64-unknown-linux-musl" -o /usr/local/bin/deep-filter \
     && chmod 755 /usr/local/bin/deep-filter
 
-COPY tts-generate.sh /usr/local/bin/tts-generate
-COPY whisper-transcribe.py /usr/local/bin/whisper-transcribe
-COPY enhance-media.py /usr/local/bin/enhance-media
-COPY sfx-synth.mjs /usr/local/bin/sfx-synth
-COPY hyperframes-cli.mjs /usr/local/bin/hyperframe-render
-COPY openverse-fetch.mjs /usr/local/bin/openverse-fetch
-COPY render-final.mjs /usr/local/bin/render-final
-COPY carousel-cutout.py /usr/local/bin/carousel-cutout
-COPY carousel-crop.py /usr/local/bin/carousel-crop
-COPY render-carousel-deck.mjs /usr/local/bin/render-carousel-deck
-COPY run-agent-cli.sh /usr/local/bin/run-agent-cli
-COPY run-job.sh /usr/local/bin/run-job.sh
-COPY video-skills /opt/video-skills
-COPY carousel-skills /opt/carousel-skills
-
-# Carousel Engine v2 stack: Playwright Core + MIT rembg (pre-cached u2netp) + variable web fonts
+# Carousel Engine v2 heavy dependencies: Playwright Core + MIT rembg (pre-cached u2netp) + variable web fonts
+# Placed BEFORE volatile repo COPYs so script/skill edits never trigger multi-minute pip/font rebuilds.
 ENV U2NET_HOME=/opt/carousel-u2net
 ENV NODE_PATH=/opt/carousel-tools/node_modules
 RUN mkdir -p /opt/carousel-tools /opt/carousel-fonts /opt/carousel-u2net \
@@ -175,22 +154,7 @@ RUN mkdir -p /opt/carousel-tools /opt/carousel-fonts /opt/carousel-u2net \
     && (curl -fsSL "https://github.com/google/fonts/raw/main/ofl/plusjakartasans/PlusJakartaSans%5Bwght%5D.ttf" -o /opt/carousel-fonts/PlusJakartaSans-Variable.ttf || true) \
     && (curl -fsSL "https://github.com/google/fonts/raw/main/ofl/notosansdevanagari/NotoSansDevanagari%5Bwdth%2Cwght%5D.ttf" -o /opt/carousel-fonts/NotoSansDevanagari-Variable.ttf || true) \
     && (curl -fsSL "https://github.com/google/fonts/raw/main/ofl/notosansarabic/NotoSansArabic%5Bwdth%2Cwght%5D.ttf" -o /opt/carousel-fonts/NotoSansArabic-Variable.ttf || true) \
-    && printf '#!/bin/sh\nexec /opt/carousel-venv/bin/python /usr/local/bin/carousel-cutout.py "$@"\n' > /usr/local/bin/carousel-cutout-cli \
-    && printf '#!/bin/sh\nexec /opt/carousel-venv/bin/python /usr/local/bin/carousel-crop.py "$@"\n' > /usr/local/bin/carousel-crop-cli \
-    && mv /usr/local/bin/carousel-cutout /usr/local/bin/carousel-cutout.py \
-    && mv /usr/local/bin/carousel-cutout-cli /usr/local/bin/carousel-cutout \
-    && mv /usr/local/bin/carousel-crop /usr/local/bin/carousel-crop.py \
-    && mv /usr/local/bin/carousel-crop-cli /usr/local/bin/carousel-crop \
-    && chmod -R a+rX /opt/carousel-tools /opt/carousel-venv /opt/carousel-fonts /opt/carousel-u2net /opt/carousel-skills
-
-RUN mkdir -p /opt/video-tools \
-    && cp /opt/video-skills/CAPABILITIES.json /opt/video-tools/CAPABILITIES.json \
-    && sed -i 's/\r$//' /usr/local/bin/tts-generate /usr/local/bin/whisper-transcribe /usr/local/bin/enhance-media /usr/local/bin/sfx-synth /usr/local/bin/hyperframe-render /usr/local/bin/openverse-fetch /usr/local/bin/render-final /usr/local/bin/carousel-cutout.py /usr/local/bin/carousel-crop.py /usr/local/bin/render-carousel-deck /usr/local/bin/run-agent-cli /usr/local/bin/run-job.sh \
-    && printf '#!/bin/sh\nexec /opt/motion-venv/bin/manim "$@"\n' > /usr/local/bin/manim \
-    && printf '#!/bin/sh\nexec /opt/motion-venv/bin/auto-editor "$@"\n' > /usr/local/bin/auto-editor \
-    && printf '#!/bin/sh\nexec /opt/motion-venv/bin/python "$@"\n' > /usr/local/bin/motion-python \
-    && chmod +x /usr/local/bin/tts-generate /usr/local/bin/whisper-transcribe /usr/local/bin/enhance-media /usr/local/bin/sfx-synth /usr/local/bin/hyperframe-render /usr/local/bin/openverse-fetch /usr/local/bin/render-final /usr/local/bin/carousel-cutout /usr/local/bin/carousel-crop /usr/local/bin/render-carousel-deck /usr/local/bin/run-agent-cli /usr/local/bin/run-job.sh /usr/local/bin/manim /usr/local/bin/auto-editor /usr/local/bin/motion-python \
-    && chmod -R a+rX /opt/video-skills /opt/video-tools
+    && chmod -R a+rX /opt/carousel-tools /opt/carousel-venv /opt/carousel-fonts /opt/carousel-u2net
 
 # Ensure bzip2 + unzip + Block Goose + AWS Kiro CLI (non-root accessible under /usr/local/bin)
 RUN apt-get update && apt-get install -y --no-install-recommends bzip2 unzip \
@@ -202,6 +166,42 @@ RUN apt-get update && apt-get install -y --no-install-recommends bzip2 unzip \
     && rm -rf /goose-*.tar.bz2 /tmp/* \
     && goose --version \
     && kiro-cli --version
+
+# Pre-warmed starter Remotion + Three.js template (split package.json install from src copy for fast incremental builds)
+COPY template-remotion/package*.json /opt/template-remotion/
+RUN cd /opt/template-remotion \
+    && npm install --no-audit --no-fund
+COPY template-remotion /opt/template-remotion
+RUN cd /opt/template-remotion \
+    && npm run typecheck \
+    && chown -R renderuser:renderuser /opt/template-remotion
+
+# Volatile sandbox scripts and skill docs live at the bottom so edits rebuild in seconds
+COPY video-skills /opt/video-skills
+COPY carousel-skills /opt/carousel-skills
+COPY tts-generate.sh /usr/local/bin/tts-generate
+COPY whisper-transcribe.py /usr/local/bin/whisper-transcribe
+COPY enhance-media.py /usr/local/bin/enhance-media
+COPY sfx-synth.mjs /usr/local/bin/sfx-synth
+COPY hyperframes-cli.mjs /usr/local/bin/hyperframe-render
+COPY openverse-fetch.mjs /usr/local/bin/openverse-fetch
+COPY render-final.mjs /usr/local/bin/render-final
+COPY carousel-cutout.py /usr/local/bin/carousel-cutout.py
+COPY carousel-crop.py /usr/local/bin/carousel-crop.py
+COPY render-carousel-deck.mjs /usr/local/bin/render-carousel-deck
+COPY run-agent-cli.sh /usr/local/bin/run-agent-cli
+COPY run-job.sh /usr/local/bin/run-job.sh
+
+RUN mkdir -p /opt/video-tools \
+    && cp /opt/video-skills/CAPABILITIES.json /opt/video-tools/CAPABILITIES.json \
+    && sed -i 's/\r$//' /usr/local/bin/tts-generate /usr/local/bin/whisper-transcribe /usr/local/bin/enhance-media /usr/local/bin/sfx-synth /usr/local/bin/hyperframe-render /usr/local/bin/openverse-fetch /usr/local/bin/render-final /usr/local/bin/carousel-cutout.py /usr/local/bin/carousel-crop.py /usr/local/bin/render-carousel-deck /usr/local/bin/run-agent-cli /usr/local/bin/run-job.sh \
+    && printf '#!/bin/sh\nexec /opt/carousel-venv/bin/python /usr/local/bin/carousel-cutout.py "$@"\n' > /usr/local/bin/carousel-cutout \
+    && printf '#!/bin/sh\nexec /opt/carousel-venv/bin/python /usr/local/bin/carousel-crop.py "$@"\n' > /usr/local/bin/carousel-crop \
+    && printf '#!/bin/sh\nexec /opt/motion-venv/bin/manim "$@"\n' > /usr/local/bin/manim \
+    && printf '#!/bin/sh\nexec /opt/motion-venv/bin/auto-editor "$@"\n' > /usr/local/bin/auto-editor \
+    && printf '#!/bin/sh\nexec /opt/motion-venv/bin/python "$@"\n' > /usr/local/bin/motion-python \
+    && chmod +x /usr/local/bin/tts-generate /usr/local/bin/whisper-transcribe /usr/local/bin/enhance-media /usr/local/bin/sfx-synth /usr/local/bin/hyperframe-render /usr/local/bin/openverse-fetch /usr/local/bin/render-final /usr/local/bin/carousel-cutout /usr/local/bin/carousel-crop /usr/local/bin/carousel-cutout.py /usr/local/bin/carousel-crop.py /usr/local/bin/render-carousel-deck /usr/local/bin/run-agent-cli /usr/local/bin/run-job.sh /usr/local/bin/manim /usr/local/bin/auto-editor /usr/local/bin/motion-python \
+    && chmod -R a+rX /opt/video-skills /opt/carousel-skills /opt/video-tools
 
 USER renderuser
 WORKDIR /workspace/project

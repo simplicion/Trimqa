@@ -1,4 +1,5 @@
 import { getDb } from '../publishing/http';
+import { getOrSetCacheJson } from '@workspace/db';
 import { SocialDomainError, notFound, requireUserId } from '../tenant-scope';
 
 export const MAX_ACTIVE_MILESTONES = 10;
@@ -102,23 +103,75 @@ export class MilestoneService {
         requireUserId(userId);
         await this.assertProject(userId, projectId);
         const db = getDb() as any;
-        const rows = await db.milestone.findMany({
-            where: {
-                userId,
-                projectId,
-                ...(opts.includeCompleted ? {} : { completed: false }),
+        return getOrSetCacheJson(
+            `milestones:v1:${userId}:${projectId}:${opts.includeCompleted ? 'all' : 'open'}`,
+            20,
+            async () => {
+                const rows = await db.milestone.findMany({
+                    where: {
+                        userId,
+                        projectId,
+                        ...(opts.includeCompleted ? {} : { completed: false }),
+                    },
+                    orderBy: [{ completed: 'asc' }, { order: 'asc' }, { createdAt: 'desc' }],
+                    take: 30,
+                });
+
+                // Avoid N+1 socialPost.count() per milestone: compute earliest createdAt and share one batch check when only 1 distinct count window or run max 1 query across milestones using row dates
+                const countableRows = rows.filter((r: any) => !r.completed && normalizeUnitCountable(parseMeta(r.description).unit || 'videos'));
+                let sharedPostDates: Date[] | null = null;
+                if (countableRows.length > 1 && typeof db.socialPost?.findMany === 'function') {
+                    const earliest = countableRows.reduce((min: Date, r: any) => {
+                        const d = r.createdAt ? new Date(r.createdAt) : new Date(0);
+                        return d < min ? d : min;
+                    }, new Date());
+                    const postRows: Array<{ createdAt: Date }> = await db.socialPost
+                        .findMany({
+                            where: {
+                                userId,
+                                projectId,
+                                status: { in: ['published', 'scheduled'] },
+                                createdAt: { gte: earliest },
+                            },
+                            select: { createdAt: true },
+                            take: 5000,
+                        })
+                        .catch(() => []);
+                    sharedPostDates = postRows.map((p) => new Date(p.createdAt));
+                }
+
+                const out: ProjectMilestoneDTO[] = [];
+                for (const r of rows) {
+                    if (sharedPostDates !== null && !r.completed && normalizeUnitCountable(parseMeta(r.description).unit || 'videos')) {
+                        const meta = parseMeta(r.description);
+                        const sinceMs = r.createdAt ? new Date(r.createdAt).getTime() : 0;
+                        const livePosts = sharedPostDates.filter((d) => d.getTime() >= sinceMs).length;
+                        out.push({
+                            id: r.id,
+                            projectId: r.projectId,
+                            title: String(r.title || 'Milestone'),
+                            targetCount: Math.max(1, Number(meta.targetCount) || 1),
+                            currentCount: Math.max(Number(meta.currentCount) || 0, livePosts),
+                            unit: meta.unit || 'videos',
+                            cadence: meta.cadence || null,
+                            isPinned: Boolean(meta.isPinned),
+                            completed: Boolean(r.completed),
+                            dueDate: r.dueDate ? new Date(r.dueDate).toISOString() : null,
+                            createdAt: r.createdAt ? new Date(r.createdAt).toISOString() : new Date().toISOString(),
+                        });
+                    } else {
+                        out.push(await this.toDto(db, userId, r));
+                    }
+                }
+                out.sort((a, b) => {
+                    if (a.completed !== b.completed) return a.completed ? 1 : -1;
+                    if (a.isPinned !== b.isPinned) return a.isPinned ? -1 : 1;
+                    return 0;
+                });
+                return out;
             },
-            orderBy: [{ completed: 'asc' }, { order: 'asc' }, { createdAt: 'desc' }],
-            take: 30,
-        });
-        const out: ProjectMilestoneDTO[] = [];
-        for (const r of rows) out.push(await this.toDto(db, userId, r));
-        out.sort((a, b) => {
-            if (a.completed !== b.completed) return a.completed ? 1 : -1;
-            if (a.isPinned !== b.isPinned) return a.isPinned ? -1 : 1;
-            return 0;
-        });
-        return out;
+            { l1CapSec: 5 },
+        );
     }
 
     static async createMilestone(

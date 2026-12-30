@@ -38,10 +38,11 @@ export async function requireActiveSubscriptionOrPass(req: Request, res: Respons
             });
         }
 
+        (req as any).__billingStatus = billing;
         next();
     } catch (err: any) {
         console.error('[creatorAccessGuard] Error checking access:', err.message);
-        if (process.env.NODE_ENV === 'production') {
+        if (process.env.NODE_ENV === 'production' || process.env.STRICT_BILLING_GUARD === 'true') {
             return res.status(503).json({
                 success: false,
                 code: 'BILLING_VERIFICATION_UNAVAILABLE',

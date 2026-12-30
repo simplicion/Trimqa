@@ -1,5 +1,6 @@
 import crypto from 'crypto';
-import { prisma } from '@workspace/db';
+import { bumpNamespaceVersion, getNamespaceVersion, getOrSetCacheJson, prisma, withAtomicUserTransaction } from '@workspace/db';
+import { Queue } from 'bullmq';
 import { deleteObjectFromR2, getR2ObjectStream, isR2Configured } from '../../../services/storage/r2-storage';
 import { NotificationService } from '../../../services/notifications/notification.service';
 import { redis } from '../../../config/redis';
@@ -15,7 +16,7 @@ import {
 } from './video-agent-identity';
 import { assertVideoOnlyPrompt, validateJobInstructionsAndAssets } from './video-agent-guard';
 import { formatDurationWait, getAccountQuotaStatus } from './video-agent-quota';
-import { StudioLibraryService, assertProjectActiveForBilling, resolveProjectEntitlements } from '@workspace/social-media';
+import { StudioLibraryService, assertProjectActiveForBilling, getCachedProjectEntitlements, resolveProjectEntitlements } from '@workspace/social-media';
 import { assertSafePublicUrl } from '@workspace/video-engine-runtime';
 import { decideToolsForVideoJob } from './video-agent-tool-decider';
 import { resolveSkillsForJob } from './video-agent-skills.service';
@@ -87,9 +88,32 @@ export function providerPriorityRank(provider: string): number {
     return idx === -1 ? 999 : idx;
 }
 export const RENDER_QUEUE_KEY = 'trimqa:video_agent:render_queue';
+export const RENDER_BULLMQ_NAME = 'trimqa-video-agent-render';
 const AUTH_SESSION_TTL_MS = 15 * 60 * 1000; // 15 minutes
 const MAX_CONCURRENT_ACTIVE_JOBS_PER_USER = 2;
-const MAX_PENDING_QUEUE_PER_USER = 30;
+const MAX_PENDING_QUEUE_PER_USER = Math.max(1, Number(process.env.MAX_PENDING_QUEUE_PER_USER || 30));
+const MAX_GLOBAL_QUEUED_RENDERS = Math.max(100, Number(process.env.MAX_GLOBAL_QUEUED_RENDERS || 2500));
+
+let renderBullQueue: Queue | null = null;
+function getRenderBullQueue(): Queue | null {
+    if (renderBullQueue) return renderBullQueue;
+    if (!redis || redis.status !== 'ready') return null;
+    try {
+        renderBullQueue = new Queue(RENDER_BULLMQ_NAME, {
+            connection: redis.duplicate({ maxRetriesPerRequest: null, enableReadyCheck: false }),
+            defaultJobOptions: {
+                attempts: 3,
+                backoff: { type: 'exponential', delay: 5000 },
+                removeOnComplete: { age: 3600, count: 1000 },
+                removeOnFail: { age: 24 * 3600, count: 1000 },
+            },
+        });
+        renderBullQueue.on('error', () => {});
+        return renderBullQueue;
+    } catch {
+        return null;
+    }
+}
 const attemptedLabelBackfills = new Set<string>();
 const MAX_INLINE_BUNDLE_INSPECT_BYTES = 2 * 1024 * 1024;
 const PUBLIC_ACCOUNT_SELECT = {
@@ -1143,6 +1167,10 @@ async function enqueueRenderJobId(jobId: string): Promise<void> {
     try {
         if (redis && redis.status === 'ready') {
             await redis.rpush(RENDER_QUEUE_KEY, jobId);
+            const q = getRenderBullQueue();
+            if (q) {
+                await q.add('render', { jobId }, { jobId }).catch(() => {});
+            }
         }
     } catch {
         // Render worker also polls Postgres for QUEUED jobs as a resilient fallback.
@@ -1162,33 +1190,48 @@ export async function selectBestProjectAgentAccount(
     const now = params.now ?? new Date();
     const excluded = params.excludeAccountIds ?? new Set<string>();
     const scopedProjectId = normalizeProjectId(params.projectId);
-    await ensureDefaultStarterAgents(db, params.userId, scopedProjectId);
 
-    let connectedAccounts: any[] = [];
-    if (typeof db.userVideoAgentAccount.findMany === 'function') {
-        connectedAccounts =
-            (await db.userVideoAgentAccount
-                .findMany({
-                    where: {
-                        userId: params.userId,
-                        projectId: scopedProjectId,
-                        status: 'CONNECTED',
-                    },
-                    select: PUBLIC_ACCOUNT_SELECT,
-                })
-                .catch(() => [])) || [];
-    } else if (typeof db.userVideoAgentAccount.findFirst === 'function') {
-        const single = await db.userVideoAgentAccount.findFirst({
-            where: {
-                userId: params.userId,
-                projectId: scopedProjectId,
-                ...(params.preferredProvider ? { provider: params.preferredProvider } : {}),
-                status: 'CONNECTED',
-            },
-            select: PUBLIC_ACCOUNT_SELECT,
-        });
-        if (single) connectedAccounts = [single];
+    const fetchAccounts = async () => {
+        if (typeof db.userVideoAgentAccount.findMany === 'function') {
+            return (
+                (await db.userVideoAgentAccount
+                    .findMany({
+                        where: {
+                            userId: params.userId,
+                            projectId: scopedProjectId,
+                        },
+                        select: PUBLIC_ACCOUNT_SELECT,
+                    })
+                    .catch(() => [])) || []
+            );
+        }
+        if (typeof db.userVideoAgentAccount.findFirst === 'function') {
+            const single = await db.userVideoAgentAccount.findFirst({
+                where: {
+                    userId: params.userId,
+                    projectId: scopedProjectId,
+                    ...(params.preferredProvider ? { provider: params.preferredProvider } : {}),
+                    status: 'CONNECTED',
+                },
+                select: PUBLIC_ACCOUNT_SELECT,
+            });
+            return single ? [single] : [];
+        }
+        return [];
+    };
+
+    let allAccounts = await fetchAccounts();
+    const haveStarters =
+        allAccounts.some((a) => String(a?.provider) === 'KILO_CODE') &&
+        allAccounts.some((a) => String(a?.provider) === 'OPENCODE');
+    if (!haveStarters && typeof db.userVideoAgentAccount.findMany === 'function') {
+        const mutated = await ensureDefaultStarterAgents(db, params.userId, scopedProjectId);
+        if (mutated) {
+            allAccounts = await fetchAccounts();
+        }
     }
+
+    const connectedAccounts = allAccounts.filter((a) => a && a.status === 'CONNECTED');
 
     const candidates = connectedAccounts.filter((a) => a && a.status === 'CONNECTED' && !excluded.has(String(a.id)));
     if (candidates.length === 0) {
@@ -1357,19 +1400,28 @@ export async function createRenderJob(params: {
                 );
             };
 
-            const candidates: any[] = await db.videoRenderJob
+            const combinedCandidates: any[] = await db.videoRenderJob
                 .findMany({
                     where: {
                         userId: params.userId,
                         projectId: scopedProjectId || null,
-                        status: { in: [...ACTIVE_JOB_STATUSES, 'COMPLETED'] },
+                        status: { in: [...ACTIVE_JOB_STATUSES, 'COMPLETED', 'FAILED', 'CANCELLED'] },
                     },
                     orderBy: { queuedAt: 'desc' },
-                    take: 40,
-                    select: { id: true, status: true, prompt: true, sourceAssetUrls: true, instructions: true, projectId: true },
+                    take: 65,
+                    select: {
+                        id: true,
+                        status: true,
+                        prompt: true,
+                        sourceAssetUrls: true,
+                        instructions: true,
+                        projectId: true,
+                        parentJobId: true,
+                    },
                 })
                 .catch(() => []);
-            const duplicateJob = candidates.find(isMatchingJob);
+            const activeOrDoneSet = new Set<string>([...ACTIVE_JOB_STATUSES, 'COMPLETED']);
+            const duplicateJob = combinedCandidates.find((c) => activeOrDoneSet.has(String(c?.status)) && isMatchingJob(c));
             if (duplicateJob) {
                 throw new VideoAgentError(
                     409,
@@ -1382,20 +1434,13 @@ export async function createRenderJob(params: {
                 );
             }
 
-            const failedCandidates: any[] = await db.videoRenderJob
-                .findMany({
-                    where: {
-                        userId: params.userId,
-                        projectId: scopedProjectId || null,
-                        parentJobId: null,
-                        status: { in: ['FAILED', 'CANCELLED'] },
-                    },
-                    orderBy: { queuedAt: 'desc' },
-                    take: 25,
-                    select: { id: true, status: true, prompt: true, sourceAssetUrls: true, instructions: true, projectId: true },
-                })
-                .catch(() => []);
-            reusableFailedJob = failedCandidates.find(isMatchingJob) || null;
+            reusableFailedJob =
+                combinedCandidates.find(
+                    (c) =>
+                        !c?.parentJobId &&
+                        (c?.status === 'FAILED' || c?.status === 'CANCELLED') &&
+                        isMatchingJob(c),
+                ) || null;
         }
     }
 
@@ -1412,136 +1457,203 @@ export async function createRenderJob(params: {
 
     let effectiveConcurrencyLimit = MAX_CONCURRENT_ACTIVE_JOBS_PER_USER;
     try {
-        if (typeof db.user?.findUnique === 'function' && typeof db.project?.findMany === 'function') {
-            const [billingUser, billingProjects] = await Promise.all([
-                db.user.findUnique({ where: { id: params.userId } }),
-                db.project.findMany({ where: { userId: params.userId, projectType: 'social_media', deletedAt: null } }),
-            ]);
-            if (billingUser) {
-                const resolved = resolveProjectEntitlements(billingUser, billingProjects);
-                effectiveConcurrencyLimit = Math.min(2 + resolved.activeExtraProjectsCount, 5);
-            }
+        const ent = await getCachedProjectEntitlements(db, params.userId);
+        if (ent) {
+            effectiveConcurrencyLimit = Math.min(2 + ent.activeExtraProjectsCount, 5);
         }
     } catch (_) {}
 
-    // Allow queueing additional jobs as Pending (`QUEUED`) per project: at most 1 active build per project
-    // runs at a time, while additional renders queue FIFO without throwing 429.
+    // Global queue backpressure check + serialized per-user duplicate/quota check + insert
+    // inside `withAtomicUserTransaction` so concurrent clicks cannot bypass MAX_PENDING_QUEUE_PER_USER.
     const RUNNING_STATUSES = ['PREPARING_SANDBOX', 'PLANNING', 'GENERATING_SCENES', 'RENDERING', 'UPLOADING'];
-    const [runningCount, queuedCount, projectRunningCount, projectQueuedCount] = await Promise.all([
-        db.videoRenderJob.count({
-            where: { userId: params.userId, status: { in: RUNNING_STATUSES } },
-        }),
-        db.videoRenderJob.count({
-            where: { userId: params.userId, status: 'QUEUED' },
-        }),
-        scopedProjectId
-            ? db.videoRenderJob.count({
-                  where: { userId: params.userId, projectId: scopedProjectId, status: { in: RUNNING_STATUSES } },
-              })
-            : Promise.resolve(0),
-        scopedProjectId
-            ? db.videoRenderJob.count({
-                  where: { userId: params.userId, projectId: scopedProjectId, status: 'QUEUED' },
-              })
-            : Promise.resolve(0),
-    ]);
-    const totalInFlight = Number(runningCount || 0) + Number(queuedCount || 0);
-    if (totalInFlight >= MAX_PENDING_QUEUE_PER_USER) {
-        throw new VideoAgentError(
-            429,
-            'TOO_MANY_PENDING_JOBS',
-            `You already have ${totalInFlight} videos queued. Wait for some pending renders to finish first.`
-        );
-    }
-
-    const { account, switchedFrom } = await selectBestProjectAgentAccount(db, {
-        userId: params.userId,
-        projectId: scopedProjectId,
-        preferredProvider: params.provider,
-    });
-
-    const projectBusy = Number(projectRunningCount || 0) > 0 || Number(projectQueuedCount || 0) > 0;
-    const queuePosition = scopedProjectId
-        ? Number(projectQueuedCount || 0) + 1
-        : Number(queuedCount || 0) + 1;
-    const switchNote = switchedFrom
-        ? ` (auto-switched from ${getProviderDisplayName(switchedFrom)} to ${getProviderDisplayName(account.provider as VideoAgentProvider)})`
-        : '';
-    const initialProgressMessage = projectBusy
-        ? `Pending (#${queuePosition})${switchNote} — waiting for current video in this project...`
-        : totalInFlight >= effectiveConcurrencyLimit || Number(queuedCount || 0) > 0
-            ? `Pending (#${queuePosition})${switchNote} — waiting for current renders to finish...`
-            : `Queued to start${switchNote}...`;
-
-    if (switchedFrom) {
-        (validatedInstructions as any).autoSelectedFallback = {
-            requestedProvider: switchedFrom,
-            selectedProvider: account.provider,
-            at: new Date().toISOString(),
-        };
-    }
-
-    if (params.parentJobId) {
-        const parent = await db.videoRenderJob.findFirst({
-            where: {
-                id: params.parentJobId,
-                userId: params.userId,
-            },
-            select: { id: true, projectId: true },
-        });
-        if (!parent || normalizeProjectId(parent.projectId) !== scopedProjectId) {
-            throw new VideoAgentError(404, 'PARENT_JOB_NOT_FOUND', 'Original render job not found in this project.');
+    if (typeof db.videoRenderJob?.count === 'function') {
+        const globalQueued = await getOrSetCacheJson<number>(
+            'va:global_queued:v1',
+            3,
+            () => db.videoRenderJob.count({ where: { status: 'QUEUED' } }).catch(() => 0),
+            { l1CapSec: 2 },
+        ).catch(() => 0);
+        if (Number(globalQueued || 0) >= MAX_GLOBAL_QUEUED_RENDERS) {
+            throw new VideoAgentError(
+                429,
+                'RENDER_QUEUE_BUSY',
+                'Our render cluster queue is currently full. Please retry in a couple of minutes.',
+            );
         }
     }
 
-    if ((validatedInstructions as any).usePersonalMemory !== false) {
-        const projectLearning = await loadProjectVideoContextAndMemory({
+    const job = await withAtomicUserTransaction(db, params.userId, async (txDb) => {
+        const jobModel = txDb.videoRenderJob || db.videoRenderJob;
+        let runningCount = 0;
+        let queuedCount = 0;
+        let projectRunningCount = 0;
+        let projectQueuedCount = 0;
+
+        if (typeof jobModel?.findMany === 'function') {
+            const runningSet = new Set(RUNNING_STATUSES);
+            const activeOrDoneSet = new Set([...ACTIVE_JOB_STATUSES, 'COMPLETED']);
+            const userJobs: any[] = await jobModel
+                .findMany({
+                    where: {
+                        userId: params.userId,
+                        OR: [
+                            { status: { in: [...RUNNING_STATUSES, 'QUEUED'] } },
+                            { projectId: scopedProjectId || null, status: { in: [...ACTIVE_JOB_STATUSES, 'COMPLETED'] } },
+                        ],
+                    },
+                    orderBy: { queuedAt: 'desc' },
+                    take: 100,
+                    select: { id: true, status: true, projectId: true, instructions: true },
+                })
+                .catch(() => []);
+
+            if (!params.parentJobId && !reusableFailedJob && !params.calendarPieceId) {
+                const hit = userJobs.find(
+                    (c: any) =>
+                        activeOrDoneSet.has(String(c?.status)) &&
+                        normalizeProjectId(c?.projectId) === scopedProjectId &&
+                        c?.instructions?.requestFingerprint === requestFingerprint,
+                );
+                if (hit) {
+                    throw new VideoAgentError(
+                        409,
+                        'VIDEO_ALREADY_EXISTS',
+                        'This video is already created. Edit the existing video or delete it before creating a new one.',
+                        { existingJobId: hit.id, existingStatus: hit.status },
+                    );
+                }
+            }
+
+            for (const row of userJobs) {
+                const st = String(row?.status || '');
+                const sameProject = scopedProjectId && normalizeProjectId(row?.projectId) === scopedProjectId;
+                if (runningSet.has(st)) {
+                    runningCount += 1;
+                    if (sameProject) projectRunningCount += 1;
+                } else if (st === 'QUEUED') {
+                    queuedCount += 1;
+                    if (sameProject) projectQueuedCount += 1;
+                }
+            }
+        } else {
+            [runningCount, queuedCount, projectRunningCount, projectQueuedCount] = await Promise.all([
+                jobModel.count({
+                    where: { userId: params.userId, status: { in: RUNNING_STATUSES } },
+                }),
+                jobModel.count({
+                    where: { userId: params.userId, status: 'QUEUED' },
+                }),
+                scopedProjectId
+                    ? jobModel.count({
+                          where: { userId: params.userId, projectId: scopedProjectId, status: { in: RUNNING_STATUSES } },
+                      })
+                    : Promise.resolve(0),
+                scopedProjectId
+                    ? jobModel.count({
+                          where: { userId: params.userId, projectId: scopedProjectId, status: 'QUEUED' },
+                      })
+                    : Promise.resolve(0),
+            ]);
+        }
+        const totalInFlight = Number(runningCount || 0) + Number(queuedCount || 0);
+        if (totalInFlight >= MAX_PENDING_QUEUE_PER_USER) {
+            throw new VideoAgentError(
+                429,
+                'TOO_MANY_PENDING_JOBS',
+                `You already have ${totalInFlight} videos queued. Wait for some pending renders to finish first.`
+            );
+        }
+
+        const { account, switchedFrom } = await selectBestProjectAgentAccount(txDb, {
             userId: params.userId,
             projectId: scopedProjectId,
-        }).catch(() => null);
-        if (projectLearning) {
-            if (projectLearning.brandContext || projectLearning.learnedPreferencesMd) {
-                (validatedInstructions as any).projectContext = {
-                    ...(projectLearning.brandContext || { projectId: scopedProjectId }),
-                    learnedPreferencesMd: projectLearning.learnedPreferencesMd,
-                    preferenceBullets: projectLearning.preferenceBullets,
-                    preferredVoiceId: projectLearning.preferredVoiceId,
-                    preferredAspectRatio: projectLearning.preferredAspectRatio,
-                    preferredStyleName: projectLearning.preferredStyleName,
-                };
-            }
-            if (
-                !params.styleId &&
-                !(validatedInstructions as any).editingStyle &&
-                projectLearning.learnedPreferencesMd &&
-                !(validatedInstructions as any).personalStyleMemory
-            ) {
-                (validatedInstructions as any).personalStyleMemory = projectLearning.learnedPreferencesMd;
+            preferredProvider: params.provider,
+        });
+
+        const projectBusy = Number(projectRunningCount || 0) > 0 || Number(projectQueuedCount || 0) > 0;
+        const queuePosition = scopedProjectId
+            ? Number(projectQueuedCount || 0) + 1
+            : Number(queuedCount || 0) + 1;
+        const switchNote = switchedFrom
+            ? ` (auto-switched from ${getProviderDisplayName(switchedFrom)} to ${getProviderDisplayName(account.provider as VideoAgentProvider)})`
+            : '';
+        const initialProgressMessage = projectBusy
+            ? `Pending (#${queuePosition})${switchNote} — waiting for current video in this project...`
+            : totalInFlight >= effectiveConcurrencyLimit || Number(queuedCount || 0) > 0
+                ? `Pending (#${queuePosition})${switchNote} — waiting for current renders to finish...`
+                : `Queued to start${switchNote}...`;
+
+        if (switchedFrom) {
+            (validatedInstructions as any).autoSelectedFallback = {
+                requestedProvider: switchedFrom,
+                selectedProvider: account.provider,
+                at: new Date().toISOString(),
+            };
+        }
+
+        if (params.parentJobId) {
+            const parent = await jobModel.findFirst({
+                where: {
+                    id: params.parentJobId,
+                    userId: params.userId,
+                },
+                select: { id: true, projectId: true },
+            });
+            if (!parent || normalizeProjectId(parent.projectId) !== scopedProjectId) {
+                throw new VideoAgentError(404, 'PARENT_JOB_NOT_FOUND', 'Original render job not found in this project.');
             }
         }
-    }
 
-    const job = await db.videoRenderJob.create({
-        data: {
-            userId: params.userId,
-            agentAccountId: account.id,
-            provider: account.provider,
-            parentJobId: params.parentJobId || null,
-            styleId: params.styleId || null,
-            projectId: params.projectId || null,
-            calendarPieceId: params.calendarPieceId || null,
-            prompt,
-            instructions: validatedInstructions,
-            sourceAssetUrls: validatedAssets.length > 0
-                ? validatedAssets.map((a) => a.url)
-                : (Array.isArray(params.sourceAssetUrls) ? params.sourceAssetUrls.slice(0, 24) : []),
-            status: 'QUEUED',
-            progressPercent: 0,
-            progressMessage: initialProgressMessage,
-        },
+        if ((validatedInstructions as any).usePersonalMemory !== false) {
+            const projectLearning = await loadProjectVideoContextAndMemory({
+                userId: params.userId,
+                projectId: scopedProjectId,
+            }).catch(() => null);
+            if (projectLearning) {
+                if (projectLearning.brandContext || projectLearning.learnedPreferencesMd) {
+                    (validatedInstructions as any).projectContext = {
+                        ...(projectLearning.brandContext || { projectId: scopedProjectId }),
+                        learnedPreferencesMd: projectLearning.learnedPreferencesMd,
+                        preferenceBullets: projectLearning.preferenceBullets,
+                        preferredVoiceId: projectLearning.preferredVoiceId,
+                        preferredAspectRatio: projectLearning.preferredAspectRatio,
+                        preferredStyleName: projectLearning.preferredStyleName,
+                    };
+                }
+                if (
+                    !params.styleId &&
+                    !(validatedInstructions as any).editingStyle &&
+                    projectLearning.learnedPreferencesMd &&
+                    !(validatedInstructions as any).personalStyleMemory
+                ) {
+                    (validatedInstructions as any).personalStyleMemory = projectLearning.learnedPreferencesMd;
+                }
+            }
+        }
+
+        return jobModel.create({
+            data: {
+                userId: params.userId,
+                agentAccountId: account.id,
+                provider: account.provider,
+                parentJobId: params.parentJobId || null,
+                styleId: params.styleId || null,
+                projectId: params.projectId || null,
+                calendarPieceId: params.calendarPieceId || null,
+                prompt,
+                instructions: validatedInstructions,
+                sourceAssetUrls: validatedAssets.length > 0
+                    ? validatedAssets.map((a) => a.url)
+                    : (Array.isArray(params.sourceAssetUrls) ? params.sourceAssetUrls.slice(0, 24) : []),
+                status: 'QUEUED',
+                progressPercent: 0,
+                progressMessage: initialProgressMessage,
+            },
+        });
     });
 
     await enqueueRenderJobId(job.id);
+    await bumpNamespaceVersion(`va_jobs:${params.userId}`);
     return toPublicJob(job);
 }
 
@@ -1773,20 +1885,29 @@ export async function listUserRenderJobs(params: {
     const db = prisma as any;
     const take = Math.min(Math.max(Number(params.limit || 25), 1), 100);
     const scopedProjectId = normalizeProjectId(params.projectId);
-    const fetchTake = params.grouped ? Math.max(take * 4, 100) : Math.max(take, 60);
-    const rows: any[] = await db.videoRenderJob.findMany({
-        where: scopedProjectId
-            ? { userId: params.userId, projectId: scopedProjectId }
-            : { userId: params.userId },
-        include: { _count: { select: { revisions: true } } },
-        orderBy: { queuedAt: 'desc' },
-        take: fetchTake,
-    });
-    const { enrichedById, latestPerFamily } = buildRenderFamilyGroups(rows);
-    if (params.grouped) {
-        return latestPerFamily.slice(0, take);
-    }
-    return rows.slice(0, take).map((r) => enrichedById.get(String(r.id)) || toPublicJob(r));
+    const grouped = Boolean(params.grouped);
+    const ver = await getNamespaceVersion(`va_jobs:${params.userId}`);
+    return getOrSetCacheJson(
+        `va:jobs:list:v${ver}:${params.userId}:${scopedProjectId || 'all'}:${take}:${grouped ? 1 : 0}`,
+        5,
+        async () => {
+            const fetchTake = grouped ? Math.max(take * 4, 100) : Math.max(take, 60);
+            const rows: any[] = await db.videoRenderJob.findMany({
+                where: scopedProjectId
+                    ? { userId: params.userId, projectId: scopedProjectId }
+                    : { userId: params.userId },
+                include: { _count: { select: { revisions: true } } },
+                orderBy: { queuedAt: 'desc' },
+                take: fetchTake,
+            });
+            const { enrichedById, latestPerFamily } = buildRenderFamilyGroups(rows);
+            if (grouped) {
+                return latestPerFamily.slice(0, take);
+            }
+            return rows.slice(0, take).map((r) => enrichedById.get(String(r.id)) || toPublicJob(r));
+        },
+        { l1CapSec: 2 },
+    );
 }
 
 export async function getJobVersionHistory(params: {
@@ -1881,6 +2002,7 @@ export async function cancelUserRenderJob(params: {
     if (nextQueued?.id) {
         await enqueueRenderJobId(String(nextQueued.id));
     }
+    await bumpNamespaceVersion(`va_jobs:${params.userId}`);
     return toPublicJob(updated);
 }
 

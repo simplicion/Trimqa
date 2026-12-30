@@ -153,9 +153,15 @@ export async function extractSharedContent(params: {
 
     if (candidateUrl) {
       try {
+        await assertSafePublicUrl(candidateUrl);
         canonicalUrl = await resolveSocialUrl(candidateUrl);
+        await assertSafePublicUrl(canonicalUrl);
       } catch (err: any) {
-        notes.push(`URL redirect check warning: ${err?.message || err}`);
+        const msg = String(err?.message || err);
+        if (/disallowed|private|loopback|metadata|blocked|ssrf|protocol|unsafe|invalid/i.test(msg)) {
+          throw new Error(`Unsafe or disallowed shared URL: ${msg}`);
+        }
+        notes.push(`URL redirect check warning: ${msg}`);
         canonicalUrl = candidateUrl;
       }
     }
@@ -260,14 +266,37 @@ export async function extractSharedContent(params: {
             if (cobalt?.url) {
               try {
                 await assertSafePublicUrl(cobalt.url);
+                const maxCobaltBytes = 120 * 1024 * 1024;
                 const resp = await fetch(cobalt.url, { redirect: "manual", signal: AbortSignal.timeout(25_000) });
                 if (resp.ok) {
-                  const dst = path.join(tempDir, "cobalt_media.mp4");
-                  const buf = Buffer.from(await resp.arrayBuffer());
-                  if (buf.length <= 120 * 1024 * 1024) {
-                    fs.writeFileSync(dst, buf);
-                    localVideoPath = dst;
-                    notes.push("Downloaded media via Cobalt fallback");
+                  const cl = Number(resp.headers.get("content-length") || 0);
+                  if ((!Number.isFinite(cl) || cl <= maxCobaltBytes) && resp.body) {
+                    const dst = path.join(tempDir, "cobalt_media.mp4");
+                    const reader = resp.body.getReader();
+                    const out = fs.createWriteStream(dst);
+                    let total = 0;
+                    try {
+                      while (true) {
+                        const { done, value } = await reader.read();
+                        if (done) break;
+                        if (value) {
+                          total += value.byteLength;
+                          if (total > maxCobaltBytes) {
+                            await reader.cancel().catch(() => {});
+                            throw new Error("COBALT_FILE_TOO_LARGE");
+                          }
+                          out.write(value);
+                        }
+                      }
+                      await new Promise<void>((res, rej) => { out.end(res); out.once("error", rej); });
+                      localVideoPath = dst;
+                      notes.push("Downloaded media via Cobalt fallback");
+                    } catch {
+                      out.destroy();
+                      if (fs.existsSync(dst)) fs.unlinkSync(dst);
+                    }
+                  } else {
+                    await resp.body?.cancel().catch(() => {});
                   }
                 }
               } catch {

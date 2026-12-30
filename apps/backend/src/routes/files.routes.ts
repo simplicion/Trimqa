@@ -121,6 +121,8 @@ router.post('/upload', protect, requireActiveSubscriptionOrPass, upload.single('
 });
 
 // Direct PUT stream upload for presigned fallback (requires signed HMAC token or Bearer auth)
+const MAX_DIRECT_UPLOAD_BYTES = 300 * 1024 * 1024; // 300 MB hard cap
+
 router.put('/upload-direct', async (req: Request, res: Response, next) => {
     const filename = safeFilename((req.query.key as string) || `upload_${Date.now()}`);
     const sig = String(req.query.sig || '');
@@ -135,21 +137,68 @@ router.put('/upload-direct', async (req: Request, res: Response, next) => {
     });
 }, (req: Request, res: Response) => {
     try {
+        const declaredLen = Number(req.headers['content-length'] || 0);
+        if (Number.isFinite(declaredLen) && declaredLen > MAX_DIRECT_UPLOAD_BYTES) {
+            return res.status(413).json({
+                success: false,
+                code: 'FILE_TOO_LARGE',
+                error: 'Direct upload exceeds 300 MB limit.',
+            });
+        }
+
         const filename = (req as any)._verifiedFilename as string;
         const targetPath = path.join(uploadsDir, filename);
-
         const writeStream = fs.createWriteStream(targetPath);
+        let received = 0;
+        let aborted = false;
+
+        const cleanupPartial = () => {
+            try { writeStream.destroy(); } catch {}
+            fs.unlink(targetPath, () => {});
+        };
+
+        req.on('data', (chunk: Buffer) => {
+            if (aborted) return;
+            received += chunk.length;
+            if (received > MAX_DIRECT_UPLOAD_BYTES) {
+                aborted = true;
+                req.unpipe(writeStream);
+                cleanupPartial();
+                if (!res.headersSent) {
+                    res.status(413).json({
+                        success: false,
+                        code: 'FILE_TOO_LARGE',
+                        error: 'Direct upload exceeds 300 MB limit.',
+                    });
+                }
+                req.destroy();
+            }
+        });
+
+        req.on('aborted', () => {
+            if (!aborted) {
+                aborted = true;
+                cleanupPartial();
+            }
+        });
+
         req.pipe(writeStream);
 
         writeStream.on('finish', () => {
+            if (aborted) return;
             const baseUrl = process.env.API_BASE_URL || `http://localhost:${process.env.PORT || 4007}`;
             const fileUrl = `${baseUrl}/uploads/${filename}`;
             return res.status(200).json({ success: true, url: fileUrl, fileUrl });
         });
 
         writeStream.on('error', (err) => {
+            if (aborted) return;
+            aborted = true;
+            cleanupPartial();
             console.error('[FilesRoutes] upload-direct stream error:', err?.message || err);
-            return res.status(500).json({ success: false, error: 'UPLOAD_FAILED' });
+            if (!res.headersSent) {
+                return res.status(500).json({ success: false, error: 'UPLOAD_FAILED' });
+            }
         });
     } catch (err: any) {
         console.error('[FilesRoutes] upload-direct error:', err?.message || err);

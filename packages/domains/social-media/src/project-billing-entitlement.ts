@@ -1,3 +1,5 @@
+import { getNamespaceVersion, getOrSetCacheJson, prisma as defaultPrisma } from '@workspace/db';
+
 export const MONTHLY_PRICE_INR = 1499;
 export const DAILY_BASE_DAYS = 28;
 export const DAILY_RATE_INR = Math.round(MONTHLY_PRICE_INR / DAILY_BASE_DAYS); // ₹54/day
@@ -219,6 +221,77 @@ export function resolveProjectEntitlements(
 }
 
 /**
+ * Cached resolver for project billing entitlements using the `billing:<userId>` namespace
+ * bumped automatically on every project/billing mutation.
+ * Falls back cleanly to direct resolution when passed an isolated mock `db` or custom clock.
+ */
+export async function getCachedProjectEntitlements(
+    db: any,
+    userId: string | undefined | null,
+    nowMs: number = Date.now()
+): Promise<ResolvedProjectEntitlements | null> {
+    if (!db || !userId) return null;
+    if (typeof db.user?.findUnique !== 'function' || typeof db.project?.findMany !== 'function') {
+        return null;
+    }
+
+    const loadDirect = async () => {
+        const [user, projects] = await Promise.all([
+            db.user.findUnique({ where: { id: String(userId) } }),
+            db.project.findMany({
+                where: { userId: String(userId), deletedAt: null },
+                orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
+            }),
+        ]);
+        if (!user) return null;
+        return resolveProjectEntitlements(user, projects, nowMs);
+    };
+
+    const isDefaultDbAndClock = db === defaultPrisma && Math.abs(nowMs - Date.now()) < 5000;
+    if (!isDefaultDbAndClock) {
+        return loadDirect();
+    }
+
+    const ver = await getNamespaceVersion(`billing:${userId}`).catch(() => '1');
+    const cached = await getOrSetCacheJson<{
+        baseAccess: BaseAccessWindow;
+        ordered: ProjectBillingSummary[];
+        unclaimedExtraSlots: UnclaimedExtraSlot[];
+        unclaimedExtraSlotsCount: number;
+        pausedExtraProjectsCount: number;
+        activeExtraProjectsCount: number;
+        totalReactivateAllInr: number;
+    } | null>(
+        `billing:entitlements:v${ver}:${userId}`,
+        20,
+        async () => {
+            const res = await loadDirect();
+            if (!res) return null;
+            return {
+                baseAccess: res.baseAccess,
+                ordered: res.ordered,
+                unclaimedExtraSlots: res.unclaimedExtraSlots,
+                unclaimedExtraSlotsCount: res.unclaimedExtraSlotsCount,
+                pausedExtraProjectsCount: res.pausedExtraProjectsCount,
+                activeExtraProjectsCount: res.activeExtraProjectsCount,
+                totalReactivateAllInr: res.totalReactivateAllInr,
+            };
+        },
+        { l1CapSec: 5 },
+    );
+
+    if (!cached) return null;
+    const byProjectId = new Map<string, ProjectBillingSummary>();
+    for (const s of cached.ordered) {
+        byProjectId.set(s.projectId, s);
+    }
+    return {
+        ...cached,
+        byProjectId,
+    };
+}
+
+/**
  * Verifies that `projectId` belongs to an active (non-paused) billing slot for `userId`.
  * Gracefully no-ops in stripped unit-test DB stubs that lack `user.findUnique` or `project.findMany`.
  */
@@ -229,19 +302,9 @@ export async function assertProjectActiveForBilling(
     nowMs: number = Date.now()
 ): Promise<ProjectBillingSummary | null> {
     if (!db || !userId || !projectId) return null;
-    if (typeof db.user?.findUnique !== 'function' || typeof db.project?.findMany !== 'function') {
-        return null;
-    }
+    const entitlements = await getCachedProjectEntitlements(db, userId, nowMs);
+    if (!entitlements) return null;
 
-    const user = await db.user.findUnique({ where: { id: String(userId) } });
-    if (!user) return null;
-
-    const projects = await db.project.findMany({
-        where: { userId: String(userId), deletedAt: null },
-        orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
-    });
-
-    const entitlements = resolveProjectEntitlements(user, projects, nowMs);
     const summary = entitlements.byProjectId.get(String(projectId));
     if (!summary) return null;
 

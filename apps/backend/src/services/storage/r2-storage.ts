@@ -14,6 +14,7 @@ import {
     DeleteObjectCommand,
     DeleteObjectsCommand,
     GetObjectCommand,
+    HeadObjectCommand,
     ListObjectsV2Command,
     PutObjectCommand,
     S3Client,
@@ -140,7 +141,7 @@ function hmacSha256(key: Buffer | string, data: string): Buffer {
 }
 
 function presignR2Request(params: {
-    method: 'PUT' | 'POST';
+    method: 'GET' | 'PUT' | 'POST';
     key: string;
     expiresInSec?: number;
     extraQuery?: Array<[string, string]>;
@@ -205,12 +206,32 @@ function presignR2Request(params: {
     return { uploadUrl, publicUrl: getR2PublicUrl(normalized), key: normalized };
 }
 
+export async function headR2Object(key: string): Promise<{ sizeBytes: number; contentType: string | null } | null> {
+    const { client, bucket } = getR2Client();
+    const normalized = cleanKey(key);
+    try {
+        const resp = await client.send(new HeadObjectCommand({ Bucket: bucket, Key: normalized }));
+        return {
+            sizeBytes: Number(resp.ContentLength ?? 0),
+            contentType: resp.ContentType ?? null,
+        };
+    } catch (err: any) {
+        const code = err?.$metadata?.httpStatusCode;
+        if (code === 404 || err?.name === 'NotFound') return null;
+        throw err;
+    }
+}
+
 /**
  * Generates an AWS Signature V4 presigned PUT URL directly targeting Cloudflare R2.
  * Allows up to 300 MB video uploads directly to R2 without hitting Cloudflare CDN's 100 MB API proxy cap.
  */
 export function createR2PresignedPutUrl(key: string, expiresInSec = 900): { uploadUrl: string; publicUrl: string; key: string } {
     return presignR2Request({ method: 'PUT', key, expiresInSec });
+}
+
+export function createR2PresignedGetUrl(key: string, expiresInSec = 3600): string {
+    return presignR2Request({ method: 'GET', key, expiresInSec }).uploadUrl;
 }
 
 /**

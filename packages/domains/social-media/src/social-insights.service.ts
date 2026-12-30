@@ -1,4 +1,4 @@
-import { prisma } from '@workspace/db';
+import { getOrSetCacheJson, prisma } from '@workspace/db';
 import { AICompanyConfigService, aiProviderService } from '@workspace/ai';
 import {
     AutopilotLLM,
@@ -71,6 +71,7 @@ export async function getProjectAnalytics(params: { projectId: string; userId: s
     const { projectId, userId } = params;
     await findSocialProject(db, projectId, userId);
 
+    const runQuery = async () => {
     const now = params.now || new Date();
     const since = new Date(now.getTime() - days * 24 * 60 * 60 * 1000);
     const scope = { userId, projectId };
@@ -167,6 +168,17 @@ export async function getProjectAnalytics(params: { projectId: string; userId: s
     analytics.topPostTitle = topPostTitle;
 
     return analytics;
+    };
+
+    if (params.now || db !== defaultDb()) {
+        return runQuery();
+    }
+    return getOrSetCacheJson(
+        `analytics:proj:v1:${userId}:${projectId}:${range}`,
+        30,
+        runQuery,
+        { l1CapSec: 5 },
+    );
 }
 
 // ── content ideas ─────────────────────────────────────────────────────────────────────────────────────────────
@@ -508,6 +520,10 @@ const sumInsight = (data: any[], name: string): number | null => {
 export async function fetchLivePlatformMetrics(params: { projectId: string; userId: string }): Promise<LivePlatformMetric[]> {
     const { projectId, userId } = params;
     if (!userId) throw new SocialInsightsError(401, 'USER_REQUIRED', 'User context required');
+    return getOrSetCacheJson(
+        `analytics:live_metrics:v1:${userId}:${projectId}`,
+        180,
+        async () => {
     const { getDb } = require('./publishing/http');
     const { SocialTokenVault } = require('./publishing/token-vault');
     const { META_GRAPH_VERSION, metaGraphUrl } = require('./publishing/config');
@@ -596,5 +612,8 @@ export async function fetchLivePlatformMetrics(params: { projectId: string; user
                 return { ...base, unavailable: unavailableFrom(err) };
             }
         }),
+    );
+        },
+        { l1CapSec: 15 },
     );
 }

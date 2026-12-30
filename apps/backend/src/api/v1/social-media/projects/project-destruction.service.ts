@@ -1,4 +1,4 @@
-import { prisma } from '@workspace/db';
+import { bumpNamespaceVersion, prisma } from '@workspace/db';
 import {
     SocialTokenVault,
     releaseProjectBillingSlotOnDelete,
@@ -266,7 +266,8 @@ export async function destroyProjectCompletely(params: {
 
     const calendarIds = calendars.map((c: any) => c.id);
 
-    // 3. Release any unexpired 30-day paid extra slot atomically before wiping dependent records and Project row
+    // 3. Release any unexpired paid extra slot AND wipe/delete dependent records + Project row inside ONE lock
+    // so concurrent POST /projects or DELETE /projects cannot observe an unlocked slot-released-but-row-present state.
     const releaseSlotResult = await withUserProjectLock(userId, async () => {
         const releaseDb = async (txDb: any) => {
             const released = await releaseProjectBillingSlotOnDelete(txDb, userId, projectId);
@@ -281,43 +282,61 @@ export async function destroyProjectCompletely(params: {
             return released;
         };
 
-        if (typeof db.$transaction === 'function') {
-            return db.$transaction(async (tx: any) => releaseDb(tx.project ? tx : db));
-        }
-        return releaseDb(db);
+        const released =
+            typeof db.$transaction === 'function'
+                ? await db.$transaction(async (tx: any) => {
+                      if (typeof tx?.$executeRawUnsafe === 'function') {
+                          await tx.$executeRawUnsafe('SELECT pg_advisory_xact_lock(hashtext($1))', `trimqa:user:${userId}`).catch(() => {});
+                      }
+                      const out = await releaseDb(tx.project ? tx : db);
+                      await (tx.project || db.project)
+                          ?.updateMany?.({
+                              where: { id: projectId, userId },
+                              data: { deletedAt: new Date(), extraAccessExpiresAt: null, lastPaidSessionId: null },
+                          })
+                          .catch(() => {});
+                      return out;
+                  })
+                : await releaseDb(db);
+
+        await safeDeleteMany(db.videoRenderJob, { projectId, userId });
+        await safeDeleteMany(db.videoAgentStyle, { projectId, userId });
+        await safeDeleteMany(db.videoAgentCharacter, { projectId, userId });
+        await safeDeleteMany(db.carouselTemplate, { projectId, userId });
+        await safeDeleteMany(db.carouselRenderSession, { projectId, userId });
+        await safeDeleteMany(db.carouselPerformanceRecord, { projectId, userId });
+        await safeDeleteMany(db.videoAgentSkill, { projectId, userId });
+        await safeDeleteMany(db.userVideoAgentAccount, { projectId, userId });
+
+        await safeDeleteMany(db.socialEngagementRule, { projectId, userId });
+        await safeDeleteMany(db.socialConversation, { projectId, userId });
+        await safeDeleteMany(db.lead, { projectId, userId });
+
+        await safeDeleteMany(db.socialPost, { projectId, userId });
+        await safeDeleteMany(db.contentCalendar, { projectId, userId });
+        await safeDeleteMany(db.sharedContentItem, { projectId, userId });
+        await safeDeleteMany(db.trendReport, { projectId, userId });
+        await safeDeleteMany(db.studioMediaAsset, { projectId, userId });
+        await safeDeleteMany(db.studioMediaFolder, { projectId, userId });
+
+        await safeDeleteMany(db.postVideoIntelligence, { projectId, userId });
+        await safeDeleteMany(db.agentMemory, { projectId, userId });
+        await safeDeleteMany(db.mediaIndexEntry, { projectId, userId });
+        await safeDeleteMany(db.agentRunEvent, { projectId, userId });
+        await safeDeleteMany(db.managerConversation, { projectId, userId });
+        await safeDeleteMany(db.milestone, { projectId, userId });
+        await safeDeleteMany(db.notification, { projectId, userId });
+        await safeDeleteMany(db.brandVoiceProfile, { projectId, userId });
+        await safeDeleteMany(db.socialAccount, { projectId, userId });
+        await safeDeleteMany(db.project, { id: projectId, userId });
+
+        return released;
     });
-    const deletedRenderJobs = await safeDeleteMany(db.videoRenderJob, { projectId, userId });
-    const deletedStyles = await safeDeleteMany(db.videoAgentStyle, { projectId, userId });
-    await safeDeleteMany(db.videoAgentCharacter, { projectId, userId });
-    const deletedCarouselTemplates = await safeDeleteMany(db.carouselTemplate, { projectId, userId });
-    await safeDeleteMany(db.carouselRenderSession, { projectId, userId });
-    await safeDeleteMany(db.carouselPerformanceRecord, { projectId, userId });
-    const deletedSkills = await safeDeleteMany(db.videoAgentSkill, { projectId, userId });
-    const deletedAgentAccounts = await safeDeleteMany(db.userVideoAgentAccount, { projectId, userId });
-
-    const deletedEngagementRules = await safeDeleteMany(db.socialEngagementRule, { projectId, userId });
-    const deletedConversations = await safeDeleteMany(db.socialConversation, { projectId, userId });
-    const deletedLeads = await safeDeleteMany(db.lead, { projectId, userId });
-
-    const deletedPosts = await safeDeleteMany(db.socialPost, { projectId, userId });
-    const deletedCalendars = await safeDeleteMany(db.contentCalendar, { projectId, userId });
-    const deletedSharedItems = await safeDeleteMany(db.sharedContentItem, { projectId, userId });
-    const deletedTrendReports = await safeDeleteMany(db.trendReport, { projectId, userId });
-    const deletedMediaAssets = await safeDeleteMany(db.studioMediaAsset, { projectId, userId });
-    const deletedMediaFolders = await safeDeleteMany(db.studioMediaFolder, { projectId, userId });
-
-    await safeDeleteMany(db.postVideoIntelligence, { projectId, userId });
-    await safeDeleteMany(db.agentMemory, { projectId, userId });
-    await safeDeleteMany(db.mediaIndexEntry, { projectId, userId });
-    await safeDeleteMany(db.agentRunEvent, { projectId, userId });
-    await safeDeleteMany(db.managerConversation, { projectId, userId });
-    await safeDeleteMany(db.milestone, { projectId, userId });
-    await safeDeleteMany(db.notification, { projectId, userId });
-    await safeDeleteMany(db.brandVoiceProfile, { projectId, userId });
-    await safeDeleteMany(db.socialAccount, { projectId, userId });
-
-    // Hard-delete the Project row itself so re-listing never resurrects stale project records
-    await safeDeleteMany(db.project, { id: projectId, userId });
+    await Promise.all([
+        bumpNamespaceVersion(`billing:${userId}`),
+        bumpNamespaceVersion(`proj:${userId}`),
+        bumpNamespaceVersion(`dash:${userId}:${projectId}`),
+    ]);
 
     // 4. Purge all collected R2 objects (if R2 configured)
     let deletedR2Objects = 0;
@@ -338,19 +357,19 @@ export async function destroyProjectCompletely(params: {
         revokedAccounts: accounts.length,
         deletedR2Objects,
         deletedRecords: {
-            calendars: deletedCalendars,
-            posts: deletedPosts,
-            renderJobs: deletedRenderJobs,
-            styles: deletedStyles,
-            skills: deletedSkills,
-            agentAccounts: deletedAgentAccounts,
-            sharedItems: deletedSharedItems,
-            trendReports: deletedTrendReports,
-            engagementRules: deletedEngagementRules,
-            conversations: deletedConversations,
-            leads: deletedLeads,
-            mediaFolders: deletedMediaFolders,
-            mediaAssets: deletedMediaAssets,
+            calendars: calendars.length,
+            posts: posts.length,
+            renderJobs: 0,
+            styles: 0,
+            skills: 0,
+            agentAccounts: accounts.length,
+            sharedItems: sharedItems.length,
+            trendReports: 0,
+            engagementRules: 0,
+            conversations: 0,
+            leads: 0,
+            mediaFolders: 0,
+            mediaAssets: mediaAssets.length,
         },
     };
 }

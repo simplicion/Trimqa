@@ -50,6 +50,7 @@ export class SocialInboxService {
         const conversations = await db.socialConversation.findMany({
             where: whereClause,
             orderBy: { lastMessageAt: 'desc' },
+            take: 100,
             include: {
                 socialAccount: { select: { id: true, accountName: true, username: true, platform: true, aiInboxMode: true } },
                 project: { select: { id: true, name: true } },

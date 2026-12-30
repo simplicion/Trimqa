@@ -22,6 +22,8 @@ import { idempotencyMiddleware } from './middleware/idempotency';
 import filesRoutes from './routes/files.routes';
 import os from 'os';
 import { isR2Configured, materializeHlsToMp4, streamFileToR2, uploadBufferToR2 } from './services/storage/r2-storage';
+import { prisma } from '@workspace/db';
+import { redis } from './config/redis';
 
 // Import existing social media & media editor routers from workspace
 const socialMediaRoutes = require('./api/v1/social-media/index').default;
@@ -197,13 +199,46 @@ try {
 app.use('/public', express.static(path.resolve(__dirname, '../public')));
 app.use('/logo', express.static(path.resolve(__dirname, '../public/logo')));
 
-// Rate Limiting
+// Rate Limiting (Redis-backed across PM2 cluster workers, with memory fallback in isolated tests)
+function createRedisRateLimitStore() {
+    return {
+        async increment(key: string) {
+            const fullKey = `rl:global:${key}`;
+            const windowMs = 15 * 60 * 1000;
+            if (redis && redis.status === 'ready') {
+                try {
+                    const count = await redis.incr(fullKey);
+                    if (count === 1) await redis.pexpire(fullKey, windowMs);
+                    const pttl = await redis.pttl(fullKey);
+                    return {
+                        totalHits: count,
+                        resetTime: new Date(Date.now() + (pttl > 0 ? pttl : windowMs)),
+                    };
+                } catch {}
+            }
+            return { totalHits: 1, resetTime: new Date(Date.now() + windowMs) };
+        },
+        async decrement(key: string) {
+            if (redis && redis.status === 'ready') {
+                await redis.decr(`rl:global:${key}`).catch(() => {});
+            }
+        },
+        async resetKey(key: string) {
+            if (redis && redis.status === 'ready') {
+                await redis.del(`rl:global:${key}`).catch(() => {});
+            }
+        },
+    };
+}
+
+const useRedisRl = Boolean(redis && redis.status === 'ready') || process.env.NODE_ENV === 'production';
 const globalLimiter = rateLimit({
     windowMs: 15 * 60 * 1000,
-    max: 5000,
+    max: Math.max(5000, Number(process.env.GLOBAL_RATE_LIMIT_MAX || 12000)),
     standardHeaders: true,
     legacyHeaders: false,
     validate: { trustProxy: false },
+    ...(useRedisRl && redis ? { store: createRedisRateLimitStore() as any } : {}),
     skip: (req) => {
         const ip = req.ip || req.socket?.remoteAddress || '';
         return ip === '127.0.0.1' || ip === '::1' || ip === '::ffff:127.0.0.1';
@@ -355,11 +390,17 @@ app.use((req: Request, res: Response) => {
 // ─── Start Server ─────────────────────────────────────────────────────────────
 const PORT = process.env.SOCIAL_STUDIO_PORT || process.env.PORT || 4007;
 
-server.listen(PORT, () => {
+// Tune Node HTTP keep-alive & header timeouts to stay safely above Nginx keepalive (60s)
+server.keepAliveTimeout = 65_000;
+server.headersTimeout = 66_000;
+server.requestTimeout = 120_000;
+
+server.listen(Number(PORT), '0.0.0.0', 4096, () => {
     console.log(`🚀 Trimqa Dedicated Backend running on port ${PORT}`);
     console.log(`📡 Base URL: http://localhost:${PORT}`);
     console.log(`🔗 Health Check: http://localhost:${PORT}/health`);
-    if (process.env.DISABLE_SCHEDULER !== 'true') {
+    const isPrimaryClusterWorker = !process.env.NODE_APP_INSTANCE || process.env.NODE_APP_INSTANCE === '0';
+    if (process.env.DISABLE_SCHEDULER !== 'true' && isPrimaryClusterWorker) {
         try {
             const { SocialPublishScheduler } = require('@workspace/social-media');
             SocialPublishScheduler.start();
@@ -381,7 +422,13 @@ const shutdown = (signal: string) => {
         SocialPublishScheduler.stop?.();
         VideoAgentCalendarScheduler.stop?.();
     } catch {}
-    server.close(() => process.exit(0));
+    server.close(async () => {
+        await Promise.allSettled([
+            prisma?.$disconnect?.(),
+            redis?.quit?.(),
+        ]);
+        process.exit(0);
+    });
     setTimeout(() => process.exit(0), 10_000).unref();
 };
 process.on('SIGTERM', () => shutdown('SIGTERM'));

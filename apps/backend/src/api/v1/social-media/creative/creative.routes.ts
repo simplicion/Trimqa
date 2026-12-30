@@ -516,7 +516,13 @@ export function createCreativeRouter(getService: () => CreativeService = default
                 height: 1350,
             }));
 
-        const stock = await searchCarouselStockImages({ query: q, limit, orientation });
+        const { getOrSetCacheJson } = require('@workspace/db');
+        const stock = await getOrSetCacheJson(
+            `creative:stock:v1:${orientation}:${limit}:${q.toLowerCase()}`,
+            900,
+            () => searchCarouselStockImages({ query: q, limit, orientation }),
+            { l1CapSec: 60 },
+        );
         res.json({ success: true, assets: [...libraryAssets, ...stock].slice(0, limit) });
     }));
 
