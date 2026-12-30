@@ -18,6 +18,12 @@ Welcome to the documentation hub for **180 Social Studio** — the autonomous AI
 
 ---
 
+## Audit & Architecture Reports
+- **[Architecture & Tech Stack Audit Report](ARCHITECTURE_AND_TECH_STACK_REPORT.md)**: Full-stack topology diagram, TypeScript/Dart/Python architecture rationale, verified tooling tables, and cloud infrastructure inventory.
+- **[Performance, Concurrency & Capacity Report](PERFORMANCE_AND_CAPACITY_REPORT.md)**: Real Grafana `k6` load/chaos benchmarks, live AWS EC2 + RDS Proxy probe telemetry, module concurrency limits, and horizontal scaling roadmap.
+
+---
+
 ## Internal & Mobile App Documents
 - [`docs/social-studio-mobile/`](social-studio-mobile/): Mobile development architecture, consciousness API contracts, CapCut feature parity plans, and production readiness audits.
 - [`docs/social/`](social/): User-assisted social publishing workflows and token configurations.

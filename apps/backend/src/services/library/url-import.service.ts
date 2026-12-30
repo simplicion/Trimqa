@@ -801,9 +801,11 @@ export class LibraryUrlImportService {
         };
         await persistJob(job);
 
-        const hasCustomTestDeps = Object.keys(deps).length > 0;
+        const hasInlineProcessorStubs = Boolean(
+            deps.resolveDownload || deps.compressAsset || deps.uploadToR2 || deps.uploadDirToR2,
+        );
         const shouldOffload =
-            !hasCustomTestDeps &&
+            !hasInlineProcessorStubs &&
             process.env.URL_IMPORT_OFFLOAD_TO_WORKER === 'true' &&
             redis &&
             redis.status === 'ready';

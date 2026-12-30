@@ -101,7 +101,7 @@ test('sandbox still enforces real platform limits (each active platform rejects 
     const bad: Record<PublishPlatform, Partial<(typeof drafts)['linkedin']>> = {
         instagram: { info: { [MP4]: { width: 1080, height: 1920, durationSec: 1200 } } },
         facebook: { content: 'x'.repeat(63207), meta: {} },
-        youtube: { title: 't'.repeat(101) },
+        youtube: { content: 'x'.repeat(5001) },
         linkedin: { content: 'x'.repeat(3001) },
     };
     for (const platform of Object.keys(bad) as PublishPlatform[]) {

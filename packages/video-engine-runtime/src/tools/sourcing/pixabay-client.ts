@@ -473,12 +473,19 @@ export class PixabayClient {
    * in accordance with Pixabay API terms.
    */
   static async downloadAsset(
-    downloadUrl: string,
+    downloadUrl: string | string[],
     destinationPath: string,
     log?: (msg: string) => void
   ): Promise<string> {
     if (fs.existsSync(destinationPath) && fs.statSync(destinationPath).size > 0) {
       return destinationPath;
+    }
+
+    const candidates = (Array.isArray(downloadUrl) ? downloadUrl : [downloadUrl])
+      .map((u) => String(u || "").trim())
+      .filter(Boolean);
+    if (candidates.length === 0) {
+      throw new Error("PixabayClient.downloadAsset: no download URL provided");
     }
 
     const dir = path.dirname(destinationPath);
@@ -488,15 +495,41 @@ export class PixabayClient {
 
     log?.(`[PixabayClient] Ingesting asset from CDN to local storage (Anti-Hotlink): ${path.basename(destinationPath)}`);
 
-    const response = await axios.get(downloadUrl, {
-      responseType: "arraybuffer",
-      timeout: 30000,
-      headers: {
-        "User-Agent": "180Workspace-VideoEngine/2.0",
-      },
-    });
+    const headers = {
+      "User-Agent":
+        "Mozilla/5.0 (compatible; 180Workspace-VideoEngine/2.0; +https://180workspace.com)",
+      Referer: "https://pixabay.com/",
+      Accept: "*/*",
+    };
 
-    fs.writeFileSync(destinationPath, Buffer.from(response.data));
-    return destinationPath;
+    let lastErr: any;
+    for (const candidateUrl of candidates) {
+      const maxAttempts = 3;
+      for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+        try {
+          const response = await axios.get(candidateUrl, {
+            responseType: "arraybuffer",
+            timeout: 30000,
+            headers,
+          });
+          fs.writeFileSync(destinationPath, Buffer.from(response.data));
+          return destinationPath;
+        } catch (err: any) {
+          lastErr = err;
+          const status = Number(err?.response?.status || 0);
+          const retryable = status === 429 || status === 502 || status === 503 || status === 504 || !status;
+          if (!retryable || attempt >= maxAttempts) break;
+          const retryAfterSec = Number(err?.response?.headers?.["retry-after"] || 0);
+          const delayMs =
+            retryAfterSec > 0 && retryAfterSec <= 5
+              ? retryAfterSec * 1000
+              : Math.min(4000, 750 * Math.pow(2, attempt - 1));
+          log?.(`[PixabayClient] Asset download HTTP ${status || "ERR"} (attempt ${attempt}/${maxAttempts}), retrying in ${delayMs}ms...`);
+          await new Promise((r) => setTimeout(r, delayMs));
+        }
+      }
+    }
+
+    throw lastErr;
   }
 }

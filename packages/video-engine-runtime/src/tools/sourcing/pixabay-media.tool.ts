@@ -96,7 +96,11 @@ export class PixabayMediaTool extends VideoDirectorTool<PixabayMediaInput, Pixab
         for (const img of res.images.slice(0, input.maxResults || 3)) {
           const ext = img.type === "vector" ? "png" : "jpg";
           const localPath = path.join(cacheDir, `${img.id}.${ext}`);
-          const downloaded = await PixabayClient.downloadAsset(img.downloadUrl, localPath, context.log);
+          const downloaded = await PixabayClient.downloadAsset(
+            [img.downloadUrl, img.webformatUrl, img.previewUrl],
+            localPath,
+            context.log,
+          );
 
           items.push({
             id: img.id,

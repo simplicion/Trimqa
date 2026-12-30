@@ -69,7 +69,7 @@ export async function runTest() {
     const testLocalPath = path.join(testLocalDir, `${assetToDownload.id}.jpg`);
 
     const downloadedPath = await PixabayClient.downloadAsset(
-      assetToDownload.downloadUrl,
+      [assetToDownload.downloadUrl, assetToDownload.webformatUrl, assetToDownload.previewUrl],
       testLocalPath,
       (msg) => console.log(`  ${msg}`)
     );

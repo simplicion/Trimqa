@@ -1,12 +1,12 @@
 # Trimqa / 180 Social Studio — Architecture & Tech Stack Audit Report
 
-**Audit Scope:** Full-stack monorepo inspection across `apps/`, `packages/`, `services/`, `.github/workflows/pipeline.yml`, and live AWS production hosts (`i-02dd1a67cdde18ff0`, `i-09ff750d6ebfbd694`, `social-studio-db`). Every version, package, and limit below is verified directly against workspace manifests and configuration files.
+**Audit Scope:** Full-stack monorepo inspection across `apps/`, `packages/`, `services/`, `.github/workflows/pipeline.yml`, and live AWS production hosts (`i-02dd1a67cdde18ff0` API/Redis, `i-09ff750d6ebfbd694` Render Worker #1, `i-0b33b333af3ab923b` Render Worker #2, AWS RDS `social-studio-db` + RDS Proxy `social-studio-db-proxy`, AWS ECR `trimqa-render-sandbox`). Every version, package, and limit below is verified directly against workspace manifests and live cluster probes.
 
 ---
 
 ## 1. High-Level System Architecture
 
-Trimqa uses a **decoupled modular-monorepo architecture**: a thin-client Flutter mobile app talks over HTTPS/Nginx to a clustered Node.js/TypeScript API server, which offloads heavy media transcoding, AI inference, web scraping, and container-isolated 2D/3D video rendering to asynchronous workers backed by PostgreSQL, Redis, and Cloudflare R2.
+Trimqa uses a **decoupled modular-monorepo architecture**: a thin-client Flutter mobile app talks over HTTPS/Nginx to a clustered Node.js/TypeScript API server, which offloads heavy media transcoding, URL extraction, AI inference, web scraping, and container-isolated 2D/3D video rendering over VPC Redis + RDS Proxy to a multi-node fleet of worker EC2s backed by PostgreSQL, Redis, AWS ECR, and Cloudflare R2.
 
 ```mermaid
 flowchart TB
@@ -15,42 +15,46 @@ flowchart TB
         Marketing["Public Marketing & Smart Links (apps/marketing)\nAstro ^5.7.0 on Cloudflare Workers"]
     end
 
-    subgraph Edge["API Node (AWS EC2 t3.medium · 2 vCPU · 3.7 GiB RAM + 2 GiB Swap)"]
+    subgraph Edge["API + Redis Node (AWS EC2 t3.medium · 2 vCPU · 3.7 GiB RAM + 2 GiB Swap · media-worker offloaded)"]
         Nginx["Nginx Reverse Proxy\nworker_connections 4096"]
-        PM2API["PM2 Cluster: 180socialstudio-backend (instances: max = 2)\nExpress 4.21 · TypeScript 5.7 (tsx) · --max-old-space-size=768"]
-        MediaWorker["PM2 Fork: 180socialstudio-media-worker\nMEDIA_WORKER_CONCURRENCY=1 · HLS + WebP/M4A Compressor"]
+        PM2API["PM2 Cluster: 180socialstudio-backend (instances: max = 2)\nExpress 4.21 · TypeScript 5.7 (tsx) · --max-old-space-size=768\nURL_IMPORT_OFFLOAD_TO_WORKER=true · ENABLE_MEDIA_WORKER=false"]
         PythonSidecars["Python Sidecars (FastAPI + Uvicorn)\ntrend-worker :4010 (active) · diarize :4020 · align :4030 (optional)"]
-        Redis[("Redis 7.0.15\nmaxmemory 512 MB\nCache · Rate Limits · Locks · BLPOP Queue · Lua AI Budget")]
+        Redis[("VPC-Shared Redis 7.0.15 (172.31.13.31:6379)\nmaxmemory 512 MB · ACL Auth · SG 172.31.0.0/16\nCache · Rate Limits · Locks · BLPOP Queues · Lua AI/Import Metering")]
         Nginx --> PM2API
         PM2API <--> Redis
-        MediaWorker <--> Redis
         PM2API --> PythonSidecars
     end
 
     subgraph Data["Managed Storage & Persistence"]
-        RDS[("AWS RDS PostgreSQL 16.16\nsocial-studio-db · db.t4g.micro · 20 GB gp3\n45 Prisma Models")]
+        RDSProxy["AWS RDS Proxy\nsocial-studio-db-proxy (?pgbouncer=true)"]
+        RDS[("AWS RDS PostgreSQL 16.16\nsocial-studio-db · db.t4g.medium (4 GiB RAM) · 20 GB gp3\n45 Prisma Models")]
         R2[("Cloudflare R2 (S3 API)\nHLS Chunks · Renders · Raw GC")]
+        ECR[("AWS ECR\ntrimqa-render-sandbox:latest")]
+        RDSProxy <--> RDS
     end
 
-    subgraph RenderNode["2D Render Worker Node (AWS EC2 c6i.xlarge · 4 vCPU · 7.6 GiB RAM + 2 GiB Swap · 67 GB Disk)"]
-        RW["PM2 Fork: 180socialstudio-render-worker\nFair SKIP LOCKED Poller · Carousel & Character Workers"]
-        Sandbox["Docker 29.10.2 Hardened Ephemeral Sandboxes (trimqa/render-sandbox:latest)\nMAX_CONCURRENCY=2 · 4 vCPU · 3500m RAM · --read-only · --cap-drop=ALL\n15 AI CLIs · Remotion 4 · Three.js · FFmpeg · Blender 4.2 · Manim · Piper/Gemini TTS"]
+    subgraph RenderFleet["2× Render & Media Worker Nodes (c6i.xlarge each = 8 vCPU · 15.2 GiB RAM Total)"]
+        RW["PM2 Fork: 180socialstudio-render-worker\nFair SKIP LOCKED Poller · host-container-semaphore (max 2/node)\nCarousel & Character Workers"]
+        MW["PM2 Fork: 180socialstudio-media-worker\nMEDIA_WORKER_CONCURRENCY=2/node · HLS fMP4 + URL Import"]
+        Sandbox["Docker 29.10.2 Hardened Ephemeral Sandboxes (pulled from AWS ECR)\nMAX_CONCURRENCY=2/node · 4/cluster · 4 vCPU · 3500m RAM · --read-only · --cap-drop=ALL\n15 AI CLIs · Remotion 4 · Three.js · FFmpeg · Blender 4.2 · Manim · Piper/Gemini TTS"]
         RW --> Sandbox
     end
 
     Mobile -->|HTTPS / REST| Nginx
     Mobile -->|Direct Presigned PUT + HLS Playback| R2
     Marketing -->|Deep Links /S/code + Pages| Mobile
-    PM2API <-->|Prisma Pool limit=10/worker| RDS
-    MediaWorker <-->|Prisma Pool limit=4| RDS
-    MediaWorker <-->|Download Raw / Upload HLS & Delete Raw| R2
-    RW <-->|Prisma Pool limit=6| RDS
+    PM2API <-->|Prisma Pool limit=10/worker| RDSProxy
+    MW <-->|BLPOP process_queue + url_import_queue| Redis
+    MW <-->|Prisma + Raw/HLS R2 Transfer| RDSProxy
+    MW <--> R2
+    RW <-->|Prisma Pool via Proxy| RDSProxy
     RW <-->|Assets & Final MP4 / Thumbnails| R2
+    ECR -.->|Fast Pull| Sandbox
 ```
 
 ### Architectural Pattern
 1. **Modular Monolith API + Polyglot Domain Packages (`apps/backend` + `packages/domains/*`):** Business logic is separated by domain (`ai`, `social-media`, `rag`, `automations`) and database boundaries (`@workspace/db` and `@workspace/db-social-studio`) rather than split into 10 networked microservices, avoiding network hops while keeping modules cleanly isolated.
-2. **Event/Queue-Driven Heavy Compute Separation:** HTTP handlers never run FFmpeg transcoding or AI video compilation inline. Library media processing pushes asset IDs into Redis (`BLPOP trimqa:library:process_queue` with DB fallback); 2D AI renders enqueue durable PostgreSQL `VideoRenderJob` rows claimed via fair round-robin `FOR UPDATE SKIP LOCKED`; optional BullMQ/Redis workers coordinate background automation/publishing queues.
+2. **Event/Queue-Driven Heavy Compute Separation:** HTTP handlers never run FFmpeg transcoding, `yt-dlp` extraction, or AI video compilation inline. Both Library media compression (`trimqa:library:process_queue`) and URL imports (`trimqa:library:url-import:queue:v1`) offload over VPC Redis `BLPOP` to the worker nodes (`URL_IMPORT_OFFLOAD_TO_WORKER=true`, `ENABLE_MEDIA_WORKER=false` on API EC2). 2D AI renders enqueue durable PostgreSQL `VideoRenderJob` rows claimed via fair round-robin `FOR UPDATE SKIP LOCKED`, bounded per host by `host-container-semaphore` across renders, carousels, and character builds.
 3. **Host-Enforced Untrusted-Code Sandboxing:** AI CLI agents write real React/TypeScript/Remotion/Python code inside isolated Docker containers (`--read-only`, `--cap-drop=ALL`, `--security-opt no-new-privileges`, memory/CPU/PID cgroups, no database/R2 credentials inside the container). API keys and OAuth tokens stay encrypted on the host (`aes-256-gcm` vault) and local UNIX socket proxies (`/workspace/.tts.sock`) keep secrets off container filesystems.
 4. **Offline-First Edge Media Flow:** Mobile uploads bypass the Node.js event loop via presigned R2 URLs, start optimistic local studio jobs immediately while R2 uploads/HLS transcoding finish in parallel, and clean up uncompressed `library-raw/` objects on completion or via 1-hour garbage collection.
 
@@ -104,9 +108,9 @@ Trimqa is built on a **TypeScript-first core (`typescript@^5.7.3`)** orchestrate
 
 | Layer | Tool / Library (Verified Version) | Purpose in Trimqa | Why Good Right Now | Stronger Alternative & When to Upgrade |
 | :--- | :--- | :--- | :--- | :--- |
-| **Primary Database** | PostgreSQL `16.16` (AWS RDS `db.t4g.micro`, `20 GB gp3`) | System of record for `45` Prisma models (users, projects, billing slots, calendars, posts, render jobs, library assets) | ACID transactions (`withAtomicUserTransaction`), `FOR UPDATE SKIP LOCKED` fair job queue, JSONB flexibility. | Upgrade instance (`db.t4g.medium` 4 GiB / `db.r6g.large`) + Multi-AZ + Read Replica as active users grow. |
-| **ORM & Pool Isolation** | `prisma` / `@prisma/client` (`^5.22.0` / `^6.4.1`) | Type-safe SQL queries across `@workspace/db` & `@workspace/db-social-studio`, bounded pool helper (`buildBoundedDatabaseUrl`: `10` prod / `8` dev conns, `pool_timeout=15`) | Prevents Prisma from exhausting RDS `db.t4g.micro` ~100–112 connection ceiling across cluster workers. | **AWS RDS Proxy** or **PgBouncer** (`transaction` pooling) in front of Postgres once cluster workers >4. |
-| **Cache, Locks & Metering** | Redis `7.0.15` (`ioredis@^5.4.1`) + `SharedCacheAdapter` | Read-through JSON cache (`getOrSetCacheJson`), distributed `SET NX EX` locks, rate limiters, `BLPOP` queue, atomic Lua AI spend cap | Sub-millisecond reads cut DB load >75% on warm traffic while consuming `<50 MB` RAM (`512 MB` maxmemory cap). | **AWS ElastiCache (Redis)** separated from API EC2 before adding a 2nd API server. |
+| **Primary Database & Proxy** | PostgreSQL `16.16` (AWS RDS **`db.t4g.medium`**, `4 GiB` RAM, `20 GB gp3`) + **AWS RDS Proxy** (`social-studio-db-proxy`) | System of record for `45` Prisma models (users, projects, billing slots, calendars, posts, render jobs, library assets) with managed connection multiplexing | ACID transactions (`withAtomicUserTransaction`), `FOR UPDATE SKIP LOCKED` fair job queue, and RDS Proxy (`?pgbouncer=true`) prevents direct connection exhaustion across multi-node workers. | Multi-AZ standby + Read Replica if regional HA or read-heavy analytics queries exceed 1 primary writer. |
+| **ORM & Pool Isolation** | `prisma` / `@prisma/client` (`^5.22.0` / `^6.4.1`) | Type-safe SQL queries across `@workspace/db` & `@workspace/db-social-studio`, bounded pool helper (`buildBoundedDatabaseUrl`: `10` prod / `8` dev conns, `pool_timeout=15`) | Cleanly caps per-process Postgres connections inside each PM2 worker and pairs directly with RDS Proxy. | Raw `pg` prepared queries only on extreme hot paths if Prisma serialization overhead ever becomes measurable. |
+| **Cache, Locks & Offload Queues** | Redis `7.0.15` (`ioredis@^5.4.1`, VPC `172.31.13.31:6379`) + `SharedCacheAdapter` | Read-through L1+Redis JSON cache (`getOrSetCacheJson`), distributed `SET NX EX` locks, rate limiters, `BLPOP` media/URL-import offload queues, atomic Lua AI/import metering | Sub-millisecond reads (`k6-01` warm `p(95)=140.57ms`) + password-protected VPC binding (`<50 MB` RAM of `512 MB` maxmemory cap). | **AWS ElastiCache (Redis)** off the API EC2 before adding a 2nd API node behind an ALB. |
 
 ### 3.4 AI Models, Prompt Routing & Sandbox Agent CLIs
 
@@ -137,12 +141,12 @@ Trimqa is built on a **TypeScript-first core (`typescript@^5.7.3`)** orchestrate
 | **Security & Auth** | `helmet` (`^8.0.0`), `jsonwebtoken` (`^9.0.2`), `express-rate-limit` (`^7.5.0` + Redis store), `nodemailer` (`^11.3.0`), `aes-256-gcm` vault | Purpose-tagged JWTs (`access`/`signup`/`password_reset`), Redis session revocation, SSRF IP validator, encrypted OAuth bundles | Prevents cross-tenant leaks, token confusion, ReDoS, SSRF (`169.254.169.254`), and credential exposure. | Add AWS WAF in front of ALB for Layer-7 DDoS filtering at public scale. |
 | **Payments & Billing** | `180 Pay` WebView Sovereign Checkout + `SocialBillingService` + `BillingSettledSession` ledger | ₹1,499/mo pass, custom day passes, reusable **Extra Project Slots**, atomic credit metering & trial gating | Atomic DB transactions + settled session cache eliminate double-minting and replay attacks (`03_billing_slot_race_breaker`). | Integrate native **Razorpay / Cashfree / Stripe webhooks** + **Google Play Billing** for automated recurring auto-pay mandates. |
 | **Push Notifications** | `fcm.service.ts` (Google OAuth2 JWT + FCM HTTP v1 API) | Real-time notifications (`Render ready/failed`, `Trial expiring`, `Media processed`, `Calendar retry`) | Direct lightweight HTTP v1 client avoids heavy `firebase-admin` memory overhead. | Keep; optionally batch via FCM multicast/topic batches for broadcast campaigns. |
-| **Testing & CI/CD** | Node `node --test`, **Grafana `k6`**, GitHub Actions (`.github/workflows/pipeline.yml`) | Unified CI: Monorepo build/tests -> AI Director eval -> Astro/Cloudflare deploy -> Android APK/AAB -> EC2 SSH deploy -> Docker Sandbox deploy | Single reproducible pipeline catching regressions before EC2 rollout + full `k6` chaos regression suite. | Move Docker sandbox image builds from worker SSH (`50m` on EC2) to GitHub Container Registry (`ghcr.io`) / AWS ECR for `<2 min` worker pulls. |
+| **Testing & CI/CD** | Node `node --test`, Flutter `flutter test`, **Grafana `k6`**, GitHub Actions (`.github/workflows/pipeline.yml`), **AWS ECR** (`trimqa-render-sandbox:latest`) | Unified CI: Monorepo build/tests -> AI Director eval -> Astro/Cloudflare deploy -> Android APK/AAB -> EC2 SSH deploy -> multi-worker ECR-backed Sandbox rollout | Reproducible CI + `k6` local & live production probes + pre-built AWS ECR sandbox image for rapid multi-worker scaling. | Automated EC2 Spot Auto Scaling Group driven by `VideoRenderJob` queue depth metrics. |
 
 ---
 
 ## 4. Summary Assessment of the Stack
 
-1. **Architecture Fit:** Strong fit for an AI-heavy SaaS at early-to-mid scale. Ephemeral Docker sandboxes on a separate compute node (`c6i.xlarge`) cleanly protect the API/DB tier from untrusted AI-generated code and Chromium/FFmpeg memory spikes.
-2. **Cost Efficiency:** Running Cloudflare R2 (zero egress), Redis Lua rate/spend guards (avoiding Kafka JVM RAM), and BYOK/OAuth sandbox CLIs keeps unit economics sustainable on a `t3.medium` + `db.t4g.micro` + Spot `c6i.xlarge` footprint.
-3. **Where the Stack vs. Infrastructure Splits:** None of Trimqa's current ceilings come from TypeScript, Flutter, Redis, or Docker being "too slow" — the ceilings are **instance sizing (`db.t4g.micro`, single `t3.medium`, single `c6i.xlarge`), DB connection pooling (`peakDbConns = 20`), and single-node queue concurrency (`MAX_CONCURRENCY = 2`)**, detailed with exact `k6` numbers in [PERFORMANCE_AND_CAPACITY_REPORT.md](file:///c:/Users/saavi/Desktop/Trimqa/docs/PERFORMANCE_AND_CAPACITY_REPORT.md).
+1. **Architecture Fit:** Strong fit for an AI-heavy SaaS at early-to-mid scale. Ephemeral Docker sandboxes on dedicated compute nodes (`2 × c6i.xlarge`) cleanly protect the API/DB tier from untrusted AI-generated code and Chromium/FFmpeg memory spikes.
+2. **Cost Efficiency:** Running Cloudflare R2 (zero egress), Redis Lua rate/spend guards (avoiding Kafka JVM RAM), and BYOK/OAuth sandbox CLIs keeps unit economics sustainable while `media-worker` + `url-import` offload keeps the `t3.medium` API tier responsive.
+3. **Where the Stack vs. Infrastructure Splits:** None of Trimqa's ceilings come from TypeScript, Flutter, Redis, or Docker being "too slow" — capacity scales linearly with Postgres tier (`db.t4g.medium` + RDS Proxy), number of `c6i.xlarge` worker nodes (`4` parallel renders across 2 nodes today; expandable via Spot quota `L-34B43A08`), and horizontal API instances behind an ALB, detailed with exact `k6` and live probe metrics in [PERFORMANCE_AND_CAPACITY_REPORT.md](file:///c:/Users/saavi/Desktop/Trimqa/docs/PERFORMANCE_AND_CAPACITY_REPORT.md).
