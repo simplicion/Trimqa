@@ -145,6 +145,81 @@ void main() {
       expect(find.text('Add Calendar Piece'), findsOneWidget);
     });
 
+    appTest('day sheet shows compact Automation + Remove button when automation is applied & removes cleanly', (tester) async {
+      final futureDay = DateTime.now().add(const Duration(days: 3));
+      final futureIso = futureDay.toUtc().toIso8601String();
+      final pieceA = {
+        ...pieceJson(),
+        'id': 'piece_auto_1',
+        'headline': 'Automated Reel',
+        'contentType': 'Reel',
+        'dateScheduled': futureIso,
+      };
+      final pieceB = {
+        ...pieceJson(),
+        'id': 'piece_new_2',
+        'headline': 'Newly Added Text',
+        'contentType': 'Text Post',
+        'dateScheduled': futureIso,
+      };
+      final b = seededBackend()
+        ..json('GET', '$sm/content-calendar', {'calendars': [calendarJson()]})
+        ..json('GET', '$sm/content-calendar/:id', {
+          'calendar': calendarJson(),
+          'pieces': [pieceA, pieceB],
+        })
+        ..json('GET', '/api/v1/video-agent/calendar-automation/:calendarId', {
+          'calendarId': 'cal1',
+          'projectId': 'p1',
+          'defaultTimezone': 'UTC',
+          'automations': [
+            {
+              'id': 'auto_1',
+              'calendarId': 'cal1',
+              'calendarPieceId': 'piece_auto_1',
+              'projectId': 'p1',
+              'enabled': true,
+              'contentType': 'video',
+              'status': 'SCHEDULED',
+              'targetPlatforms': ['instagram'],
+            },
+          ],
+          'connectedAccounts': [],
+        })
+        ..json('DELETE', '/api/v1/video-agent/calendar-automation/:calendarId/pieces', {
+          'removedCount': 1,
+        });
+
+      await pumpApp(tester, b, location: '/home');
+      await settle(tester);
+      await tester.scrollUntilVisible(find.byType(HomeUpcomingCalendar), 300, scrollable: find.byType(Scrollable).first);
+      await settle(tester);
+
+      if (futureDay.month != DateTime.now().month) {
+        await tester.tap(find.byTooltip('Next month'));
+        await settle(tester);
+      }
+
+      await tapVisible(tester, find.byKey(Key('calendarDay.${futureDay.day}')));
+      await settle(tester);
+      await tester.tap(find.byKey(const Key('daySheet.tab.calendar')));
+      await settle(tester);
+
+      expect(find.byKey(const Key('daySheet.automationBanner')), findsOneWidget);
+      expect(find.text('Automation'), findsOneWidget);
+      expect(find.byKey(const Key('daySheet.removeAutomation')), findsOneWidget);
+      expect(find.text('Remove'), findsOneWidget);
+      expect(find.text('Apply Automation'), findsNothing);
+
+      await tester.tap(find.byKey(const Key('daySheet.removeAutomation')));
+      await settle(tester);
+      expect(
+        b.last('DELETE', '/api/v1/video-agent/calendar-automation/cal1/pieces')?.json,
+        {'calendarPieceIds': ['piece_auto_1']},
+      );
+      expect(find.byKey(const Key('daySheet.automationBanner')), findsNothing);
+    });
+
     appTest('multi-date Select Dates -> Select All opens creative Bottom Sheet & supports bulk Delete', (tester) async {
       final now = DateTime.now();
       final scheduledIso =

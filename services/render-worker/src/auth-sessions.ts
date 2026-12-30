@@ -255,6 +255,7 @@ async function startInteractiveLoginSession(prisma: any, session: any): Promise<
         '--security-opt', 'no-new-privileges',
         '-v', `${homeDir}:/home/renderuser`,
         '-e', 'HOME=/home/renderuser',
+        '-e', 'XDG_CACHE_HOME=/home/renderuser/.cache',
         '-e', 'XDG_DATA_HOME=/home/renderuser/.local/share',
         '-e', 'XDG_CONFIG_HOME=/home/renderuser/.config',
         '-e', 'COPILOT_HOME=/home/renderuser/.copilot',

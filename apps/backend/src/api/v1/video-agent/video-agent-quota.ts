@@ -48,7 +48,14 @@ export function parseQuotaResetInfo(rawMessage: string, now: Date = new Date()):
         lower.includes('credit balance is too low') ||
         lower.includes('credits exhausted') ||
         lower.includes('free usage limit reached') ||
-        lower.includes('usage limit reached');
+        lower.includes('usage limit reached') ||
+        lower.includes('key limit exceeded') ||
+        lower.includes('per-api key limit') ||
+        lower.includes('daily limit') ||
+        lower.includes('spending limit') ||
+        lower.includes('add credits to continue') ||
+        lower.includes('switch to a free model') ||
+        lower.includes('insufficient credits');
 
     if (!isQuotaError) {
         return { isQuotaError: false, resetInMs: null, resetAt: null, humanWaitLabel: null };
@@ -93,8 +100,8 @@ export function parseQuotaResetInfo(rawMessage: string, now: Date = new Date()):
         }
     }
 
-    // Pattern 3: ISO timestamp after "reset(s) at"
-    const isoMatch = text.match(/resets?\s+at\s+(\d{4}-\d{2}-\d{2}T[\d:.]+Z)/i);
+    // Pattern 3: ISO timestamp after "reset(s)" or "resets at"
+    const isoMatch = text.match(/resets?(?:\s+at)?\s+(\d{4}-\d{2}-\d{2}T[\d:.]+Z)/i);
     if (isoMatch) {
         const parsed = new Date(isoMatch[1]);
         if (!Number.isNaN(parsed.getTime()) && parsed.getTime() > now.getTime()) {

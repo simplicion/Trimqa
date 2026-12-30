@@ -21,6 +21,7 @@ import {
     VideoAgentProvider,
     createRenderJob,
     normalizeProvider,
+    resumeRenderJob,
     selectBestProjectAgentAccount,
 } from './video-agent.service';
 import { ALLOWED_VOICE_IDS } from './video-agent-guard';
@@ -981,6 +982,46 @@ async function queueVideoAutomationRender(
                 },
             });
             return { queued: false, quotaPaused: false, deferredConcurrency: false, reusedExisting: true };
+        }
+
+        // If a FAILED/CANCELLED job already exists for this piece on live DB, resume it IN PLACE so Studio keeps 1 card
+        if (typeof db.videoRenderJob?.update === 'function') {
+            const failedJob = await db.videoRenderJob
+                .findFirst({
+                    where: {
+                        userId: row.userId,
+                        calendarPieceId: piece.id,
+                        status: { in: ['FAILED', 'CANCELLED'] },
+                    },
+                    orderBy: { queuedAt: 'desc' },
+                })
+                .catch(() => null);
+            if (failedJob?.id) {
+                const targetProvider: VideoAgentProvider = row.provider
+                    ? normalizeProvider(String(row.provider))
+                    : ((failedJob.provider as VideoAgentProvider) || 'ANTIGRAVITY');
+                const resumed = await resumeRenderJob({
+                    userId: row.userId,
+                    jobId: String(failedJob.id),
+                    projectId: row.projectId || null,
+                    provider: targetProvider,
+                });
+                await db.videoCalendarAutomation.update({
+                    where: { id: row.id },
+                    data: {
+                        status: 'RENDERING',
+                        generationStatus: 'Rendering',
+                        renderJobId: resumed.id,
+                        pieceUpdatedAt: piece.updatedAt || now,
+                        assetsPayload: {
+                            ...asObj(row.assetsPayload),
+                            sourceDigest: computePieceContentDigest(piece),
+                        },
+                        lastError: null,
+                    },
+                });
+                return { queued: true, quotaPaused: false, deferredConcurrency: false, reusedExisting: true };
+            }
         }
     }
 

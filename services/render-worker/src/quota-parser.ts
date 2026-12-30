@@ -49,6 +49,13 @@ export function parseWorkerQuotaError(rawMessage: string, now: Date = new Date()
         lower.includes('free limit reached') ||
         lower.includes('monthly limit reached') ||
         lower.includes('daily limit reached') ||
+        lower.includes('daily limit') ||
+        lower.includes('key limit exceeded') ||
+        lower.includes('per-api key limit') ||
+        lower.includes('spending limit') ||
+        lower.includes('add credits to continue') ||
+        lower.includes('switch to a free model') ||
+        lower.includes('insufficient credits') ||
         lower.includes('balance is exhausted') ||
         lower.includes('no remaining quota');
 
@@ -91,7 +98,7 @@ export function parseWorkerQuotaError(rawMessage: string, now: Date = new Date()
         }
     }
 
-    const isoMatch = text.match(/resets?\s+at\s+(\d{4}-\d{2}-\d{2}T[\d:.]+Z)/i);
+    const isoMatch = text.match(/resets?(?:\s+at)?\s+(\d{4}-\d{2}-\d{2}T[\d:.]+Z)/i);
     if (isoMatch) {
         const parsed = new Date(isoMatch[1]);
         if (!Number.isNaN(parsed.getTime()) && parsed.getTime() > now.getTime()) {

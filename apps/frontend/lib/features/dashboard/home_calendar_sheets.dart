@@ -725,37 +725,47 @@ class _UnifiedDayContentSheetState extends ConsumerState<UnifiedDayContentSheet>
     return null;
   }
 
-  Future<void> _applyAutomationToNewPieces(
+  Future<void> _removeDayAutomation(
     ContentCalendar cal,
-    List<CalendarPiece> newPieces,
-    VideoCalendarAutomation template,
+    List<VideoCalendarAutomation> dayActive,
   ) async {
-    if (_applyingAutomation || newPieces.isEmpty) return;
+    if (_applyingAutomation || dayActive.isEmpty) return;
+    final pieceIds = dayActive.map((a) => a.calendarPieceId).where((id) => id.isNotEmpty).toSet().toList();
+    if (pieceIds.isEmpty) return;
+    final overlay = ref.read(optimisticCalendarAutomationsOverlayProvider(cal.id).notifier);
+    final nowUtc = DateTime.now().toUtc();
+    final epochs = <String, int>{};
+    for (final a in dayActive) {
+      epochs[a.id] = overlay.applyPatch(
+        a.id,
+        a.copyWith(
+          enabled: false,
+          status: 'DISABLED',
+          generationStatus: 'Cancelled',
+          publishingStatus: 'Not Scheduled',
+          updatedAt: nowUtc,
+        ),
+      );
+    }
     setState(() => _applyingAutomation = true);
     try {
-      final accountIds = template.socialAccountIds.values.toSet().toList();
-      await ref.read(videoAgentApiProvider).scheduleCalendarAi2dBatch(
+      await ref.read(videoAgentApiProvider).disableCalendarAi2dBatch(
             calendarId: cal.id,
-            calendarPieceIds: newPieces.map((p) => p.id).toList(),
-            provider: template.provider ?? VideoAgentProvider.claudeCode,
-            styleId: template.styleId,
-            skillIds: template.skillIds,
-            voiceMode: template.voiceMode,
-            voiceId: template.voiceId,
-            aspectRatio: template.aspectRatio,
-            durationSec: template.durationSec,
-            postingTime: template.postingTime,
-            timezone: template.timezone,
-            delayedPolicy: 'auto_publish_when_ready',
-            socialAccountIds: accountIds,
+            calendarPieceIds: pieceIds,
           );
+      for (final e in epochs.entries) {
+        overlay.commitSuccess(e.key, e.value);
+      }
       ref.invalidate(videoAgentCalendarAutomationsProvider(cal.id));
       if (mounted) {
-        showSuccess(context, 'Automation applied to ${newPieces.length} new item(s).');
+        showSuccess(context, 'Automation removed');
       }
     } catch (e) {
+      for (final e in epochs.entries) {
+        overlay.rollback(e.key, e.value);
+      }
       if (mounted) {
-        showError(context, 'Could not apply automation: ${errorText(e)}');
+        showError(context, 'Could not remove automation: ${errorText(e)}');
       }
     } finally {
       if (mounted) setState(() => _applyingAutomation = false);
@@ -1161,10 +1171,11 @@ class _UnifiedDayContentSheetState extends ConsumerState<UnifiedDayContentSheet>
       key: const ValueKey('calendar_list'),
       shrinkWrap: true,
       children: [
-        if (!isPastDate && dayActive.isNotEmpty && unautomatedPieces.isNotEmpty && templateAutomation != null) ...[
+        if (!isPastDate && dayActive.isNotEmpty) ...[
           Container(
+            key: const Key('daySheet.automationBanner'),
             margin: const EdgeInsets.only(bottom: 10),
-            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
             decoration: BoxDecoration(
               color: kCalendarAiBlue.withValues(alpha: 0.10),
               borderRadius: BorderRadius.circular(12),
@@ -1172,27 +1183,25 @@ class _UnifiedDayContentSheetState extends ConsumerState<UnifiedDayContentSheet>
             ),
             child: Row(
               children: [
-                const Icon(Icons.auto_awesome_rounded, size: 18, color: kCalendarAiBlue),
+                const Icon(Icons.auto_awesome_rounded, size: 17, color: kCalendarAiBlue),
                 const SizedBox(width: 8),
                 Expanded(
                   child: Text(
-                    '${unautomatedPieces.length} new item(s) added on this automated date',
-                    style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600, color: AppTheme.textPrimary),
+                    'Automation',
+                    style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700, color: AppTheme.textPrimary),
                   ),
                 ),
                 const SizedBox(width: 8),
-                FilledButton(
-                  key: const Key('daySheet.applyAutomation'),
-                  onPressed: _applyingAutomation
-                      ? null
-                      : () => _applyAutomationToNewPieces(cal, unautomatedPieces, templateAutomation),
-                  style: FilledButton.styleFrom(
-                    backgroundColor: kCalendarAiBlue,
-                    foregroundColor: Colors.white,
+                OutlinedButton(
+                  key: const Key('daySheet.removeAutomation'),
+                  onPressed: _applyingAutomation ? null : () => _removeDayAutomation(cal, dayActive),
+                  style: OutlinedButton.styleFrom(
+                    foregroundColor: AppTheme.error,
+                    side: BorderSide(color: AppTheme.error.withValues(alpha: 0.45)),
                     visualDensity: VisualDensity.compact,
-                    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
                   ),
-                  child: Text(_applyingAutomation ? 'Applying...' : 'Apply Automation'),
+                  child: Text(_applyingAutomation ? 'Removing...' : 'Remove'),
                 ),
               ],
             ),

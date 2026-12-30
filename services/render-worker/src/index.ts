@@ -121,6 +121,41 @@ export async function pushRenderJobWakeup(jobId: string): Promise<void> {
     }
 }
 
+export function extractHumanRenderFailureReason(rawMessage: string): string {
+    const cleaned = String(rawMessage || '')
+        .replace(/https?:\/\/[^\s]*keys\/[^\s]*/gi, '[redacted-key-url]')
+        .replace(/sk-[A-Za-z0-9_-]{12,}/g, '[redacted-key]')
+        .replace(/\r/g, '');
+    const lower = cleaned.toLowerCase();
+
+    if (lower.includes('cli-native') || lower.includes('failed to map segment from shared object')) {
+        return 'CLI native addon could not load inside sandbox (/tmp noexec). Retry on updated worker or switch AI model.';
+    }
+    if (lower.includes('spawn ffmpeg enoent')) {
+        return 'FFmpeg binary was unavailable on the worker while finalizing HLS/MP4 media.';
+    }
+    if (lower.includes('exit 124') || lower.includes('timed out')) {
+        return 'Render timed out after reaching sandbox time limit. Tap Continue to resume from your saved checkpoint.';
+    }
+
+    const lines = cleaned
+        .split('\n')
+        .map((l) => l.trim())
+        .filter((l) => l && !/^=+$/.test(l) && !/^>/.test(l) && !/^at\s+/.test(l));
+
+    const priorityLine =
+        lines.find((l) => /^(?:error|failed|fatal|exception|unprocess|remotion|ffmpeg)/i.test(l)) ||
+        lines[lines.length - 1] ||
+        lines[0];
+
+    const summary = (priorityLine || 'Could not finish creating your video. Tap Continue to resume.')
+        .replace(/^Sandbox render failed\s*\([^)]*\)\s*:\s*/i, '')
+        .replace(/^Error:\s*/i, '')
+        .trim();
+
+    return summary ? summary.slice(0, 420) : 'Could not finish creating your video. Tap Continue to resume.';
+}
+
 async function notifyBackend(jobId: string): Promise<void> {
     const baseUrl = (process.env.BACKEND_INTERNAL_URL || '').trim().replace(/\/+$/, '');
     const secret = (process.env.RENDER_WORKER_SECRET || '').trim();
@@ -496,8 +531,9 @@ async function processJob(job: any): Promise<void> {
         const quotaInfo = parseWorkerQuotaError(message);
 
         let errorCode = message.split(':')[0] || 'RENDER_FAILED';
-        let progressMessage = 'Paused. Tap Continue to resume.';
-        let userErrorMessage = 'Could not finish creating your video. Tap Continue to resume.';
+        const exactReason = extractHumanRenderFailureReason(message);
+        let progressMessage = 'Failed — tap card to inspect details or switch model.';
+        let userErrorMessage = exactReason;
 
         const isDockerInfraErr =
             lower.includes('unable to find image') ||

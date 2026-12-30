@@ -405,6 +405,67 @@ void main() {
       expect(find.text('Broken Clip To Delete'), findsNothing);
     });
 
+    testWidgets('Failed Studio card shows exact error reason & Switch Model in sheet, and deduplicates duplicate failed cards',
+        (tester) async {
+      final now = DateTime.now();
+      final fail1 = VideoRenderJob(
+        id: 'fail_dup_1',
+        projectId: 'p1',
+        provider: VideoAgentProvider.githubCopilot,
+        prompt: 'Stop Using ChatGPT Like a Search Engine',
+        status: 'FAILED',
+        progressPercent: 18,
+        errorCode: 'Sandbox render failed (exit 1)',
+        errorMessage: 'CLI native addon could not load inside sandbox (/tmp noexec). Retry or switch AI model.',
+        queuedAt: now.subtract(const Duration(minutes: 2)),
+      );
+      final fail2 = VideoRenderJob(
+        id: 'fail_dup_2',
+        projectId: 'p1',
+        provider: VideoAgentProvider.githubCopilot,
+        prompt: 'Stop Using ChatGPT Like a Search Engine',
+        status: 'FAILED',
+        progressPercent: 0,
+        errorMessage: 'Older duplicate attempt',
+        queuedAt: now.subtract(const Duration(minutes: 5)),
+      );
+
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            videoRenderJobsProvider.overrideWith((_) async => [fail1, fail2]),
+            videoAgentAccountsProvider.overrideWith(
+              (_) async => const VideoAgentAccountsSnapshot(accounts: [], hasConnectedAgent: false),
+            ),
+          ],
+          child: MaterialApp(
+            theme: AppTheme.darkTheme,
+            home: const Scaffold(
+              body: SingleChildScrollView(child: RenderJobsSection()),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // Only 1 consolidated card is shown for identical standalone failed attempts
+      expect(find.byType(RenderJobStatusCard), findsOneWidget);
+      expect(find.byKey(const Key('studio.renderCard.fail_dup_1')), findsOneWidget);
+      expect(find.byKey(const Key('studio.renderCard.fail_dup_2')), findsNothing);
+
+      // Tapping card reveals exact failure reason box + Continue Video + Switch Model
+      await tester.tap(find.byKey(const Key('studio.renderCard.fail_dup_1')));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('studioVideoActions.errorBox')), findsOneWidget);
+      expect(
+        find.text('CLI native addon could not load inside sandbox (/tmp noexec). Retry or switch AI model.'),
+        findsOneWidget,
+      );
+      expect(find.byKey(const Key('studioVideoActions.resume')), findsOneWidget);
+      expect(find.byKey(const Key('studioVideoActions.switchModel')), findsOneWidget);
+      expect(find.text('Switch Model'), findsOneWidget);
+    });
+
     testWidgets('Studio renders 3 cards per row in 9:16 ratio without Ready tag, Play overlay, Watch Video, or 3-dot, and places History below Search',
         (tester) async {
       tester.view.physicalSize = const Size(390, 844);

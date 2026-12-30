@@ -163,6 +163,65 @@ class StudioVideoActionsSheet extends ConsumerWidget {
                 ],
               ),
               const SizedBox(height: 14),
+              if (job.isFailed || (job.errorMessage?.trim().isNotEmpty ?? false)) ...[
+                Container(
+                  key: const Key('studioVideoActions.errorBox'),
+                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                  decoration: BoxDecoration(
+                    color: (job.isQuotaExhausted ? AppTheme.warning : AppTheme.error)
+                        .withValues(alpha: isLight ? 0.08 : 0.12),
+                    borderRadius: BorderRadius.circular(12),
+                    border: Border.all(
+                      color: (job.isQuotaExhausted ? AppTheme.warning : AppTheme.error)
+                          .withValues(alpha: 0.42),
+                    ),
+                  ),
+                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Icon(
+                        job.isQuotaExhausted ? Icons.bolt_rounded : Icons.error_outline_rounded,
+                        color: job.isQuotaExhausted ? AppTheme.warning : AppTheme.error,
+                        size: 18,
+                      ),
+                      const SizedBox(width: 9),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Text(
+                              job.isQuotaExhausted
+                                  ? 'AI Credits Exhausted (${job.provider.displayName})'
+                                  : 'Build Failed · ${job.provider.displayName}'
+                                      '${job.errorCode != null && job.errorCode!.trim().isNotEmpty ? ' (${job.errorCode})' : ''}',
+                              style: TextStyle(
+                                color: job.isQuotaExhausted ? AppTheme.warning : AppTheme.error,
+                                fontSize: 12,
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
+                            const SizedBox(height: 3),
+                            Text(
+                              (job.errorMessage?.trim().isNotEmpty ?? false)
+                                  ? job.errorMessage!.trim()
+                                  : ((job.progressMessage?.trim().isNotEmpty ?? false)
+                                      ? humanizeTechnicalText(job.progressMessage!)
+                                      : 'Render could not complete. Switch model or tap Continue to retry.'),
+                              style: TextStyle(
+                                color: textPrimary,
+                                fontSize: 12,
+                                height: 1.32,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(height: 12),
+              ],
               Container(
                 decoration: BoxDecoration(
                   color: surface,
@@ -270,6 +329,24 @@ class StudioVideoActionsSheet extends ConsumerWidget {
                           final activeRef = parentRef ?? ref;
                           Navigator.of(context).pop();
                           resumeOrSwitchAccountForJob(hostCtx, activeRef, job);
+                        },
+                      ),
+                    if (job.canContinue)
+                      _SheetActionTile(
+                        key: const Key('studioVideoActions.switchModel'),
+                        icon: Icons.swap_horiz_rounded,
+                        iconColor: AppTheme.accentBlue,
+                        title: 'Switch Model',
+                        subtitle: 'Pick or configure another AI CLI (${job.provider.displayName})',
+                        textPrimary: textPrimary,
+                        textSecondary: textSecondary,
+                        onTap: () {
+                          final hostCtx = (parentContext != null && parentContext!.mounted)
+                              ? parentContext!
+                              : Navigator.of(context, rootNavigator: true).context;
+                          final activeRef = parentRef ?? ref;
+                          Navigator.of(context).pop();
+                          switchModelAndResumeJob(hostCtx, activeRef, job);
                         },
                       ),
                     if (job.isActive && onCancel != null)

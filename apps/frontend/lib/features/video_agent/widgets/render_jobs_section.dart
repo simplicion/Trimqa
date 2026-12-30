@@ -49,15 +49,26 @@ class _RenderJobsSectionState extends ConsumerState<RenderJobsSection> {
     }
   }
 
-  /// Guarantees one visible card per family (`rootJobId`) even across optimistic patches/revisions.
+  /// Guarantees one visible card per family (`rootJobId`) and collapses any legacy
+  /// duplicate standalone failures sharing the same calendar piece or prompt in a project.
   List<VideoRenderJob> _deduplicateFamilies(List<VideoRenderJob> list) {
-    final seen = <String>{};
+    final seenRoots = <String>{};
+    final seenFailedContent = <String>{};
     final out = <VideoRenderJob>[];
     for (final job in list) {
-      final key = job.rootJobId;
-      if (seen.add(key)) {
-        out.add(job);
+      if (!seenRoots.add(job.rootJobId)) {
+        continue;
       }
+      if (job.isFailed && !job.isRevision && job.versionCount <= 1) {
+        final pieceKey = job.calendarPieceId?.trim();
+        final dedupeKey = (pieceKey != null && pieceKey.isNotEmpty)
+            ? 'piece:$pieceKey'
+            : 'prompt:${job.projectId ?? ""}:${job.prompt.trim().toLowerCase().replaceAll(RegExp(r"\s+"), " ")}';
+        if (!seenFailedContent.add(dedupeKey)) {
+          continue;
+        }
+      }
+      out.add(job);
     }
     return out;
   }

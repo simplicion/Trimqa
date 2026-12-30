@@ -727,6 +727,28 @@ test('parseWorkerQuotaError catches OpenCode/Kilo/BYOK 429 & Free usage limit er
     const qIso = parseWorkerQuotaError('QUOTA_EXHAUSTED resets at 2026-12-28T12:30:00.000Z', now);
     assert.equal(qIso.isQuotaError, true);
     assert.equal(qIso.humanWaitLabel, '2h 30m');
+
+    const qOpenRouter = parseWorkerQuotaError(
+        'Error: Unprocessable Entity: Provider message: Key limit exceeded (daily limit). resets 2026-12-28T14:00:00.000Z. Limit: Per-API key limit.',
+        now
+    );
+    assert.equal(qOpenRouter.isQuotaError, true);
+    assert.equal(qOpenRouter.humanWaitLabel, '4h');
+
+    const qCredits = parseWorkerQuotaError('Error: Add credits to continue, or switch to a free model');
+    assert.equal(qCredits.isQuotaError, true);
+
+    const runJobSrc = fs.readFileSync(
+        path.join(
+            path.dirname(new URL(import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, '$1')),
+            '..',
+            'sandbox',
+            'run-job.sh'
+        ),
+        'utf8'
+    );
+    assert.ok(runJobSrc.includes('export XDG_CACHE_HOME="/workspace/.cache"'));
+    assert.equal(runJobSrc.includes('export XDG_CACHE_HOME="/tmp/.cache"'), false);
 });
 
 test('formatAuthStartFailureMessage masks raw docker pull/login errors cleanly', async () => {

@@ -852,3 +852,29 @@ test('deleteUserRenderJob deletes failed jobs and full revision families cleanly
         }
     }
 });
+
+test('parseQuotaResetInfo matches OpenRouter key limit & toPublicJob surfaces exact failure reason from logsSnippet', async () => {
+    const { parseQuotaResetInfo } = await import('./video-agent-quota');
+    const { toPublicJob } = await import('./video-agent.service');
+
+    const now = new Date('2026-12-29T20:00:00.000Z');
+    const q = parseQuotaResetInfo(
+        'Error: Key limit exceeded (daily limit). resets 2026-12-30T00:00:00.000Z. Limit: Per-API key limit.',
+        now
+    );
+    assert.equal(q.isQuotaError, true);
+    assert.equal(q.humanWaitLabel, '4h');
+
+    const pub = toPublicJob({
+        id: 'job_err_1',
+        provider: 'GITHUB_COPILOT',
+        prompt: 'Stop Using ChatGPT',
+        status: 'FAILED',
+        errorCode: 'Sandbox render failed (exit 1)',
+        errorMessage: 'Could not finish creating your video. Tap Continue to resume.',
+        logsSnippet:
+            'Failed to load package index: /tmp/.cache/copilot/index.js Error: Native addon "cli-native" not found: failed to map segment from shared object',
+        queuedAt: now,
+    });
+    assert.ok(pub.errorMessage?.includes('CLI native addon could not load'));
+});

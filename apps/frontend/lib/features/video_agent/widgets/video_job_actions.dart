@@ -631,6 +631,31 @@ Future<VideoRenderJob?> resumeOrSwitchAccountForJob(
   );
 }
 
+/// Lets the user pick any connected or newly configured AI CLI model and resumes the same video card with it.
+Future<VideoRenderJob?> switchModelAndResumeJob(
+  BuildContext context,
+  WidgetRef ref,
+  VideoRenderJob job,
+) {
+  return ref.read(inFlightActionsProvider.notifier).runExclusive<VideoRenderJob?>(
+    jobResumeActionKey(job.id),
+    () async {
+      final projectKey = ref.read(activeVideoAgentProjectIdProvider) ?? '';
+      final effectiveProjectId = (job.projectId != null && job.projectId!.isNotEmpty)
+          ? job.projectId!
+          : (projectKey.isNotEmpty ? projectKey : null);
+      final picked = await CliAgentsManagerSheet.showSelector(
+        context,
+        projectId: effectiveProjectId,
+        selectedProvider: job.provider,
+      );
+      if (picked == null) return null;
+      ref.invalidate(videoAgentAccountsProvider);
+      return _executeResumeOptimistic(ref, job, picked);
+    },
+  );
+}
+
 Future<VideoRenderJob?> _executeResumeOptimistic(
   WidgetRef ref,
   VideoRenderJob job,

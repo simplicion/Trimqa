@@ -1301,6 +1301,7 @@ export async function createRenderJob(params: {
 
     // Strict Create-Once / Edit-Only-Unless-Deleted Guard:
     // Revisions (parentJobId set) and resumed jobs are allowed; brand-new duplicates are rejected (409).
+    let reusableFailedJob: any = null;
     if (!params.parentJobId && typeof db.videoRenderJob?.findFirst === 'function') {
         if (params.calendarPieceId) {
             const existingCalendarJob = await db.videoRenderJob
@@ -1326,22 +1327,21 @@ export async function createRenderJob(params: {
                     }
                 );
             }
-        } else if (typeof db.videoRenderJob?.findMany === 'function') {
-            const candidates: any[] = await db.videoRenderJob
-                .findMany({
+            reusableFailedJob = await db.videoRenderJob
+                .findFirst({
                     where: {
                         userId: params.userId,
-                        projectId: scopedProjectId || null,
-                        status: { in: [...ACTIVE_JOB_STATUSES, 'COMPLETED'] },
+                        calendarPieceId: params.calendarPieceId,
+                        status: { in: ['FAILED', 'CANCELLED'] },
                     },
                     orderBy: { queuedAt: 'desc' },
-                    take: 40,
-                    select: { id: true, status: true, prompt: true, sourceAssetUrls: true, instructions: true, projectId: true },
+                    select: { id: true, status: true },
                 })
-                .catch(() => []);
+                .catch(() => null);
+        } else if (typeof db.videoRenderJob?.findMany === 'function') {
             const sortedTargetUrls = [...resolvedSourceUrls].map((u) => String(u).trim()).filter(Boolean).sort();
             const normalizedTargetPrompt = prompt.trim().toLowerCase().replace(/\s+/g, ' ');
-            const duplicateJob = candidates.find((c) => {
+            const isMatchingJob = (c: any) => {
                 const cIns = c?.instructions && typeof c.instructions === 'object' ? (c.instructions as Record<string, any>) : {};
                 if (typeof cIns.requestFingerprint === 'string' && cIns.requestFingerprint === requestFingerprint) {
                     return true;
@@ -1355,7 +1355,21 @@ export async function createRenderJob(params: {
                     JSON.stringify(cUrls) === JSON.stringify(sortedTargetUrls) &&
                     String(c?.projectId || '') === scopedProjectId
                 );
-            });
+            };
+
+            const candidates: any[] = await db.videoRenderJob
+                .findMany({
+                    where: {
+                        userId: params.userId,
+                        projectId: scopedProjectId || null,
+                        status: { in: [...ACTIVE_JOB_STATUSES, 'COMPLETED'] },
+                    },
+                    orderBy: { queuedAt: 'desc' },
+                    take: 40,
+                    select: { id: true, status: true, prompt: true, sourceAssetUrls: true, instructions: true, projectId: true },
+                })
+                .catch(() => []);
+            const duplicateJob = candidates.find(isMatchingJob);
             if (duplicateJob) {
                 throw new VideoAgentError(
                     409,
@@ -1367,7 +1381,33 @@ export async function createRenderJob(params: {
                     }
                 );
             }
+
+            const failedCandidates: any[] = await db.videoRenderJob
+                .findMany({
+                    where: {
+                        userId: params.userId,
+                        projectId: scopedProjectId || null,
+                        parentJobId: null,
+                        status: { in: ['FAILED', 'CANCELLED'] },
+                    },
+                    orderBy: { queuedAt: 'desc' },
+                    take: 25,
+                    select: { id: true, status: true, prompt: true, sourceAssetUrls: true, instructions: true, projectId: true },
+                })
+                .catch(() => []);
+            reusableFailedJob = failedCandidates.find(isMatchingJob) || null;
         }
+    }
+
+    // Reuse the existing FAILED/CANCELLED card IN PLACE rather than spawning duplicate Failed cards on Studio
+    if (reusableFailedJob?.id && typeof db.videoRenderJob?.update === 'function') {
+        return resumeRenderJob({
+            userId: params.userId,
+            jobId: String(reusableFailedJob.id),
+            projectId: scopedProjectId || null,
+            provider: params.provider,
+            prompt,
+        });
     }
 
     let effectiveConcurrencyLimit = MAX_CONCURRENT_ACTIVE_JOBS_PER_USER;
@@ -1505,6 +1545,45 @@ export async function createRenderJob(params: {
     return toPublicJob(job);
 }
 
+function extractPublicFailureReason(row: any): string | null {
+    const rawMsg = typeof row?.errorMessage === 'string' ? row.errorMessage.trim() : '';
+    const isGeneric =
+        !rawMsg ||
+        rawMsg === 'Could not finish creating your video. Tap Continue to resume.' ||
+        rawMsg === 'Paused. Tap Continue to resume.';
+    const snippet = typeof row?.logsSnippet === 'string' ? row.logsSnippet.trim() : '';
+    if (!isGeneric) return rawMsg;
+    if (!snippet) return rawMsg || null;
+
+    const cleaned = snippet
+        .replace(/https?:\/\/[^\s]*keys\/[^\s]*/gi, '[redacted-key-url]')
+        .replace(/sk-[A-Za-z0-9_-]{12,}/g, '[redacted-key]')
+        .replace(/\r/g, '');
+    const lower = cleaned.toLowerCase();
+    if (lower.includes('cli-native') || lower.includes('failed to map segment from shared object')) {
+        return 'CLI native addon could not load inside sandbox (/tmp noexec). Retry on updated worker or switch AI model.';
+    }
+    if (lower.includes('spawn ffmpeg enoent')) {
+        return 'FFmpeg binary was unavailable on the worker while finalizing HLS/MP4 media.';
+    }
+    if (lower.includes('exit 124') || lower.includes('timed out')) {
+        return 'Render timed out after reaching sandbox time limit. Tap Continue to resume from your saved checkpoint.';
+    }
+    const lines = cleaned
+        .split('\n')
+        .map((l) => l.trim())
+        .filter((l) => l && !/^=+$/.test(l) && !/^>/.test(l) && !/^at\s+/.test(l));
+    const priorityLine =
+        lines.find((l) => /^(?:error|failed|fatal|exception|unprocess|remotion|ffmpeg)/i.test(l)) ||
+        lines[lines.length - 1] ||
+        lines[0];
+    const summary = (priorityLine || rawMsg)
+        .replace(/^Sandbox render failed\s*\([^)]*\)\s*:\s*/i, '')
+        .replace(/^Error:\s*/i, '')
+        .trim();
+    return summary ? summary.slice(0, 420) : rawMsg || null;
+}
+
 export function toPublicJob(row: any) {
     const ins = row?.instructions && typeof row.instructions === 'object' ? (row.instructions as Record<string, any>) : {};
     const socialCopy = ins.generatedSocialCopy && typeof ins.generatedSocialCopy === 'object' ? ins.generatedSocialCopy : null;
@@ -1555,7 +1634,7 @@ export function toPublicJob(row: any) {
         progressMessage: row.progressMessage || null,
         attemptCount: Number(row.attemptCount || 0),
         errorCode: row.errorCode || null,
-        errorMessage: row.errorMessage || null,
+        errorMessage: extractPublicFailureReason(row),
         outputVideoUrl: row.outputVideoUrl || null,
         outputThumbnailUrl: row.outputThumbnailUrl || null,
         hasSourceBundle: Boolean(row.sourceBundleKey),

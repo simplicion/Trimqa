@@ -11,9 +11,10 @@ set -euo pipefail
 #   /workspace       = ephemeral per-job directory (wiped immediately after exit)
 #   /home/renderuser = decrypted per-user CLI credential home (ONLY for this userId)
 
-mkdir -p "${OUT_DIR:-/workspace/out}" /tmp/remotion-webpack-cache /tmp/.cache
-export XDG_CACHE_HOME="/tmp/.cache"
-export npm_config_cache="/tmp/.npm"
+mkdir -p "${OUT_DIR:-/workspace/out}" /tmp/remotion-webpack-cache /workspace/.cache /workspace/.npm
+# Use /workspace/.cache (exec-enabled) instead of noexec /tmp so native CLI prebuilds (e.g. Copilot cli-native.node) load cleanly.
+export XDG_CACHE_HOME="/workspace/.cache"
+export npm_config_cache="/workspace/.npm"
 printf '{"percent":18,"status":"PLANNING","message":"Loading skills & analyzing workspace assets..."}\n' > "${OUT_DIR:-/workspace/out}/progress.json" || true
 # Seed starter Remotion + Three.js template if this is a fresh job (do not overwrite revision source)
 if [ ! -f /workspace/project/package.json ] && [ -d /opt/template-remotion ]; then
