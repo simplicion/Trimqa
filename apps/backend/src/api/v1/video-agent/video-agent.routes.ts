@@ -1435,7 +1435,7 @@ videoAgentInternalRouter.get('/autoscaler/status', async (req, res) => {
         return res.json({
             success: true,
             config: loadAutoscalerConfig(),
-            state: WorkerAutoscalerService.getStateSnapshot(),
+            state: await WorkerAutoscalerService.getStateSnapshotAsync(),
         });
     } catch (err) {
         return handleError(res, err);

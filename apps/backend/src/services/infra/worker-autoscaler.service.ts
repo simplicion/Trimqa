@@ -489,6 +489,16 @@ export class WorkerAutoscalerService {
         return { ...this.memoryState };
     }
 
+    static async getStateSnapshotAsync(): Promise<AutoscalerPersistedState> {
+        if (redis && redis.status === 'ready') {
+            try {
+                const raw = await redis.get(AUTOSCALER_STATE_KEY);
+                if (raw) return JSON.parse(raw) as AutoscalerPersistedState;
+            } catch {}
+        }
+        return this.getStateSnapshot();
+    }
+
     static async readRuntimePresenceMap(redisClient: any = redis): Promise<{
         renderByHost: Map<string, WorkerHostRuntimeSnapshot>;
         renderByInstanceId: Map<string, WorkerHostRuntimeSnapshot>;
