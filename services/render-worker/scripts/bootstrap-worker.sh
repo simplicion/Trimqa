@@ -140,6 +140,8 @@ if grep -qE '^ENABLE_MEDIA_WORKER="?true"?' "${APP_DIR}/apps/backend/.env" 2>/de
   pm2 startOrReload ecosystem.config.cjs --only 180socialstudio-media-worker --update-env || \
     pm2 start ecosystem.config.cjs --only 180socialstudio-media-worker
 fi
+PM2_BIN=$(command -v pm2 || echo /usr/bin/pm2)
+sudo env PATH="$PATH:/usr/local/bin:/usr/bin" "${PM2_BIN}" startup systemd -u "${USER}" --hp "${HOME}" >/dev/null 2>&1 || true
 pm2 save
 
 echo "Render worker bootstrap complete!"
