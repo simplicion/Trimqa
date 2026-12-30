@@ -32,6 +32,9 @@ case "$PROVIDER" in
     if command -v claude >/dev/null 2>&1; then
       claude --dangerously-skip-permissions --add-dir /workspace --add-dir /opt -p "$PROMPT_TEXT" </dev/null
       exit $?
+    elif [ -f /usr/local/lib/node_modules/@anthropic-ai/claude-code/cli-wrapper.cjs ]; then
+      node /usr/local/lib/node_modules/@anthropic-ai/claude-code/cli-wrapper.cjs --dangerously-skip-permissions --add-dir /workspace --add-dir /opt -p "$PROMPT_TEXT" </dev/null
+      exit $?
     fi
     echo "ERROR: claude CLI is not installed in sandbox image." >&2; exit 127
     ;;

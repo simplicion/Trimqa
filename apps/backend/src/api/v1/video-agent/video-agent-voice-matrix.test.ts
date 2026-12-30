@@ -154,6 +154,13 @@ test('all 21 VOICE_CATALOG voices route cleanly across English, Indian EN, Hingl
     const hgAuto = byTag.get('hg:auto')!;
     assert.ok(hgAuto.style.includes('155 WPM') && hgAuto.style.includes('energetic'));
 
+    // Short real Hinglish hook with few long markers must still route to hinglish (never en-US-AndrewNeural)
+    const [shortHg] = evalTtsMatrix(pyHeader, [
+        { voice: 'auto', text: 'Google ne fir se saari AI companies ki neend uda di hai ye 15 naye free AI tools launch karke!' },
+    ]);
+    assert.equal(shortHg.lang, 'hinglish');
+    assert.equal(shortHg.edge.startsWith('en-IN-'), true);
+
     const rawTtsPath = [
         path.resolve(process.cwd(), '../../services/render-worker/sandbox/tts-generate.sh'),
         path.resolve(process.cwd(), 'services/render-worker/sandbox/tts-generate.sh'),

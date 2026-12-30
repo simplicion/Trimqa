@@ -68,12 +68,18 @@ HINGLISH_MARKERS = {
     "karo", "dekho", "samjho", "wala", "wali", "wale", "matlab", "kyunki",
     "kyonki", "agar", "toh", "liye", "baat", "bhai", "yaar", "dost", "paise",
     "paisa", "samajh", "sikho", "batao", "chalo", "sab", "mein", "abhi",
-    "yaha", "waha", "kuch", "bahut", "bohot", "sirf", "jaise", "kyu", "kyon",
-    "hota", "hoti", "hote", "karna", "karein", "milta", "sakta", "sakte",
-    "chahiye", "apna", "apne", "apni", "mera", "tera", "hamara", "tumhara",
+    "yaha", "waha", "yahan", "wahan", "kuch", "bahut", "bohot", "sirf", "jaise",
+    "kyu", "kyon", "hota", "hoti", "hote", "karna", "karein", "milta", "sakta",
+    "sakte", "chahiye", "apna", "apne", "apni", "mera", "tera", "hamara", "tumhara",
     "unka", "iska", "sabse", "pehle", "baad", "din", "raat", "kaam", "accha",
-    "achha", "bilkul", "zaroor", "ekdum", "lekin", "phir", "yeh", "woh", "iska",
-    "uska", "namaste", "dosto",
+    "achha", "bilkul", "zaroor", "ekdum", "lekin", "phir", "fir", "yeh", "ye",
+    "woh", "wo", "iska", "uska", "namaste", "dosto",
+    "ne", "se", "ko", "ki", "ka", "ke", "ab", "tab", "di", "diya", "diye",
+    "kiya", "kiye", "karke", "banaye", "bana", "saari", "naye", "naya", "nayi",
+    "jaldi", "daal", "dalo", "isme", "usme", "baaki", "paanch", "ghante",
+    "rahega", "khatam", "jhanjhat", "suno", "mast", "rahi", "raha", "rahe",
+    "hoon", "hun", "aapke", "apke", "uda", "neend", "pehla", "dusra", "teesra",
+    "samjhao", "bata", "dekha", "chale", "jayenge", "jayega", "karne", "pure",
 }
 
 REGIONAL_RANGES = [

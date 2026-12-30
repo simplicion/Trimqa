@@ -195,6 +195,7 @@ RUN mkdir -p /opt/video-tools \
     && mv /tmp/sandbox-bin/run-agent-cli.sh /usr/local/bin/run-agent-cli \
     && mv /tmp/sandbox-bin/run-job.sh /usr/local/bin/run-job.sh \
     && rmdir /tmp/sandbox-bin \
+    && if [ ! -e /usr/local/bin/claude ] && [ -f /usr/local/lib/node_modules/@anthropic-ai/claude-code/cli-wrapper.cjs ]; then ln -sf /usr/local/lib/node_modules/@anthropic-ai/claude-code/cli-wrapper.cjs /usr/local/bin/claude && chmod +x /usr/local/lib/node_modules/@anthropic-ai/claude-code/cli-wrapper.cjs; fi \
     && cp /opt/video-skills/CAPABILITIES.json /opt/video-tools/CAPABILITIES.json \
     && sed -i 's/\r$//' /usr/local/bin/tts-generate /usr/local/bin/whisper-transcribe /usr/local/bin/enhance-media /usr/local/bin/sfx-synth /usr/local/bin/hyperframe-render /usr/local/bin/openverse-fetch /usr/local/bin/render-final /usr/local/bin/carousel-cutout.py /usr/local/bin/carousel-crop.py /usr/local/bin/render-carousel-deck /usr/local/bin/run-agent-cli /usr/local/bin/run-job.sh \
     && printf '#!/bin/sh\nexec /opt/carousel-venv/bin/python /usr/local/bin/carousel-cutout.py "$@"\n' > /usr/local/bin/carousel-cutout \
