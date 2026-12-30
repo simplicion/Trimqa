@@ -2,7 +2,7 @@ import { prisma, requestContext, getOrSetCacheJson } from '@workspace/db';
 import { aiContentService, expandAutopilotFields } from '@workspace/ai';
 import { SocialProjectService } from './social-project.service';
 import { getDb } from './publishing/http';
-import { notFound, pieceScope, requireUserId } from './tenant-scope';
+import { assertOwnedProjectId, notFound, pieceScope, requireUserId } from './tenant-scope';
 
 const tenantOf = (userId?: string) => requireUserId(userId || (requestContext.getStore()?.userId as string | undefined));
 
@@ -16,16 +16,19 @@ export class ContentCalendarService {
     }
 
     private static async assertOwnedProject(projectId: string, userId: string) {
-        const project = await getDb().project.findFirst({ where: { id: projectId, userId }, select: { id: true } });
-        if (!project) throw notFound('Project');
+        await assertOwnedProjectId(getDb(), userId, projectId);
     }
 
     static async listCalendars(limit: number = 10, offset: number = 0, explicitUserId?: string, projectId?: string) {
         const userId = tenantOf(explicitUserId);
         const safeLimit = Math.min(Math.max(1, Number(limit) || 10), 100);
         const safeOffset = Math.max(0, Number(offset) || 0);
+        const cleanProjectId = typeof projectId === 'string' && projectId.trim() ? projectId.trim() : undefined;
+        if (cleanProjectId) {
+            await this.assertOwnedProject(cleanProjectId, userId);
+        }
         const where: any = { userId };
-        if (projectId) where.projectId = projectId;
+        if (cleanProjectId) where.projectId = cleanProjectId;
         const calendars: any[] = await getDb().contentCalendar.findMany({
             where,
             orderBy: { createdAt: 'desc' },

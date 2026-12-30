@@ -1,6 +1,6 @@
 import { Router, Request, Response } from 'express';
 import { EngagementRuleService, EngagementMatcher, InboundEngagementEvent, MetaEngagementPoller, LinkedInCommentPoller, SocialInboxService, SocialDomainError } from '@workspace/social-media';
-import { sendRouteError } from '../route-errors';
+import { resolveHttpProjectScope, sendRouteError } from '../route-errors';
 import { requestContext } from '@workspace/db';
 
 const router = Router();
@@ -20,9 +20,13 @@ function getUserId(req: Request): string {
 router.get('/rules', async (req: Request, res: Response) => {
     try {
         const userId = getUserId(req);
-        const { projectId, socialAccountId, status, postId } = req.query;
+        const { socialAccountId, status, postId } = req.query;
+        const resolvedProjectId = await resolveHttpProjectScope(req, userId, {
+            requiredIfUserHasProjects: true,
+            allowMissing: Boolean(postId || socialAccountId),
+        });
         const rules = await EngagementRuleService.listRules(userId, {
-            projectId: projectId as string,
+            projectId: resolvedProjectId ?? undefined,
             socialAccountId: socialAccountId as string,
             postId: typeof postId === 'string' ? postId : undefined,
             status: status as any,
@@ -113,9 +117,10 @@ router.patch('/rules/:id/toggle', async (req: Request, res: Response) => {
 router.get('/stats', async (req: Request, res: Response) => {
     try {
         const userId = getUserId(req);
+        const projectId = await resolveHttpProjectScope(req, userId, { requiredIfUserHasProjects: true });
         const stats = await EngagementRuleService.getEngagementStats(
             userId,
-            req.query.projectId as string | undefined
+            projectId ?? undefined
         );
         res.json({ success: true, stats });
     } catch (error: any) {
@@ -130,8 +135,12 @@ router.get('/stats', async (req: Request, res: Response) => {
 router.get('/leads', async (req: Request, res: Response) => {
     try {
         const userId = getUserId(req);
+        const projectId = await resolveHttpProjectScope(req, userId, {
+            requiredIfUserHasProjects: true,
+            allowMissing: Boolean(req.query.postId || req.query.platformMediaId),
+        });
         const leads = await EngagementRuleService.getLeads(userId, {
-            projectId: req.query.projectId as string | undefined,
+            projectId: projectId ?? undefined,
             search: req.query.search as string | undefined,
             platform: req.query.platform as string | undefined,
             status: req.query.status as string | undefined,

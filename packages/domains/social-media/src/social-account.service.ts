@@ -2,7 +2,7 @@ import { prisma, requestContext } from '@workspace/db';
 import { SocialTokenVault } from './publishing/token-vault';
 import { assertAndRecordTrialChannelClaim, assertProjectActiveForBilling } from './project-billing-entitlement';
 import { normalizePlatform } from './publishing/config';
-import { SocialDomainError, notFound } from './tenant-scope';
+import { SocialDomainError, assertOwnedProjectId, notFound } from './tenant-scope';
 import { getDb } from './publishing/http';
 
 /** Post states that would still publish on their own; these are paused when their account goes away. */
@@ -72,6 +72,11 @@ export class SocialAccountService {
         const userId = requestContext.getStore()?.userId as string;
         if (!userId) throw new SocialDomainError('UNAUTHENTICATED', 401, 'Authentication required');
 
+        const cleanProjectId = typeof projectId === 'string' && projectId.trim() ? projectId.trim() : undefined;
+        if (cleanProjectId) {
+            await assertOwnedProjectId(prisma, userId, cleanProjectId);
+        }
+
         const whereClause: any = {
             userId,
             isActive: true,
@@ -80,7 +85,7 @@ export class SocialAccountService {
                 { project: { deletedAt: null } }
             ]
         };
-        if (projectId) whereClause.projectId = projectId;
+        if (cleanProjectId) whereClause.projectId = cleanProjectId;
 
         const rows = await (prisma as any).socialAccount.findMany({
             where: whereClause,

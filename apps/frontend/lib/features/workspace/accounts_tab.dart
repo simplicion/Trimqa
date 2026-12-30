@@ -16,7 +16,11 @@ import '../../data/models/social_account.dart';
 import '../projects/project_provider.dart';
 import 'account_selection_sheet.dart';
 
-final allAccountsProvider = FutureProvider.autoDispose<List<SocialAccount>>((ref) => ref.watch(socialApiProvider).listAccounts());
+final allAccountsProvider = FutureProvider.autoDispose<List<SocialAccount>>((ref) async {
+  final projectId = ref.watch(activeProjectProvider).valueOrNull?.id;
+  if (projectId == null || projectId.isEmpty) return const [];
+  return ref.watch(socialApiProvider).listAccounts(projectId: projectId);
+});
 
 final projectAccountsProvider = FutureProvider.autoDispose.family<List<SocialAccount>, String?>((ref, projectId) {
   return ref.watch(socialApiProvider).listAccounts(projectId: projectId);

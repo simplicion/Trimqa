@@ -21,6 +21,7 @@ import {
 } from '../../../services/storage/r2-storage';
 import { isVaultConfigured } from './video-agent-vault';
 import { FREE_BYOK_GATEWAY_PRESETS } from './video-agent-gateways';
+import { resolveHttpProjectScope } from '../social-media/route-errors';
 import {
     ATTACHMENT_LIMITS,
     ALLOWED_VOICE_IDS,
@@ -159,7 +160,7 @@ router.get('/gateways', async (_req: AuthenticatedRequest, res: Response) => {
 router.get('/accounts', async (req: AuthenticatedRequest, res: Response) => {
     try {
         const userId = requireUser(req);
-        const projectId = req.query.projectId ? String(req.query.projectId) : undefined;
+        const projectId = (await resolveHttpProjectScope(req, userId, { requiredIfUserHasProjects: true })) ?? undefined;
         const data = await listUserAgentAccounts(userId, projectId);
         return res.json({ success: true, ...data });
     } catch (err) {
@@ -979,11 +980,12 @@ router.post('/jobs', async (req: AuthenticatedRequest, res: Response) => {
                 });
             }
         }
-        const { provider, prompt, instructions, sourceAssetUrls, sourceAssets, projectId, calendarPieceId, skillIds, styleId, speakingCharacterId } = req.body || {};
+        const { provider, prompt, instructions, sourceAssetUrls, sourceAssets, calendarPieceId, skillIds, styleId, speakingCharacterId } = req.body || {};
+        const projectId = (await resolveHttpProjectScope(req, userId, { fromBody: true, requiredIfUserHasProjects: true })) ?? undefined;
 
         const enriched = await enrichRenderInstructions({
             userId,
-            projectId: projectId ? String(projectId) : undefined,
+            projectId,
             prompt: String(prompt || ''),
             rawInstructions: instructions,
             sourceAssets,
@@ -999,7 +1001,7 @@ router.post('/jobs', async (req: AuthenticatedRequest, res: Response) => {
             prompt: String(prompt || ''),
             instructions: enriched.instructions,
             sourceAssetUrls: Array.isArray(sourceAssetUrls) ? sourceAssetUrls.map(String) : [],
-            projectId: projectId ? String(projectId) : null,
+            projectId: projectId ?? null,
             calendarPieceId: calendarPieceId ? String(calendarPieceId) : null,
             styleId: enriched.styleId,
         });
@@ -1079,9 +1081,10 @@ router.post('/jobs/:id/resume', async (req: AuthenticatedRequest, res: Response)
 router.get('/jobs', async (req: AuthenticatedRequest, res: Response) => {
     try {
         const userId = requireUser(req);
+        const projectId = (await resolveHttpProjectScope(req, userId, { requiredIfUserHasProjects: true })) ?? undefined;
         const jobs = await listUserRenderJobs({
             userId,
-            projectId: req.query.projectId ? String(req.query.projectId) : undefined,
+            projectId,
             limit: req.query.limit ? Number(req.query.limit) : 25,
             grouped: req.query.grouped === 'true' || req.query.grouped === '1',
         });

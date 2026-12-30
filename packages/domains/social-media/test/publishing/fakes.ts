@@ -20,7 +20,10 @@ export function matches(row: Row, where: Row = {}): boolean {
             continue;
         }
         if (k === 'NOT') {
-            if (matches(row, cond as Row)) return false;
+            const blocked = Array.isArray(cond)
+                ? (cond as Row[]).some((c) => matches(row, c))
+                : matches(row, cond as Row);
+            if (blocked) return false;
             continue;
         }
         const v = row[k];

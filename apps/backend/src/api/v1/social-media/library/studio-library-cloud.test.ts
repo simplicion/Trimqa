@@ -576,3 +576,100 @@ test('Real FFmpeg pipeline generates dual-tier fMP4 HLS (360p + 1080p), deletes 
         setPublishingDb(null);
     }
 });
+
+test('HTTP /library/sync enforces required projectId, strict multi-project isolation, and blocks duplicate Required Assets', async () => {
+    const express = (await import('express')).default;
+    const http = await import('node:http');
+    const { prisma } = await import('@workspace/db');
+    const studioLibraryRoutes = (await import('./studio-library.routes')).default;
+
+    const { db } = createFakeLibraryDb();
+    // Add second project for u_alice under prisma.project
+    const aliceProjects = [
+        { id: 'proj_1', userId: 'u_alice', deletedAt: null },
+        { id: 'proj_2', userId: 'u_alice', deletedAt: null },
+    ];
+    const origProject = (prisma as any).project;
+    (prisma as any).project = {
+        findFirst: async ({ where }: any) => {
+            if (where?.id) {
+                return aliceProjects.find((p) => p.id === where.id && p.userId === where.userId && p.deletedAt == null) ?? null;
+            }
+            return aliceProjects.find((p) => p.userId === where?.userId && p.deletedAt == null) ?? null;
+        },
+    };
+    db.project = (prisma as any).project;
+    setPublishingDb(db);
+
+    const app = express();
+    app.use(express.json());
+    app.use(
+        '/api/v1/social-media/library',
+        (req: any, _res: any, next: any) => {
+            req.user = { id: 'u_alice' };
+            next();
+        },
+        studioLibraryRoutes,
+    );
+
+    const server = await new Promise<import('node:http').Server>((resolve) => {
+        const s = http.createServer(app);
+        s.listen(0, '127.0.0.1', () => resolve(s));
+    });
+    const addr = server.address() as import('node:net').AddressInfo;
+    const base = `http://127.0.0.1:${addr.port}/api/v1/social-media/library`;
+
+    try {
+        // 1. Missing projectId when user owns projects -> 400 PROJECT_ID_REQUIRED (never dumps all projects!)
+        const missingPull = await fetch(`${base}/sync`);
+        assert.equal(missingPull.status, 400);
+        const missingPullJson: any = await missingPull.json();
+        assert.equal(missingPullJson.code, 'PROJECT_ID_REQUIRED');
+
+        const missingPush = await fetch(`${base}/sync`, {
+            method: 'PUT',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ folders: [{ id: 'f_orphan', name: 'Leak' }] }),
+        });
+        assert.equal(missingPush.status, 400);
+
+        // 2. Push custom folder into proj_1 and pull proj_1 -> gets Required Assets + Shoot 12/29
+        const p1Push = await fetch(`${base}/sync`, {
+            method: 'PUT',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+                projectId: 'proj_1',
+                folders: [{ id: 'f_shoot_1', name: 'Shoot · 12/29' }],
+            }),
+        });
+        assert.equal(p1Push.status, 200);
+        const p1Pull: any = await (await fetch(`${base}/sync?projectId=proj_1`)).json();
+        assert.equal(p1Pull.folders.length, 2);
+
+        // 3. Pull proj_2 -> gets ONLY proj_2's own single Required Assets folder, zero proj_1 folders!
+        const p2Pull: any = await (await fetch(`${base}/sync?projectId=proj_2`)).json();
+        assert.equal(p2Pull.folders.length, 1);
+        assert.equal(p2Pull.folders[0].name, 'Required Assets');
+        assert.equal(p2Pull.folders[0].projectId, 'proj_2');
+
+        // 4. Attempting to push proj_1's folder into proj_2 -> 409 CROSS_PROJECT_CONFLICT
+        const p1Req = p1Pull.folders.find((f: any) => f.name === 'Required Assets');
+        const crossReq = await fetch(`${base}/sync`, {
+            method: 'PUT',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ projectId: 'proj_2', folders: [{ id: p1Req.id, name: 'Required Assets' }] }),
+        });
+        assert.equal(crossReq.status, 409);
+
+        // 5. Foreign projectId -> 404 PROJECT_NOT_FOUND
+        const foreignPull = await fetch(`${base}/sync?projectId=proj_foreign`);
+        assert.equal(foreignPull.status, 404);
+    } finally {
+        await new Promise<void>((resolve) => server.close(() => resolve()));
+        const { redis } = await import('../../../../config/redis');
+        redis?.disconnect?.();
+        await prisma.$disconnect().catch(() => {});
+        (prisma as any).project = origProject;
+        setPublishingDb(null);
+    }
+});

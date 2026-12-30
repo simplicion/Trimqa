@@ -1,6 +1,6 @@
 import { getDb } from '../publishing/http';
 import { CreateEngagementRuleDTO, UpdateEngagementRuleDTO } from './types';
-import { SAFE_ACCOUNT_SELECT, SocialDomainError, notFound, requireUserId } from '../tenant-scope';
+import { SAFE_ACCOUNT_SELECT, SocialDomainError, assertOwnedProjectId, assertSameProject, notFound, requireUserId } from '../tenant-scope';
 import { buildPlatformProfileUrl, decodeLeadNotes } from './lead-scanner.service';
 
 const invalid = (message: string) => new SocialDomainError('VALIDATION_FAILED', 400, message);
@@ -71,14 +71,26 @@ export class EngagementRuleService {
      */
     private static async assertReferencesOwned(userId: string, dto: { projectId?: string | null; socialAccountId?: string | null; postId?: string | null }) {
         const db = getDb();
-        if (dto.projectId && !(await db.project.findFirst({ where: { id: String(dto.projectId), userId }, select: { id: true } }))) {
-            throw notFound('Project');
+        const targetProjectId = dto.projectId ? await assertOwnedProjectId(db, userId, String(dto.projectId)) : null;
+        if (dto.socialAccountId) {
+            const acc = await db.socialAccount.findFirst({
+                where: { id: String(dto.socialAccountId), userId },
+                select: { id: true, projectId: true },
+            });
+            if (!acc) throw notFound('Social account');
+            if (targetProjectId && acc.projectId) {
+                assertSameProject('Social account', acc.projectId, targetProjectId);
+            }
         }
-        if (dto.socialAccountId && !(await db.socialAccount.findFirst({ where: { id: String(dto.socialAccountId), userId }, select: { id: true } }))) {
-            throw notFound('Social account');
-        }
-        if (dto.postId && !(await db.socialPost.findFirst({ where: { id: String(dto.postId), userId }, select: { id: true } }))) {
-            throw notFound('Post');
+        if (dto.postId) {
+            const post = await db.socialPost.findFirst({
+                where: { id: String(dto.postId), userId },
+                select: { id: true, projectId: true },
+            });
+            if (!post) throw notFound('Post');
+            if (targetProjectId && post.projectId) {
+                assertSameProject('Post', post.projectId, targetProjectId);
+            }
         }
     }
 
@@ -137,7 +149,10 @@ export class EngagementRuleService {
         const db = getDb();
         const whereClause: any = { userId };
 
-        if (filters?.projectId) whereClause.projectId = filters.projectId;
+        if (filters?.projectId) {
+            await assertOwnedProjectId(db, userId, filters.projectId);
+            whereClause.projectId = filters.projectId;
+        }
         if (filters?.socialAccountId) whereClause.socialAccountId = filters.socialAccountId;
         if (filters?.postId) whereClause.postId = filters.postId;
         if (filters?.status) whereClause.status = filters.status;
@@ -329,7 +344,10 @@ export class EngagementRuleService {
     }> {
         const db = getDb();
         const whereClause: any = { userId };
-        if (projectId) whereClause.projectId = projectId;
+        if (projectId) {
+            await assertOwnedProjectId(db, userId, projectId);
+            whereClause.projectId = projectId;
+        }
 
         const rules = await db.socialEngagementRule.findMany({
             where: whereClause,
@@ -395,7 +413,10 @@ export class EngagementRuleService {
         const toMs = filters?.to ? Date.parse(String(filters.to)) : NaN;
 
         const convWhere: any = { userId };
-        if (filters?.projectId) convWhere.projectId = filters.projectId;
+        if (filters?.projectId) {
+            await assertOwnedProjectId(db, userId, filters.projectId);
+            convWhere.projectId = filters.projectId;
+        }
         if (platformFilter) convWhere.platform = platformFilter;
 
         let matchedThreadIds: Set<string> | null = null;

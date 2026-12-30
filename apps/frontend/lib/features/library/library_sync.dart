@@ -6,9 +6,16 @@ import 'package:uuid/uuid.dart';
 import '../../core/providers.dart';
 import '../../core/util/json.dart';
 import '../../data/models/vault_item.dart';
+import '../auth/auth_provider.dart';
 import '../projects/project_provider.dart';
 
 final librarySyncProvider = Provider<LibrarySync>((ref) => LibrarySync(ref));
+
+bool isSystemRequiredAssetsFolder(VaultFolder f) =>
+    f.isProtected ||
+    f.kind == 'required_assets' ||
+    f.id.startsWith('req_') ||
+    f.name.trim().toLowerCase() == 'required assets';
 
 /// Keeps the library's metadata (folders, clip names, take order, calendar-piece links, notes) in the database while
 /// the media files stay on this phone. Pushes go through the offline outbox; pulls merge into the local cache.
@@ -20,6 +27,15 @@ class LibrarySync {
   String? _deviceId;
 
   String? get _projectId => _ref.read(activeProjectProvider).valueOrNull?.id;
+
+  bool _canSyncWithProject(String? projectId) {
+    final uid = _ref.read(sessionProvider).valueOrNull?.user.id;
+    // Strict project isolation: when signed in, never issue an unscoped /library/sync call without projectId.
+    if (uid != null && (projectId == null || projectId.trim().isEmpty)) {
+      return false;
+    }
+    return true;
+  }
 
   /// Stable id of this install: other devices know a clip's file is not on them.
   Future<String> deviceId() async {
@@ -34,19 +50,25 @@ class LibrarySync {
   }
 
   Future<void> push({
+    String? projectId,
     List<VaultFolder> folders = const [],
     List<VaultItem> items = const [],
     List<String> deletedFolderIds = const [],
     List<String> deletedItemIds = const [],
   }) async {
-    if (folders.isEmpty && items.isEmpty && deletedFolderIds.isEmpty && deletedItemIds.isEmpty) return;
+    final effectiveProjectId = projectId ?? _projectId;
+    if (!_canSyncWithProject(effectiveProjectId)) return;
+    // Never push protected system folders (e.g. Required Assets) across devices/projects; server owns them.
+    final safeFolders = folders.where((f) => !isSystemRequiredAssetsFolder(f)).toList();
+    final safeDeletedFolders = deletedFolderIds.where((id) => !id.startsWith('req_')).toList();
+    if (safeFolders.isEmpty && items.isEmpty && safeDeletedFolders.isEmpty && deletedItemIds.isEmpty) return;
     try {
       await _ref.read(socialApiProvider).pushStudioLibrary({
-        'projectId': ?_projectId,
+        if (effectiveProjectId != null && effectiveProjectId.isNotEmpty) 'projectId': effectiveProjectId,
         'deviceId': await deviceId(),
-        'folders': [for (final f in folders) f.toJson()],
+        'folders': [for (final f in safeFolders) f.toJson()],
         'items': [for (final i in items) i.toJson()],
-        'deletedFolderIds': deletedFolderIds,
+        'deletedFolderIds': safeDeletedFolders,
         'deletedItemIds': deletedItemIds,
       });
     } catch (e) {
@@ -55,11 +77,13 @@ class LibrarySync {
     }
   }
 
-  /// Server rows for this project, or null when offline / unreachable (local library stays active immediately).
-  Future<({List<Json> folders, List<Json> items, Json? storage})?> pull() async {
+  /// Server rows for this project, or null when offline / unreachable / project unresolved.
+  Future<({List<Json> folders, List<Json> items, Json? storage})?> pull({String? projectId}) async {
     if (!_ref.read(outboxProvider).online) return null;
+    final effectiveProjectId = projectId ?? _projectId;
+    if (!_canSyncWithProject(effectiveProjectId)) return null;
     try {
-      return await _ref.read(socialApiProvider).pullStudioLibrary(projectId: _projectId);
+      return await _ref.read(socialApiProvider).pullStudioLibrary(projectId: effectiveProjectId);
     } catch (e) {
       debugPrint('[LibrarySync] pull failed: $e');
       return null;
@@ -68,7 +92,12 @@ class LibrarySync {
 
   /// Merges server items into [local]: newer server metadata wins, but a file path is only kept for clips recorded on
   /// this phone. Server deletions are applied. Local items the server has never seen are pushed.
-  Future<List<VaultItem>> mergeItems(List<VaultItem> local, List<Json> server) async {
+  Future<List<VaultItem>> mergeItems(
+    List<VaultItem> local,
+    List<Json> server, {
+    String? projectId,
+    bool pushUnsynced = true,
+  }) async {
     final me = await deviceId();
     final byId = {for (final i in local) i.id: i};
     final seen = <String>{};
@@ -90,12 +119,36 @@ class LibrarySync {
       }
     }
     final unsynced = local.where((i) => !seen.contains(i.id)).toList();
-    if (unsynced.isNotEmpty) await push(items: unsynced);
+    if (pushUnsynced && unsynced.isNotEmpty) {
+      await push(projectId: projectId, items: unsynced);
+    }
     return byId.values.toList();
   }
 
-  Future<List<VaultFolder>> mergeFolders(List<VaultFolder> local, List<Json> server) async {
-    final byId = {for (final f in local) f.id: f};
+  Future<List<VaultFolder>> mergeFolders(
+    List<VaultFolder> local,
+    List<Json> server, {
+    String? projectId,
+    bool pushUnsynced = true,
+  }) async {
+    final serverReqIds = <String>{};
+    for (final row in server) {
+      if (row['deletedAt'] != null) continue;
+      final f = VaultFolder.fromJson(row);
+      if (isSystemRequiredAssetsFolder(f)) {
+        serverReqIds.add(f.id);
+      }
+    }
+
+    final byId = <String, VaultFolder>{};
+    for (final f in local) {
+      // Drop stale or foreign Required Assets placeholders whenever server returned the canonical one for this project.
+      if (serverReqIds.isNotEmpty && isSystemRequiredAssetsFolder(f) && !serverReqIds.contains(f.id)) {
+        continue;
+      }
+      byId[f.id] = f;
+    }
+
     final seen = <String>{};
     for (final row in server) {
       final id = jStrOr(row['id'], '');
@@ -109,8 +162,23 @@ class LibrarySync {
       final existing = byId[id];
       if (existing == null || remote.updatedAt.isAfter(existing.updatedAt)) byId[id] = remote;
     }
-    final unsynced = local.where((f) => !seen.contains(f.id)).toList();
-    if (unsynced.isNotEmpty) await push(folders: unsynced);
-    return byId.values.toList();
+
+    // Enforce at most one system Required Assets folder even offline.
+    var seenRequiredAssets = false;
+    final deduped = <VaultFolder>[];
+    for (final f in byId.values) {
+      if (isSystemRequiredAssetsFolder(f)) {
+        if (seenRequiredAssets && !serverReqIds.contains(f.id)) continue;
+        if (seenRequiredAssets) continue;
+        seenRequiredAssets = true;
+      }
+      deduped.add(f);
+    }
+
+    final unsynced = local.where((f) => !seen.contains(f.id) && !isSystemRequiredAssetsFolder(f)).toList();
+    if (pushUnsynced && unsynced.isNotEmpty) {
+      await push(projectId: projectId, folders: unsynced);
+    }
+    return deduped;
   }
 }

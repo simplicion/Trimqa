@@ -1,7 +1,7 @@
 import { prisma, requestContext } from '@workspace/db';
 import { BrandVoiceService } from './brand-voice.service';
 import { getDb } from './publishing/http';
-import { SAFE_ACCOUNT_SELECT, SocialDomainError, notFound, requireUserId } from './tenant-scope';
+import { SAFE_ACCOUNT_SELECT, SocialDomainError, assertOwnedProjectId, notFound, requireUserId } from './tenant-scope';
 import { assertProjectActiveForBilling } from './project-billing-entitlement';
 
 export interface IngestMessageDTO {
@@ -22,6 +22,10 @@ export class SocialInboxService {
         if (!userId) throw new Error('User context required');
 
         const db = getDb();
+        const cleanProjectId = typeof filters?.projectId === 'string' && filters.projectId.trim() ? filters.projectId.trim() : undefined;
+        if (cleanProjectId) {
+            await assertOwnedProjectId(db, userId, cleanProjectId);
+        }
         const whereClause: any = {
             userId,
             NOT: [
@@ -29,8 +33,8 @@ export class SocialInboxService {
                 { platformThreadId: { startsWith: 'tag:' } },
             ],
         };
-        if (filters?.projectId) {
-            whereClause.OR = [{ projectId: filters.projectId }, { projectId: null }];
+        if (cleanProjectId) {
+            whereClause.projectId = cleanProjectId;
         }
         if (filters?.platform) whereClause.platform = filters.platform;
         if (filters?.isRead !== undefined) whereClause.isRead = filters.isRead;

@@ -1,5 +1,6 @@
 import { Request, Response } from 'express';
-import { isPublishError } from '@workspace/social-media';
+import { prisma } from '@workspace/db';
+import { SocialDomainError, isPublishError, notFound } from '@workspace/social-media';
 
 function redactSensitiveMessage(raw: any): string {
     const msg = String(raw || 'Unexpected error');
@@ -34,3 +35,44 @@ export function sendRouteError(res: Response, error: any, scope: string) {
 
 /** The caller's verified userId from the JWT only (never a header, body or query value). */
 export const userOfRequest = (req: Request): string | undefined => (req as any).user?.id || undefined;
+
+/**
+ * Resolves and strictly validates project scope at the HTTP boundary:
+ *  - If `projectId` is present, verifies ownership and `deletedAt == null` (`404 Project not found` otherwise).
+ *  - If `projectId` is omitted and `requiredIfUserHasProjects` is enabled, rejects accounts that already own
+ *    active projects (`400 PROJECT_ID_REQUIRED`) so no request can silently dump or mutate across projects.
+ */
+export async function resolveHttpProjectScope(
+    req: Request,
+    userId: string,
+    opts: { fromBody?: boolean; requiredIfUserHasProjects?: boolean; allowMissing?: boolean } = {},
+): Promise<string | null> {
+    const raw =
+        (opts.fromBody ? req.body?.projectId : undefined) ??
+        req.query?.projectId ??
+        req.body?.projectId;
+    const projectId = typeof raw === 'string' ? raw.trim() : raw != null ? String(raw).trim() : '';
+    const db = prisma as any;
+    if (projectId) {
+        const owned = await db.project?.findFirst?.({
+            where: { id: projectId, userId, deletedAt: null },
+            select: { id: true },
+        });
+        if (!owned) throw notFound('Project');
+        return String(owned.id);
+    }
+    if (opts.requiredIfUserHasProjects && !opts.allowMissing) {
+        const anyOwned = await db.project?.findFirst?.({
+            where: { userId, deletedAt: null },
+            select: { id: true },
+        });
+        if (anyOwned) {
+            throw new SocialDomainError(
+                'PROJECT_ID_REQUIRED',
+                400,
+                'projectId is required for strict project isolation.',
+            );
+        }
+    }
+    return null;
+}

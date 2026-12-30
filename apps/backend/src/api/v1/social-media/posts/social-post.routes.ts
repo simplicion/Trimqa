@@ -1,6 +1,6 @@
 import { Router, Request, Response } from 'express';
 import { SocialPostService, PublishDispatcher, getPublishProgress } from '@workspace/social-media';
-import { userOfRequest, sendRouteError } from '../route-errors';
+import { resolveHttpProjectScope, sendRouteError, userOfRequest } from '../route-errors';
 import { deliverableMultipart, attachFinalVideo } from './deliverable-upload';
 import { requireNativeDevice } from '../../desktop/desktop-device';
 
@@ -9,11 +9,18 @@ const router = Router();
 // List posts
 router.get('/', async (req: Request, res: Response) => {
     try {
-        const { projectId, status, calendarId, isEvergreen, limit, offset } = req.query;
+        const userId = userOfRequest(req);
+        const { status, calendarId, isEvergreen, limit, offset } = req.query;
+        const resolvedProjectId = userId
+            ? await resolveHttpProjectScope(req, userId, {
+                  requiredIfUserHasProjects: true,
+                  allowMissing: Boolean(calendarId),
+              })
+            : (typeof req.query.projectId === 'string' ? req.query.projectId : undefined);
         const safeLimit = Math.min(Math.max(1, Number(limit) || 50), 100);
         const safeOffset = Math.max(0, Number(offset) || 0);
         const posts = await SocialPostService.listPosts({
-            projectId: projectId as string,
+            projectId: resolvedProjectId ?? undefined,
             status: status as string,
             calendarId: calendarId as string,
             isEvergreen: isEvergreen === 'true' ? true : isEvergreen === 'false' ? false : undefined,
@@ -29,7 +36,12 @@ router.get('/', async (req: Request, res: Response) => {
 // Get post by ID
 router.get('/:id', async (req: Request, res: Response) => {
     try {
+        const userId = userOfRequest(req);
+        const requestedProjectId = userId ? await resolveHttpProjectScope(req, userId) : null;
         const post = await SocialPostService.getPost(String(req.params.id));
+        if (requestedProjectId && post?.projectId && String(post.projectId) !== requestedProjectId) {
+            return res.status(404).json({ success: false, code: 'NOT_FOUND', error: 'Post not found' });
+        }
         res.json({ success: true, post });
     } catch (error: any) {
         sendRouteError(res, error, 'posts');

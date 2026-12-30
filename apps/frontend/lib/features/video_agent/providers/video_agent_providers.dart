@@ -33,16 +33,20 @@ final activeVideoAgentProjectIdProvider = Provider<String?>((ref) {
 
 final videoAgentAccountsProvider = FutureProvider.autoDispose<VideoAgentAccountsSnapshot>((ref) async {
   final projectId = ref.watch(activeVideoAgentProjectIdProvider);
+  if (projectId == null || projectId.isEmpty) {
+    return const VideoAgentAccountsSnapshot(accounts: [], hasConnectedAgent: false);
+  }
   return ref.read(videoAgentApiProvider).fetchAccounts(projectId: projectId);
 });
 
 final videoRenderJobsProvider = FutureProvider.autoDispose<List<VideoRenderJob>>((ref) async {
   final projectId = ref.watch(activeVideoAgentProjectIdProvider);
+  if (projectId == null || projectId.isEmpty) return const [];
   final list = await ref.read(videoAgentApiProvider).listJobs(
         projectId: projectId,
         grouped: true,
       );
-  final projectKey = projectId ?? '';
+  final projectKey = projectId;
   scheduleMicrotask(() {
     try {
       ref.read(optimisticVideoJobsOverlayForProjectProvider(projectKey).notifier).pruneReconciled(list);
@@ -53,16 +57,21 @@ final videoRenderJobsProvider = FutureProvider.autoDispose<List<VideoRenderJob>>
 
 final videoAgentSkillsProvider = FutureProvider.autoDispose<VideoSkillsCatalog>((ref) async {
   final projectId = ref.watch(activeVideoAgentProjectIdProvider);
+  if (projectId == null || projectId.isEmpty) {
+    return const VideoSkillsCatalog(skills: [], categories: []);
+  }
   return ref.read(videoAgentApiProvider).listSkills(projectId: projectId);
 });
 
 final videoAgentStylesProvider = FutureProvider.autoDispose<List<VideoAgentEditingStyle>>((ref) async {
   final projectId = ref.watch(activeVideoAgentProjectIdProvider);
+  if (projectId == null || projectId.isEmpty) return const [];
   return ref.read(videoAgentApiProvider).listStyles(projectId: projectId);
 });
 
 final videoAgentCharactersProvider = FutureProvider.autoDispose<List<VideoAgentCharacter>>((ref) async {
   final projectId = ref.watch(activeVideoAgentProjectIdProvider);
+  if (projectId == null || projectId.isEmpty) return const [];
   return ref.read(videoAgentApiProvider).listCharacters(projectId: projectId);
 });
 

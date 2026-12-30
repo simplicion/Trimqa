@@ -9,7 +9,7 @@ import {
     MilestoneService,
     SocialDomainError,
 } from '@workspace/social-media';
-import { sendRouteError } from '../route-errors';
+import { resolveHttpProjectScope, sendRouteError } from '../route-errors';
 import { requestContext } from '@workspace/db';
 
 const router = Router();
@@ -52,7 +52,7 @@ router.post('/chat', async (req: Request, res: Response) => {
 router.get('/conversations', async (req: Request, res: Response) => {
     try {
         const userId = getUserId(req);
-        const projectId = typeof req.query.projectId === 'string' ? req.query.projectId : undefined;
+        const projectId = (await resolveHttpProjectScope(req, userId, { requiredIfUserHasProjects: true })) ?? undefined;
         res.json({ success: true, conversations: await ManagerOrchestratorService.listConversations(userId, projectId) });
     } catch (error: any) {
         sendRouteError(res, error, 'manager');

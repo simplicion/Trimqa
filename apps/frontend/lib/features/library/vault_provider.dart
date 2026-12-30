@@ -54,6 +54,9 @@ final vaultFoldersProvider =
     AsyncNotifierProvider<VaultFoldersNotifier, List<VaultFolder>>(VaultFoldersNotifier.new);
 
 class VaultFoldersNotifier extends AsyncNotifier<List<VaultFolder>> {
+  int _syncGen = 0;
+  bool _disposed = false;
+
   VaultStorageService get _storage => ref.read(vaultStorageServiceProvider);
   String? get _userId => ref.watch(sessionProvider).valueOrNull?.user.id;
   String? get _projectId => ref.watch(activeProjectProvider).valueOrNull?.id;
@@ -62,24 +65,97 @@ class VaultFoldersNotifier extends AsyncNotifier<List<VaultFolder>> {
 
   @override
   Future<List<VaultFolder>> build() async {
-    final local = await _storage.loadFolders(userId: _userId, projectId: _projectId);
+    _disposed = false;
+    ref.onDispose(() {
+      _disposed = true;
+      _syncGen++;
+    });
+    final gen = ++_syncGen;
+    final uid = _userId;
+    final pid = _projectId;
+    final storage = _storage;
+    final sync = _sync;
+    final activeFolderCtrl = ref.read(activeFolderIdProvider.notifier);
+
+    ref.listen<AsyncValue<dynamic>>(activeProjectProvider, (prev, next) {
+      if (prev?.valueOrNull?.id != next.valueOrNull?.id) {
+        activeFolderCtrl.state = null;
+      }
+    });
+    // Signed-in users must have an active project resolved before loading/syncing Library folders.
+    // This prevents the async Project-ID race from pulling all projects or leaking P1 folders into P2.
+    if (uid != null && pid == null) {
+      return const <VaultFolder>[];
+    }
+    final local = _dedupeRequiredFolders(
+      await storage.loadFolders(userId: uid, projectId: pid),
+    );
+    if (_disposed || gen != _syncGen) return local;
     // Return local folders immediately so Library opens in 0ms offline or on slow networks,
     // while reconciling server changes asynchronously in the background.
-    unawaited(_syncInBackground(local));
+    unawaited(_syncInBackground(
+      local,
+      gen: gen,
+      storage: storage,
+      sync: sync,
+      userId: uid,
+      projectId: pid,
+    ));
     return local;
   }
 
-  Future<void> refreshFromServer() async {
-    await _syncInBackground(state.valueOrNull ?? const <VaultFolder>[]);
+  List<VaultFolder> _dedupeRequiredFolders(List<VaultFolder> input) {
+    var seenReq = false;
+    final out = <VaultFolder>[];
+    for (final f in input) {
+      if (isSystemRequiredAssetsFolder(f)) {
+        if (seenReq) continue;
+        seenReq = true;
+      }
+      out.add(f);
+    }
+    return out;
   }
 
-  Future<void> _syncInBackground(List<VaultFolder> baseline) async {
-    final server = await _sync.pull();
-    if (server == null) return;
-    final current = state.valueOrNull ?? baseline;
-    final merged = await _sync.mergeFolders(current, server.folders);
-    await _storage.saveFolders(merged, userId: _userId, projectId: _projectId);
-    state = AsyncData(merged);
+  Future<void> refreshFromServer() async {
+    final uid = _userId;
+    final pid = _projectId;
+    if (uid != null && pid == null) return;
+    await _syncInBackground(
+      state.valueOrNull ?? const <VaultFolder>[],
+      gen: _syncGen,
+      storage: _storage,
+      sync: _sync,
+      userId: uid,
+      projectId: pid,
+    );
+  }
+
+  Future<void> _syncInBackground(
+    List<VaultFolder> baseline, {
+    required int gen,
+    required VaultStorageService storage,
+    required LibrarySync sync,
+    required String? userId,
+    required String? projectId,
+  }) async {
+    if (userId != null && projectId == null) return;
+    try {
+      final server = await sync.pull(projectId: projectId);
+      if (server == null || _disposed || gen != _syncGen) return;
+      final current = state.valueOrNull ?? baseline;
+      final merged = await sync.mergeFolders(
+        current,
+        server.folders,
+        projectId: projectId,
+      );
+      if (_disposed || gen != _syncGen) return;
+      await storage.saveFolders(merged, userId: userId, projectId: projectId);
+      if (_disposed || gen != _syncGen) return;
+      state = AsyncData(merged);
+    } catch (_) {
+      // Offline / race cancellation leaves current project state intact cleanly.
+    }
   }
 
   static String normalizeFolderName(String raw) {
@@ -93,17 +169,28 @@ class VaultFoldersNotifier extends AsyncNotifier<List<VaultFolder>> {
     int colorValue = 0xFF18181B,
     String? parentId,
   }) async {
+    final uid = _userId;
+    final pid = _projectId;
+    final normalizedName = normalizeFolderName(name);
+    if (normalizedName.toLowerCase() == 'required assets') {
+      throw ApiException(
+        kind: ApiErrorKind.conflict,
+        statusCode: 409,
+        code: 'PROTECTED_FOLDER',
+        message: '"Required Assets" is a reserved system folder.',
+      );
+    }
     final current = state.valueOrNull ?? [];
     final newFolder = VaultFolder(
       id: const Uuid().v4(),
-      name: normalizeFolderName(name),
+      name: normalizedName,
       colorValue: colorValue,
       parentId: parentId,
     );
     final updated = [...current, newFolder];
     state = AsyncData(updated);
-    await _storage.saveFolders(updated, userId: _userId, projectId: _projectId);
-    _sync.push(folders: [newFolder]);
+    await _storage.saveFolders(updated, userId: uid, projectId: pid);
+    _sync.push(projectId: pid, folders: [newFolder]);
     return newFolder;
   }
 
@@ -128,9 +215,11 @@ class VaultFoldersNotifier extends AsyncNotifier<List<VaultFolder>> {
       }
       return f;
     }).toList();
+    final uid = _userId;
+    final pid = _projectId;
     state = AsyncData(updated);
-    await _storage.saveFolders(updated, userId: _userId, projectId: _projectId);
-    _sync.push(folders: updated.where((f) => f.id == id).toList());
+    await _storage.saveFolders(updated, userId: uid, projectId: pid);
+    _sync.push(projectId: pid, folders: updated.where((f) => f.id == id).toList());
   }
 
   Future<void> deleteFolder(String id) async {
@@ -171,10 +260,12 @@ class VaultFoldersNotifier extends AsyncNotifier<List<VaultFolder>> {
       );
     }
 
+    final uid = _userId;
+    final pid = _projectId;
     final updated = current.where((f) => !allRemovedIds.contains(f.id)).toList();
     state = AsyncData(updated);
-    await _storage.saveFolders(updated, userId: _userId, projectId: _projectId);
-    _sync.push(deletedFolderIds: allRemovedIds.toList());
+    await _storage.saveFolders(updated, userId: uid, projectId: pid);
+    _sync.push(projectId: pid, deletedFolderIds: allRemovedIds.toList());
 
     await ref.read(vaultItemsProvider.notifier).deleteItemsInFolders(allRemovedIds);
 
@@ -222,6 +313,9 @@ class VaultItemsNotifier extends AsyncNotifier<List<VaultItem>> {
     throw Exception('Timed out waiting for "$assetId" cloud upload.');
   }
 
+  int _syncGen = 0;
+  bool _disposed = false;
+
   VaultStorageService get _storage => ref.read(vaultStorageServiceProvider);
   String? get _userId => ref.watch(sessionProvider.select((s) => s.valueOrNull?.user.id));
   String? get _projectId => ref.watch(activeProjectProvider.select((p) => p.valueOrNull?.id));
@@ -230,19 +324,52 @@ class VaultItemsNotifier extends AsyncNotifier<List<VaultItem>> {
 
   @override
   Future<List<VaultItem>> build() async {
+    _disposed = false;
+    ref.onDispose(() {
+      _disposed = true;
+      _syncGen++;
+    });
+    final gen = ++_syncGen;
     final uid = _userId;
     final pid = _projectId;
-    final items = await _rescueCachedTakes(await _storage.loadItems(userId: uid, projectId: pid));
-    final reconciled = await _reconcilePersistedNativeUploads(items, uid, pid);
-    unawaited(_syncInBackground(reconciled));
+    final storage = _storage;
+    final sync = _sync;
+    final store = ref.read(clipStoreProvider);
+    final serverStorageNotifier = ref.read(serverLibraryStorageProvider.notifier);
+    final tasksNotifier = ref.read(activeTasksProvider.notifier);
+
+    if (uid != null && pid == null) {
+      return const <VaultItem>[];
+    }
+    final items = await _rescueCachedTakes(
+      await storage.loadItems(userId: uid, projectId: pid),
+      userId: uid,
+      projectId: pid,
+      store: store,
+      storage: storage,
+    );
+    if (_disposed || gen != _syncGen) return items;
+    final reconciled = await _reconcilePersistedNativeUploads(items, uid, pid, storage: storage);
+    if (_disposed || gen != _syncGen) return reconciled;
+    unawaited(_syncInBackground(
+      reconciled,
+      gen: gen,
+      storage: storage,
+      sync: sync,
+      serverStorageNotifier: serverStorageNotifier,
+      tasksNotifier: tasksNotifier,
+      userId: uid,
+      projectId: pid,
+    ));
     return reconciled;
   }
 
   Future<List<VaultItem>> _reconcilePersistedNativeUploads(
     List<VaultItem> items,
     String? uid,
-    String? pid,
-  ) async {
+    String? pid, {
+    VaultStorageService? storage,
+  }) async {
     if (kIsWeb || !Platform.isAndroid) return items;
     var changed = false;
     final out = <VaultItem>[];
@@ -270,53 +397,85 @@ class VaultItemsNotifier extends AsyncNotifier<List<VaultItem>> {
       }
     }
     if (changed) {
-      await _storage.saveItems(out, userId: uid, projectId: pid);
+      await (storage ?? _storage).saveItems(out, userId: uid, projectId: pid);
     }
     return out;
   }
 
-  Future<void> _syncInBackground(List<VaultItem> baseline) async {
-    final server = await _sync.pull();
-    if (server == null) return;
-    if (server.storage != null) {
-      ref.read(serverLibraryStorageProvider.notifier).state =
-          LibraryStorageUsage.fromJson(server.storage!);
-    }
-    final current = state.valueOrNull ?? baseline;
-    final merged = await _sync.mergeItems(current, server.items);
-    final tasksNotifier = ref.read(activeTasksProvider.notifier);
-    for (final it in merged) {
-      if (it.isProcessedReady) {
-        tasksNotifier.dismiss('lib_process:${it.id}');
-      } else if (it.isFailed) {
-        tasksNotifier.fail('lib_process:${it.id}', it.compressionError ?? 'Processing failed');
+  Future<void> _syncInBackground(
+    List<VaultItem> baseline, {
+    required int gen,
+    required VaultStorageService storage,
+    required LibrarySync sync,
+    required StateController<LibraryStorageUsage?> serverStorageNotifier,
+    required ActiveTasksNotifier tasksNotifier,
+    required String? userId,
+    required String? projectId,
+  }) async {
+    if (userId != null && projectId == null) return;
+    try {
+      final server = await sync.pull(projectId: projectId);
+      if (server == null || _disposed || gen != _syncGen) return;
+      if (server.storage != null) {
+        serverStorageNotifier.state = LibraryStorageUsage.fromJson(server.storage!);
       }
+      final current = state.valueOrNull ?? baseline;
+      final merged = await sync.mergeItems(current, server.items, projectId: projectId);
+      if (_disposed || gen != _syncGen) return;
+      for (final it in merged) {
+        if (it.isProcessedReady) {
+          tasksNotifier.dismiss('lib_process:${it.id}');
+        } else if (it.isFailed) {
+          tasksNotifier.fail('lib_process:${it.id}', it.compressionError ?? 'Processing failed');
+        }
+      }
+      await storage.saveItems(merged, userId: userId, projectId: projectId);
+      if (_disposed || gen != _syncGen) return;
+      state = AsyncData(merged);
+    } catch (_) {
+      // Offline / race cancellation leaves current project state intact cleanly.
     }
-    await _storage.saveItems(merged, userId: _userId, projectId: _projectId);
-    state = AsyncData(merged);
   }
 
   Future<void> refreshFromServer() async {
+    final uid = _userId;
+    final pid = _projectId;
+    if (uid != null && pid == null) return;
     final baseline = state.valueOrNull ?? const <VaultItem>[];
-    await _syncInBackground(baseline);
+    await _syncInBackground(
+      baseline,
+      gen: _syncGen,
+      storage: _storage,
+      sync: _sync,
+      serverStorageNotifier: ref.read(serverLibraryStorageProvider.notifier),
+      tasksNotifier: ref.read(activeTasksProvider.notifier),
+      userId: uid,
+      projectId: pid,
+    );
   }
 
   /// One-time move of takes recorded before clips were stored durably (they pointed into the OS cache).
-  Future<List<VaultItem>> _rescueCachedTakes(List<VaultItem> items) async {
+  Future<List<VaultItem>> _rescueCachedTakes(
+    List<VaultItem> items, {
+    required String? userId,
+    required String? projectId,
+    ClipStore? store,
+    VaultStorageService? storage,
+  }) async {
     var changed = false;
-    final store = ref.read(clipStoreProvider);
+    final ClipStore clipStore = store ?? ref.read(clipStoreProvider);
     final out = <VaultItem>[];
     for (final it in items) {
       String? moved;
       try {
-        moved = await store.rescueIfTemporary(it.localPath, projectId: _projectId);
+        moved = await clipStore.rescueIfTemporary(it.localPath, projectId: projectId);
       } catch (_) {
         moved = null; // Left in place; the next load retries.
       }
       if (moved != null) changed = true;
       out.add(moved == null ? it : it.copyWith(localPath: moved));
     }
-    if (changed) await _storage.saveItems(out, userId: _userId, projectId: _projectId);
+    if (changed) await (storage ?? _storage).saveItems(out, userId: userId, projectId: projectId);
     return out;
   }
 
@@ -356,10 +515,12 @@ class VaultItemsNotifier extends AsyncNotifier<List<VaultItem>> {
       pieceId: pieceId,
       takeIndex: takeIndex,
     );
+    final uid = _userId;
+    final pid = _projectId;
     final updated = [newItem, ...current];
     state = AsyncData(updated);
-    await _storage.saveItems(updated, userId: _userId, projectId: _projectId);
-    _sync.push(items: [newItem]);
+    await _storage.saveItems(updated, userId: uid, projectId: pid);
+    _sync.push(projectId: pid, items: [newItem]);
     return newItem;
   }
 
@@ -601,17 +762,21 @@ class VaultItemsNotifier extends AsyncNotifier<List<VaultItem>> {
       return i;
     }).toList();
     if (renamed == null) return;
+    final uid = _userId;
+    final pid = _projectId;
     state = AsyncData(updated);
-    await _storage.saveItems(updated, userId: _userId, projectId: _projectId);
-    _sync.push(items: [renamed!]);
+    await _storage.saveItems(updated, userId: uid, projectId: pid);
+    _sync.push(projectId: pid, items: [renamed!]);
   }
 
   Future<void> updateItem(VaultItem item) async {
+    final uid = _userId;
+    final pid = _projectId;
     final current = state.valueOrNull ?? [];
     final updated = current.map((i) => i.id == item.id ? item : i).toList();
     state = AsyncData(updated);
-    await _storage.saveItems(updated, userId: _userId, projectId: _projectId);
-    _sync.push(items: [item]);
+    await _storage.saveItems(updated, userId: uid, projectId: pid);
+    _sync.push(projectId: pid, items: [item]);
   }
 
   Future<void> deleteItem(String id) async {
@@ -636,14 +801,16 @@ class VaultItemsNotifier extends AsyncNotifier<List<VaultItem>> {
     final removed = current.where((i) => targetIds.contains(i.id)).toList();
     if (removed.isEmpty) return;
     final updated = current.where((i) => !targetIds.contains(i.id)).toList();
+    final uid = _userId;
+    final pid = _projectId;
     state = AsyncData(updated);
-    await _storage.saveItems(updated, userId: _userId, projectId: _projectId);
+    await _storage.saveItems(updated, userId: uid, projectId: pid);
     await _deleteOwnedFiles(removed);
     // Recompute/clear cached server storage immediately when cloud items are removed
     if (removed.any((r) => r.r2Key != null && r.r2Key!.isNotEmpty)) {
       ref.read(serverLibraryStorageProvider.notifier).state = null;
     }
-    _sync.push(deletedItemIds: [for (final r in removed) r.id]);
+    _sync.push(projectId: pid, deletedItemIds: [for (final r in removed) r.id]);
   }
 
   Future<void> deleteItemsInFolder(String folderId) async {
@@ -652,17 +819,19 @@ class VaultItemsNotifier extends AsyncNotifier<List<VaultItem>> {
 
   Future<void> deleteItemsInFolders(Set<String> folderIds) async {
     if (folderIds.isEmpty) return;
+    final uid = _userId;
+    final pid = _projectId;
     final current = state.valueOrNull ?? [];
     final removed = current.where((i) => i.folderId != null && folderIds.contains(i.folderId)).toList();
     if (removed.isEmpty) return;
     final updated = current.where((i) => i.folderId == null || !folderIds.contains(i.folderId)).toList();
     state = AsyncData(updated);
-    await _storage.saveItems(updated, userId: _userId, projectId: _projectId);
+    await _storage.saveItems(updated, userId: uid, projectId: pid);
     await _deleteOwnedFiles(removed);
     if (removed.any((r) => r.r2Key != null && r.r2Key!.isNotEmpty)) {
       ref.read(serverLibraryStorageProvider.notifier).state = null;
     }
-    _sync.push(deletedItemIds: [for (final r in removed) r.id]);
+    _sync.push(projectId: pid, deletedItemIds: [for (final r in removed) r.id]);
   }
 
   /// Frees the space of deleted takes recorded in the app; files picked from the gallery are never touched.
@@ -695,9 +864,11 @@ class VaultItemsNotifier extends AsyncNotifier<List<VaultItem>> {
       }
       return i;
     }).toList();
+    final uid = _userId;
+    final pid = _projectId;
     state = AsyncData(updated);
-    await _storage.saveItems(updated, userId: _userId, projectId: _projectId);
-    _sync.push(items: updated.where((i) => i.id == itemId).toList());
+    await _storage.saveItems(updated, userId: uid, projectId: pid);
+    _sync.push(projectId: pid, items: updated.where((i) => i.id == itemId).toList());
   }
 }
 

@@ -2,10 +2,20 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:social_studio_mobile/core/network/api_client.dart';
+import 'package:social_studio_mobile/core/network/social_api_client.dart';
+import 'package:social_studio_mobile/core/offline/outbox.dart';
+import 'package:social_studio_mobile/core/providers.dart';
 import 'package:social_studio_mobile/core/services/active_tasks_service.dart';
+import 'package:social_studio_mobile/core/storage/key_value_store.dart';
+import 'package:social_studio_mobile/core/storage/token_store.dart';
 import 'package:social_studio_mobile/core/theme/app_theme.dart';
+import 'package:social_studio_mobile/core/util/json.dart';
 import 'package:social_studio_mobile/data/models/project.dart';
 import 'package:social_studio_mobile/data/models/vault_item.dart';
+import 'package:social_studio_mobile/features/auth/auth_provider.dart';
+import 'package:social_studio_mobile/features/auth/auth_repository.dart';
+import 'package:social_studio_mobile/features/library/vault_provider.dart';
 import 'package:social_studio_mobile/features/library/vault_storage_service.dart';
 import 'package:social_studio_mobile/features/projects/project_provider.dart';
 import 'package:social_studio_mobile/features/video_agent/models/video_agent_models.dart';
@@ -255,4 +265,115 @@ void main() {
     await tester.pump(const Duration(milliseconds: 500));
     expect(cancelApiCalls, 1);
   });
+
+  test('VaultFoldersNotifier never pulls unscoped, isolates P1/P2 folders cleanly, and prevents duplicate Required Assets', () async {
+    final fakeApi = _FakeLibraryIsolationApi();
+    final activeProj = StateProvider<Project?>((ref) => null);
+    final kv = InMemoryKeyValueStore();
+    final session = Session(
+      user: SessionUser(id: 'u_multi', name: 'Prince', email: 'prince@180workspace.com'),
+      entitlement: Entitlement(
+        isPaidPlan: true,
+        enabledApps: const ['social-media'],
+      ),
+    );
+
+    final container = ProviderContainer(
+      overrides: [
+        keyValueStoreProvider.overrideWithValue(kv),
+        outboxStorageProvider.overrideWithValue(MemoryOutboxStorage()),
+        socialApiProvider.overrideWithValue(fakeApi),
+        sessionProvider.overrideWith(() => _StaticSessionController(session)),
+        allProjectsProvider.overrideWith((ref) async => [
+              Project(id: 'proj_1', name: 'Prince Gupta'),
+              Project(id: 'proj_2', name: 'Dr.Abhishek'),
+            ]),
+        activeProjectProvider.overrideWith((ref) {
+          final p = ref.watch(activeProj);
+          return AsyncValue.data(p);
+        }),
+      ],
+    );
+    addTearDown(container.dispose);
+
+    final sub = container.listen(vaultFoldersProvider, (_, _) {});
+    addTearDown(sub.close);
+
+    // 1. Before active project resolves (projectId == null): must NEVER hit /library/sync unscoped!
+    await container.read(sessionProvider.future);
+    final unresolved = await container.read(vaultFoldersProvider.future);
+    expect(unresolved, isEmpty);
+    expect(fakeApi.pullCalls, isEmpty);
+
+    // 2. Select Project 1 -> loads Project 1 Required Assets + Shoot 12/29
+    container.read(activeProj.notifier).state = Project(id: 'proj_1', name: 'Prince Gupta');
+    await Future<void>.delayed(const Duration(milliseconds: 50));
+    final foldersP1 = container.read(vaultFoldersProvider).valueOrNull ?? const <VaultFolder>[];
+    expect(foldersP1.map((f) => f.id).toSet(), {'req_p1', 'shoot_p1'});
+    expect(fakeApi.pullCalls, ['proj_1']);
+
+    // Simulate user entered folder in Project 1
+    container.read(activeFolderIdProvider.notifier).state = 'shoot_p1';
+
+    // 3. Switch to newly created Project 2 -> activeFolderId resets, ONLY Project 2 Required Assets shows (never P1's!)
+    container.read(activeProj.notifier).state = Project(id: 'proj_2', name: 'Dr.Abhishek');
+    await Future<void>.delayed(const Duration(milliseconds: 50));
+    final foldersP2 = container.read(vaultFoldersProvider).valueOrNull ?? const <VaultFolder>[];
+    expect(container.read(activeFolderIdProvider), isNull);
+    expect(foldersP2.map((f) => f.id).toList(), ['req_p2']);
+    expect(foldersP2.where((f) => f.name == 'Required Assets').length, 1);
+    expect(fakeApi.pushedFolderIds, isEmpty);
+  });
+}
+
+class _StaticSessionController extends SessionController {
+  _StaticSessionController(this._session);
+  final Session _session;
+  @override
+  Future<Session?> build() async => _session;
+}
+
+class _FakeLibraryIsolationApi extends SocialApi {
+  _FakeLibraryIsolationApi()
+      : super(ApiClient(tokens: TokenStore(InMemoryKeyValueStore())));
+
+  final List<String?> pullCalls = <String?>[];
+  final List<String> pushedFolderIds = <String>[];
+
+  @override
+  Future<({List<Json> folders, List<Json> items, Json? storage})> pullStudioLibrary({
+    String? projectId,
+    String? since,
+  }) async {
+    pullCalls.add(projectId);
+    if (projectId == 'proj_1') {
+      return (
+        folders: <Json>[
+          {'id': 'req_p1', 'name': 'Required Assets', 'kind': 'required_assets', 'isProtected': true},
+          {'id': 'shoot_p1', 'name': 'Shoot · 12/29', 'isProtected': false},
+        ],
+        items: <Json>[],
+        storage: null,
+      );
+    }
+    if (projectId == 'proj_2') {
+      return (
+        folders: <Json>[
+          {'id': 'req_p2', 'name': 'Required Assets', 'kind': 'required_assets', 'isProtected': true},
+        ],
+        items: <Json>[],
+        storage: null,
+      );
+    }
+    throw StateError('pullStudioLibrary called unscoped!');
+  }
+
+  @override
+  Future<MutationOutcome> pushStudioLibrary(Json body) async {
+    final folders = (body['folders'] as List?) ?? const [];
+    for (final f in folders.whereType<Map>()) {
+      pushedFolderIds.add(f['id'].toString());
+    }
+    return MutationOutcome.applied({'success': true});
+  }
 }

@@ -668,13 +668,27 @@ export class LibraryUrlImportService {
                 throw new SocialDomainError('NOT_FOUND', 404, 'Project not found.');
             }
         }
+        if (params.projectId) {
+            if (typeof db.project?.findFirst === 'function') {
+                const ownedProject = await db.project.findFirst({
+                    where: { id: String(params.projectId), userId: params.userId },
+                    select: { id: true, deletedAt: true },
+                });
+                if (!ownedProject || ownedProject.deletedAt != null) {
+                    throw new SocialDomainError('NOT_FOUND', 404, 'Project not found.');
+                }
+            }
+        }
         if (params.folderId && typeof db.studioMediaFolder?.findFirst === 'function') {
             const ownedFolder = await db.studioMediaFolder.findFirst({
                 where: { id: String(params.folderId), userId: params.userId, deletedAt: null },
-                select: { id: true },
+                select: { id: true, projectId: true },
             });
             if (!ownedFolder) {
                 throw new SocialDomainError('NOT_FOUND', 404, 'Target folder not found.');
+            }
+            if ((ownedFolder.projectId ?? null) !== (params.projectId ?? null)) {
+                throw new SocialDomainError('CROSS_PROJECT_CONFLICT', 409, 'Target folder belongs to a different project.');
             }
         }
 
@@ -728,16 +742,16 @@ export class LibraryUrlImportService {
         return { ...job };
     }
 
-    static async getJob(userId: string, jobId: string): Promise<UrlImportJob> {
+    static async getJob(userId: string, jobId: string, projectId?: string | null): Promise<UrlImportJob> {
         pruneExpiredJobs();
         const job = await readJobFromStore(jobId);
-        if (!job || job.userId !== userId) {
+        if (!job || job.userId !== userId || (projectId && job.projectId && job.projectId !== projectId)) {
             throw new SocialDomainError('NOT_FOUND', 404, 'URL import job not found.');
         }
         return { ...job };
     }
 
-    static async listJobs(userId: string): Promise<UrlImportJob[]> {
+    static async listJobs(userId: string, projectId?: string | null): Promise<UrlImportJob[]> {
         pruneExpiredJobs();
         try {
             if (redis && redis.status === 'ready') {
@@ -748,7 +762,7 @@ export class LibraryUrlImportService {
             }
         } catch {}
         return Array.from(jobs.values())
-            .filter((j) => j.userId === userId)
+            .filter((j) => j.userId === userId && (!projectId || j.projectId === projectId))
             .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime())
             .slice(0, 20)
             .map((j) => ({ ...j }));

@@ -9,7 +9,11 @@ import { SocialPostService } from '../src/social-post.service';
 
 test('SocialPostService.listPosts groups status filters and sorts unscheduled lists newest-first', async () => {
     const origSocialPost = (prisma as any).socialPost;
+    const origProject = (prisma as any).project;
     const calls: any[] = [];
+    (prisma as any).project = {
+        findFirst: async () => ({ id: 'p1', deletedAt: null }),
+    };
     (prisma as any).socialPost = {
         findMany: async (args: any) => {
             calls.push(args);
@@ -41,5 +45,6 @@ test('SocialPostService.listPosts groups status filters and sorts unscheduled li
         assert.deepEqual(calls[4].orderBy, [{ updatedAt: 'desc' }, { createdAt: 'desc' }]);
     } finally {
         (prisma as any).socialPost = origSocialPost;
+        (prisma as any).project = origProject;
     }
 });

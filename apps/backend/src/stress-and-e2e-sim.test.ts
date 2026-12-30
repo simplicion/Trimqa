@@ -637,6 +637,7 @@ test('E2E Simulation: Multipart chunk ownership guard + Voice-mode job creation 
     const orig = {
         $transaction: (prisma as any).$transaction,
         user: (prisma as any).user,
+        project: (prisma as any).project,
         account: (prisma as any).userVideoAgentAccount,
         job: (prisma as any).videoRenderJob,
         skill: (prisma as any).videoAgentSkill,
@@ -646,6 +647,9 @@ test('E2E Simulation: Multipart chunk ownership guard + Voice-mode job creation 
     const createdJobs: any[] = [];
     (prisma as any).user = {
         findFirst: async () => ({ id: 'voice_u1', email: 'v@trimqa.app', role: 'user' }),
+    };
+    (prisma as any).project = {
+        findFirst: async () => ({ id: 'proj_v1', userId: 'voice_u1', deletedAt: null }),
     };
     (prisma as any).userVideoAgentAccount = {
         findFirst: async () => ({
@@ -735,6 +739,7 @@ test('E2E Simulation: Multipart chunk ownership guard + Voice-mode job creation 
         });
     } finally {
         (prisma as any).user = orig.user;
+        (prisma as any).project = orig.project;
         (prisma as any).userVideoAgentAccount = orig.account;
         (prisma as any).videoRenderJob = orig.job;
         (prisma as any).videoAgentSkill = orig.skill;

@@ -55,6 +55,15 @@ export function createNotificationsRouter(dbOverride?: any) {
             if (!userId) return res.status(401).json({ success: false, code: 'UNAUTHORIZED', error: 'Authentication required.' });
             const limit = Math.min(50, Math.max(1, Number(req.query.limit) || 25));
             const projectId = typeof req.query.projectId === 'string' ? req.query.projectId.trim() : '';
+            if (projectId && !dbOverride) {
+                const owned = await (prisma as any).project?.findFirst?.({
+                    where: { id: projectId, userId, deletedAt: null },
+                    select: { id: true },
+                });
+                if (!owned) {
+                    return res.status(404).json({ success: false, code: 'PROJECT_NOT_FOUND', error: 'Project not found.' });
+                }
+            }
             const searchQuery = typeof req.query.q === 'string' ? req.query.q.trim().toLowerCase() : '';
             const typeFilter = typeof req.query.type === 'string' ? req.query.type.trim().toLowerCase() : '';
             const baseWhere = buildNotificationScopeWhere(userId, projectId);

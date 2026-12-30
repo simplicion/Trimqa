@@ -14,7 +14,7 @@ import {
     YouTubeProviderFactory,
 } from '@workspace/social-media';
 import { prisma } from '@workspace/db';
-import { sendRouteError } from '../route-errors';
+import { resolveHttpProjectScope, sendRouteError } from '../route-errors';
 
 const router = Router();
 
@@ -29,8 +29,11 @@ const escapeHtml = (s: string) => s.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', 
 // List connected social accounts
 router.get('/', async (req: Request, res: Response) => {
     try {
-        const { projectId } = req.query;
-        const accounts = await SocialAccountService.listAccounts(projectId as string);
+        const userId = (req as any).user?.id;
+        const projectId = userId
+            ? await resolveHttpProjectScope(req, String(userId), { requiredIfUserHasProjects: true })
+            : (typeof req.query.projectId === 'string' ? req.query.projectId : undefined);
+        const accounts = await SocialAccountService.listAccounts(projectId ?? undefined);
         res.json({ success: true, accounts: accounts.map(publicAccount) });
     } catch (error: any) {
         sendError(res, error);

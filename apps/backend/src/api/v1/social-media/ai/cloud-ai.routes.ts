@@ -18,7 +18,7 @@ import {
 } from '@workspace/video-contracts';
 import { redis } from '../../../../config/redis';
 import { SocialBillingService } from '../billing/social-billing.service';
-import { sendRouteError } from '../route-errors';
+import { resolveHttpProjectScope, sendRouteError } from '../route-errors';
 
 export type CloudAiTask = 'reply' | 'script' | 'trend' | 'ideas' | 'director2d' | 'copilot' | 'general';
 
@@ -481,7 +481,7 @@ export function createCloudAiRouter(deps: CloudAiRouterDeps = {}): Router {
         try {
             const userId = (req as any).user?.id;
             if (!userId) return res.status(401).json({ success: false, code: 'UNAUTHORIZED', error: 'Authentication required' });
-            const projectId = typeof req.query.projectId === 'string' ? req.query.projectId.trim() : '';
+            const projectId = (await resolveHttpProjectScope(req, String(userId))) ?? '';
             const db = prisma as any;
             const rows: any[] = await db.videoAgentSkill.findMany({
                 where: { userId, projectId, category: 'carousel_template' },
@@ -542,7 +542,7 @@ export function createCloudAiRouter(deps: CloudAiRouterDeps = {}): Router {
             if (!userId) return res.status(401).json({ success: false, code: 'UNAUTHORIZED', error: 'Authentication required' });
             const gate = await enforceAiRateAndBudget(req, res);
             if (!gate) return;
-            const projectId = typeof req.body?.projectId === 'string' ? req.body.projectId.trim() : '';
+            const projectId = (await resolveHttpProjectScope(req, String(userId), { fromBody: true })) ?? '';
             const name = typeof req.body?.name === 'string' ? req.body.name.trim() : '';
             const rawPrompt = typeof req.body?.prompt === 'string' ? req.body.prompt.trim() : '';
             if (name.length < 2) {

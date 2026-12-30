@@ -1,6 +1,6 @@
 import { Request, Response } from 'express';
 import { ContentCalendarService } from '@workspace/social-media';
-import { userOfRequest, sendRouteError } from '../route-errors';
+import { resolveHttpProjectScope, sendRouteError, userOfRequest } from '../route-errors';
 
 // User = the authenticated user. The service scopes every lookup/write by (id, userId) and throws a
 // typed 404 for ids of another user; unexpected errors become a generic 500 (see route-errors.ts).
@@ -20,8 +20,8 @@ export const listCalendars = async (req: Request, res: Response) => {
     try {
         const limit = parseInt(req.query.limit as string) || 50;
         const offset = parseInt(req.query.offset as string) || 0;
-        const projectId = typeof req.query.projectId === 'string' && req.query.projectId.trim() ? req.query.projectId.trim() : undefined;
-        const calendars = await ContentCalendarService.listCalendars(limit, offset, userId, projectId);
+        const projectId = await resolveHttpProjectScope(req, userId, { requiredIfUserHasProjects: true });
+        const calendars = await ContentCalendarService.listCalendars(limit, offset, userId, projectId ?? undefined);
         res.json({ calendars });
     } catch (err) { sendRouteError(res, err, 'content-calendar.list'); }
 };

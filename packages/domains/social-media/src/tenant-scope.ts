@@ -46,3 +46,34 @@ export const VAULT_ACCOUNT_SELECT = { ...SAFE_ACCOUNT_SELECT, userId: true, plat
  * Calendar pieces carry a nullable `userId` (older rows may inherit from parent calendar).
  */
 export const pieceScope = (id: string, userId: string) => ({ id, OR: [{ userId }, { userId: null, calendar: { userId } }] });
+
+/**
+ * Verifies a project exists, is owned by `userId`, and is not soft-deleted.
+ * Accepts optional `deletedAt` property cleanly for minimal unit-test mocks.
+ */
+export async function assertOwnedProjectId(db: any, userId: string, projectId: string): Promise<string> {
+    const cleanId = String(projectId || '').trim();
+    if (!cleanId) throw new SocialDomainError('PROJECT_ID_REQUIRED', 400, 'projectId is required');
+    if (typeof db?.project?.findFirst !== 'function') return cleanId;
+    const project = await db.project.findFirst({
+        where: { id: cleanId, userId },
+        select: { id: true, deletedAt: true },
+    });
+    if (!project || project.deletedAt != null) throw notFound('Project');
+    return String(project.id || cleanId);
+}
+
+/**
+ * Rejects cross-project writes or ID collisions when a caller targets an entity from another project.
+ */
+export function assertSameProject(
+    entityName: string,
+    existingProjectId: string | null | undefined,
+    targetProjectId: string | null | undefined,
+): void {
+    const existing = existingProjectId ? String(existingProjectId).trim() : null;
+    const target = targetProjectId ? String(targetProjectId).trim() : null;
+    if (existing !== target) {
+        throw new SocialDomainError('CROSS_PROJECT_CONFLICT', 409, `${entityName} belongs to a different project.`);
+    }
+}

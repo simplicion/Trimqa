@@ -2,7 +2,7 @@ import { prisma, requestContext } from '@workspace/db';
 import { assertProjectActiveForBilling } from './project-billing-entitlement';
 import { PublishDispatcher } from './publishing/publish-dispatcher';
 import { getDb } from './publishing/http';
-import { SAFE_ACCOUNT_SELECT, SocialDomainError, notFound, pieceScope, requireUserId } from './tenant-scope';
+import { SAFE_ACCOUNT_SELECT, SocialDomainError, assertOwnedProjectId, assertSameProject, notFound, pieceScope, requireUserId } from './tenant-scope';
 import { BrandSafetyAuditor, BrandSafetyAuditResult } from './brand-safety-auditor';
 import { SmartTimezoneScheduler, ScheduleCollisionCheckResult } from './smart-timezone-scheduler';
 import { PlatformMediaGuard, MediaValidationResult } from './media-platform-guard';
@@ -52,7 +52,7 @@ export class SocialPostService {
             ...(data.rawMediaUrls || []),
             ...((data.variants || []).flatMap((v) => v.customMediaUrls || [])),
         ];
-        await StudioLibraryService.assertLibraryAssetsReady(userId, attachedRefs);
+        await StudioLibraryService.assertLibraryAssetsReady(userId, attachedRefs, data.projectId);
         const scheduledFor = parseScheduledFor(data.scheduledFor);
 
         const post = await (prisma as any).socialPost.create({
@@ -143,8 +143,13 @@ export class SocialPostService {
         const userId = requestContext.getStore()?.userId as string;
         if (!userId) throw new SocialDomainError('UNAUTHENTICATED', 401, 'Authentication required');
 
+        const cleanProjectId = typeof filters?.projectId === 'string' && filters.projectId.trim() ? filters.projectId.trim() : undefined;
+        if (cleanProjectId) {
+            await assertOwnedProjectId(prisma, userId, cleanProjectId);
+        }
+
         const whereClause: any = { userId };
-        if (filters?.projectId) whereClause.projectId = filters.projectId;
+        if (cleanProjectId) whereClause.projectId = cleanProjectId;
         if (filters?.status) {
             if (filters.status === 'in_editing') {
                 whereClause.status = { in: ['in_editing', 'in_review', 'pending_review', 'publishing'] };
@@ -197,8 +202,11 @@ export class SocialPostService {
             updatePayload.scheduledFor = unchanged ? existing.scheduledFor : parseScheduledFor(data.scheduledFor);
         }
         if (updatePayload.socialAccountId) {
-            const acc = await db.socialAccount.findFirst({ where: { id: updatePayload.socialAccountId, userId } });
+            const acc = await db.socialAccount.findFirst({ where: { id: updatePayload.socialAccountId, userId }, select: { id: true, projectId: true } });
             if (!acc) throw notFound('Social account');
+            if (targetProjectId && acc.projectId) {
+                assertSameProject('Social account', acc.projectId, targetProjectId);
+            }
         }
 
         const existingVariants: any[] = await db.socialPostVariant.findMany({ where: { postId: id }, take: 50 });
@@ -208,7 +216,7 @@ export class SocialPostService {
             ...((updatePayload.mediaUrls as string[] | undefined) || []),
             ...((updatePayload.rawMediaUrls as string[] | undefined) || []),
             ...((incomingVariants || []).flatMap((v) => v.customMediaUrls || [])),
-        ]);
+        ], targetProjectId);
 
         let versionBumped = false;
         let newVersion = existing.versionNumber || 1;
@@ -414,7 +422,7 @@ export class SocialPostService {
                 post.finalVideoUrl,
                 ...(Array.isArray(post.mediaUrls) ? post.mediaUrls : []),
                 ...((post.variants || []).flatMap((v: any) => (Array.isArray(v.customMediaUrls) ? v.customMediaUrls : []))),
-            ]);
+            ], post.projectId);
         } catch (err: any) {
             issues.push(err?.message || 'Attached media is still processing in Library.');
         }

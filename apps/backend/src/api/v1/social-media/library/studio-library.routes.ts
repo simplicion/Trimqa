@@ -4,7 +4,7 @@ import path from 'path';
 import { Router, Request, Response } from 'express';
 import { LIBRARY_PROCESS_QUEUE_KEY, StudioLibraryService, SocialDomainError } from '@workspace/social-media';
 import { prisma, requestContext } from '@workspace/db';
-import { sendRouteError } from '../route-errors';
+import { resolveHttpProjectScope, sendRouteError } from '../route-errors';
 import { LibraryUrlImportService } from '../../../../services/library/url-import.service';
 import { redis } from '../../../../config/redis';
 import {
@@ -55,9 +55,10 @@ router.post('/import-url', async (req: Request, res: Response) => {
     try {
         const userId = getUserId(req);
         const b = req.body || {};
+        const projectId = await resolveHttpProjectScope(req, userId, { fromBody: true, requiredIfUserHasProjects: true });
         const job = await LibraryUrlImportService.startImport({
             userId,
-            projectId: b.projectId ? String(b.projectId) : null,
+            projectId,
             folderId: b.folderId ? String(b.folderId) : null,
             url: String(b.url || ''),
             extractAudio: Boolean(b.extractAudio),
@@ -70,7 +71,9 @@ router.post('/import-url', async (req: Request, res: Response) => {
 
 router.get('/import-url', async (req: Request, res: Response) => {
     try {
-        const jobs = await LibraryUrlImportService.listJobs(getUserId(req));
+        const userId = getUserId(req);
+        const projectId = await resolveHttpProjectScope(req, userId);
+        const jobs = await LibraryUrlImportService.listJobs(userId, projectId);
         res.json({ success: true, jobs });
     } catch (error: any) {
         sendRouteError(res, error, 'library.import-url');
@@ -79,7 +82,9 @@ router.get('/import-url', async (req: Request, res: Response) => {
 
 router.get('/import-url/:jobId', async (req: Request, res: Response) => {
     try {
-        const job = await LibraryUrlImportService.getJob(getUserId(req), String(req.params.jobId));
+        const userId = getUserId(req);
+        const projectId = await resolveHttpProjectScope(req, userId);
+        const job = await LibraryUrlImportService.getJob(userId, String(req.params.jobId), projectId);
         res.json({ success: true, job });
     } catch (error: any) {
         sendRouteError(res, error, 'library.import-url');
@@ -93,6 +98,7 @@ router.post('/uploads/multipart/start', async (req: Request, res: Response) => {
             throw new SocialDomainError('STORAGE_UNAVAILABLE', 503, 'Cloud library storage is temporarily unavailable.');
         }
         const b = req.body || {};
+        const projectId = await resolveHttpProjectScope(req, userId, { fromBody: true, requiredIfUserHasProjects: true });
         const sizeBytes = Number(b.sizeBytes || 0);
         const requestedChunk = Number(b.partSizeBytes || MULTIPART_CHUNK_BYTES);
         const partSizeBytes = Math.min(
@@ -102,7 +108,7 @@ router.post('/uploads/multipart/start', async (req: Request, res: Response) => {
 
         const reserved = await StudioLibraryService.reserveCloudUpload(userId, {
             assetId: b.assetId ? String(b.assetId) : undefined,
-            projectId: b.projectId ? String(b.projectId) : null,
+            projectId,
             folderId: b.folderId ? String(b.folderId) : null,
             name: b.name ? String(b.name) : undefined,
             filename: String(b.filename || ''),
@@ -161,6 +167,7 @@ router.post('/uploads/multipart/complete', async (req: Request, res: Response) =
         if (!head) {
             throw new SocialDomainError('UPLOAD_NOT_FOUND', 404, 'Uploaded file was not found in cloud storage.');
         }
+        const projectId = await resolveHttpProjectScope(req, userId, { fromBody: true });
         let done: Awaited<ReturnType<typeof StudioLibraryService.markCloudUploadComplete>>;
         try {
             done = await StudioLibraryService.markCloudUploadComplete(userId, {
@@ -169,6 +176,7 @@ router.post('/uploads/multipart/complete', async (req: Request, res: Response) =
                 publicUrl,
                 sizeBytes: b.sizeBytes != null ? Number(b.sizeBytes) : undefined,
                 verifiedSizeBytes: head.sizeBytes,
+                ...(projectId ? { projectId } : {}),
             });
         } catch (err) {
             // If user lied about sizeBytes and exceeded file/account quota, delete the oversized R2 object immediately
@@ -221,8 +229,9 @@ router.get('/assets/:id/download', async (req: Request, res: Response) => {
     try {
         const userId = getUserId(req);
         const assetId = String(req.params.id || '').trim();
+        const projectId = await resolveHttpProjectScope(req, userId);
         const asset = await (prisma as any).studioMediaAsset.findFirst({
-            where: { id: assetId, userId, deletedAt: null },
+            where: { id: assetId, userId, deletedAt: null, ...(projectId ? { projectId } : {}) },
         });
         if (!asset) {
             throw new SocialDomainError('NOT_FOUND', 404, 'Library asset not found.');
@@ -275,7 +284,8 @@ router.get('/assets/:id/download', async (req: Request, res: Response) => {
 router.delete('/assets/:id', async (req: Request, res: Response) => {
     try {
         const userId = getUserId(req);
-        const out = await StudioLibraryService.softDeleteAsset(userId, String(req.params.id));
+        const projectId = await resolveHttpProjectScope(req, userId);
+        const out = await StudioLibraryService.softDeleteAsset(userId, String(req.params.id), projectId || undefined);
         await purgeR2KeysAndPrefixes(out.r2KeysToDelete, out.r2PrefixesToDelete);
         res.json({ success: true, deletedId: out.deletedId, storage: out.usage });
     } catch (error: any) {
@@ -285,9 +295,10 @@ router.delete('/assets/:id', async (req: Request, res: Response) => {
 
 router.get('/sync', async (req: Request, res: Response) => {
     try {
-        const projectId = typeof req.query.projectId === 'string' ? req.query.projectId : null;
+        const userId = getUserId(req);
+        const projectId = await resolveHttpProjectScope(req, userId, { requiredIfUserHasProjects: true });
         const since = typeof req.query.since === 'string' ? req.query.since : null;
-        res.json({ success: true, ...(await StudioLibraryService.pull(getUserId(req), { projectId, since })) });
+        res.json({ success: true, ...(await StudioLibraryService.pull(userId, { projectId, since })) });
     } catch (error: any) {
         sendRouteError(res, error, 'library');
     }
@@ -295,7 +306,9 @@ router.get('/sync', async (req: Request, res: Response) => {
 
 router.put('/sync', async (req: Request, res: Response) => {
     try {
-        const out = await StudioLibraryService.push(getUserId(req), req.body || {});
+        const userId = getUserId(req);
+        const projectId = await resolveHttpProjectScope(req, userId, { fromBody: true, requiredIfUserHasProjects: true });
+        const out = await StudioLibraryService.push(userId, { ...(req.body || {}), projectId });
         await purgeR2KeysAndPrefixes(out.r2KeysToDelete || [], (out as any).r2PrefixesToDelete || []);
         res.json({
             success: true,

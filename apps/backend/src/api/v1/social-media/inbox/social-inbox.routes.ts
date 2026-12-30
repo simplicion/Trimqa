@@ -1,7 +1,7 @@
 import { Router, Request, Response } from 'express';
 import { SocialInboxService, AiReplyAllService, AiInboxService, MetaEngagementPoller } from '@workspace/social-media';
 import { prisma, requestContext } from '@workspace/db';
-import { sendRouteError } from '../route-errors';
+import { resolveHttpProjectScope, sendRouteError } from '../route-errors';
 
 const router = Router();
 
@@ -17,10 +17,11 @@ function getUserId(req: Request): string {
 router.get('/conversations', async (req: Request, res: Response) => {
     try {
         const userId = getUserId(req);
-        const { projectId, platform, isRead, search } = req.query;
+        const { platform, isRead, search } = req.query;
+        const projectId = await resolveHttpProjectScope(req, userId, { requiredIfUserHasProjects: true });
         const conversations = await SocialInboxService.listConversations({
             userId,
-            projectId: projectId as string,
+            projectId: projectId ?? undefined,
             platform: platform as string,
             isRead: isRead !== undefined ? isRead === 'true' : undefined,
             search: search as string

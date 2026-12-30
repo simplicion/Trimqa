@@ -30,7 +30,8 @@ class InboxFilter {
   int get hashCode => Object.hash(projectId, platform, unreadOnly, search);
 }
 
-final conversationsProvider = FutureProvider.autoDispose.family<List<Conversation>, InboxFilter>((ref, f) {
+final conversationsProvider = FutureProvider.autoDispose.family<List<Conversation>, InboxFilter>((ref, f) async {
+  if (f.projectId == null || f.projectId!.isEmpty) return const [];
   return ref.watch(socialApiProvider).listConversations(
         projectId: f.projectId,
         platform: f.platform,
@@ -79,7 +80,7 @@ class _ConversationListState extends ConsumerState<ConversationList> {
   }
 
   Future<void> _handleSync() async {
-    if (_syncing) return;
+    if (_syncing || widget.projectId == null || widget.projectId!.isEmpty) return;
     setState(() => _syncing = true);
     final f = InboxFilter(projectId: widget.projectId, platform: _platform?.id, unreadOnly: _unread, search: _search);
     try {
