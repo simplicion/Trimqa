@@ -40,9 +40,11 @@ else
   echo "Skipping git sync (SKIP_GIT_SYNC=1, synced at $(git rev-parse --short HEAD))."
 fi
 
-echo "=== [3/5] Installing workspace dependencies & generating Prisma client ==="
+echo "=== [3/5] Installing workspace dependencies, generating Prisma clients & building contracts ==="
 pnpm install --frozen-lockfile || pnpm install
+pnpm --filter @workspace/db exec prisma generate || true
 pnpm db:generate
+pnpm --filter @workspace/video-contracts build
 (cd services/render-worker && npm install --no-audit --no-fund)
 
 echo "=== [4/5] Preserving Docker layer cache, checking disk & resolving sandbox image (ECR or local build) ==="
