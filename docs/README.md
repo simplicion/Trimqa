@@ -21,6 +21,7 @@ Welcome to the documentation hub for **180 Social Studio** — the autonomous AI
 ## Audit & Architecture Reports
 - **[Architecture & Tech Stack Audit Report](ARCHITECTURE_AND_TECH_STACK_REPORT.md)**: Full-stack topology diagram, TypeScript/Dart/Python architecture rationale, verified tooling tables, and cloud infrastructure inventory.
 - **[Performance, Concurrency & Capacity Report](PERFORMANCE_AND_CAPACITY_REPORT.md)**: Real Grafana `k6` load/chaos benchmarks, live AWS EC2 + RDS Proxy probe telemetry, module concurrency limits, and horizontal scaling roadmap.
+- **[AWS Cloud vs. VDS/VPS Decision & Cost Report](AWS_VS_VPS_COST_AND_ARCHITECTURE_COMPARISON.md)**: Detailed hardware, reliability, capacity, and monthly INR/USD cost comparison between multi-node AWS, single DServer VDS (`165.99.53.223`), and hybrid Spot burst.
 
 ---
 
