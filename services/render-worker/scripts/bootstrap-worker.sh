@@ -70,8 +70,8 @@ else
   sudo docker image prune -f || true
   sudo docker builder prune -f || true
   AVAIL_GB=$(df -BG --output=avail / | tail -1 | tr -dc '0-9' || echo 20)
-  if [ "${AVAIL_GB:-20}" -lt 4 ]; then
-    echo "Critical low disk (${AVAIL_GB}G free) — pruning unused Docker images before build..."
+  if [ "${AVAIL_GB:-20}" -lt 18 ]; then
+    echo "Low disk (${AVAIL_GB}G free < 18G) — pruning unused Docker images before build..."
     sudo docker image prune -af || true
     sudo docker builder prune -af || true
   fi

@@ -13,6 +13,8 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     fonts-noto-color-emoji \
     tar \
     gzip \
+    bzip2 \
+    unzip \
     curl \
     wget \
     gnupg2 \
@@ -69,15 +71,13 @@ RUN npm install -g \
         @qwen-code/qwen-code \
     && curl -fsSL https://antigravity.google/cli/install.sh | bash -s -- -d /usr/local/bin \
     && chmod 755 /usr/local/bin/agy \
-    && (curl -fsSL https://github.com/aaif-goose/goose/releases/download/stable/download_cli.sh | CONFIGURE=false GOOSE_BIN_DIR=/usr/local/bin bash || true) \
-    && (HOME=/root curl -fsSL https://cli.kiro.dev/install | bash || true) \
-    && ([ -x /root/.local/bin/kiro-cli ] && ln -sf /root/.local/bin/kiro-cli /usr/local/bin/kiro-cli || true) \
     && curl -LsSf https://astral.sh/uv/install.sh | env UV_INSTALL_DIR=/usr/local/bin sh \
     && UV_TOOL_BIN_DIR=/usr/local/bin UV_TOOL_DIR=/opt/uv-tools UV_PYTHON_INSTALL_DIR=/opt/uv-python uv tool install --python 3.12 mistral-vibe \
     && UV_TOOL_BIN_DIR=/usr/local/bin UV_TOOL_DIR=/opt/uv-tools UV_PYTHON_INSTALL_DIR=/opt/uv-python uv tool install --python 3.12 aider-chat \
     && chmod -R a+rX /opt/uv-tools /opt/uv-python \
+    && find /usr/local/lib/node_modules/@anthropic-ai/claude-code -name '*.exe' -delete 2>/dev/null || true \
     && npm cache clean --force \
-    && rm -rf /root/.npm /root/.cache /tmp/* /goose-*.tar.bz2 \
+    && rm -rf /root/.npm /root/.cache /tmp/* \
     && claude --version \
     && agy --version \
     && devin --version \
