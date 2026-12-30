@@ -995,6 +995,7 @@ router.post('/jobs', async (req: AuthenticatedRequest, res: Response) => {
             speakingCharacterId: speakingCharacterId ? String(speakingCharacterId) : undefined,
         });
 
+        const billingSnapshot = (req as any).__billingStatus;
         const job = await createRenderJob({
             userId,
             provider: provider ? normalizeProvider(String(provider)) : undefined,
@@ -1004,6 +1005,11 @@ router.post('/jobs', async (req: AuthenticatedRequest, res: Response) => {
             projectId: projectId ?? null,
             calendarPieceId: calendarPieceId ? String(calendarPieceId) : null,
             styleId: enriched.styleId,
+            skipBillingRecheck: Boolean(billingSnapshot),
+            activeExtraProjectsCount:
+                typeof billingSnapshot?.activeExtraProjectsCount === 'number'
+                    ? Number(billingSnapshot.activeExtraProjectsCount)
+                    : undefined,
         });
         return res.status(201).json({ success: true, job });
     } catch (err) {

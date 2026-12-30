@@ -6,6 +6,7 @@ import { AgentProviderId, getProviderDisplayName, providerPriorityRank } from '.
 import { parseWorkerQuotaError } from './quota-parser';
 import { uploadArtifactToR2 } from './r2-uploader';
 import { SANDBOX_IMAGE, getAdapter, runDockerContainer } from './sandbox-runner';
+import { hasHostContainerHeadroom } from './host-container-semaphore';
 import { decryptCredentialBundle, encryptCredentialBundle } from './vault';
 
 const POLL_INTERVAL_MS = Math.max(800, Number(process.env.CHAR_GEN_POLL_INTERVAL_MS || 2000));
@@ -484,7 +485,7 @@ export function startCharacterGenerationWorker(prisma: any): NodeJS.Timeout {
                 })
                 .catch(() => {});
 
-            while (activeCharGens < MAX_CONCURRENT_CHAR_GEN) {
+            while (activeCharGens < MAX_CONCURRENT_CHAR_GEN && hasHostContainerHeadroom()) {
                 const candidate = await prisma.videoAgentCharacterSession
                     ?.findFirst?.({
                         where: { status: 'queued', expiresAt: { gt: new Date() } },

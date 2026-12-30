@@ -42,11 +42,16 @@ pnpm install --frozen-lockfile || pnpm install
 pnpm db:generate
 (cd services/render-worker && npm install --no-audit --no-fund)
 
-echo "=== [4/5] Preserving Docker layer cache, checking disk & building sandbox image (trimqa/render-sandbox:latest) ==="
+echo "=== [4/5] Preserving Docker layer cache, checking disk & resolving sandbox image (ECR or local build) ==="
 SANDBOX_IMAGE="${RENDER_SANDBOX_IMAGE:-trimqa/render-sandbox:latest}"
 SANDBOX_REPO="${SANDBOX_IMAGE%:*}"
 STAGING_IMAGE="${SANDBOX_REPO}:staging"
 SKIP_SANDBOX_BUILD="${SKIP_SANDBOX_BUILD:-0}"
+
+if [ -z "${RENDER_SANDBOX_ECR_URI:-}" ] && [ -f "${APP_DIR}/apps/backend/.env" ]; then
+  RENDER_SANDBOX_ECR_URI=$(grep -E '^RENDER_SANDBOX_ECR_URI=' "${APP_DIR}/apps/backend/.env" | head -n 1 | cut -d= -f2- | tr -d '"' | tr -d "'" || true)
+fi
+AWS_REGION_EFFECTIVE="${AWS_REGION:-us-east-1}"
 
 sudo apt-get clean || true
 sudo journalctl --vacuum-size=50M || true
@@ -59,7 +64,31 @@ if sudo docker image inspect "${SANDBOX_IMAGE}" >/dev/null 2>&1; then
   IMAGE_EXISTS=1
 fi
 
-if [ "${SKIP_SANDBOX_BUILD}" = "1" ] && [ "${IMAGE_EXISTS}" = "1" ]; then
+ECR_PULLED=0
+if [ -n "${RENDER_SANDBOX_ECR_URI:-}" ] && [ "${SKIP_SANDBOX_BUILD}" != "1" ]; then
+  echo "Attempting prebuilt sandbox image pull from AWS ECR: ${RENDER_SANDBOX_ECR_URI}"
+  if ! command -v aws >/dev/null 2>&1; then
+    sudo apt-get update -y && sudo apt-get install -y unzip curl && \
+      curl -fsSL "https://awscli.amazonaws.com/awscli-exe-linux-x86_64.zip" -o "/tmp/awscliv2.zip" && \
+      unzip -q -o /tmp/awscliv2.zip -d /tmp/awscli-install && \
+      sudo /tmp/awscli-install/aws/install --update && \
+      rm -rf /tmp/awscliv2.zip /tmp/awscli-install || true
+  fi
+  ECR_REGISTRY="${RENDER_SANDBOX_ECR_URI%%/*}"
+  if command -v aws >/dev/null 2>&1 && aws ecr get-login-password --region "${AWS_REGION_EFFECTIVE}" | sudo docker login --username AWS --password-stdin "${ECR_REGISTRY}" >/dev/null 2>&1; then
+    if sudo docker pull "${RENDER_SANDBOX_ECR_URI}"; then
+      sudo docker run --rm --entrypoint /bin/sh "${RENDER_SANDBOX_ECR_URI}" -c \
+        "node --version && ffmpeg -version >/dev/null && test -x /usr/local/bin/run-job.sh && test -x /usr/local/bin/tts-generate && test -x /usr/local/bin/render-final && test -f /opt/video-tools/CAPABILITIES.json"
+      sudo docker tag "${RENDER_SANDBOX_ECR_URI}" "${SANDBOX_IMAGE}"
+      ECR_PULLED=1
+      echo "Successfully pulled & verified sandbox image from ECR."
+    fi
+  fi
+fi
+
+if [ "${ECR_PULLED}" = "1" ]; then
+  sudo docker image prune -f || true
+elif [ "${SKIP_SANDBOX_BUILD}" = "1" ] && [ "${IMAGE_EXISTS}" = "1" ]; then
   echo "Skipping Docker build (SKIP_SANDBOX_BUILD=1 and ${SANDBOX_IMAGE} already present)."
   sudo docker image prune -f || true
 else
@@ -93,7 +122,7 @@ else
 fi
 df -h /
 
-echo "=== [5/5] Starting render-worker via PM2 ==="
+echo "=== [5/5] Starting render-worker (and offloaded media-worker if enabled) via PM2 ==="
 if [ ! -f "${APP_DIR}/apps/backend/.env" ]; then
   echo "WARNING: ${APP_DIR}/apps/backend/.env not found. Populate DATABASE_URL, VIDEO_AGENT_VAULT_KEY, RENDER_WORKER_SECRET, and R2_* before starting PM2."
   exit 0
@@ -101,6 +130,11 @@ fi
 
 pm2 startOrReload ecosystem.config.cjs --only 180socialstudio-render-worker --update-env || \
   pm2 start ecosystem.config.cjs --only 180socialstudio-render-worker
+
+if grep -q '^ENABLE_MEDIA_WORKER=true' "${APP_DIR}/apps/backend/.env" 2>/dev/null; then
+  pm2 startOrReload ecosystem.config.cjs --only 180socialstudio-media-worker --update-env || \
+    pm2 start ecosystem.config.cjs --only 180socialstudio-media-worker
+fi
 pm2 save
 
 echo "Render worker bootstrap complete!"

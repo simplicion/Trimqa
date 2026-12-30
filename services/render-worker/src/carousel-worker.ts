@@ -6,6 +6,7 @@ import { AgentProviderId, getProviderDisplayName, providerPriorityRank } from '.
 import { parseWorkerQuotaError } from './quota-parser';
 import { uploadArtifactToR2 } from './r2-uploader';
 import { SANDBOX_IMAGE, getAdapter, runDockerContainer } from './sandbox-runner';
+import { hasHostContainerHeadroom } from './host-container-semaphore';
 import { decryptCredentialBundle, encryptCredentialBundle } from './vault';
 
 const POLL_INTERVAL_MS = Math.max(1000, Number(process.env.CAROUSEL_POLL_INTERVAL_MS || 2500));
@@ -1532,7 +1533,7 @@ export function startCarouselWorker(prisma: any): NodeJS.Timeout {
                 })
                 .catch(() => {});
 
-            while (activeCarouselJobs < MAX_CONCURRENT_CAROUSELS) {
+            while (activeCarouselJobs < MAX_CONCURRENT_CAROUSELS && hasHostContainerHeadroom()) {
                 const candidate = await prisma.carouselRenderSession
                     ?.findFirst?.({
                         where: { status: 'queued' },

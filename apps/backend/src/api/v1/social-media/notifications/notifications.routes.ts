@@ -56,10 +56,19 @@ export function createNotificationsRouter(dbOverride?: any) {
             const limit = Math.min(50, Math.max(1, Number(req.query.limit) || 25));
             const projectId = typeof req.query.projectId === 'string' ? req.query.projectId.trim() : '';
             if (projectId && !dbOverride) {
-                const owned = await (prisma as any).project?.findFirst?.({
-                    where: { id: projectId, userId, deletedAt: null },
-                    select: { id: true },
-                });
+                const pVer = await getNamespaceVersion(`proj:${userId}`).catch(() => '1');
+                const owned = await getOrSetCacheJson<boolean>(
+                    `proj:scope:v${pVer}:${userId}:${projectId}`,
+                    20,
+                    async () => {
+                        const row = await (prisma as any).project?.findFirst?.({
+                            where: { id: projectId, userId, deletedAt: null },
+                            select: { id: true },
+                        });
+                        return Boolean(row?.id);
+                    },
+                    { l1CapSec: 5, shouldCache: (v) => v === true },
+                );
                 if (!owned) {
                     return res.status(404).json({ success: false, code: 'PROJECT_NOT_FOUND', error: 'Project not found.' });
                 }
@@ -125,9 +134,9 @@ export function createNotificationsRouter(dbOverride?: any) {
                 const ver = await getNamespaceVersion(`notif:${userId}`);
                 const cached = await getOrSetCacheJson(
                     `notif:list:v${ver}:${userId}:${projectId || 'all'}:${typeFilter || 'all'}:${limit}`,
-                    12,
+                    25,
                     loadNotifs,
-                    { l1CapSec: 3 },
+                    { l1CapSec: 5 },
                 );
                 return res.json(cached);
             }

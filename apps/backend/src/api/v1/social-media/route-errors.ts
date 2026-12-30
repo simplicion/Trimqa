@@ -1,5 +1,5 @@
 import { Request, Response } from 'express';
-import { prisma } from '@workspace/db';
+import { getNamespaceVersion, getOrSetCacheJson, prisma } from '@workspace/db';
 import { SocialDomainError, isPublishError, notFound } from '@workspace/social-media';
 
 function redactSensitiveMessage(raw: any): string {
@@ -54,18 +54,36 @@ export async function resolveHttpProjectScope(
     const projectId = typeof raw === 'string' ? raw.trim() : raw != null ? String(raw).trim() : '';
     const db = prisma as any;
     if (projectId) {
-        const owned = await db.project?.findFirst?.({
-            where: { id: projectId, userId, deletedAt: null },
-            select: { id: true },
-        });
+        const ver = await getNamespaceVersion(`proj:${userId}`).catch(() => '1');
+        const owned = await getOrSetCacheJson<boolean>(
+            `proj:scope:v${ver}:${userId}:${projectId}`,
+            20,
+            async () => {
+                const row = await db.project?.findFirst?.({
+                    where: { id: projectId, userId, deletedAt: null },
+                    select: { id: true },
+                });
+                return Boolean(row?.id);
+            },
+            { l1CapSec: 5, shouldCache: (v) => v === true },
+        );
         if (!owned) throw notFound('Project');
-        return String(owned.id);
+        return projectId;
     }
     if (opts.requiredIfUserHasProjects && !opts.allowMissing) {
-        const anyOwned = await db.project?.findFirst?.({
-            where: { userId, deletedAt: null },
-            select: { id: true },
-        });
+        const ver = await getNamespaceVersion(`proj:${userId}`).catch(() => '1');
+        const anyOwned = await getOrSetCacheJson<boolean>(
+            `proj:has_any:v${ver}:${userId}`,
+            20,
+            async () => {
+                const row = await db.project?.findFirst?.({
+                    where: { userId, deletedAt: null },
+                    select: { id: true },
+                });
+                return Boolean(row?.id);
+            },
+            { l1CapSec: 5 },
+        );
         if (anyOwned) {
             throw new SocialDomainError(
                 'PROJECT_ID_REQUIRED',

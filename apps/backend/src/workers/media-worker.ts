@@ -11,14 +11,16 @@ import path from 'path';
 import dotenv from 'dotenv';
 import os from 'os';
 import fs from 'fs';
-import { prisma } from '@workspace/db';
+import { bumpNamespaceVersion, prisma } from '@workspace/db';
 import {
     LIBRARY_PROCESS_QUEUE_KEY,
+    LIBRARY_URL_IMPORT_QUEUE_KEY,
     MAX_LIBRARY_FILE_BYTES,
     MediaLimitError,
     type ProcessedMediaResult,
     processMediaForLibrary,
 } from '@workspace/social-media';
+import { LibraryUrlImportService } from '../services/library/url-import.service';
 import { redis } from '../config/redis';
 import {
     deleteObjectFromR2,
@@ -257,6 +259,7 @@ async function processSingleAsset(assetId?: string): Promise<boolean> {
         }).catch(() => {});
     } finally {
         activeJobs--;
+        await bumpNamespaceVersion(`lib:${candidate.userId}`).catch(() => {});
         await fs.promises.rm(workDir, { recursive: true, force: true }).catch(() => {});
         if (lockHeld) await redis.del(lockKey).catch(() => {});
     }
@@ -304,9 +307,22 @@ async function runWorkerSlot(slotId: number): Promise<void> {
         try {
             let processed = false;
             if (blockingRedis && blockingRedis.status === 'ready') {
-                const popped = await blockingRedis.blpop(LIBRARY_PROCESS_QUEUE_KEY, 5).catch(() => null);
+                const popped = await blockingRedis.blpop(
+                    LIBRARY_PROCESS_QUEUE_KEY,
+                    LIBRARY_URL_IMPORT_QUEUE_KEY,
+                    5,
+                ).catch(() => null);
                 if (popped && popped[1]) {
-                    processed = await processSingleAsset(popped[1]);
+                    if (popped[0] === LIBRARY_URL_IMPORT_QUEUE_KEY) {
+                        activeJobs++;
+                        try {
+                            processed = await LibraryUrlImportService.processQueuedJobById(popped[1]);
+                        } finally {
+                            activeJobs--;
+                        }
+                    } else {
+                        processed = await processSingleAsset(popped[1]);
+                    }
                 }
             }
             if (!processed) {

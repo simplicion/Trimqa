@@ -77,12 +77,19 @@ export function clearL1CachePrefix(prefix?: string): void {
   }
 }
 
-export async function cacheGetRaw(key: string): Promise<string | null> {
+export async function cacheGetRaw(key: string, opts?: { l1First?: boolean }): Promise<string | null> {
+  if (opts?.l1First) {
+    const l1Hit = l1Get(key);
+    if (l1Hit !== null) return l1Hit;
+  }
   const adapter = getSharedCacheAdapter();
   if (adapter) {
     try {
       const val = await adapter.get(key);
-      if (val !== null) return val;
+      if (val !== null) {
+        if (opts?.l1First) l1Set(key, val, 3);
+        return val;
+      }
     } catch {
       // Fallback safely to L1
     }
@@ -106,8 +113,8 @@ export async function cacheSetRaw(key: string, value: string, ttlSec: number, l1
   }
 }
 
-export async function cacheGetJson<T = any>(key: string): Promise<T | null> {
-  const raw = await cacheGetRaw(key);
+export async function cacheGetJson<T = any>(key: string, opts?: { l1First?: boolean }): Promise<T | null> {
+  const raw = await cacheGetRaw(key, opts);
   if (!raw) return null;
   try {
     return JSON.parse(raw) as T;
@@ -181,7 +188,7 @@ export async function getOrSetCacheJson<T>(
 ): Promise<T> {
   const bypass = Boolean(opts?.skipCache) || isTestProcessWithoutCache();
   if (!bypass) {
-    const cached = await cacheGetJson<T>(key);
+    const cached = await cacheGetJson<T>(key, { l1First: !key.startsWith('sess:') && !key.startsWith('bill:settled:') });
     if (cached !== null && cached !== undefined) {
       return cached;
     }

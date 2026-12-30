@@ -336,7 +336,8 @@ export function toPublicAccount(
 export async function ensureDefaultStarterAgents(
     db: any,
     userId: string,
-    scopedProjectId: string
+    scopedProjectId: string,
+    preloadedRows?: any[],
 ): Promise<boolean> {
     if (
         !isVaultConfigured() ||
@@ -347,60 +348,61 @@ export async function ensureDefaultStarterAgents(
         return false;
     }
 
-    const existingRows: any[] =
-        (await db.userVideoAgentAccount
-            .findMany({
-                where: { userId, projectId: scopedProjectId },
-                select: { id: true, provider: true, status: true, isDefault: true },
-            })
-            .catch(() => [])) || [];
+    const existingRows: any[] = Array.isArray(preloadedRows)
+        ? preloadedRows
+        : (await db.userVideoAgentAccount
+              .findMany({
+                  where: { userId, projectId: scopedProjectId },
+                  select: { id: true, provider: true, status: true, isDefault: true },
+              })
+              .catch(() => [])) || [];
 
     const existingByProvider = new Set(existingRows.map((r) => String(r.provider)));
-    let hasDefaultConnected = existingRows.some((r) => r.status === 'CONNECTED' && Boolean(r.isDefault));
-    let mutated = false;
-
+    const hasDefaultConnected = existingRows.some((r) => r.status === 'CONNECTED' && Boolean(r.isDefault));
     const starters: Array<{ provider: 'KILO_CODE' | 'OPENCODE'; label: string }> = [
         { provider: 'KILO_CODE', label: 'Kilo Shared Starter ($0)' },
         { provider: 'OPENCODE', label: 'OpenCode Shared Starter ($0)' },
     ];
+    const missing = starters.filter((s) => !existingByProvider.has(s.provider));
+    if (missing.length === 0) return false;
 
-    for (const starter of starters) {
-        if (existingByProvider.has(starter.provider)) continue;
-        const shouldBeDefault = starter.provider === 'KILO_CODE' && !hasDefaultConnected;
-        const { encrypted, keyId } = encryptCredentialBundle(
-            { mode: 'free_tier', autoProvisioned: true, linkedAt: new Date().toISOString() },
-            { userId, provider: starter.provider }
-        );
-        try {
-            await db.userVideoAgentAccount.upsert({
-                where: {
-                    userId_projectId_provider: {
+    const results = await Promise.all(
+        missing.map(async (starter) => {
+            const shouldBeDefault = starter.provider === 'KILO_CODE' && !hasDefaultConnected;
+            const { encrypted, keyId } = encryptCredentialBundle(
+                { mode: 'free_tier', autoProvisioned: true, linkedAt: new Date().toISOString() },
+                { userId, provider: starter.provider },
+            );
+            try {
+                await db.userVideoAgentAccount.upsert({
+                    where: {
+                        userId_projectId_provider: {
+                            userId,
+                            projectId: scopedProjectId,
+                            provider: starter.provider,
+                        },
+                    },
+                    update: {},
+                    create: {
                         userId,
                         projectId: scopedProjectId,
                         provider: starter.provider,
+                        authMode: 'free_tier',
+                        accountLabel: starter.label,
+                        status: 'CONNECTED',
+                        credentialBundleEnc: encrypted,
+                        credentialKeyId: keyId,
+                        isDefault: shouldBeDefault,
                     },
-                },
-                update: {},
-                create: {
-                    userId,
-                    projectId: scopedProjectId,
-                    provider: starter.provider,
-                    authMode: 'free_tier',
-                    accountLabel: starter.label,
-                    status: 'CONNECTED',
-                    credentialBundleEnc: encrypted,
-                    credentialKeyId: keyId,
-                    isDefault: shouldBeDefault,
-                },
-            });
-            if (shouldBeDefault) hasDefaultConnected = true;
-            mutated = true;
-        } catch {
-            // Concurrent insert or mocked DB without full constraint support — safe no-op
-        }
-    }
+                });
+                return true;
+            } catch {
+                return false;
+            }
+        }),
+    );
 
-    return mutated;
+    return results.some(Boolean);
 }
 
 export async function listUserAgentAccounts(userId: string, projectId?: string | null): Promise<{
@@ -800,6 +802,7 @@ export async function connectFreeTierAgent(params: {
             isDefault: existingCount === 0,
         },
     });
+    await bumpNamespaceVersion(`va_accts:${params.userId}`);
     return toPublicAccount(params.provider, account);
 }
 
@@ -949,6 +952,7 @@ export async function completeAgentAuthSession(params: {
         data: { status: 'completed', completedAt: new Date() },
     });
 
+    await bumpNamespaceVersion(`va_accts:${params.userId}`);
     return toPublicAccount(params.provider, account);
 }
 
@@ -1072,6 +1076,7 @@ export async function connectAgentApiKey(params: {
         },
     });
 
+    await bumpNamespaceVersion(`va_accts:${params.userId}`);
     return toPublicAccount(params.provider, account);
 }
 
@@ -1107,6 +1112,7 @@ export async function setDefaultAgentProvider(params: {
         }),
     ]);
 
+    await bumpNamespaceVersion(`va_accts:${params.userId}`);
     return toPublicAccount(params.provider, { ...target, isDefault: true });
 }
 
@@ -1160,6 +1166,7 @@ export async function disconnectAgentProvider(params: {
         }
     }
 
+    await bumpNamespaceVersion(`va_accts:${params.userId}`);
     return toPublicAccount(params.provider, updated);
 }
 
@@ -1220,15 +1227,34 @@ export async function selectBestProjectAgentAccount(
         return [];
     };
 
-    let allAccounts = await fetchAccounts();
-    const haveStarters =
-        allAccounts.some((a) => String(a?.provider) === 'KILO_CODE') &&
-        allAccounts.some((a) => String(a?.provider) === 'OPENCODE');
-    if (!haveStarters && typeof db.userVideoAgentAccount.findMany === 'function') {
-        const mutated = await ensureDefaultStarterAgents(db, params.userId, scopedProjectId);
-        if (mutated) {
-            allAccounts = await fetchAccounts();
-        }
+    let allAccounts: any[];
+    if (typeof db.userVideoAgentAccount.findMany === 'function') {
+        const acctVer = await getNamespaceVersion(`va_accts:${params.userId}`).catch(() => '1');
+        allAccounts = await getOrSetCacheJson<any[]>(
+            `va:accts:v${acctVer}:${params.userId}:${scopedProjectId || '_root'}`,
+            25,
+            async () => {
+                let rows = await fetchAccounts();
+                const hasConnectedHealthy = rows.some(
+                    (a: any) =>
+                        a &&
+                        a.status === 'CONNECTED' &&
+                        !excluded.has(String(a.id)) &&
+                        !getAccountQuotaStatus(a, now).quotaExhausted,
+                );
+                const hasStarters =
+                    rows.some((a: any) => String(a?.provider) === 'KILO_CODE') &&
+                    rows.some((a: any) => String(a?.provider) === 'OPENCODE');
+                if (!hasConnectedHealthy && !hasStarters) {
+                    const mutated = await ensureDefaultStarterAgents(db, params.userId, scopedProjectId, rows);
+                    if (mutated) rows = await fetchAccounts();
+                }
+                return rows;
+            },
+            { l1CapSec: 6 },
+        );
+    } else {
+        allAccounts = await fetchAccounts();
     }
 
     const connectedAccounts = allAccounts.filter((a) => a && a.status === 'CONNECTED');
@@ -1290,6 +1316,8 @@ export async function createRenderJob(params: {
     calendarPieceId?: string | null;
     parentJobId?: string | null;
     styleId?: string | null;
+    skipBillingRecheck?: boolean;
+    activeExtraProjectsCount?: number;
 }) {
     const rawPrompt = String(params.prompt || '').trim();
     const rawMode = String((params.instructions as any)?.inputMode || '').toLowerCase().trim();
@@ -1324,16 +1352,8 @@ export async function createRenderJob(params: {
         sourceAssets: (effectiveInstructionsInput as any)?.sourceAssets,
     });
 
-    await StudioLibraryService.assertLibraryAssetsReady(
-        params.userId,
-        validatedAssets.map((a) => a.key || a.url)
-    );
-
     const db = prisma as any;
     const scopedProjectId = normalizeProjectId(params.projectId);
-    if (scopedProjectId) {
-        await assertProjectActiveForBilling(db, params.userId, scopedProjectId);
-    }
 
     const resolvedSourceUrls = validatedAssets.length > 0
         ? validatedAssets.map((a) => a.url)
@@ -1348,70 +1368,154 @@ export async function createRenderJob(params: {
     });
     (validatedInstructions as any).requestFingerprint = requestFingerprint;
 
-    // Strict Create-Once / Edit-Only-Unless-Deleted Guard:
-    // Revisions (parentJobId set) and resumed jobs are allowed; brand-new duplicates are rejected (409).
-    let reusableFailedJob: any = null;
-    if (!params.parentJobId && typeof db.videoRenderJob?.findFirst === 'function') {
-        if (params.calendarPieceId) {
-            const existingCalendarJob = await db.videoRenderJob
-                .findFirst({
-                    where: {
-                        userId: params.userId,
-                        calendarPieceId: params.calendarPieceId,
-                        status: { in: [...ACTIVE_JOB_STATUSES, 'COMPLETED'] },
-                    },
-                    orderBy: { queuedAt: 'desc' },
-                    select: { id: true, status: true, outputVideoUrl: true },
-                })
-                .catch(() => null);
-            if (existingCalendarJob) {
-                throw new VideoAgentError(
-                    409,
-                    'VIDEO_ALREADY_EXISTS',
-                    'A video is already created for this calendar item. Edit the existing video or delete it first to recreate.',
-                    {
-                        existingJobId: existingCalendarJob.id,
-                        existingStatus: existingCalendarJob.status,
-                        calendarPieceId: params.calendarPieceId,
-                    }
-                );
-            }
-            reusableFailedJob = await db.videoRenderJob
-                .findFirst({
-                    where: {
-                        userId: params.userId,
-                        calendarPieceId: params.calendarPieceId,
-                        status: { in: ['FAILED', 'CANCELLED'] },
-                    },
-                    orderBy: { queuedAt: 'desc' },
-                    select: { id: true, status: true },
-                })
-                .catch(() => null);
-        } else if (typeof db.videoRenderJob?.findMany === 'function') {
-            const sortedTargetUrls = [...resolvedSourceUrls].map((u) => String(u).trim()).filter(Boolean).sort();
-            const normalizedTargetPrompt = prompt.trim().toLowerCase().replace(/\s+/g, ' ');
-            const isMatchingJob = (c: any) => {
-                const cIns = c?.instructions && typeof c.instructions === 'object' ? (c.instructions as Record<string, any>) : {};
-                if (typeof cIns.requestFingerprint === 'string' && cIns.requestFingerprint === requestFingerprint) {
-                    return true;
-                }
-                const cPrompt = String(c?.prompt || '').trim().toLowerCase().replace(/\s+/g, ' ');
-                const cUrls = Array.isArray(c?.sourceAssetUrls)
-                    ? [...c.sourceAssetUrls].map((u: any) => String(u || '').trim()).filter(Boolean).sort()
-                    : [];
-                return (
-                    cPrompt === normalizedTargetPrompt &&
-                    JSON.stringify(cUrls) === JSON.stringify(sortedTargetUrls) &&
-                    String(c?.projectId || '') === scopedProjectId
-                );
-            };
+    const RUNNING_STATUSES = ['PREPARING_SANDBOX', 'PLANNING', 'GENERATING_SCENES', 'RENDERING', 'UPLOADING'];
+    const shouldLoadMemory = (validatedInstructions as any).usePersonalMemory !== false;
 
-            const combinedCandidates: any[] = await db.videoRenderJob
+    // Run independent pre-flight checks in parallel BEFORE entering the atomic per-user transaction.
+    const [, , globalQueued, preloadedEntitlements, preloadedLearning] = await Promise.all([
+        validatedAssets.length > 0
+            ? StudioLibraryService.assertLibraryAssetsReady(params.userId, validatedAssets.map((a) => a.key || a.url))
+            : Promise.resolve(),
+        scopedProjectId && !params.skipBillingRecheck
+            ? assertProjectActiveForBilling(db, params.userId, scopedProjectId)
+            : Promise.resolve(),
+        typeof db.videoRenderJob?.count === 'function'
+            ? getOrSetCacheJson<number>(
+                  'va:global_queued:v1',
+                  3,
+                  () => db.videoRenderJob.count({ where: { status: 'QUEUED' } }).catch(() => 0),
+                  { l1CapSec: 2 },
+              ).catch(() => 0)
+            : Promise.resolve(0),
+        typeof params.activeExtraProjectsCount === 'number'
+            ? Promise.resolve({ activeExtraProjectsCount: params.activeExtraProjectsCount })
+            : getCachedProjectEntitlements(db, params.userId).catch(() => null),
+        shouldLoadMemory
+            ? loadProjectVideoContextAndMemory({ userId: params.userId, projectId: scopedProjectId }).catch(() => null)
+            : Promise.resolve(null),
+    ]);
+
+    if (Number(globalQueued || 0) >= MAX_GLOBAL_QUEUED_RENDERS) {
+        throw new VideoAgentError(
+            429,
+            'RENDER_QUEUE_BUSY',
+            'Our render cluster queue is currently full. Please retry in a couple of minutes.',
+        );
+    }
+
+    if (preloadedLearning) {
+        if (preloadedLearning.brandContext || preloadedLearning.learnedPreferencesMd) {
+            (validatedInstructions as any).projectContext = {
+                ...(preloadedLearning.brandContext || { projectId: scopedProjectId }),
+                learnedPreferencesMd: preloadedLearning.learnedPreferencesMd,
+                preferenceBullets: preloadedLearning.preferenceBullets,
+                preferredVoiceId: preloadedLearning.preferredVoiceId,
+                preferredAspectRatio: preloadedLearning.preferredAspectRatio,
+                preferredStyleName: preloadedLearning.preferredStyleName,
+            };
+        }
+        if (
+            !params.styleId &&
+            !(validatedInstructions as any).editingStyle &&
+            preloadedLearning.learnedPreferencesMd &&
+            !(validatedInstructions as any).personalStyleMemory
+        ) {
+            (validatedInstructions as any).personalStyleMemory = preloadedLearning.learnedPreferencesMd;
+        }
+    }
+
+    let reusableFailedJob: any = null;
+    if (!params.parentJobId && params.calendarPieceId && typeof db.videoRenderJob?.findFirst === 'function') {
+        const existingCalendarJob = await db.videoRenderJob
+            .findFirst({
+                where: {
+                    userId: params.userId,
+                    calendarPieceId: params.calendarPieceId,
+                    status: { in: [...ACTIVE_JOB_STATUSES, 'COMPLETED'] },
+                },
+                orderBy: { queuedAt: 'desc' },
+                select: { id: true, status: true, outputVideoUrl: true },
+            })
+            .catch(() => null);
+        if (existingCalendarJob) {
+            throw new VideoAgentError(
+                409,
+                'VIDEO_ALREADY_EXISTS',
+                'A video is already created for this calendar item. Edit the existing video or delete it first to recreate.',
+                {
+                    existingJobId: existingCalendarJob.id,
+                    existingStatus: existingCalendarJob.status,
+                    calendarPieceId: params.calendarPieceId,
+                }
+            );
+        }
+        reusableFailedJob = await db.videoRenderJob
+            .findFirst({
+                where: {
+                    userId: params.userId,
+                    calendarPieceId: params.calendarPieceId,
+                    status: { in: ['FAILED', 'CANCELLED'] },
+                },
+                orderBy: { queuedAt: 'desc' },
+                select: { id: true, status: true },
+            })
+            .catch(() => null);
+    }
+
+    if (reusableFailedJob?.id && typeof db.videoRenderJob?.update === 'function') {
+        return resumeRenderJob({
+            userId: params.userId,
+            jobId: String(reusableFailedJob.id),
+            projectId: scopedProjectId || null,
+            provider: params.provider,
+            prompt,
+        });
+    }
+
+    let effectiveConcurrencyLimit = MAX_CONCURRENT_ACTIVE_JOBS_PER_USER;
+    if (preloadedEntitlements) {
+        effectiveConcurrencyLimit = Math.min(2 + preloadedEntitlements.activeExtraProjectsCount, 5);
+    }
+
+    const sortedTargetUrls = [...resolvedSourceUrls].map((u) => String(u).trim()).filter(Boolean).sort();
+    const normalizedTargetPrompt = prompt.trim().toLowerCase().replace(/\s+/g, ' ');
+    const isMatchingJob = (c: any) => {
+        const cIns = c?.instructions && typeof c.instructions === 'object' ? (c.instructions as Record<string, any>) : {};
+        if (typeof cIns.requestFingerprint === 'string' && cIns.requestFingerprint === requestFingerprint) {
+            return true;
+        }
+        const cPrompt = String(c?.prompt || '').trim().toLowerCase().replace(/\s+/g, ' ');
+        const cUrls = Array.isArray(c?.sourceAssetUrls)
+            ? [...c.sourceAssetUrls].map((u: any) => String(u || '').trim()).filter(Boolean).sort()
+            : [];
+        return (
+            cPrompt === normalizedTargetPrompt &&
+            JSON.stringify(cUrls) === JSON.stringify(sortedTargetUrls) &&
+            String(c?.projectId || '') === scopedProjectId
+        );
+    };
+
+    const txOutcome: any = await withAtomicUserTransaction(db, params.userId, async (txDb) => {
+        const jobModel = txDb.videoRenderJob || db.videoRenderJob;
+        let runningCount = 0;
+        let queuedCount = 0;
+        let projectRunningCount = 0;
+        let projectQueuedCount = 0;
+
+        if (typeof jobModel?.findMany === 'function') {
+            const runningSet = new Set(RUNNING_STATUSES);
+            const activeOrDoneSet = new Set<string>([...ACTIVE_JOB_STATUSES, 'COMPLETED']);
+            const userJobs: any[] = await jobModel
                 .findMany({
                     where: {
                         userId: params.userId,
-                        projectId: scopedProjectId || null,
-                        status: { in: [...ACTIVE_JOB_STATUSES, 'COMPLETED', 'FAILED', 'CANCELLED'] },
+                        OR: [
+                            { status: { in: [...RUNNING_STATUSES, 'QUEUED'] } },
+                            {
+                                projectId: scopedProjectId || null,
+                                status: { in: [...ACTIVE_JOB_STATUSES, 'COMPLETED', 'FAILED', 'CANCELLED'] },
+                            },
+                        ],
                     },
                     orderBy: { queuedAt: 'desc' },
                     take: 65,
@@ -1426,99 +1530,13 @@ export async function createRenderJob(params: {
                     },
                 })
                 .catch(() => []);
-            const activeOrDoneSet = new Set<string>([...ACTIVE_JOB_STATUSES, 'COMPLETED']);
-            const duplicateJob = combinedCandidates.find((c) => activeOrDoneSet.has(String(c?.status)) && isMatchingJob(c));
-            if (duplicateJob) {
-                throw new VideoAgentError(
-                    409,
-                    'VIDEO_ALREADY_EXISTS',
-                    'This video is already created. Edit the existing video or delete it before creating a new one.',
-                    {
-                        existingJobId: duplicateJob.id,
-                        existingStatus: duplicateJob.status,
-                    }
-                );
-            }
 
-            reusableFailedJob =
-                combinedCandidates.find(
-                    (c) =>
-                        !c?.parentJobId &&
-                        (c?.status === 'FAILED' || c?.status === 'CANCELLED') &&
-                        isMatchingJob(c),
-                ) || null;
-        }
-    }
-
-    // Reuse the existing FAILED/CANCELLED card IN PLACE rather than spawning duplicate Failed cards on Studio
-    if (reusableFailedJob?.id && typeof db.videoRenderJob?.update === 'function') {
-        return resumeRenderJob({
-            userId: params.userId,
-            jobId: String(reusableFailedJob.id),
-            projectId: scopedProjectId || null,
-            provider: params.provider,
-            prompt,
-        });
-    }
-
-    let effectiveConcurrencyLimit = MAX_CONCURRENT_ACTIVE_JOBS_PER_USER;
-    try {
-        const ent = await getCachedProjectEntitlements(db, params.userId);
-        if (ent) {
-            effectiveConcurrencyLimit = Math.min(2 + ent.activeExtraProjectsCount, 5);
-        }
-    } catch (_) {}
-
-    // Global queue backpressure check + serialized per-user duplicate/quota check + insert
-    // inside `withAtomicUserTransaction` so concurrent clicks cannot bypass MAX_PENDING_QUEUE_PER_USER.
-    const RUNNING_STATUSES = ['PREPARING_SANDBOX', 'PLANNING', 'GENERATING_SCENES', 'RENDERING', 'UPLOADING'];
-    if (typeof db.videoRenderJob?.count === 'function') {
-        const globalQueued = await getOrSetCacheJson<number>(
-            'va:global_queued:v1',
-            3,
-            () => db.videoRenderJob.count({ where: { status: 'QUEUED' } }).catch(() => 0),
-            { l1CapSec: 2 },
-        ).catch(() => 0);
-        if (Number(globalQueued || 0) >= MAX_GLOBAL_QUEUED_RENDERS) {
-            throw new VideoAgentError(
-                429,
-                'RENDER_QUEUE_BUSY',
-                'Our render cluster queue is currently full. Please retry in a couple of minutes.',
-            );
-        }
-    }
-
-    const job = await withAtomicUserTransaction(db, params.userId, async (txDb) => {
-        const jobModel = txDb.videoRenderJob || db.videoRenderJob;
-        let runningCount = 0;
-        let queuedCount = 0;
-        let projectRunningCount = 0;
-        let projectQueuedCount = 0;
-
-        if (typeof jobModel?.findMany === 'function') {
-            const runningSet = new Set(RUNNING_STATUSES);
-            const activeOrDoneSet = new Set([...ACTIVE_JOB_STATUSES, 'COMPLETED']);
-            const userJobs: any[] = await jobModel
-                .findMany({
-                    where: {
-                        userId: params.userId,
-                        OR: [
-                            { status: { in: [...RUNNING_STATUSES, 'QUEUED'] } },
-                            { projectId: scopedProjectId || null, status: { in: [...ACTIVE_JOB_STATUSES, 'COMPLETED'] } },
-                        ],
-                    },
-                    orderBy: { queuedAt: 'desc' },
-                    take: 100,
-                    select: { id: true, status: true, projectId: true, instructions: true },
-                })
-                .catch(() => []);
-
-            if (!params.parentJobId && !reusableFailedJob && !params.calendarPieceId) {
+            if (!params.parentJobId && !params.calendarPieceId) {
                 const hit = userJobs.find(
                     (c: any) =>
                         activeOrDoneSet.has(String(c?.status)) &&
                         normalizeProjectId(c?.projectId) === scopedProjectId &&
-                        c?.instructions?.requestFingerprint === requestFingerprint,
+                        isMatchingJob(c),
                 );
                 if (hit) {
                     throw new VideoAgentError(
@@ -1527,6 +1545,17 @@ export async function createRenderJob(params: {
                         'This video is already created. Edit the existing video or delete it before creating a new one.',
                         { existingJobId: hit.id, existingStatus: hit.status },
                     );
+                }
+
+                const failedMatch = userJobs.find(
+                    (c: any) =>
+                        !c?.parentJobId &&
+                        (c?.status === 'FAILED' || c?.status === 'CANCELLED') &&
+                        normalizeProjectId(c?.projectId) === scopedProjectId &&
+                        isMatchingJob(c),
+                );
+                if (failedMatch?.id && typeof db.videoRenderJob?.update === 'function') {
+                    return { __reuseJobId: String(failedMatch.id) };
                 }
             }
 
@@ -1610,33 +1639,6 @@ export async function createRenderJob(params: {
             }
         }
 
-        if ((validatedInstructions as any).usePersonalMemory !== false) {
-            const projectLearning = await loadProjectVideoContextAndMemory({
-                userId: params.userId,
-                projectId: scopedProjectId,
-            }).catch(() => null);
-            if (projectLearning) {
-                if (projectLearning.brandContext || projectLearning.learnedPreferencesMd) {
-                    (validatedInstructions as any).projectContext = {
-                        ...(projectLearning.brandContext || { projectId: scopedProjectId }),
-                        learnedPreferencesMd: projectLearning.learnedPreferencesMd,
-                        preferenceBullets: projectLearning.preferenceBullets,
-                        preferredVoiceId: projectLearning.preferredVoiceId,
-                        preferredAspectRatio: projectLearning.preferredAspectRatio,
-                        preferredStyleName: projectLearning.preferredStyleName,
-                    };
-                }
-                if (
-                    !params.styleId &&
-                    !(validatedInstructions as any).editingStyle &&
-                    projectLearning.learnedPreferencesMd &&
-                    !(validatedInstructions as any).personalStyleMemory
-                ) {
-                    (validatedInstructions as any).personalStyleMemory = projectLearning.learnedPreferencesMd;
-                }
-            }
-        }
-
         return jobModel.create({
             data: {
                 userId: params.userId,
@@ -1658,6 +1660,17 @@ export async function createRenderJob(params: {
         });
     });
 
+    if (txOutcome?.__reuseJobId) {
+        return resumeRenderJob({
+            userId: params.userId,
+            jobId: String(txOutcome.__reuseJobId),
+            projectId: scopedProjectId || null,
+            provider: params.provider,
+            prompt,
+        });
+    }
+
+    const job = txOutcome;
     await enqueueRenderJobId(job.id);
     await bumpNamespaceVersion(`va_jobs:${params.userId}`);
     return toPublicJob(job);
@@ -1907,7 +1920,7 @@ export async function listUserRenderJobs(params: {
     const ver = await getNamespaceVersion(`va_jobs:${params.userId}`);
     return getOrSetCacheJson(
         `va:jobs:list:v${ver}:${params.userId}:${scopedProjectId || 'all'}:${take}:${grouped ? 1 : 0}`,
-        5,
+        12,
         async () => {
             const fetchTake = grouped ? Math.max(take * 4, 100) : Math.max(take, 60);
             const rows: any[] = await db.videoRenderJob.findMany({
@@ -1924,7 +1937,7 @@ export async function listUserRenderJobs(params: {
             }
             return rows.slice(0, take).map((r) => enrichedById.get(String(r.id)) || toPublicJob(r));
         },
-        { l1CapSec: 2 },
+        { l1CapSec: 4 },
     );
 }
 

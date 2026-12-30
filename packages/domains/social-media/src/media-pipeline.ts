@@ -18,6 +18,7 @@ export const MAX_LIBRARY_FILE_BYTES = 300 * 1024 * 1024; // 300 MB strict upload
 export const MAX_LIBRARY_MEDIA_DURATION_SEC = 300; // 5 minutes
 export const MAX_LIBRARY_MEDIA_DURATION_TOLERANCE_SEC = 305; // +5s container rounding grace
 export const LIBRARY_PROCESS_QUEUE_KEY = 'trimqa:library:process_queue';
+export const LIBRARY_URL_IMPORT_QUEUE_KEY = 'trimqa:library:url_import_queue';
 
 export class MediaLimitError extends Error {
     code: 'MEDIA_TOO_LARGE' | 'MEDIA_TOO_LONG' | 'MEDIA_CORRUPT';

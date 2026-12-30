@@ -34,6 +34,7 @@ module.exports = {
         PORT: 4005,
         PRISMA_CONNECTION_LIMIT: '10',
         TREND_WORKER_URL: 'http://127.0.0.1:4010',
+        ...pick('URL_IMPORT_OFFLOAD_TO_WORKER'),
       },
     },
     {
@@ -97,28 +98,33 @@ module.exports = {
           },
         }]
       : []),
-    // Dedicated always-on media processor & dual-tier HLS worker (Redis-triggered < 200ms).
-    ...(fs.existsSync(path.join(__dirname, 'apps/backend/src/workers/media-worker.ts'))
+    // Dedicated always-on media processor & dual-tier HLS + URL-import worker (runs on dedicated worker nodes when ENABLE_MEDIA_WORKER !== 'false').
+    ...(be.ENABLE_MEDIA_WORKER !== 'false' && fs.existsSync(path.join(__dirname, 'apps/backend/src/workers/media-worker.ts'))
       ? [{
           name: '180socialstudio-media-worker',
           script: 'apps/backend/src/workers/media-worker.ts',
           interpreter: 'node',
-          node_args: `--max-old-space-size=512 --import ${path.join(__dirname, 'node_modules/tsx/dist/loader.mjs')}`,
+          node_args: `--max-old-space-size=768 --import ${path.join(__dirname, 'node_modules/tsx/dist/loader.mjs')}`,
           cwd: __dirname,
           exec_mode: 'fork',
           instances: 1,
           autorestart: true,
           watch: false,
-          max_memory_restart: '900M',
+          max_memory_restart: '1200M',
           env: {
             NODE_ENV: 'production',
-            PRISMA_CONNECTION_LIMIT: '4',
-            MEDIA_WORKER_CONCURRENCY: be.MEDIA_WORKER_CONCURRENCY || '1',
+            PRISMA_CONNECTION_LIMIT: be.MEDIA_PRISMA_CONNECTION_LIMIT || '4',
+            MEDIA_WORKER_CONCURRENCY: be.MEDIA_WORKER_CONCURRENCY || '2',
             ...pick(
               'DATABASE_URL',
               'REDIS_URL',
               'STORAGE_PROVIDER',
               'FFMPEG_PATH',
+              'BACKEND_INTERNAL_URL',
+              'FIREBASE_PROJECT_ID',
+              'FIREBASE_CLIENT_EMAIL',
+              'FIREBASE_PRIVATE_KEY',
+              'FIREBASE_SERVICE_ACCOUNT_JSON',
               'R2_ENDPOINT',
               'R2_BUCKET_NAME',
               'R2_ACCESS_KEY',
@@ -159,7 +165,10 @@ module.exports = {
               'VIDEO_AGENT_VAULT_KEY_ID',
               'RENDER_WORKER_SECRET',
               'RENDER_SANDBOX_IMAGE',
+              'RENDER_SANDBOX_ECR_URI',
               'MAX_CONCURRENT_RENDERS',
+              'HOST_MAX_CONTAINERS',
+              'RENDER_SANDBOX_MEMORY',
               'R2_ENDPOINT',
               'R2_BUCKET_NAME',
               'R2_ACCESS_KEY',

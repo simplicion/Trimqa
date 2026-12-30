@@ -736,58 +736,72 @@ export class StudioLibraryService {
     static async pull(userId: string, opts: { projectId?: string | null; since?: string | null } = {}) {
         requireUserId(userId);
         const projectId = await this.requireProject(userId, opts.projectId ?? null);
-        if (projectId && !opts.since) {
-            await this.ensureRequiredAssetsFolder(userId, projectId);
-        }
         const since = opts.since ? new Date(opts.since) : null;
         if (since && Number.isNaN(since.getTime())) throw invalid('since must be an ISO date');
-        // STRICT ISOLATION: never omit projectId from `where`; null matches only projectless rows, never another project's folders/items.
-        const where: any = { userId, projectId: projectId ?? null, ...(since ? { updatedAt: { gt: since } } : {}) };
-        const db = getDb() as any;
-        const [rawFolders, items, usage] = await Promise.all([
-            db.studioMediaFolder.findMany({ where, orderBy: { updatedAt: 'asc' }, take: 5000 }),
-            db.studioMediaAsset.findMany({ where, orderBy: { updatedAt: 'asc' }, take: 5000 }),
-            this.getStorageUsage(userId),
-        ]);
 
-        const expectedReqId = projectId ? requiredAssetsFolderId(userId, projectId) : null;
-        const folders = (rawFolders as any[]).filter((f) => {
-            if (!expectedReqId) return true;
-            const fid = String(f?.id || '');
-            const isReq = f?.kind === 'required_assets' || fid.startsWith('req_') || String(f?.name || '').trim().toLowerCase() === 'required assets';
-            return !isReq || fid === expectedReqId;
-        });
-
-        const protectedMap = await this.findProtectedAssetUsage(
-            db,
-            userId,
-            items.filter((i: any) => !i.deletedAt).map((i: any) => String(i.id)),
-            projectId,
-        );
-
-        // Compute coverImageUrl fallback from first image inside each folder when folder.coverImageUrl is unset
-        const folderCoverFallback = new Map<string, string>();
-        for (const item of items) {
-            if (item.deletedAt || !item.folderId || item.type !== 'image') continue;
-            if (!folderCoverFallback.has(String(item.folderId))) {
-                const candidate = (item.r2Url && String(item.r2Url)) || '';
-                if (candidate) folderCoverFallback.set(String(item.folderId), candidate);
+        const loadPull = async () => {
+            if (projectId && !opts.since) {
+                await this.ensureRequiredAssetsFolder(userId, projectId);
             }
-        }
+            // STRICT ISOLATION: never omit projectId from `where`; null matches only projectless rows, never another project's folders/items.
+            const where: any = { userId, projectId: projectId ?? null, ...(since ? { updatedAt: { gt: since } } : {}) };
+            const db = getDb() as any;
+            const [rawFolders, items, usage] = await Promise.all([
+                db.studioMediaFolder.findMany({ where, orderBy: { updatedAt: 'asc' }, take: 5000 }),
+                db.studioMediaAsset.findMany({ where, orderBy: { updatedAt: 'asc' }, take: 5000 }),
+                this.getStorageUsage(userId),
+            ]);
 
-        return {
-            folders: folders.map((f: any) => ({
-                ...plain(f),
-                coverImageUrl: f.coverImageUrl || folderCoverFallback.get(String(f.id)) || null,
-            })),
-            items: items.map((i: any) => ({
-                ...plain(i),
-                isProtected: protectedMap.has(String(i.id)),
-                protectedReason: protectedMap.get(String(i.id)) || null,
-            })),
-            storage: usage,
-            serverTime: new Date().toISOString(),
+            const expectedReqId = projectId ? requiredAssetsFolderId(userId, projectId) : null;
+            const folders = (rawFolders as any[]).filter((f) => {
+                if (!expectedReqId) return true;
+                const fid = String(f?.id || '');
+                const isReq = f?.kind === 'required_assets' || fid.startsWith('req_') || String(f?.name || '').trim().toLowerCase() === 'required assets';
+                return !isReq || fid === expectedReqId;
+            });
+
+            const protectedMap = await this.findProtectedAssetUsage(
+                db,
+                userId,
+                items.filter((i: any) => !i.deletedAt).map((i: any) => String(i.id)),
+                projectId,
+            );
+
+            // Compute coverImageUrl fallback from first image inside each folder when folder.coverImageUrl is unset
+            const folderCoverFallback = new Map<string, string>();
+            for (const item of items) {
+                if (item.deletedAt || !item.folderId || item.type !== 'image') continue;
+                if (!folderCoverFallback.has(String(item.folderId))) {
+                    const candidate = (item.r2Url && String(item.r2Url)) || '';
+                    if (candidate) folderCoverFallback.set(String(item.folderId), candidate);
+                }
+            }
+
+            return {
+                folders: folders.map((f: any) => ({
+                    ...plain(f),
+                    coverImageUrl: f.coverImageUrl || folderCoverFallback.get(String(f.id)) || null,
+                })),
+                items: items.map((i: any) => ({
+                    ...plain(i),
+                    isProtected: protectedMap.has(String(i.id)),
+                    protectedReason: protectedMap.get(String(i.id)) || null,
+                })),
+                storage: usage,
+                serverTime: new Date().toISOString(),
+            };
         };
+
+        if (since) {
+            return loadPull();
+        }
+        const ver = await getNamespaceVersion(`lib:${userId}`);
+        return getOrSetCacheJson(
+            `lib:pull:v${ver}:${userId}:${projectId || '_root'}`,
+            20,
+            loadPull,
+            { l1CapSec: 4 },
+        );
     }
 
     static async push(userId: string, input: LibrarySyncInput) {
@@ -1014,6 +1028,8 @@ export class StudioLibraryService {
                 },
             });
         }
+
+        await bumpNamespaceVersion(`lib:${userId}`);
 
         return {
             folders: folderRows.length,

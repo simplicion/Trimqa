@@ -22,6 +22,7 @@ import {
     rovoDevAdapter,
 } from './adapters/extra-cli-adapters';
 import { downloadArtifactFromR2, materializeHlsToMp4, uploadArtifactToR2 } from './r2-uploader';
+import { acquireHostContainerSlot } from './host-container-semaphore';
 import { decryptCredentialBundle, encryptCredentialBundle } from './vault';
 import { PrismaClient } from '../../../packages/db-social-studio/generated/client';
 
@@ -106,9 +107,11 @@ export async function resolveLibraryKeyForRender(
 export const SANDBOX_IMAGE = process.env.RENDER_SANDBOX_IMAGE || 'trimqa/render-sandbox:latest';
 const SANDBOX_CPUS = process.env.RENDER_SANDBOX_CPUS || '4';
 const AUTO_SANDBOX_MEM =
-    os.cpus().length >= 4 && os.totalmem() >= 6_500_000_000 && Number(process.env.MAX_CONCURRENT_RENDERS || 2) >= 2
-        ? '3500m'
-        : '6g';
+    Number(process.env.MAX_CONCURRENT_RENDERS || 0) === 1
+        ? '6g'
+        : os.cpus().length >= 4 && os.totalmem() >= 6_500_000_000
+          ? '3500m'
+          : '6g';
 const SANDBOX_MEMORY = process.env.RENDER_SANDBOX_MEMORY || AUTO_SANDBOX_MEM;
 const SANDBOX_PIDS_LIMIT = process.env.RENDER_SANDBOX_PIDS_LIMIT || '2048';
 const SANDBOX_TIMEOUT_MS = Number(process.env.RENDER_SANDBOX_TIMEOUT_MS || 30 * 60 * 1000);
@@ -281,7 +284,7 @@ export function parseStageFromLogs(
     return null;
 }
 
-export function runDockerContainer(
+export async function runDockerContainer(
     args: string[],
     timeoutMs: number,
     containerName: string,
@@ -289,7 +292,12 @@ export function runDockerContainer(
     isCancelled?: () => Promise<boolean>,
     onLiveProgress?: (status: string, percent: number, message: string) => Promise<void>
 ): Promise<{ code: number; logs: string; cancelled: boolean }> {
-    return new Promise((resolve) => {
+    const slot = await acquireHostContainerSlot(containerName, isCancelled);
+    if (slot.cancelled) {
+        return { code: 130, logs: 'Cancelled while waiting for host container slot.', cancelled: true };
+    }
+    try {
+    return await new Promise((resolve) => {
         const proc = spawn('docker', args, { stdio: ['ignore', 'pipe', 'pipe'] });
         let logs = '';
         let cancelled = false;
@@ -415,6 +423,9 @@ export function runDockerContainer(
             resolve({ code: 1, logs: `${logs}\n[spawn-error] ${err.message}`, cancelled });
         });
     });
+    } finally {
+        slot.release();
+    }
 }
 
     const allowedGeminiVoices = new Set(['Kore', 'Puck', 'Charon', 'Aoede', 'Fenrir', 'Sulafat']);

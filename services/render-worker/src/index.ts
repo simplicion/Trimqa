@@ -6,6 +6,7 @@ import Redis from 'ioredis';
 import { Worker } from 'bullmq';
 import { PrismaClient } from '../../../packages/db-social-studio/generated/client';
 import { SandboxRenderError, runIsolatedRenderJob, setWorkerPrismaClient } from './sandbox-runner';
+import { computeAutoHostContainerLimit, hasHostContainerHeadroom } from './host-container-semaphore';
 import { checkWorkerResources, reportWorkerHeartbeat } from './health-check';
 import { startAuthSessionWorker } from './auth-sessions';
 import { startCharacterGenerationWorker } from './character-generator';
@@ -33,7 +34,7 @@ setWorkerPrismaClient(prisma);
 const WORKER_ID = process.env.RENDER_WORKER_ID || `${os.hostname()}-${process.pid}`;
 const RENDER_QUEUE_KEY = 'trimqa:video_agent:render_queue';
 const RENDER_BULLMQ_NAME = 'trimqa-video-agent-render';
-const DEFAULT_CONCURRENCY = os.cpus().length >= 4 && os.totalmem() >= 6_500_000_000 ? 2 : 1;
+const DEFAULT_CONCURRENCY = computeAutoHostContainerLimit();
 const MAX_CONCURRENCY = Math.max(1, Number(process.env.MAX_CONCURRENT_RENDERS || DEFAULT_CONCURRENCY));
 const MAX_ACTIVE_PER_USER = Math.max(1, Number(process.env.MAX_ACTIVE_RENDERS_PER_USER || 2));
 const MAX_ACTIVE_PER_PROJECT = 1;
@@ -815,7 +816,7 @@ async function main() {
     const tick = async () => {
         if (shuttingDown) return;
         while (activeJobs < MAX_CONCURRENCY && !shuttingDown) {
-            if (!hasMemoryHeadroomForSlot(activeJobs)) {
+            if (!hasMemoryHeadroomForSlot(activeJobs) || !hasHostContainerHeadroom()) {
                 console.warn(
                     `[render-worker] Deferring extra concurrent slot (activeJobs=${activeJobs}, freeMem=${Math.round(os.freemem() / (1024 * 1024))}MB < ${MIN_FREE_MB_FOR_EXTRA_SLOT}MB)`
                 );

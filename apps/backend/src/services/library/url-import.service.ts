@@ -4,9 +4,10 @@ import fs from 'fs';
 import os from 'os';
 import path from 'path';
 import { promisify } from 'util';
-import { prisma } from '@workspace/db';
+import { prisma, bumpNamespaceVersion } from '@workspace/db';
 import {
     LIBRARY_QUOTA_BYTES,
+    LIBRARY_URL_IMPORT_QUEUE_KEY,
     MAX_SINGLE_LIBRARY_FILE_BYTES,
     SocialDomainError,
     StudioLibraryService,
@@ -92,8 +93,69 @@ const jobs = new Map<string, UrlImportJob>();
 const inFlightProcesses = new Map<string, Promise<UrlImportJob>>();
 const JOB_TTL_MS = 2 * 60 * 60 * 1000;
 const JOB_TTL_SEC = 2 * 60 * 60;
+const ACTIVE_SLOT_STALE_MS = 15 * 60 * 1000;
 const REDIS_JOB_PREFIX = 'trimqa:library:url_import:';
 const REDIS_USER_JOBS_PREFIX = 'trimqa:library:url_import_user:';
+const REDIS_ACTIVE_SLOTS_PREFIX = 'trimqa:library:url_import_active:';
+
+const CLAIM_URL_IMPORT_SLOT_LUA = `
+local key = KEYS[1]
+local jobId = ARGV[1]
+local nowMs = tonumber(ARGV[2])
+local staleMs = tonumber(ARGV[3])
+local maxSlots = tonumber(ARGV[4])
+local ttlSec = tonumber(ARGV[5])
+local entries = redis.call('HGETALL', key)
+local active = 0
+for i = 1, #entries, 2 do
+    local jid = entries[i]
+    local ts = tonumber(entries[i + 1]) or 0
+    if (nowMs - ts) > staleMs then
+        redis.call('HDEL', key, jid)
+    else
+        active = active + 1
+    end
+end
+if active >= maxSlots then
+    return 0
+end
+redis.call('HSET', key, jobId, tostring(nowMs))
+redis.call('EXPIRE', key, ttlSec)
+return 1
+`;
+
+async function acquireActiveImportSlot(userId: string, jobId: string): Promise<boolean> {
+    if (redis && redis.status === 'ready') {
+        try {
+            const res = await redis.eval(
+                CLAIM_URL_IMPORT_SLOT_LUA,
+                1,
+                `${REDIS_ACTIVE_SLOTS_PREFIX}${userId}`,
+                jobId,
+                Date.now(),
+                ACTIVE_SLOT_STALE_MS,
+                3,
+                1800,
+            );
+            return Number(res) === 1;
+        } catch {
+            // Fall back safely to local tracking if Redis transiently fails
+        }
+    }
+    const activeForUser = Array.from(jobs.values()).filter(
+        (j) =>
+            j.userId === userId &&
+            (j.status === 'queued' || j.status === 'downloading' || j.status === 'processing') &&
+            Date.now() - new Date(j.updatedAt).getTime() <= ACTIVE_SLOT_STALE_MS,
+    );
+    return activeForUser.length < 3;
+}
+
+async function releaseActiveImportSlot(userId: string, jobId: string): Promise<void> {
+    if (redis && redis.status === 'ready') {
+        await redis.hdel(`${REDIS_ACTIVE_SLOTS_PREFIX}${userId}`, jobId).catch(() => {});
+    }
+}
 
 async function persistJob(job: UrlImportJob): Promise<void> {
     jobs.set(job.id, job);
@@ -692,10 +754,9 @@ export class LibraryUrlImportService {
             }
         }
 
-        const activeForUser = Array.from(jobs.values()).filter(
-            (j) => j.userId === params.userId && (j.status === 'queued' || j.status === 'downloading' || j.status === 'processing'),
-        );
-        if (activeForUser.length >= 3) {
+        const candidateJobId = `liburl_${crypto.randomUUID().replace(/-/g, '').slice(0, 16)}`;
+        const slotAcquired = await acquireActiveImportSlot(params.userId, candidateJobId);
+        if (!slotAcquired) {
             throw new SocialDomainError(
                 'TOO_MANY_IMPORTS',
                 429,
@@ -703,8 +764,15 @@ export class LibraryUrlImportService {
             );
         }
 
-        const usage = await getUserStorageUsage(params.userId, deps.db);
+        let usage: Awaited<ReturnType<typeof getUserStorageUsage>>;
+        try {
+            usage = await getUserStorageUsage(params.userId, deps.db);
+        } catch (err) {
+            await releaseActiveImportSlot(params.userId, candidateJobId);
+            throw err;
+        }
         if (usage.remainingBytes <= 0 || usage.usedBytes >= LIBRARY_QUOTA_BYTES) {
+            await releaseActiveImportSlot(params.userId, candidateJobId);
             throw new SocialDomainError(
                 'STORAGE_QUOTA_EXCEEDED',
                 413,
@@ -714,7 +782,7 @@ export class LibraryUrlImportService {
 
         const nowIso = new Date().toISOString();
         const job: UrlImportJob = {
-            id: `liburl_${crypto.randomUUID().replace(/-/g, '').slice(0, 16)}`,
+            id: candidateJobId,
             userId: params.userId,
             projectId: params.projectId || null,
             folderId: params.folderId || null,
@@ -732,6 +800,22 @@ export class LibraryUrlImportService {
             updatedAt: nowIso,
         };
         await persistJob(job);
+
+        const hasCustomTestDeps = Object.keys(deps).length > 0;
+        const shouldOffload =
+            !hasCustomTestDeps &&
+            process.env.URL_IMPORT_OFFLOAD_TO_WORKER === 'true' &&
+            redis &&
+            redis.status === 'ready';
+
+        if (shouldOffload) {
+            try {
+                await redis.rpush(LIBRARY_URL_IMPORT_QUEUE_KEY, job.id);
+                return { ...job };
+            } catch {
+                // Fall back to in-process execution if queue push fails
+            }
+        }
 
         setImmediate(() => {
             this.processJob(job.id, deps).catch((err) => {
@@ -772,7 +856,7 @@ export class LibraryUrlImportService {
         const existingPromise = inFlightProcesses.get(jobId);
         if (existingPromise) return existingPromise;
 
-        const job = jobs.get(jobId);
+        const job = await readJobFromStore(jobId);
         if (!job) throw new Error(`Job ${jobId} missing`);
         if (job.status === 'completed' || job.status === 'failed') {
             return { ...job };
@@ -783,6 +867,17 @@ export class LibraryUrlImportService {
         });
         inFlightProcesses.set(jobId, run);
         return run;
+    }
+
+    static async processQueuedJobById(jobId: string, deps: UrlImportDeps = {}): Promise<boolean> {
+        const job = await readJobFromStore(jobId);
+        if (!job) return false;
+        if (job.status === 'completed' || job.status === 'failed') {
+            await releaseActiveImportSlot(job.userId, job.id);
+            return false;
+        }
+        await this.processJob(jobId, deps);
+        return true;
     }
 
     private static async _runProcessJob(job: UrlImportJob, deps: UrlImportDeps = {}): Promise<UrlImportJob> {
@@ -1002,6 +1097,8 @@ export class LibraryUrlImportService {
             }
             return { ...job };
         } finally {
+            await releaseActiveImportSlot(job.userId, job.id);
+            await bumpNamespaceVersion(`lib:${job.userId}`).catch(() => {});
             await fs.promises.rm(workDir, { recursive: true, force: true }).catch(() => {});
         }
     }

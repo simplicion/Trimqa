@@ -422,7 +422,11 @@ jobs:
             fi
 
             pm2 startOrReload ecosystem.config.cjs --only 180socialstudio-backend --update-env || pm2 start ecosystem.config.cjs --only 180socialstudio-backend
-            [ -f "apps/backend/src/workers/media-worker.ts" ] && (pm2 startOrReload ecosystem.config.cjs --only 180socialstudio-media-worker --update-env || echo "::warning::media-worker reload failed")
+            if grep -q '^ENABLE_MEDIA_WORKER=false' apps/backend/.env 2>/dev/null || grep -q '^ENABLE_MEDIA_WORKER="false"' apps/backend/.env 2>/dev/null; then
+              pm2 delete 180socialstudio-media-worker 2>/dev/null || true
+            elif [ -f "apps/backend/src/workers/media-worker.ts" ]; then
+              pm2 startOrReload ecosystem.config.cjs --only 180socialstudio-media-worker --update-env || echo "::warning::media-worker reload failed"
+            fi
             [ -f "services/trend-worker/.venv/bin/uvicorn" ] && (pm2 startOrReload ecosystem.config.cjs --only 180socialstudio-trend-worker || echo "::warning::trend-worker reload failed")
             [ -f "services/diarize-worker/.venv/bin/uvicorn" ] && (pm2 startOrReload ecosystem.config.cjs --only 180socialstudio-diarize-worker || echo "::warning::diarize-worker reload failed")
             [ -f "services/align-worker/.venv/bin/uvicorn" ] && (pm2 startOrReload ecosystem.config.cjs --only 180socialstudio-align-worker || echo "::warning::align-worker reload failed")
@@ -465,14 +469,17 @@ jobs:
         env:
           SSH_PRIVATE_KEY: ${{ secrets.RENDER_WORKER_SSH_KEY || secrets.EC2_SSH_KEY }}
           HOST: ${{ secrets.RENDER_WORKER_HOST }}
+          EXTRA_HOSTS: ${{ secrets.RENDER_WORKER_HOSTS }}
           USER: ${{ secrets.RENDER_WORKER_USER || 'ubuntu' }}
           GH_PULL_TOKEN: ${{ github.token }}
           VIDEO_AGENT_VAULT_KEY: ${{ secrets.VIDEO_AGENT_VAULT_KEY }}
           RENDER_WORKER_SECRET: ${{ secrets.RENDER_WORKER_SECRET }}
           SKIP_SANDBOX_BUILD: ${{ needs.changes.outputs.render_worker_sandbox != 'true' && '1' || '0' }}
         run: |
-          if [ -z "$HOST" ] || [ -z "$SSH_PRIVATE_KEY" ]; then
-            echo "::error::Missing RENDER_WORKER_HOST or RENDER_WORKER_SSH_KEY/EC2_SSH_KEY repository secret."
+          TARGETS="${HOST} ${EXTRA_HOSTS:-}"
+          TARGETS=$(echo "$TARGETS" | tr ',' ' ' | xargs)
+          if [ -z "$TARGETS" ] || [ -z "$SSH_PRIVATE_KEY" ]; then
+            echo "::error::Missing RENDER_WORKER_HOST(S) or RENDER_WORKER_SSH_KEY/EC2_SSH_KEY repository secret."
             exit 1
           fi
           mkdir -p ~/.ssh
@@ -483,12 +490,14 @@ jobs:
           WORKER_SEC_B64=$(printf "%s" "$RENDER_WORKER_SECRET" | tr -d '\r\n' | base64 -w 0)
           GH_AUTH_B64=$(printf "x-access-token:%s" "$GH_PULL_TOKEN" | base64 -w 0)
 
-          {
-            printf "export VAULT_B64=%q\n" "$VAULT_B64"
-            printf "export WORKER_SEC_B64=%q\n" "$WORKER_SEC_B64"
-            printf "export GH_AUTH_B64=%q\n" "$GH_AUTH_B64"
-            printf "export SKIP_SANDBOX_BUILD=%q\n" "$SKIP_SANDBOX_BUILD"
-            cat << 'EOF'
+          for TARGET_HOST in $TARGETS; do
+            echo ">>> Deploying render worker on $TARGET_HOST ..."
+            {
+              printf "export VAULT_B64=%q\n" "$VAULT_B64"
+              printf "export WORKER_SEC_B64=%q\n" "$WORKER_SEC_B64"
+              printf "export GH_AUTH_B64=%q\n" "$GH_AUTH_B64"
+              printf "export SKIP_SANDBOX_BUILD=%q\n" "$SKIP_SANDBOX_BUILD"
+              cat << 'EOF'
             set -e
             set +x
             mkdir -p /home/ubuntu/180socialstudio
@@ -515,7 +524,8 @@ jobs:
 
             SKIP_GIT_SYNC=1 SKIP_SANDBOX_BUILD="${SKIP_SANDBOX_BUILD:-0}" bash services/render-worker/scripts/bootstrap-worker.sh
           EOF
-          } | ssh -o StrictHostKeyChecking=no -o ConnectTimeout=20 -o ServerAliveInterval=30 -o ServerAliveCountMax=20 -i ~/.ssh/worker_key "$USER@$HOST" "bash -l -s"
+            } | ssh -o StrictHostKeyChecking=no -o ConnectTimeout=20 -o ServerAliveInterval=30 -o ServerAliveCountMax=20 -i ~/.ssh/worker_key "$USER@$TARGET_HOST" "bash -l -s"
+          done
 
   # ---------------------------------------------------------------------------
   # 6. Verify SEO & Deploy Marketing Site to Cloudflare Workers
