@@ -397,8 +397,11 @@ jobs:
             pnpm install --frozen-lockfile || pnpm install
             pnpm --filter @workspace/db exec prisma generate
             pnpm db:generate
-            if grep -q '^DATABASE_URL=' apps/backend/.env 2>/dev/null; then
-              DB_URL=$(grep '^DATABASE_URL=' apps/backend/.env | head -n 1 | cut -d= -f2- | sed 's/^"//; s/"$//')
+            if grep -qE '^DIRECT_URL=|^DATABASE_URL=' apps/backend/.env 2>/dev/null; then
+              DB_URL=$(grep '^DIRECT_URL=' apps/backend/.env 2>/dev/null | head -n 1 | cut -d= -f2- | sed 's/^"//; s/"$//' || true)
+              if [ -z "$DB_URL" ]; then
+                DB_URL=$(grep '^DATABASE_URL=' apps/backend/.env | head -n 1 | cut -d= -f2- | sed 's/^"//; s/"$//')
+              fi
               DATABASE_URL="$DB_URL" DIRECT_URL="$DB_URL" pnpm --filter @workspace/db-social-studio exec prisma db push --accept-data-loss
             fi
             pnpm --filter @workspace/video-contracts build
