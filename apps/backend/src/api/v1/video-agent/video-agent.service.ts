@@ -14,7 +14,7 @@ import {
     isGenericOrMaskedAccountLabel,
     sanitizeAccountLabel,
 } from './video-agent-identity';
-import { assertVideoOnlyPrompt, validateJobInstructionsAndAssets } from './video-agent-guard';
+import { applyRecreateReferenceIntent, assertVideoOnlyPrompt, validateJobInstructionsAndAssets } from './video-agent-guard';
 import { formatDurationWait, getAccountQuotaStatus } from './video-agent-quota';
 import { StudioLibraryService, assertProjectActiveForBilling, getCachedProjectEntitlements, resolveProjectEntitlements } from '@workspace/social-media';
 import { assertSafePublicUrl } from '@workspace/video-engine-runtime';
@@ -1312,10 +1312,16 @@ export async function createRenderJob(params: {
             ((params.instructions as any).revisionPlan.changedFields as unknown[]).length > 0,
     });
 
+    const effectiveInstructionsInput = applyRecreateReferenceIntent(
+        prompt,
+        (params.instructions && typeof params.instructions === 'object' ? { ...params.instructions } : {}),
+        (params.instructions as any)?.sourceAssets,
+    );
+
     const { instructions: validatedInstructions, assets: validatedAssets } = validateJobInstructionsAndAssets({
         userId: params.userId,
-        instructions: params.instructions,
-        sourceAssets: (params.instructions as any)?.sourceAssets,
+        instructions: effectiveInstructionsInput,
+        sourceAssets: (effectiveInstructionsInput as any)?.sourceAssets,
     });
 
     await StudioLibraryService.assertLibraryAssetsReady(

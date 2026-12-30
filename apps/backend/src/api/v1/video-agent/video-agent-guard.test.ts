@@ -6,6 +6,7 @@ import { prisma } from '@workspace/db';
 import {
     ATTACHMENT_LIMITS,
     ALLOWED_VOICE_IDS,
+    applyRecreateReferenceIntent,
     assertSafeSkillInstructions,
     assertVideoOnlyPrompt,
     classifyAndValidateUpload,
@@ -937,4 +938,14 @@ test('sandbox CLI grants Copilot /workspace + /opt path access and run-job mirro
     assert.ok(jobSh.includes('/workspace/project/.trimqa'));
     assert.ok(jobSh.includes('AGENT_NO_OUTPUT'));
     assert.ok(jobSh.includes('VIDEO_ANALYSIS.md'));
+
+    // Attaching a reference MP4 with a recreation prompt switches away from passive video overlay to recreate_reference
+    const refIntent = applyRecreateReferenceIntent(
+        'recreate this video exact same 3d Animation effects and all',
+        { inputMode: 'video', voiceMode: 'original_audio' },
+        [{ category: 'video', filename: 'ig_ref.mp4', key: 'k1', url: 'https://cdn.test/ref.mp4', sizeBytes: 204800 }],
+    );
+    assert.equal(refIntent.assetIntent, 'recreate_reference');
+    assert.equal(refIntent.inputMode, 'script');
+    assert.equal(refIntent.voiceMode, 'ai_voice');
 });

@@ -500,14 +500,15 @@ function startHostGeminiTtsProxy(socketPath: string): Promise<{ close: () => Pro
                             },
                         });
                     }
-                    for (const model of ['gemini-3.5-flash', 'gemini-2.5-flash']) {
+                    for (const model of ['gemini-3.1-flash-lite', 'gemini-3.5-flash', 'gemini-3.8-flash']) {
                         const gRes = await fetch(
                             `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`,
                             {
                                 method: 'POST',
                                 headers: { 'x-goog-api-key': geminiKey, 'Content-Type': 'application/json' },
+                                signal: AbortSignal.timeout(15_000),
                                 body: JSON.stringify({
-                                    contents: [{ role: 'user', parts }],
+                                    contents: [{ role: 'user', parts: parts }],
                                     generationConfig: { temperature: 0.2, maxOutputTokens: 2800 },
                                 }),
                             },
@@ -609,11 +610,12 @@ function startHostGeminiTtsProxy(socketPath: string): Promise<{ close: () => Pro
             let lastErr = '';
 
             // Cascade 1: Interactions TTS models with retry on transient 429/5xx
-            for (const model of ['gemini-3.8-flash-tts', 'gemini-3.1-flash-tts-preview']) {
+            for (const model of ['gemini-3.8-flash-tts', 'gemini-3.8-flash-lite-tts', 'gemini-3.1-flash-tts-preview']) {
                 for (let attempt = 0; attempt < 2; attempt++) {
                     const apiRes = await fetch('https://generativelanguage.googleapis.com/v1beta/interactions', {
                         method: 'POST',
                         headers: { 'x-goog-api-key': geminiKey, 'Content-Type': 'application/json' },
+                        signal: AbortSignal.timeout(18_000),
                         body: JSON.stringify({
                             model,
                             input: [{ type: 'user_input', content: [contentItem] }],
@@ -653,6 +655,7 @@ function startHostGeminiTtsProxy(socketPath: string): Promise<{ close: () => Pro
                 {
                     method: 'POST',
                     headers: { 'x-goog-api-key': geminiKey, 'Content-Type': 'application/json' },
+                    signal: AbortSignal.timeout(20_000),
                     body: JSON.stringify({
                         contents: [{ parts: [{ text: styledPrompt }] }],
                         generationConfig: {

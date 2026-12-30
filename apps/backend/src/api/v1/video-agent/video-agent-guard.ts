@@ -163,6 +163,32 @@ export function classifyAndValidateUpload(params: {
     return { category: matched, ext, safeFilename };
 }
 
+const RECREATE_REFERENCE_RE =
+    /\b(recreate|replicate|exact\s*same|clone|copy\s*(?:this|the)|mimic|rebuild|match\s*(?:animation|3d|effect|style)|same\s*3d|same\s*animation|like\s*this\s*video)\b/i;
+
+export function applyRecreateReferenceIntent(
+    prompt: string,
+    instructions: Record<string, unknown>,
+    sourceAssets?: unknown[],
+): Record<string, unknown> {
+    const hasAssets =
+        (Array.isArray(sourceAssets) && sourceAssets.length > 0) ||
+        (Array.isArray(instructions.sourceAssets) && instructions.sourceAssets.length > 0);
+    if (!hasAssets || instructions.assetIntent || !RECREATE_REFERENCE_RE.test(prompt || '')) {
+        return instructions;
+    }
+    const next: Record<string, unknown> = { ...instructions, assetIntent: 'recreate_reference' };
+    const mode = String(next.inputMode || '').toLowerCase().trim();
+    if (!mode || mode === 'video') {
+        next.inputMode = 'script';
+        const voiceMode = String(next.voiceMode || '').toLowerCase().trim();
+        if (!voiceMode || voiceMode === 'original_audio') {
+            next.voiceMode = 'ai_voice';
+        }
+    }
+    return next;
+}
+
 export function validateJobInstructionsAndAssets(params: {
     userId: string;
     instructions?: Record<string, unknown>;

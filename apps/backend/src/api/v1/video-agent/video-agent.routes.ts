@@ -25,6 +25,7 @@ import {
     ATTACHMENT_LIMITS,
     ALLOWED_VOICE_IDS,
     VOICE_CATALOG,
+    applyRecreateReferenceIntent,
     classifyAndValidateUpload,
 } from './video-agent-guard';
 import {
@@ -797,6 +798,8 @@ async function enrichRenderInstructions(params: {
         : Array.isArray(rawIns.sourceAssets)
           ? rawIns.sourceAssets
           : undefined;
+
+    Object.assign(rawIns, applyRecreateReferenceIntent(params.prompt || '', rawIns, effectiveAssets));
 
     const effectiveInputMode =
         String(rawIns.inputMode || '').toLowerCase().trim() ||
