@@ -102,7 +102,7 @@ test('LibraryUrlImportService tracks active slots in Redis and offloads queued j
                     projectId: 'proj_offload',
                     url: `https://example.com/clip-${i}`,
                 },
-                { db: fakeDb },
+                { db: fakeDb, r2Configured: () => true },
             );
             createdIds.push(job.id);
         }
@@ -119,7 +119,7 @@ test('LibraryUrlImportService tracks active slots in Redis and offloads queued j
                         projectId: 'proj_offload',
                         url: 'https://example.com/clip-4',
                     },
-                    { db: fakeDb },
+                    { db: fakeDb, r2Configured: () => true },
                 ),
             (err: any) => err?.code === 'TOO_MANY_IMPORTS' && err?.statusCode === 429,
         );
@@ -162,7 +162,7 @@ test('LibraryUrlImportService tracks active slots in Redis and offloads queued j
                 projectId: 'proj_offload',
                 url: 'https://example.com/clip-after-release',
             },
-            { db: fakeDb },
+            { db: fakeDb, r2Configured: () => true },
         );
         assert.equal(fourth.status, 'queued');
     } finally {
