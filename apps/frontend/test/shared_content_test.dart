@@ -10,7 +10,7 @@ import 'package:social_studio_mobile/features/shared_content/carousel_slide_rend
 import 'package:social_studio_mobile/features/shared_content/shared_content_models.dart';
 import 'package:social_studio_mobile/features/shared_content/shared_content_popup.dart';
 import 'package:social_studio_mobile/features/shared_content/shared_content_screen.dart';
-import 'package:social_studio_mobile/features/studio/auto_clipper_sheet.dart';
+import 'package:social_studio_mobile/features/auto_clipper/auto_clipper_sheet.dart';
 
 void main() {
   test('ProjectSection puts Auto Clipper & Shared Content on Home without separate Publishing box', () {

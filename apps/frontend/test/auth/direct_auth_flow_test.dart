@@ -328,10 +328,12 @@ void main() {
     await tester.tap(find.byKey(const Key('onboarding.skipProject')));
     await settle(tester);
 
-    // Now that onboarding is done and plan is unpaid, routes cleanly to ₹1,499/mo Paywall
-    expect(find.text('Monthly Plan'), findsNothing);
-    expect(find.byKey(const Key('lock.daysSlider')), findsOneWidget);
-    expect(find.text('Slide to Pay — ₹375'), findsOneWidget);
+    // Now that onboarding is done and plan is unpaid, routes cleanly to the 3-plan horizontal Paywall
+    expect(find.byKey(const Key('lock.plansRow')), findsOneWidget);
+    expect(find.byKey(const Key('lock.planCard.starter_500')), findsOneWidget);
+    expect(find.byKey(const Key('lock.planCard.creator_1000')), findsOneWidget);
+    expect(find.byKey(const Key('lock.planCard.pro_1500')), findsOneWidget);
+    expect(find.byKey(const Key('lock.daysSlider')), findsNothing);
   });
 
   appTest('workspace180://oauth/callback?googleAuthCode returns /oauth-callback and exchanges once from /signup', (tester) async {

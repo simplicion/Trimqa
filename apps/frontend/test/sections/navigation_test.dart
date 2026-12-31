@@ -5,9 +5,8 @@ import 'package:social_studio_mobile/features/common/feature_lock_view.dart';
 import 'package:social_studio_mobile/features/dashboard/studio_dashboard_screen.dart';
 import 'package:social_studio_mobile/features/library/library_screen.dart';
 import 'package:social_studio_mobile/features/shell/extra_routes.dart';
-import 'package:social_studio_mobile/features/studio/auto_clipper_sheet.dart';
+import 'package:social_studio_mobile/features/auto_clipper/auto_clipper_sheet.dart';
 import 'package:social_studio_mobile/features/studio/studio_screen.dart';
-import 'package:social_studio_mobile/features/studio/studio_session_screen.dart';
 import 'package:social_studio_mobile/features/workspace/project_workspace_screen.dart';
 
 import '../support/app_harness.dart';
@@ -94,10 +93,12 @@ void main() {
     await settle(tester);
     expect(find.byKey(const Key('studio.fab.shoot')), findsOneWidget);
     expect(find.byKey(const Key('studio.fab.ai2d')), findsOneWidget);
-    expect(find.byKey(const Key('studio.fab.videoEditor')), findsOneWidget);
+    expect(find.byKey(const Key('studio.fab.shortsCaptions')), findsOneWidget);
+    expect(find.byKey(const Key('studio.fab.videoEditor')), findsNothing);
     expect(find.byKey(const Key('studio.fab.autoClipper')), findsOneWidget);
     expect(find.text('Shoot'), findsNothing);
     expect(find.text('AI Studio'), findsNothing);
+    expect(find.text('Captions'), findsNothing);
     expect(find.text('Editor'), findsNothing);
     expect(find.text('Clipper'), findsNothing);
     expect(find.text('COMING SOON'), findsNothing);
@@ -197,18 +198,40 @@ void main() {
     expect(find.byKey(const Key('engagement.viewLeads')), findsOneWidget);
   });
 
-  appTest('Auto Clipper section shows Coming Soon', (tester) async {
-    await pumpApp(tester, seededBackend(), location: '/projects/p1/auto_clipper');
-    expect(find.byType(AutoClipperComingSoonView), findsOneWidget);
-    expect(find.text('COMING SOON'), findsOneWidget);
-    expect(find.text('Auto Clipper'), findsWidgets);
-  });
+  appTest('Auto Clipper section unlocks on Creator/Pro and locks on Starter', (tester) async {
+    final creatorBackend = seededBackend()
+      ..json('GET', '$sm/billing/status', {
+        'success': true,
+        'canAccess': true,
+        'isTrial': false,
+        'planId': 'creator_1000',
+        'hasActiveSubscription': true,
+        'entitlements': {
+          'planId': 'creator_1000',
+          'includedProjects': 1,
+          'allowedFeatures': ['auto_clipper', 'video_2d', 'video_3d'],
+        },
+      });
+    await pumpApp(tester, creatorBackend, location: '/projects/p1/auto_clipper');
+    expect(find.byType(AutoClipperStudioSheet), findsOneWidget);
 
-  appTest('Timeline Editor /studio/session route is locked behind Coming Soon', (tester) async {
-    await pumpApp(tester, seededBackend(), location: '/studio/session');
-    expect(find.byType(TimelineEditorComingSoonScreen), findsOneWidget);
-    expect(find.byType(StudioSessionScreen), findsNothing);
-    expect(find.text('Timeline Editor is Coming Soon'), findsOneWidget);
+    final starterBackend = seededBackend()
+      ..json('GET', '$sm/billing/status', {
+        'success': true,
+        'canAccess': true,
+        'isTrial': false,
+        'planId': 'starter_500',
+        'hasActiveSubscription': true,
+        'entitlements': {
+          'planId': 'starter_500',
+          'includedProjects': 1,
+          'allowedFeatures': ['video_2d', 'shorts_caption_editing'],
+        },
+      });
+    await pumpApp(tester, starterBackend, location: '/projects/p1/auto_clipper');
+    expect(find.byType(AutoClipperStudioSheet), findsNothing);
+    expect(find.text('Auto-Clipper Locked'), findsOneWidget);
+    expect(find.text('Upgrade Plan'), findsOneWidget);
   });
 
   appTest('bottom navigation bar is floating, icons-only, rounded capsule with full-slot sliding active pill', (tester) async {

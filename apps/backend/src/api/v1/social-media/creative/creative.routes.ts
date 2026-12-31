@@ -47,6 +47,7 @@ import {
 } from '../../../../services/storage/r2-storage';
 import { NotificationService } from '../../../../services/notifications/notification.service';
 import { providerPriorityRank } from '../../video-agent/video-agent.service';
+import { decrementCycleCounterOnFailure, getRequestEntitlements, incrementCycleCounter, serializePlanError } from '../../../../middleware/plan-feature-guard';
 
 const creativeUploadsDir = path.resolve(process.cwd(), 'uploads');
 
@@ -75,6 +76,9 @@ const defaultService = (): CreativeService => {
 };
 
 function sendError(res: Response, err: any) {
+    if (err?.name === 'PlanFeatureLockedError' || String(err?.code || '').startsWith('PLAN_')) {
+        return res.status(403).json(serializePlanError(err));
+    }
     if (err?.name === 'CreativeError' && err.status) {
         return res.status(err.status).json({ success: false, code: err.code, error: err.message, ...(err.details ? { details: err.details } : {}) });
     }
@@ -159,13 +163,41 @@ export function createCreativeRouter(getService: () => CreativeService = default
     }));
 
     router.post('/carousels', guard(async (req, res, ctx) => {
-        const job = await getService().startCarousel(ctx, req.body || {});
-        res.status(202).json({ success: true, job });
+        const db = dbOf();
+        const ent = await getRequestEntitlements(req, db);
+        let incremented = false;
+        if (ent && ent.maxCarouselsPerMonth != null) {
+            await incrementCycleCounter(ctx.userId, ent.cycleKey, ent.planId, 'carouselsCount', ent.maxCarouselsPerMonth, db);
+            incremented = true;
+        }
+        try {
+            const job = await getService().startCarousel(ctx, req.body || {});
+            res.status(202).json({ success: true, job });
+        } catch (err) {
+            if (incremented && ent) {
+                await decrementCycleCounterOnFailure(ctx.userId, ent.cycleKey, 'carouselsCount', db);
+            }
+            throw err;
+        }
     }));
 
     router.post('/static-posts', guard(async (req, res, ctx) => {
-        const job = await getService().startStaticPost(ctx, req.body || {});
-        res.status(202).json({ success: true, job });
+        const db = dbOf();
+        const ent = await getRequestEntitlements(req, db);
+        let incremented = false;
+        if (ent && ent.maxTextPostsPerMonth != null) {
+            await incrementCycleCounter(ctx.userId, ent.cycleKey, ent.planId, 'textPostsCount', ent.maxTextPostsPerMonth, db);
+            incremented = true;
+        }
+        try {
+            const job = await getService().startStaticPost(ctx, req.body || {});
+            res.status(202).json({ success: true, job });
+        } catch (err) {
+            if (incremented && ent) {
+                await decrementCycleCounterOnFailure(ctx.userId, ent.cycleKey, 'textPostsCount', db);
+            }
+            throw err;
+        }
     }));
 
     router.get('/jobs/:jobId', guard(async (req, res, ctx) => {
@@ -573,30 +605,45 @@ export function createCreativeRouter(getService: () => CreativeService = default
             }
         }
 
-        const session = await db.carouselRenderSession.create({
-            data: {
-                userId: ctx.userId,
-                projectId: ctx.projectId,
-                pieceId: typeof req.body?.pieceId === 'string' ? req.body.pieceId : null,
-                postId: typeof req.body?.postId === 'string' ? req.body.postId : null,
-                templateId,
-                kind: 'render_carousel',
-                mode: String(req.body?.mode || 'topic'),
-                status: 'queued',
-                progressPercent: 0,
-                progressMessage: 'Queued for Carousel Swarm...',
-                provider: String(cli?.provider || 'ANTIGRAVITY'),
-                agentAccountId: cli?.id || null,
-                topicOrPrompt,
-                format,
-                slideCount,
-                useStockPhotos: req.body?.useStockPhotos !== false,
-                useCutouts: req.body?.useCutouts !== false,
-                usePanoramic: Boolean(req.body?.usePanoramic),
-                referenceAssetUrlsJson: refUrls,
-                expiresAt: new Date(Date.now() + 24 * 3600 * 1000),
-            },
-        });
+        const ent = await getRequestEntitlements(req, db);
+        let incremented = false;
+        if (ent && ent.maxCarouselsPerMonth != null) {
+            await incrementCycleCounter(ctx.userId, ent.cycleKey, ent.planId, 'carouselsCount', ent.maxCarouselsPerMonth, db);
+            incremented = true;
+        }
+
+        let session: any;
+        try {
+            session = await db.carouselRenderSession.create({
+                data: {
+                    userId: ctx.userId,
+                    projectId: ctx.projectId,
+                    pieceId: typeof req.body?.pieceId === 'string' ? req.body.pieceId : null,
+                    postId: typeof req.body?.postId === 'string' ? req.body.postId : null,
+                    templateId,
+                    kind: 'render_carousel',
+                    mode: String(req.body?.mode || 'topic'),
+                    status: 'queued',
+                    progressPercent: 0,
+                    progressMessage: 'Queued for Carousel Swarm...',
+                    provider: String(cli?.provider || 'ANTIGRAVITY'),
+                    agentAccountId: cli?.id || null,
+                    topicOrPrompt,
+                    format,
+                    slideCount,
+                    useStockPhotos: req.body?.useStockPhotos !== false,
+                    useCutouts: req.body?.useCutouts !== false,
+                    usePanoramic: Boolean(req.body?.usePanoramic),
+                    referenceAssetUrlsJson: refUrls,
+                    expiresAt: new Date(Date.now() + 24 * 3600 * 1000),
+                },
+            });
+        } catch (err) {
+            if (incremented && ent) {
+                await decrementCycleCounterOnFailure(ctx.userId, ent.cycleKey, 'carouselsCount', db);
+            }
+            throw err;
+        }
 
         res.status(202).json({ success: true, session });
     }));

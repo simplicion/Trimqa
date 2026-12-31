@@ -11,6 +11,11 @@ set -euo pipefail
 #   /workspace       = ephemeral per-job directory (wiped immediately after exit)
 #   /home/renderuser = decrypted per-user CLI credential home (ONLY for this userId)
 
+# Deterministic Shorts Caption & Template Editor mode (zero LLM calls)
+if grep -q '"jobType": "caption_editor"' /workspace/REQUEST.json 2>/dev/null; then
+  exec /usr/local/bin/caption-editor-job
+fi
+
 mkdir -p "${OUT_DIR:-/workspace/out}" /tmp/remotion-webpack-cache /workspace/.cache /workspace/.npm
 # Use /workspace/.cache (exec-enabled) instead of noexec /tmp so native CLI prebuilds (e.g. Copilot cli-native.node) load cleanly.
 export XDG_CACHE_HOME="/workspace/.cache"
@@ -24,7 +29,7 @@ elif [ -d /opt/template-remotion/src/lib ]; then
   cp -f /opt/template-remotion/src/lib/threeStage.ts /workspace/project/src/lib/threeStage.ts
   cp -f /opt/template-remotion/src/lib/realStage.ts /workspace/project/src/lib/realStage.ts
   cp -f /opt/template-remotion/src/lib/rapierRig.ts /workspace/project/src/lib/rapierRig.ts
-  for helper in SpeakingCharacter.tsx gsapTimeline.ts motionPrimitives.tsx shortcraftPrimitives.tsx; do
+  for helper in SpeakingCharacter.tsx gsapTimeline.ts motionPrimitives.tsx shortcraftPrimitives.tsx captionTemplates.ts proTemplatesCatalog.ts CaptionOverlay.tsx; do
     if [ -f "/opt/template-remotion/src/lib/${helper}" ]; then
       cp -f "/opt/template-remotion/src/lib/${helper}" "/workspace/project/src/lib/${helper}"
     fi
@@ -62,6 +67,10 @@ if [ -d /workspace/style/references ]; then
   done
 fi
 cd /workspace/project
+if [ -d /opt/caption-fonts ]; then
+  mkdir -p /workspace/project/public
+  [ -e /workspace/project/public/caption-fonts ] || ln -sfn /opt/caption-fonts /workspace/project/public/caption-fonts
+fi
 
 # Balance exposure/beauty, cancel background voice noise (DeepFilterNet3), upscale sub-HD sources,
 # and run multimodal visual + audio analysis into VIDEO_ANALYSIS.md / ASSET_ANALYSIS.md
@@ -210,6 +219,10 @@ fi
 if [ ! -s "${OUT_DIR:-/workspace/out}/final.mp4" ] && [ -f /workspace/project/src/index.ts ]; then
   echo "[run-job] Agent built custom scenes cleanly before final.mp4 completed; executing /usr/local/bin/render-final fallback..."
   cd /workspace/project
+if [ -d /opt/caption-fonts ]; then
+  mkdir -p /workspace/project/public
+  [ -e /workspace/project/public/caption-fonts ] || ln -sfn /opt/caption-fonts /workspace/project/public/caption-fonts
+fi
   /usr/local/bin/render-final src/index.ts Main || true
 fi
 

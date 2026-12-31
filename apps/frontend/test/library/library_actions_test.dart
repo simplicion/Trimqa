@@ -493,8 +493,9 @@ void main() {
     await tester.tap(find.byKey(const Key('library.sheet.editInStudio')));
     await tester.pumpAndSettle();
 
+    expect(find.text('Shorts Caption & Template Editor'), findsOneWidget);
     expect(find.text('AI 2D Studio'), findsOneWidget);
-    expect(find.text('Video Editor'), findsOneWidget);
+    expect(find.text('Video Editor'), findsNothing);
   });
 
   testWidgets('Library renders Required Assets lock icon and full 64-char Carousel folder name', (tester) async {
@@ -634,8 +635,9 @@ void main() {
 
     // Destination sheet opens immediately rather than blocking on compression.
     expect(find.text('Choose Video Editor'), findsOneWidget);
-    expect(find.text('Video Editor'), findsOneWidget);
+    expect(find.text('Shorts Caption & Template Editor'), findsOneWidget);
     expect(find.text('AI 2D Studio'), findsOneWidget);
+    expect(find.text('Video Editor'), findsNothing);
   });
 
   testWidgets('LibraryAssetPickerSheet selects uploading & processing assets immediately and disables failed items', (tester) async {

@@ -3,9 +3,6 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../data/models/content_calendar.dart';
 import '../data/models/trend_report.dart';
-import '../features/director/ai_director_service.dart';
-import '../features/director/local_director_planner.dart';
-import '../features/director/vision_service.dart';
 import 'ai/ai_inference_router.dart';
 import 'ai/local_script_generator.dart';
 import 'network/api_client.dart';
@@ -55,9 +52,6 @@ final socialApiProvider = Provider<SocialApi>((ref) => SocialApi(
 final transcriptionServiceProvider = Provider<AudioTranscriptionService>(
     (ref) => AudioTranscriptionService(ref.watch(apiClientProvider), ref.watch(deviceRegistrationProvider)));
 
-final shotLogServiceProvider = Provider<ShotLogService>(
-    (ref) => ShotLogService(ref.watch(apiClientProvider), ref.watch(deviceRegistrationProvider)));
-
 final aiInferenceRouterProvider = Provider<AiInferenceRouter>(
     (ref) => AiInferenceRouter(ref.watch(apiClientProvider)));
 
@@ -67,9 +61,6 @@ final cloudAiStatusProvider = FutureProvider.autoDispose<CloudAiStatus>((ref) as
 
 final localScriptGeneratorProvider = Provider<LocalScriptGenerator>(
     (ref) => LocalScriptGenerator(ref.watch(aiInferenceRouterProvider)));
-
-final localDirectorPlannerProvider = Provider<LocalDirectorPlanner>(
-    (ref) => LocalDirectorPlanner(ref.watch(aiInferenceRouterProvider)));
 
 /// Stores generated Trend Lab reports returned during the active session.
 final localTrendReportsProvider =
@@ -82,12 +73,6 @@ final localTrendScriptsProvider =
 /// Stores generated Autopilot sprint calendars returned during the active session.
 final localCalendarsProvider =
     StateProvider<Map<String, ContentCalendar>>((ref) => const {});
-
-final aiDirectorServiceProvider = Provider<AiDirectorService>((ref) => AiDirectorService(
-      ref.watch(apiClientProvider),
-      ref.watch(deviceRegistrationProvider),
-      localPlanner: ref.watch(localDirectorPlannerProvider),
-    ));
 
 final deepLinksProvider = Provider<DeepLinkService>((ref) {
   final s = DeepLinkService();

@@ -1,8 +1,8 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:social_studio_mobile/core/native_engine/edit_ir.dart';
-import 'package:social_studio_mobile/features/studio/caption_catalog.dart';
-import 'package:social_studio_mobile/features/studio/caption_template_apply.dart';
-import 'package:social_studio_mobile/features/studio/safe_zone_guide.dart';
+import 'package:social_studio_mobile/features/captions/caption_catalog.dart';
+import 'package:social_studio_mobile/features/captions/caption_template_apply.dart';
+import 'package:social_studio_mobile/features/captions/safe_zone_guide.dart';
 
 /// A CaptionStyleV2 JSON spec like caption-style-v2.ts produces (Anton 52, size range 31..83, one stroke).
 Map<String, dynamic> spec({List<String>? editable}) => {

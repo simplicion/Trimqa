@@ -4,7 +4,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:social_studio_mobile/data/models/brand_voice.dart';
 import 'package:social_studio_mobile/data/models/vault_item.dart';
 import 'package:social_studio_mobile/features/library/vault_provider.dart';
-import 'package:social_studio_mobile/features/studio/teleprompter_setup_sheet.dart';
+import 'package:social_studio_mobile/features/capture/teleprompter_setup_sheet.dart';
 import 'package:social_studio_mobile/features/trend_lab/trend_lab_sheet.dart';
 
 import '../support/app_harness.dart';

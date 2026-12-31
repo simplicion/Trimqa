@@ -183,7 +183,7 @@ JSON SCHEMA PER ITEM:
             rawAiResponse = res.text;
         } catch (err: any) {
             console.error(`[AIContentCalendarService] provider ${providerUsed} failed:`, err?.message);
-            await this.logAiRequest({ provider: providerUsed, endpoint: 'generateContentCalendar', durationMs: Date.now() - startTime, status: 'failed', errorMessage: err?.message, requestedBy: userId, companyId });
+            await this.logAiRequest({ provider: providerUsed, endpoint: 'generateContentCalendar', durationMs: Date.now() - startTime, status: 'failed', errorMessage: err?.message, requestedBy: effectiveUserId, userId: effectiveUserId });
             return { success: false, code: 'AI_PROVIDER_ERROR', statusCode: 502, error: 'The AI provider request failed. Check the API key and try again.', meta: { provider: providerUsed, durationMs: Date.now() - startTime } };
         }
 
@@ -196,7 +196,7 @@ JSON SCHEMA PER ITEM:
             if (!Array.isArray(parsedData) || parsedData.length === 0) throw new Error('response has no array of pieces');
         } catch (parseError: any) {
             console.error('[AIContentCalendarService] Failed to parse AI response:', parseError?.message);
-            await this.logAiRequest({ provider: providerUsed, endpoint: 'generateContentCalendar', durationMs: Date.now() - startTime, status: 'failed', errorMessage: 'Failed to parse JSON response from AI', requestedBy: userId, companyId });
+            await this.logAiRequest({ provider: providerUsed, endpoint: 'generateContentCalendar', durationMs: Date.now() - startTime, status: 'failed', errorMessage: 'Failed to parse JSON response from AI', requestedBy: effectiveUserId, userId: effectiveUserId });
             return { success: false, code: 'AI_INVALID_OUTPUT', statusCode: 502, error: 'AI generated invalid data format. Please try again.' };
         }
 

@@ -1,31 +1,10 @@
-import 'dart:io';
-
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:social_studio_mobile/core/media/asset_cache.dart';
 import 'package:social_studio_mobile/core/native_engine/edit_ir.dart';
-import 'package:social_studio_mobile/core/network/api_client.dart';
-import 'package:social_studio_mobile/core/network/audio_transcription_service.dart';
-import 'package:social_studio_mobile/core/network/device_registration.dart';
-import 'package:social_studio_mobile/core/storage/key_value_store.dart';
-import 'package:social_studio_mobile/core/storage/token_store.dart';
-import 'package:social_studio_mobile/features/director/ai_director_service.dart';
-import 'package:social_studio_mobile/features/studio/caption_catalog.dart';
-import 'package:social_studio_mobile/features/studio/caption_v2_painter.dart';
-import 'package:social_studio_mobile/features/studio/caption_customize_sheet.dart';
-import 'package:social_studio_mobile/features/studio/caption_template_apply.dart';
-import 'package:social_studio_mobile/features/studio/caption_templates_panel.dart';
-import 'package:social_studio_mobile/features/studio/safe_zone_guide.dart';
-import 'package:social_studio_mobile/features/studio/studio_controller.dart';
-
-import 'support/app_harness.dart' show signedInStore;
-import 'support/fake_backend.dart';
-
-const _engines = [
-  MethodChannel('com.workspace180.social_studio_mobile/media_engine'),
-  MethodChannel('com.workspace180.socialmanager/media_engine'),
-];
+import 'package:social_studio_mobile/features/captions/caption_catalog.dart';
+import 'package:social_studio_mobile/features/captions/caption_customize_sheet.dart';
+import 'package:social_studio_mobile/features/captions/caption_template_apply.dart';
+import 'package:social_studio_mobile/features/captions/safe_zone_guide.dart';
 
 /// A template with a full styleV2 spec and a narrow editable list (the stub catalog has empty specs).
 CaptionTemplate _template({List<String> editable = captionEditableFields}) => CaptionTemplate(
@@ -252,103 +231,6 @@ void main() {
       await tester.dragFrom(box.center, Offset(-box.width, -box.height));
       expect(last!.dx, closeTo(r.left + 0.2, 1e-6));
       expect(last!.dy, closeTo(r.top + 0.03, 1e-6));
-    });
-  });
-
-  group('with a studio session', () {
-    setUpAll(() => AssetCache.instance.fetchOverride = (url, kind) async => '${Directory.systemTemp.path}/asset_${url.hashCode}');
-    tearDownAll(() => AssetCache.instance.fetchOverride = null);
-    TestWidgetsFlutterBinding.ensureInitialized();
-    final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
-    late StudioController c;
-    late File source;
-
-    setUp(() async {
-      Future<Object?> handler(MethodCall call) async {
-        if (call.method == 'getVideoInfo') {
-          return {
-            'durationMs': 10000, 'width': 1080, 'height': 1920, 'rotation': 0,
-            'displayWidth': 1080, 'displayHeight': 1920, 'hasVideo': true, 'hasAudio': true, 'frameRate': 30.0,
-          };
-        }
-        if (call.method == 'detectSilences') return <Object>[];
-        throw PlatformException(code: 'ENGINE_UNAVAILABLE', message: 'not in tests');
-      }
-
-      for (final e in _engines) {
-        messenger.setMockMethodCallHandler(e, handler);
-      }
-      source = File('${Directory.systemTemp.path}/cap_editor_${DateTime.now().microsecondsSinceEpoch}.mp4')..writeAsBytesSync([0, 0, 0, 24]);
-      final api = ApiClient(tokens: TokenStore(InMemoryKeyValueStore(signedInStore())), baseUrl: 'https://api.test', adapter: FakeBackend());
-      final device = DeviceRegistration(api, platformOverride: 'android');
-      c = StudioController(director: AiDirectorService(api, device), transcriber: AudioTranscriptionService(api, device));
-      await c.load(source.path);
-      for (var i = 0; i < 200 && (c.transcriptState == TranscriptState.running || c.silences == null); i++) {
-        await Future<void>.delayed(const Duration(milliseconds: 10));
-      }
-      c.apply((ir) => ir.copyWith(captions: _withCaptions().captions));
-    });
-
-    tearDown(() {
-      for (final e in _engines) {
-        messenger.setMockMethodCallHandler(e, null);
-      }
-      c.dispose();
-      if (source.existsSync()) source.deleteSync();
-    });
-
-    testWidgets('gallery: live cards animate the user\'s first 3 s and one tap applies to all captions', (tester) async {
-      tester.view.physicalSize = const Size(420, 900);
-      tester.view.devicePixelRatio = 1;
-      addTearDown(tester.view.reset);
-      await tester.pumpWidget(MaterialApp(
-        theme: ThemeData.dark(useMaterial3: true),
-        home: Scaffold(body: CaptionTemplatesPanel(controller: c, onEdit: (op, {done}) => c.apply(op))),
-      ));
-      await tester.pump();
-      final first = CaptionCatalog.templates.first;
-      expect(find.byKey(ValueKey('caption-template-${first.id}')), findsOneWidget);
-      // The card draws the caption that is on screen at the loop time, from the user's own captions.
-      // v2 templates draw through the export-parity painter (no Text widget); v1 ones through Text.
-      Finder drawn(String word) => find.byWidgetPredicate((w) =>
-          (w is CustomPaint && w.painter is CaptionV2Painter && (w.painter as CaptionV2Painter).caption.text.contains(word)) ||
-          (w is RichText && w.text.toPlainText().contains(word)));
-      await tester.pump(const Duration(milliseconds: 200));
-      expect(drawn('hello'), findsWidgets);
-      expect(drawn('big'), findsNothing, reason: 'only the caption on screen at the loop time is drawn');
-      await tester.pump(const Duration(milliseconds: 1000));
-      expect(drawn('big'), findsWidgets);
-      await tester.tap(find.byKey(ValueKey('caption-template-${first.id}')));
-      await tester.pump();
-      expect(c.ir!.captions.map((x) => x.style['captionTemplate']).toSet(), {first.id});
-      expect(c.ir!.captions.map((x) => x.text).toList(), ['hello there', 'big news', 'see you']);
-      // Reset is offered once a template is chosen.
-      expect(tester.widget<TextButton>(find.byKey(const ValueKey('templates-reset'))).onPressed, isNotNull);
-      await tester.pumpWidget(const SizedBox());
-    });
-
-    testWidgets('CaptionTemplatesPanel: selecting one captionId updates only that caption', (tester) async {
-      tester.view.physicalSize = const Size(420, 1400);
-      tester.view.devicePixelRatio = 1;
-      addTearDown(tester.view.reset);
-      await tester.pumpWidget(MaterialApp(
-        theme: ThemeData.dark(useMaterial3: true),
-        home: Scaffold(
-          body: CaptionTemplatesPanel(
-            controller: c,
-            captionIds: const {'b'},
-            animate: false,
-            onEdit: (op, {done}) => c.apply(op),
-          ),
-        ),
-      ));
-      await tester.pump();
-      final first = CaptionCatalog.templates.first;
-      await tester.tap(find.byKey(ValueKey('caption-template-${first.id}')));
-      await tester.pump();
-      final byId = {for (final x in c.ir!.captions) x.id: x.style['captionTemplate']};
-      expect(byId, {'a': null, 'b': first.id, 'c': null});
-      await tester.pumpWidget(const SizedBox());
     });
   });
 }

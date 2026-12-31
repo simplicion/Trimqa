@@ -15,6 +15,7 @@ import {
 } from '@workspace/social-media';
 import { prisma } from '@workspace/db';
 import { resolveHttpProjectScope, sendRouteError } from '../route-errors';
+import { assertConnectedPlatformAllowed } from '../../../../middleware/plan-feature-guard';
 
 const router = Router();
 
@@ -47,6 +48,7 @@ router.get('/', async (req: Request, res: Response) => {
 router.get('/oauth/:platform/authorize', async (req: Request, res: Response) => {
     try {
         const user = (req as any).user;
+        await assertConnectedPlatformAllowed(req, String(req.params.platform));
         const result = await SocialOAuthService.start({
             platform: String(req.params.platform),
             userId: user?.id,
@@ -74,6 +76,10 @@ router.get('/oauth/selections/:id', async (req: Request, res: Response) => {
 router.post('/oauth/selections/:id', async (req: Request, res: Response) => {
     try {
         const user = (req as any).user;
+        const selectionPreview = await SocialOAuthService.getSelection(String(req.params.id), user?.id).catch(() => null);
+        if (selectionPreview?.platform) {
+            await assertConnectedPlatformAllowed(req, String(selectionPreview.platform));
+        }
         const ids = Array.isArray(req.body?.candidateIds) ? req.body.candidateIds.map(String) : [];
         const accounts = await SocialOAuthService.completeSelection(String(req.params.id), user?.id, ids);
         res.status(201).json({ success: true, accounts: accounts.map(publicAccount) });
@@ -86,7 +92,10 @@ router.post('/oauth/selections/:id', async (req: Request, res: Response) => {
 router.post('/connect', async (req: Request, res: Response) => {
     try {
         const userId = (req as any).user?.id;
-        const { projectId } = req.body || {};
+        const { projectId, platform } = req.body || {};
+        if (platform) {
+            await assertConnectedPlatformAllowed(req, String(platform));
+        }
         if (projectId && !(await (prisma as any).project.findFirst({ where: { id: String(projectId), userId }, select: { id: true } }))) {
             return res.status(404).json({ success: false, error: 'Project not found' });
         }

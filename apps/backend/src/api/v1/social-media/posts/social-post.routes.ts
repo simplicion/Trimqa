@@ -3,6 +3,7 @@ import { SocialPostService, PublishDispatcher, getPublishProgress } from '@works
 import { resolveHttpProjectScope, sendRouteError, userOfRequest } from '../route-errors';
 import { deliverableMultipart, attachFinalVideo } from './deliverable-upload';
 import { requireNativeDevice } from '../../desktop/desktop-device';
+import { assertRequestPlanFeature, getRequestEntitlements, incrementCycleCounter } from '../../../../middleware/plan-feature-guard';
 
 const router = Router();
 
@@ -52,6 +53,19 @@ router.get('/:id', async (req: Request, res: Response) => {
 router.post('/', async (req: Request, res: Response) => {
     try {
         const user = (req as any).user;
+        const body = req.body || {};
+        if (body.status === 'scheduled' || Boolean(body.scheduledFor) || body.autoPublish === true) {
+            await assertRequestPlanFeature(req, 'auto_post');
+        }
+        const ent = await getRequestEntitlements(req);
+        if (ent && user?.id) {
+            const mType = String(body.mediaType || (Array.isArray(body.mediaUrls) && body.mediaUrls.length > 1 ? 'carousel' : '')).toLowerCase();
+            if (mType === 'carousel' && ent.maxCarouselsPerMonth != null) {
+                await incrementCycleCounter(String(user.id), ent.cycleKey, ent.planId, 'carouselsCount', ent.maxCarouselsPerMonth);
+            } else if ((mType === 'text' || mType === 'article' || (!mType && (!Array.isArray(body.mediaUrls) || body.mediaUrls.length === 0))) && ent.maxTextPostsPerMonth != null) {
+                await incrementCycleCounter(String(user.id), ent.cycleKey, ent.planId, 'textPostsCount', ent.maxTextPostsPerMonth);
+            }
+        }
         const post = await SocialPostService.createPost(req.body, user?.id);
         res.status(201).json({ success: true, post });
     } catch (error: any) {
@@ -63,6 +77,19 @@ router.post('/', async (req: Request, res: Response) => {
 router.put('/:id', async (req: Request, res: Response) => {
     try {
         const user = (req as any).user;
+        const body = req.body || {};
+        if (body.status === 'scheduled' || Boolean(body.scheduledFor) || body.autoPublish === true) {
+            await assertRequestPlanFeature(req, 'auto_post');
+        }
+        const ent = await getRequestEntitlements(req);
+        if (ent && user?.id) {
+            const mType = String(body.mediaType || (Array.isArray(body.mediaUrls) && body.mediaUrls.length > 1 ? 'carousel' : '')).toLowerCase();
+            if (mType === 'carousel' && ent.maxCarouselsPerMonth != null) {
+                await incrementCycleCounter(String(user.id), ent.cycleKey, ent.planId, 'carouselsCount', ent.maxCarouselsPerMonth);
+            } else if ((mType === 'text' || mType === 'article' || (!mType && (!Array.isArray(body.mediaUrls) || body.mediaUrls.length === 0))) && ent.maxTextPostsPerMonth != null) {
+                await incrementCycleCounter(String(user.id), ent.cycleKey, ent.planId, 'textPostsCount', ent.maxTextPostsPerMonth);
+            }
+        }
         const post = await SocialPostService.updatePost(String(req.params.id), req.body, user?.id);
         res.json({ success: true, post });
     } catch (error: any) {
@@ -179,6 +206,7 @@ router.get('/:id/publish-progress', async (req: Request, res: Response) => {
 // Publish now: every unpublished variant; per-platform status, honest partial failure, never re-posts a published variant.
 router.post('/:id/publish', async (req: Request, res: Response) => {
     try {
+        await assertRequestPlanFeature(req, 'auto_post');
         const user = (req as any).user;
         const modeRaw = req.body?.youtubeCarouselMode;
         const youtubeCarouselMode = modeRaw === 'short' ? 'short' : modeRaw === 'community' ? 'community' : undefined;
@@ -196,6 +224,7 @@ router.post('/:id/publish', async (req: Request, res: Response) => {
 // Retry single failed platform variant (idempotent: an already published variant is not re-sent)
 router.post('/:id/retry-variant', async (req: Request, res: Response) => {
     try {
+        await assertRequestPlanFeature(req, 'auto_post');
         const { platform } = req.body || {};
         if (!platform) return res.status(400).json({ success: false, error: 'platform is required' });
         const user = (req as any).user;
@@ -221,6 +250,7 @@ router.get('/:id/publish-attempts', async (req: Request, res: Response) => {
 // Repurpose post
 router.post('/:id/repurpose', async (req: Request, res: Response) => {
     try {
+        await assertRequestPlanFeature(req, 'trend_draft_from_idea');
         const result = await SocialPostService.repurposePost(String(req.params.id), req.body);
         res.status(201).json({ success: true, post: result });
     } catch (error: any) {

@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:url_launcher/url_launcher.dart';
 
+import '../../core/billing/plan_access_guard.dart';
 import '../../core/config/app_config.dart';
 import '../../core/providers.dart';
 import '../../core/state/optimistic_ui.dart';
@@ -70,11 +71,37 @@ class _AccountsTabState extends ConsumerState<AccountsTab> {
   }
 
   Future<void> _connect(SocialPlatform platform) async {
+    final activePlatforms = (ref.read(projectAccountsProvider(widget.project.id)).valueOrNull ?? const <SocialAccount>[])
+        .where((a) => a.isActive)
+        .map((a) => a.platform)
+        .toSet();
+    if (!hasPlanFeature(ref, 'multi_platform') &&
+        activePlatforms.isNotEmpty &&
+        !activePlatforms.contains(platform)) {
+      await guardPlanFeature(
+        context,
+        ref,
+        featureKey: 'multi_platform',
+        title: '1 Platform Connected on Starter',
+        message:
+            'Starter & Free Trial support 1 connected social platform. Upgrade to Creator (₹1,000/mo) or Pro (₹1,500/mo) to connect multiple platforms.',
+      );
+      return;
+    }
     await ref.read(inFlightActionsProvider.notifier).runExclusive(
       'account:connect:${platform.id}',
       () async {
-        final uri = await guarded(context, () => ref.read(socialApiProvider).startAccountOAuth(platform, projectId: widget.project.id));
-        if (uri == null || !mounted) return;
+        Uri? uri;
+        try {
+          uri = await ref.read(socialApiProvider).startAccountOAuth(platform, projectId: widget.project.id);
+        } catch (e) {
+          if (mounted) {
+            final handled = await handlePlanLockError(context, ref, e);
+            if (!handled && mounted) showError(context, errorText(e));
+          }
+          return;
+        }
+        if (!mounted) return;
         if (uri.scheme == AppConfig.deepLinkScheme) {
           ref.read(deepLinksProvider).routeFor(uri);
           return;

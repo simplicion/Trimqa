@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
+import '../../core/billing/plan_access_guard.dart';
 import '../../core/providers.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/widgets/common.dart';
@@ -150,14 +151,37 @@ Future<void> showProjectSwitcherSheet(BuildContext context, WidgetRef ref) {
             Builder(
               builder: (_) {
                 final count = projects.valueOrNull?.length ?? 0;
-                final needsExtra = count >= kMaxProjectsPerUser;
+                final billing = watchCreatorBilling(ref);
+                final includedLimit = billing?.effectiveIncludedProjects ?? 1;
+                final canAddExtra = hasPlanFeature(ref, 'extra_projects');
+                final atLimit = count >= includedLimit;
+                final label = !atLimit
+                    ? 'New project'
+                    : (canAddExtra
+                        ? 'Add Extra Project (₹$kExtraProjectPriceInr/mo)'
+                        : 'Upgrade to Pro for 2 Projects');
                 return ListTile(
                   leading: Icon(
-                    Icons.add_circle_outline_rounded,
+                    atLimit && !canAddExtra
+                        ? Icons.lock_outline_rounded
+                        : Icons.add_circle_outline_rounded,
                     color: AppTheme.primary,
                   ),
-                  title: Text(needsExtra ? 'Add Extra Project (₹$kExtraProjectPriceInr/mo)' : 'New project'),
-                  onTap: () {
+                  title: Text(label),
+                  onTap: () async {
+                    if (atLimit && !canAddExtra) {
+                      Navigator.pop(ctx);
+                      await guardPlanFeature(
+                        context,
+                        ref,
+                        featureKey: 'extra_projects',
+                        title: '1 Project Included on Starter',
+                        message:
+                            'Starter includes 1 project. Upgrade to Pro (₹1,500/mo) for 2 isolated projects + 80 AI videos/mo.',
+                        recommendedPlanId: 'pro_1500',
+                      );
+                      return;
+                    }
                     Navigator.pop(ctx);
                     ProjectCreationSheetFlow.show(context, ref);
                   },

@@ -129,11 +129,13 @@ class VideoAgentApi {
     String? model,
     String? accountId,
     String? email,
+    bool verify = true,
   }) async {
     final json = await _client.post(
       '$_base/accounts/${provider.apiValue}/api-key',
       body: {
         'apiKey': apiKey.trim(),
+        'verify': verify,
         if (projectId != null && projectId.isNotEmpty) 'projectId': projectId,
         if (accountLabel != null && accountLabel.trim().isNotEmpty) 'accountLabel': accountLabel.trim(),
         if (gatewayId != null && gatewayId.isNotEmpty) 'gatewayId': gatewayId,

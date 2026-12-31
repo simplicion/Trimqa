@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:image_picker/image_picker.dart';
 
+import '../../core/billing/plan_access_guard.dart';
 import '../../core/media/social_media_image_prep.dart';
 import '../../core/providers.dart';
 import '../../core/theme/app_theme.dart';
@@ -426,6 +427,15 @@ class _ComposerFormState extends ConsumerState<_ComposerForm> {
   }
 
   Future<DateTime?> _pickScheduleOnSheet(StateSetter sheetSetState) async {
+    final ok = await guardPlanFeature(
+      context,
+      ref,
+      featureKey: 'auto_post',
+      title: 'Direct Auto-Posting & Scheduling Locked',
+      message:
+          'Direct scheduling and auto-publishing unlock on Creator (₹1,000/mo) and Pro (₹1,500/mo). You can still save drafts and share manually.',
+    );
+    if (!ok || !mounted) return null;
     final now = DateTime.now();
     final initial = _scheduledFor ?? now.add(const Duration(days: 1));
     final d = await showDatePicker(
@@ -812,6 +822,18 @@ class _ComposerFormState extends ConsumerState<_ComposerForm> {
     if (_platforms.isEmpty) {
       showError(context, 'Please select at least one social channel to publish to.');
       return;
+    }
+
+    if (_scheduledFor != null) {
+      final ok = await guardPlanFeature(
+        context,
+        ref,
+        featureKey: 'auto_post',
+        title: 'Direct Auto-Posting & Scheduling Locked',
+        message:
+            'Direct scheduling and auto-publishing unlock on Creator (₹1,000/mo) and Pro (₹1,500/mo). Clear the schedule to save as a draft instead.',
+      );
+      if (!ok || !mounted) return;
     }
 
     setState(() => _saving = true);

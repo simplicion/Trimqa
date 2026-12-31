@@ -48,7 +48,120 @@ class ProjectBillingInfo {
   }
 }
 
-/// Billing and entitlement status for 180 Social Studio Creator plan.
+/// Monthly feature & quota entitlements returned inside `/billing/status` (`entitlements`).
+class PlanEntitlements {
+  const PlanEntitlements({
+    required this.planId,
+    required this.planName,
+    this.priceInr = 0,
+    this.cycleKey,
+    this.includedProjects = 1,
+    this.activeExtraProjectsCount = 0,
+    this.maxVideosPerMonth = 35,
+    this.videosRemaining = 35,
+    this.videosCreatedCount = 0,
+    this.carouselsCount = 0,
+    this.textPostsCount = 0,
+    this.calendarsCreated = 0,
+    this.maxVideoDurationSec = 90,
+    this.maxRevisionsPerVideo = 1,
+    this.maxConnectedPlatforms = 1,
+    this.maxCalendarsPerMonth = 1,
+    this.maxCarouselsPerMonth = 35,
+    this.maxTextPostsPerMonth = 35,
+    this.allowDeleteCreatedVideos = false,
+    this.allowedFeatures = const {},
+    this.lockedFeatures = const {},
+  });
+
+  final String planId; // 'trial' | 'starter_500' | 'creator_1000' | 'pro_1500'
+  final String planName;
+  final int priceInr;
+  final String? cycleKey;
+  final int includedProjects;
+  final int activeExtraProjectsCount;
+  final int maxVideosPerMonth;
+  final int videosRemaining;
+  final int videosCreatedCount;
+  final int carouselsCount;
+  final int textPostsCount;
+  final int calendarsCreated;
+  final int maxVideoDurationSec;
+  final int maxRevisionsPerVideo;
+  final int? maxConnectedPlatforms;
+  final int? maxCalendarsPerMonth;
+  final int? maxCarouselsPerMonth;
+  final int? maxTextPostsPerMonth;
+  final bool allowDeleteCreatedVideos;
+  final Set<String> allowedFeatures;
+  final Set<String> lockedFeatures;
+
+  bool hasFeature(String featureKey) {
+    if (allowedFeatures.isNotEmpty) return allowedFeatures.contains(featureKey);
+    if (lockedFeatures.isNotEmpty) return !lockedFeatures.contains(featureKey);
+    return planId == 'creator_1000' || planId == 'pro_1500';
+  }
+
+  Json toJson() => {
+        'planId': planId,
+        'planName': planName,
+        'priceInr': priceInr,
+        if (cycleKey != null) 'cycleKey': cycleKey,
+        'includedProjects': includedProjects,
+        'activeExtraProjectsCount': activeExtraProjectsCount,
+        'maxVideosPerMonth': maxVideosPerMonth,
+        'videosRemaining': videosRemaining,
+        'maxVideoDurationSec': maxVideoDurationSec,
+        'maxRevisionsPerVideo': maxRevisionsPerVideo,
+        if (maxConnectedPlatforms != null) 'maxConnectedPlatforms': maxConnectedPlatforms,
+        if (maxCalendarsPerMonth != null) 'maxCalendarsPerMonth': maxCalendarsPerMonth,
+        if (maxCarouselsPerMonth != null) 'maxCarouselsPerMonth': maxCarouselsPerMonth,
+        if (maxTextPostsPerMonth != null) 'maxTextPostsPerMonth': maxTextPostsPerMonth,
+        'allowDeleteCreatedVideos': allowDeleteCreatedVideos,
+        'allowedFeatures': allowedFeatures.toList(),
+        'lockedFeatures': lockedFeatures.toList(),
+        'usage': {
+          'videosCreatedCount': videosCreatedCount,
+          'carouselsCount': carouselsCount,
+          'textPostsCount': textPostsCount,
+          'calendarsCreated': calendarsCreated,
+        },
+      };
+
+  factory PlanEntitlements.fromJson(Json j) {
+    final usage = jMap(j['usage']);
+    final allowed = jStrList(j['allowedFeatures']).toSet();
+    final locked = jStrList(j['lockedFeatures']).toSet();
+    final rawMaxDur = jInt(j['maxVideoDurationSec']);
+    final maxVideos = jInt(j['maxVideosPerMonth']) ?? 35;
+    final usedVideos = jInt(usage['videosCreatedCount']) ?? 0;
+    return PlanEntitlements(
+      planId: jStrOr(j['planId'], 'starter_500'),
+      planName: jStrOr(j['planName'], 'Starter'),
+      priceInr: jInt(j['priceInr']) ?? 0,
+      cycleKey: jStr(j['cycleKey']),
+      includedProjects: jInt(j['includedProjects']) ?? 1,
+      activeExtraProjectsCount: jInt(j['activeExtraProjectsCount']) ?? 0,
+      maxVideosPerMonth: maxVideos,
+      videosRemaining: jInt(j['videosRemaining']) ?? (maxVideos - usedVideos).clamp(0, maxVideos),
+      videosCreatedCount: usedVideos,
+      carouselsCount: jInt(usage['carouselsCount']) ?? 0,
+      textPostsCount: jInt(usage['textPostsCount']) ?? 0,
+      calendarsCreated: jInt(usage['calendarsCreated']) ?? 0,
+      maxVideoDurationSec: rawMaxDur ?? 90,
+      maxRevisionsPerVideo: jInt(j['maxRevisionsPerVideo']) ?? 1,
+      maxConnectedPlatforms: j['maxConnectedPlatforms'] == null ? null : jInt(j['maxConnectedPlatforms']),
+      maxCalendarsPerMonth: j['maxCalendarsPerMonth'] == null ? null : jInt(j['maxCalendarsPerMonth']),
+      maxCarouselsPerMonth: j['maxCarouselsPerMonth'] == null ? null : jInt(j['maxCarouselsPerMonth']),
+      maxTextPostsPerMonth: j['maxTextPostsPerMonth'] == null ? null : jInt(j['maxTextPostsPerMonth']),
+      allowDeleteCreatedVideos: jBool(j['allowDeleteCreatedVideos'], false),
+      allowedFeatures: allowed,
+      lockedFeatures: locked,
+    );
+  }
+}
+
+/// Billing and entitlement status for Trimqa Creator plans.
 class CreatorBillingStatus {
   const CreatorBillingStatus({
     required this.canAccess,
@@ -64,10 +177,12 @@ class CreatorBillingStatus {
     required this.passDaysRemaining,
     this.hoursRemaining = 0,
     this.subscriptionEndDate,
+    this.planId,
     this.planName,
     this.dailyRate = 54.0,
-    this.monthlyRate = 1499.0,
-    this.baseIncludedProjects = 2,
+    this.monthlyRate = 500.0,
+    this.entitlements,
+    this.baseIncludedProjects = 1,
     this.extraProjectPriceInr = 650,
     this.unclaimedExtraSlotsCount = 0,
     this.pausedExtraProjectsCount = 0,
@@ -94,9 +209,11 @@ class CreatorBillingStatus {
   final int passDaysRemaining;
   final int hoursRemaining;
   final DateTime? subscriptionEndDate;
+  final String? planId;
   final String? planName;
   final double dailyRate;
   final double monthlyRate;
+  final PlanEntitlements? entitlements;
   final int baseIncludedProjects;
   final int extraProjectPriceInr;
   final int unclaimedExtraSlotsCount;
@@ -111,6 +228,12 @@ class CreatorBillingStatus {
   final String? message;
 
   bool get hasActivePlan => hasActiveSubscription || hasActivePass;
+  String get effectivePlanId => entitlements?.planId ?? planId ?? (isTrial ? 'trial' : 'starter_500');
+  int get effectiveIncludedProjects => entitlements?.includedProjects ?? baseIncludedProjects;
+  int get effectiveMaxDurationSec => entitlements?.maxVideoDurationSec ?? ((effectivePlanId == 'creator_1000' || effectivePlanId == 'pro_1500') ? 180 : 90);
+  int get effectiveMaxRevisions => entitlements?.maxRevisionsPerVideo ?? ((effectivePlanId == 'creator_1000' || effectivePlanId == 'pro_1500') ? 3 : 1);
+  bool get allowDeleteCreatedVideos => entitlements?.allowDeleteCreatedVideos ?? false;
+  bool hasFeature(String featureKey) => entitlements?.hasFeature(featureKey) ?? (effectivePlanId == 'creator_1000' || effectivePlanId == 'pro_1500');
 
   /// Current instant adjusted for any clock skew observed when parsing `serverNow`.
   DateTime get effectiveNow {
@@ -201,9 +324,11 @@ class CreatorBillingStatus {
         'passDaysRemaining': passDaysRemaining,
         'hoursRemaining': hoursRemaining,
         if (subscriptionEndDate != null) 'subscriptionEndDate': subscriptionEndDate!.toUtc().toIso8601String(),
+        if (planId != null) 'planId': planId,
         if (planName != null) 'planName': planName,
         'dailyRate': dailyRate,
         'monthlyRate': monthlyRate,
+        if (entitlements != null) 'entitlements': entitlements!.toJson(),
         'baseIncludedProjects': baseIncludedProjects,
         'extraProjectPriceInr': extraProjectPriceInr,
         'unclaimedExtraSlotsCount': unclaimedExtraSlotsCount,
@@ -233,10 +358,12 @@ class CreatorBillingStatus {
       passDaysRemaining: jInt(j['passDaysRemaining']) ?? 0,
       hoursRemaining: jInt(j['hoursRemaining']) ?? 0,
       subscriptionEndDate: jDate(j['subscriptionEndDate']),
+      planId: jStr(j['planId']),
       planName: jStr(j['planName']),
       dailyRate: (j['dailyRate'] as num?)?.toDouble() ?? 54.0,
-      monthlyRate: (j['monthlyRate'] as num?)?.toDouble() ?? 1499.0,
-      baseIncludedProjects: jInt(j['baseIncludedProjects']) ?? 2,
+      monthlyRate: (j['monthlyRate'] as num?)?.toDouble() ?? 500.0,
+      entitlements: j['entitlements'] is Map ? PlanEntitlements.fromJson(jMap(j['entitlements'])) : null,
+      baseIncludedProjects: jInt(j['baseIncludedProjects']) ?? 1,
       extraProjectPriceInr: jInt(j['extraProjectPriceInr']) ?? 650,
       unclaimedExtraSlotsCount: jInt(j['unclaimedExtraSlotsCount']) ?? 0,
       pausedExtraProjectsCount: jInt(j['pausedExtraProjectsCount']) ?? 0,
@@ -259,8 +386,10 @@ class CreatorBillingStatus {
     hasActiveSubscription: false,
     hasActivePass: false,
     passDaysRemaining: 0,
+    planId: 'trial',
     dailyRate: 54.0,
-    monthlyRate: 1499.0,
+    monthlyRate: 500.0,
+    baseIncludedProjects: 1,
   );
 }
 
@@ -273,6 +402,7 @@ class CreatorCheckoutResult {
     this.sessionId,
     this.currency = 'INR',
     this.title = '',
+    this.planId,
     this.type = 'monthly',
     this.days = 30,
     this.checkoutKind = 'base',
@@ -285,6 +415,7 @@ class CreatorCheckoutResult {
   final String? sessionId;
   final String currency;
   final String title;
+  final String? planId;
   final String type;
   final int days;
   final String checkoutKind;
@@ -293,11 +424,12 @@ class CreatorCheckoutResult {
   factory CreatorCheckoutResult.fromJson(Json j) {
     return CreatorCheckoutResult(
       checkoutUrl: jStrOr(j['checkoutUrl'], ''),
-      amount: (j['amount'] as num?)?.toDouble() ?? 1499.0,
+      amount: (j['amount'] as num?)?.toDouble() ?? 500.0,
       orderId: jStr(j['orderId']),
       sessionId: jStr(j['sessionId']) ?? jStr(j['session_id']),
       currency: jStrOr(j['currency'], 'INR'),
       title: jStrOr(j['title'], ''),
+      planId: jStr(j['planId']),
       type: jStrOr(j['type'], 'monthly'),
       days: jInt(j['days']) ?? 30,
       checkoutKind: jStrOr(j['checkoutKind'], 'base'),

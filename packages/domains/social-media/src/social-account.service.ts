@@ -1,6 +1,6 @@
-import { prisma, requestContext } from '@workspace/db';
+import { prisma, requestContext, withAtomicUserTransaction } from '@workspace/db';
 import { SocialTokenVault } from './publishing/token-vault';
-import { assertAndRecordTrialChannelClaim, assertProjectActiveForBilling } from './project-billing-entitlement';
+import { assertAndRecordTrialChannelClaim, assertProjectActiveForBilling, assertUserPlatformAllowed } from './project-billing-entitlement';
 import { normalizePlatform } from './publishing/config';
 import { SocialDomainError, assertOwnedProjectId, notFound } from './tenant-scope';
 import { getDb } from './publishing/http';
@@ -127,10 +127,13 @@ export class SocialAccountService {
             accessToken: null,
             refreshToken: null,
         };
-        const account = await (prisma as any).socialAccount.upsert({
-            where: { userId_platform_platformAccountId: { userId, platform, platformAccountId: data.platformAccountId } },
-            update: fields,
-            create: { userId, platform, platformAccountId: data.platformAccountId, ...fields },
+        const account = await withAtomicUserTransaction(prisma, `social_acc:${userId}`, async (txDb) => {
+            await assertUserPlatformAllowed(txDb, userId, platform);
+            return (txDb as any).socialAccount.upsert({
+                where: { userId_platform_platformAccountId: { userId, platform, platformAccountId: data.platformAccountId } },
+                update: fields,
+                create: { userId, platform, platformAccountId: data.platformAccountId, ...fields },
+            });
         });
         await SocialTokenVault.saveTokens(account.id, userId, {
             accessToken: data.accessToken,

@@ -1,6 +1,6 @@
 {
-  "generatedAt": "2026-12-31T10:15:07.937Z",
-  "totalSkills": 55,
+  "generatedAt": "2026-12-31T21:19:55.043Z",
+  "totalSkills": 57,
   "baseSkills": [
     "base-deterministic-frames",
     "base-beat-sheet",
@@ -234,6 +234,27 @@
       "guardrail": "Prefer enhancedPath from MANIFEST.json. Respect enhanceMedia=false when user disables auto-enhance.",
       "recommendedSkills": [
         "media-upscale-voice-beauty"
+      ]
+    },
+    {
+      "id": "cut_retakes",
+      "name": "Filler Word & Stutter Retake Remover",
+      "commandOrPackage": "/usr/local/bin/cut-retakes",
+      "whenToUse": "Remove spoken hesitation fillers ('um', 'uh', 'erm') and duplicate false-start retakes using Whisper word timestamps.",
+      "guardrail": "Always preserve 180ms speech boundaries so words are never clipped mid-syllable.",
+      "recommendedSkills": [
+        "reel-silence-trim"
+      ]
+    },
+    {
+      "id": "ffmpeg_visual_fx",
+      "name": "FFmpeg & Remotion Visual FX, Beat Zoom & Censor Recipes",
+      "commandOrPackage": "./lib/HyperFrameCards.tsx (BeatZoomEffect + 6 SVG cards) + /opt/video-skills/ffmpeg-visual-fx.md",
+      "whenToUse": "Film grain, vignette, VHS/chromatic glitch, handheld camera shake, speed ramps, privacy blur masks, and vocal-beat punch zooms.",
+      "guardrail": "Keep BeatZoomEffect tied to useCurrentFrame() and apply censor masks cleanly with boxblur coordinates inside bounds.",
+      "recommendedSkills": [
+        "ffmpeg-visual-fx",
+        "hyperframes-callout-cards"
       ]
     }
   ]

@@ -26,7 +26,18 @@ export function sendRouteError(res: Response, error: any, scope: string) {
     }
     const status = Number(error?.statusCode);
     if (error?.code && Number.isInteger(status) && status >= 400 && status < 600 && status !== 500) {
-        return res.status(status).json({ success: false, code: error.code, error: redactSensitiveMessage(error.message), ...(error.details ? { details: error.details } : {}) });
+        return res.status(status).json({
+            success: false,
+            code: error.code,
+            error: redactSensitiveMessage(error.message),
+            message: redactSensitiveMessage(error.message),
+            ...(error.feature ? { feature: error.feature } : {}),
+            ...(error.currentPlanId ? { currentPlanId: error.currentPlanId } : {}),
+            ...(error.requiredPlanId ? { requiredPlanId: error.requiredPlanId } : {}),
+            ...(error.requiredPriceInr !== undefined ? { requiredPriceInr: error.requiredPriceInr } : {}),
+            ...(error.name === 'PlanFeatureLockedError' || String(error.code).startsWith('PLAN_') ? { upgradeRequired: true } : {}),
+            ...(error.details ? { details: error.details } : {}),
+        });
     }
     // Logged in full here; the client gets no internals (a Prisma message carries the query and the database host).
     console.error(`[social-media:${scope}] unexpected error`, error);

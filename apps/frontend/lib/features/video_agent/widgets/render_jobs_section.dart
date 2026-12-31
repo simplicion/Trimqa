@@ -6,6 +6,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../core/theme/app_theme.dart';
 import '../models/video_agent_models.dart';
 import '../providers/video_agent_providers.dart';
+import 'cli_agents_sheet.dart';
 import 'render_job_status_card.dart';
 import 'render_search_filter_bar.dart';
 import 'revise_video_sheet.dart';
@@ -24,6 +25,8 @@ class RenderJobsSection extends ConsumerStatefulWidget {
 class _RenderJobsSectionState extends ConsumerState<RenderJobsSection> {
   Timer? _pollTimer;
   final Set<String> _dismissedFailedIds = <String>{};
+  final Set<String> _seenActiveJobIds = <String>{};
+  final Set<String> _promptedQuotaJobIds = <String>{};
   final TextEditingController _searchCtl = TextEditingController();
   String _searchQuery = '';
   RenderDateFilter _dateFilter = const RenderDateFilter();
@@ -36,7 +39,22 @@ class _RenderJobsSectionState extends ConsumerState<RenderJobsSection> {
   }
 
   void _syncPolling(List<VideoRenderJob> jobs) {
-    final hasActive = jobs.any((j) => j.isActive);
+    final activeIds = jobs.where((j) => j.isActive).map((j) => j.id).toSet();
+    _seenActiveJobIds.addAll(activeIds);
+
+    final newlyQuotaFailed = jobs.where((j) =>
+        j.isFailed &&
+        j.isQuotaExhausted &&
+        _seenActiveJobIds.contains(j.id) &&
+        !_promptedQuotaJobIds.contains(j.id)).toList();
+    if (newlyQuotaFailed.isNotEmpty) {
+      final failed = newlyQuotaFailed.first;
+      _promptedQuotaJobIds.add(failed.id);
+      _seenActiveJobIds.remove(failed.id);
+      unawaited(CliAgentsManagerSheet.showManager(context, projectId: failed.projectId));
+    }
+
+    final hasActive = activeIds.isNotEmpty;
     if (hasActive && _pollTimer == null) {
       _pollTimer = Timer.periodic(const Duration(seconds: 4), (_) {
         if (!mounted) return;
@@ -78,6 +96,8 @@ class _RenderJobsSectionState extends ConsumerState<RenderJobsSection> {
     final asyncJobs = ref.watch(optimisticVideoRenderJobsProvider);
     final rawJobs = asyncJobs.valueOrNull ?? const <VideoRenderJob>[];
     final jobs = _deduplicateFamilies(rawJobs);
+    final accountsSnap = ref.watch(videoAgentAccountsProvider).valueOrNull;
+    final onlyFreeExhausted = accountsSnap?.areOnlyFreeModelsExhausted == true;
 
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) _syncPolling(jobs);
@@ -113,6 +133,44 @@ class _RenderJobsSectionState extends ConsumerState<RenderJobsSection> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
+        if (onlyFreeExhausted) ...[
+          Container(
+            key: const Key('studio.freeQuotaExhaustedBanner'),
+            margin: const EdgeInsets.only(bottom: 10),
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+            decoration: BoxDecoration(
+              color: AppTheme.warning.withValues(alpha: 0.12),
+              borderRadius: BorderRadius.circular(12),
+              border: Border.all(color: AppTheme.warning.withValues(alpha: 0.5)),
+            ),
+            child: Row(
+              children: [
+                Icon(Icons.warning_amber_rounded, size: 18, color: AppTheme.warning),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    'Free AI model credits are exhausted. Add your own AI account to continue.',
+                    style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: AppTheme.warning),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                OutlinedButton(
+                  onPressed: () => CliAgentsManagerSheet.showManager(
+                    context,
+                    projectId: ref.read(activeVideoAgentProjectIdProvider),
+                  ),
+                  style: OutlinedButton.styleFrom(
+                    foregroundColor: AppTheme.warning,
+                    side: BorderSide(color: AppTheme.warning),
+                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                    minimumSize: const Size(0, 32),
+                  ),
+                  child: const Text('Add AI', style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700)),
+                ),
+              ],
+            ),
+          ),
+        ],
         RenderSearchFilterBar(
           searchKey: const Key('studio.rendersSearchInput'),
           filterKey: const Key('studio.rendersDateFilterBtn'),

@@ -7,7 +7,6 @@ import 'package:social_studio_mobile/features/auth/auth_provider.dart';
 import 'package:social_studio_mobile/features/auth/auth_repository.dart';
 import 'package:social_studio_mobile/features/common/feature_lock_view.dart';
 import 'package:social_studio_mobile/features/dashboard/studio_dashboard_screen.dart';
-import 'package:social_studio_mobile/features/director/ai_director_service.dart';
 import 'package:social_studio_mobile/features/projects/create_project_screen.dart';
 import 'package:social_studio_mobile/features/projects/projects_list_screen.dart';
 
@@ -19,22 +18,20 @@ import '../support/fixtures.dart';
 Map<String, dynamic> appDisabled(String app) =>
     {'error': 'App Disabled', 'message': 'The $app application is currently disabled for your workspace.', 'code': 'APP_DISABLED'};
 
-final _media = MediaAnalysis(durationMs: 10000, width: 1080, height: 1920);
-
-Future<ApiException> _directorError(WidgetTester tester, AppHarness h) async {
+Future<ApiException> _mediaGuardError(WidgetTester tester, AppHarness h) async {
   try {
-    await drive(tester, h.container.read(aiDirectorServiceProvider).direct(prompt: 'cut the pauses', history: const [], media: _media));
+    await drive(tester, h.container.read(apiClientProvider).get('/api/v1/media-editor/stock/unified', query: {'query': 'beach'}));
   } on ApiException catch (e) {
     return e;
   }
-  fail('the director call should have thrown');
+  fail('the media-editor call should have thrown');
 }
 
 void main() {
   appTest('APP_DISABLED from a media-editor route is thrown to the caller and does not lock the app', (tester) async {
-    final b = seededBackend()..json('POST', '/api/v1/media-editor/ai-direct', appDisabled('video-editor'), status: 403);
+    final b = seededBackend()..json('GET', '/api/v1/media-editor/stock/unified', appDisabled('video-editor'), status: 403);
     final h = await pumpApp(tester, b);
-    final e = await _directorError(tester, h);
+    final e = await _mediaGuardError(tester, h);
     await settle(tester);
     expect(e.kind, ApiErrorKind.appDisabled);
     expect(e.message, contains('video-editor'));
@@ -57,11 +54,11 @@ void main() {
 
   appTest('subscription-expired on a media-editor route still locks the app', (tester) async {
     final b = seededBackend()
-      ..json('POST', '/api/v1/media-editor/ai-direct',
+      ..json('GET', '/api/v1/media-editor/stock/unified',
           {'subscriptionExpired': true, 'status': 'expired', 'message': 'Your subscription has expired. Please upgrade to continue.'},
           status: 403);
     final h = await pumpApp(tester, b);
-    final e = await _directorError(tester, h);
+    final e = await _mediaGuardError(tester, h);
     await settle(tester);
     expect(e.kind, ApiErrorKind.subscriptionExpired);
     expect(h.container.read(sessionProvider).value!.entitlement.lockReason, LockReason.subscriptionExpired);
@@ -74,7 +71,7 @@ void main() {
           {'accountSuspended': true, 'status': 'suspended', 'message': 'Your account has been suspended.'},
           status: 403);
     final h = await pumpApp(tester, b);
-    expect(await driveError(tester, h.container.read(aiDirectorServiceProvider).resolveStockVideo('beach')), isA<ApiException>());
+    await _mediaGuardError(tester, h);
     await settle(tester);
     expect(h.container.read(sessionProvider).value!.entitlement.lockReason, LockReason.accountSuspended);
     expect(find.byType(FeatureLockView), findsOneWidget);
@@ -89,7 +86,7 @@ void main() {
     expect(FakeResponse.error(403, 'Forbidden').status, 403);
   });
 
-  appTest('unified lock slider converts 28-30 days into Monthly Plan and removes clutter/emojis', (tester) async {
+  appTest('paywall renders horizontal Starter ₹500, Creator ₹1,000, and Pro ₹1,500 cards without slider clutter', (tester) async {
     final b = seededBackend()
       ..json('GET', '$sm/billing/status', {
         'canAccess': false,
@@ -105,35 +102,25 @@ void main() {
     await settle(tester);
 
     expect(find.byType(FeatureLockView), findsOneWidget);
-    // Clutter & hand emoji removed
-    expect(find.text('Duration:'), findsNothing);
-    expect(find.textContaining('Slide the bar below to customize days'), findsNothing);
+    expect(find.byKey(const Key('lock.daysSlider')), findsNothing);
+    expect(find.byKey(const Key('lock.plansRow')), findsOneWidget);
+    expect(find.byKey(const Key('lock.planCard.starter_500')), findsOneWidget);
+    expect(find.byKey(const Key('lock.planCard.creator_1000')), findsOneWidget);
+    expect(find.byKey(const Key('lock.planCard.pro_1500')), findsOneWidget);
+    expect(find.text('₹500'), findsOneWidget);
+    expect(find.text('₹1,000'), findsOneWidget);
+    expect(find.text('₹1,500'), findsOneWidget);
     expect(find.textContaining('👉'), findsNothing);
-    expect(find.text('MOST POPULAR'), findsNothing);
-
-    // Initially 7 days custom access
-    expect(find.text('7 Days Access'), findsOneWidget);
-    expect(find.text('Slide to Pay — ₹375'), findsOneWidget);
-
-    // Slide to full 30 days -> automatically turns into ₹1,499/mo Monthly Plan
-    final slider = tester.widget<Slider>(find.byKey(const Key('lock.daysSlider')));
-    expect(slider.min, 1);
-    expect(slider.max, 30);
-    slider.onChanged!(30);
-    await tester.pump();
-
-    expect(find.text('MONTHLY PLAN'), findsOneWidget);
-    expect(find.text('₹1,499 / mo'), findsOneWidget);
-    expect(find.text('Slide for Monthly — ₹1,499/mo'), findsOneWidget);
     expect(h.container.read(sessionProvider).value!.entitlement.hasSocial, isFalse);
   });
 
-  appTest('active plan hides slider and Cancel requires explicit no-refund checkbox confirmation', (tester) async {
+  appTest('active plan shows current tier, compare/upgrade row, and Cancel requires explicit no-refund checkbox', (tester) async {
     final b = seededBackend()
       ..json('GET', '$sm/billing/status', {
         'success': true,
         'canAccess': true,
         'isTrial': false,
+        'planId': 'pro_1500',
         'hasActiveSubscription': true,
         'hasActivePass': false,
         'passDaysRemaining': 30,
@@ -151,6 +138,7 @@ void main() {
     await settle(tester);
 
     expect(find.byKey(const ValueKey('active_plan_card')), findsOneWidget);
+    expect(find.byKey(const Key('lock.plansRow')), findsOneWidget);
     expect(find.byKey(const Key('lock.daysSlider')), findsNothing);
     expect(find.textContaining('NOT receive any refund'), findsOneWidget);
 
@@ -271,11 +259,25 @@ void main() {
     await settle(tester);
 
     expect(find.byType(FeatureLockView), findsOneWidget);
-    expect(find.byKey(const Key('lock.daysSlider')), findsOneWidget);
+    expect(find.byKey(const Key('lock.plansRow')), findsOneWidget);
   });
 
-  appTest('ProjectsListScreen and CreateProjectScreen enforce 2 base included projects + paid extra slot option', (tester) async {
+  appTest('ProjectsListScreen and CreateProjectScreen enforce Pro 2 included projects + paid extra slot option', (tester) async {
     final b = seededBackend()
+      ..json('GET', '$sm/billing/status', {
+        'success': true,
+        'canAccess': true,
+        'isTrial': false,
+        'planId': 'pro_1500',
+        'hasActiveSubscription': true,
+        'hasActivePass': false,
+        'passDaysRemaining': 30,
+        'entitlements': {
+          'planId': 'pro_1500',
+          'includedProjects': 2,
+          'allowedFeatures': ['extra_projects', 'video_3d', 'auto_clipper', 'auto_post', 'autopilot', 'shared_content'],
+        },
+      })
       ..json('GET', '$sm/projects', {
         'projects': [
           projectJson(id: 'p1', name: 'First Brand'),
@@ -295,6 +297,36 @@ void main() {
     await settle(tester);
     expect(find.byType(CreateProjectScreen), findsOneWidget);
     expect(find.textContaining('Creating Project #3 prompts for ₹650/month'), findsOneWidget);
+  });
+
+  appTest('Starter plan locks extra project creation to Upgrade Sheet instead of ₹650 slot purchase', (tester) async {
+    final b = seededBackend()
+      ..json('GET', '$sm/billing/status', {
+        'success': true,
+        'canAccess': true,
+        'isTrial': false,
+        'planId': 'starter_500',
+        'hasActiveSubscription': true,
+        'hasActivePass': false,
+        'passDaysRemaining': 30,
+        'entitlements': {
+          'planId': 'starter_500',
+          'includedProjects': 1,
+          'allowedFeatures': ['video_2d', 'shorts_caption_editing'],
+        },
+      })
+      ..json('GET', '$sm/projects', {
+        'projects': [
+          projectJson(id: 'p1', name: 'Solo Brand'),
+        ],
+      });
+    final h = await pumpApp(tester, b);
+    await settle(tester);
+
+    h.router.go('/projects');
+    await settle(tester);
+    expect(find.byType(ProjectsListScreen), findsOneWidget);
+    expect(find.textContaining('Upgrade for More Projects'), findsOneWidget);
   });
 
   appTest('Trial screen displays live exact remaining countdown and locks out back navigation on expiry', (tester) async {

@@ -1,7 +1,7 @@
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
-import 'package:social_studio_mobile/features/studio/caption_fonts.dart';
+import 'package:social_studio_mobile/features/captions/caption_fonts.dart';
 
 void main() {
   tearDown(() => CaptionFonts.fetchOverride = null);

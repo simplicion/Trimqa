@@ -157,16 +157,18 @@ test('INR 1,499 Pricing Table: exact amounts across 1..30 days and /plans respon
     assert.equal(calculatePlanAmountInr('monthly', 30), 1499);
 
     const plans = await SocialBillingService.getPlans();
-    assert.equal(plans.length, 3);
-    assert.equal(plans[0].id, 'pro_monthly');
-    assert.equal(plans[0].price, 1499);
+    assert.equal(plans.length, 4);
+    assert.equal(plans[0].id, 'starter_500');
+    assert.equal(plans[0].price, 500);
     assert.equal((plans[0] as any).currency, 'INR');
-    assert.equal(plans[1].id, 'extra_project_monthly');
-    assert.equal(plans[1].price, 650);
-    assert.equal((plans[1] as any).currency, 'INR');
-    assert.equal(plans[2].id, 'daily_pass');
-    assert.equal(plans[2].price, 54);
+    assert.equal(plans[1].id, 'creator_1000');
+    assert.equal(plans[1].price, 1000);
+    assert.equal(plans[2].id, 'pro_1500');
+    assert.equal(plans[2].price, 1500);
     assert.equal((plans[2] as any).currency, 'INR');
+    assert.equal(plans[3].id, 'extra_project_monthly');
+    assert.equal(plans[3].price, 650);
+    assert.equal((plans[3] as any).currency, 'INR');
 });
 
 test('E2E + Race Simulation: New User Onboarding -> Pre-Payment Gate -> 180 Pay ₹1,499 Checkout -> Concurrent Webhook & Polling Capture -> Unlocked', async () => {
@@ -336,7 +338,7 @@ test('E2E + Race Simulation: New User Onboarding -> Pre-Payment Gate -> 180 Pay 
             });
             assert.equal(coRes.status, 200);
             const coJson: any = await coRes.json();
-            assert.equal(coJson.amount, 1499);
+            assert.equal(coJson.amount, 1500);
             assert.equal(coJson.currency, 'INR');
             const sid = coJson.sessionId;
             assert.ok(sid);
@@ -348,8 +350,8 @@ test('E2E + Race Simulation: New User Onboarding -> Pre-Payment Gate -> 180 Pay 
                 data: {
                     sessionId: sid,
                     transactionId: `pay_${sid}`,
-                    amount: 1499,
-                    metadata: { userId: c1.user.id, userEmail: 'founder@trimqa.app', type: 'monthly', days: 30 },
+                    amount: 1500,
+                    metadata: { userId: c1.user.id, userEmail: 'founder@trimqa.app', type: 'monthly', days: 30, planId: 'pro_1500' },
                 },
             });
             const whSig = crypto.createHmac('sha256', 'test_webhook_secret_180').update(whBody).digest('hex');
@@ -379,7 +381,7 @@ test('E2E + Race Simulation: New User Onboarding -> Pre-Payment Gate -> 180 Pay 
             })).json();
             assert.equal(stRes.canAccess, true);
             assert.equal(stRes.hasActiveSubscription, true);
-            assert.equal(stRes.monthlyRate, 1499);
+            assert.equal(stRes.monthlyRate, 1500);
             assert.equal(stRes.passDetails.days, 30);
 
             const unlockedProjects = await origFetch(`${base}/api/v1/social-media/projects`, {
@@ -642,14 +644,33 @@ test('E2E Simulation: Multipart chunk ownership guard + Voice-mode job creation 
         job: (prisma as any).videoRenderJob,
         skill: (prisma as any).videoAgentSkill,
         style: (prisma as any).videoAgentStyle,
+        billingCycleUsage: (prisma as any).billingCycleUsage,
     };
 
     const createdJobs: any[] = [];
     (prisma as any).user = {
         findFirst: async () => ({ id: 'voice_u1', email: 'v@trimqa.app', role: 'user' }),
+        findUnique: async () => ({
+            id: 'voice_u1',
+            email: 'v@trimqa.app',
+            subscriptionStatus: 'active',
+            billingMetadata: {
+                creatorPass: {
+                    planId: 'pro_1500',
+                    status: 'ACTIVE',
+                    expiresAt: new Date(Date.now() + 30 * 86400_000).toISOString(),
+                },
+            },
+        }),
     };
     (prisma as any).project = {
         findFirst: async () => ({ id: 'proj_v1', userId: 'voice_u1', deletedAt: null }),
+        findMany: async () => [{ id: 'proj_v1', userId: 'voice_u1', createdAt: new Date(0), deletedAt: null }],
+    };
+    (prisma as any).billingCycleUsage = {
+        findUnique: async () => ({ videosCreatedCount: 0, calendarsCreated: 0, carouselsCount: 0, textPostsCount: 0 }),
+        upsert: async () => ({ videosCreatedCount: 0 }),
+        updateMany: async () => ({ count: 1 }),
     };
     (prisma as any).userVideoAgentAccount = {
         findFirst: async () => ({
@@ -687,6 +708,7 @@ test('E2E Simulation: Multipart chunk ownership guard + Voice-mode job creation 
         '/api/v1/video-agent',
         (req: any, _res, next) => {
             req.user = { id: 'voice_u1', email: 'v@trimqa.app', role: 'user' };
+            req.__billingStatus = { canAccess: true, planId: 'pro_1500', activeExtraProjectsCount: 0 };
             next();
         },
         videoAgentRouter,
@@ -744,6 +766,7 @@ test('E2E Simulation: Multipart chunk ownership guard + Voice-mode job creation 
         (prisma as any).videoRenderJob = orig.job;
         (prisma as any).videoAgentSkill = orig.skill;
         (prisma as any).videoAgentStyle = orig.style;
+        (prisma as any).billingCycleUsage = orig.billingCycleUsage;
     }
 });
 

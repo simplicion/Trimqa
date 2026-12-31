@@ -1331,3 +1331,21 @@ model BillingSettledSession {
   @@map("billing_settled_sessions")
 }
 
+/// Server-side monotonic usage ledger per active billing cycle (prevents delete-to-reset & concurrent burst quota bypass).
+model BillingCycleUsage {
+  id                  String   @id @default(cuid())
+  userId              String
+  cycleKey            String
+  planId              String
+  videosCreatedCount  Int      @default(0)
+  carouselsCount      Int      @default(0)
+  textPostsCount      Int      @default(0)
+  calendarsCreated    Int      @default(0)
+  createdAt           DateTime @default(now())
+  updatedAt           DateTime @updatedAt
+
+  @@unique([userId, cycleKey])
+  @@index([userId, updatedAt])
+  @@map("billing_cycle_usage")
+}
+

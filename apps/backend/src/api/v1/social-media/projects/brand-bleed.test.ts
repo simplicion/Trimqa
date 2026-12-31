@@ -16,9 +16,6 @@ import { MediaIndexService } from '../../../../../../../packages/domains/social-
 import { PublishDispatcher } from '../../../../../../../packages/domains/social-media/src/publishing/publish-dispatcher';
 import { setPublishingDb } from '../../../../../../../packages/domains/social-media/src/publishing/http';
 import { InMemoryAgentEventStore, createAgentRunEmitter } from '../../../../../../../packages/domains/ai/src/agent-runs/agent-events';
-import { VideoAIDirectorService } from '../../../../../../../packages/domains/ai/src/builders/video-ai-director.service';
-import { MobileAIDirectRequestSchema } from '@workspace/video-contracts';
-import { loadDirectorContext, toBrandContext, DirectorContextDeps } from '../../media-editor/director-context';
 import { createAgentOsRouter } from './agent-os.routes';
 
 const SECRET = 'ACMESECRET';
@@ -68,12 +65,7 @@ async function world() {
     run.emit('AgentStarted', { note: SECRET });
     run.emit('TimelineChanged', { final: true });
     await run.flush();
-    const directorDeps: DirectorContextDeps = {
-        findPost: (id, userId) => db.socialPost.findFirst({ where: { id, userId } }),
-        findPiece: async (id, userId) => db.calendarContentPiece.rows.find((p: any) => p.id === id && p.userId === userId) ?? null,
-        getBrand: (projectId, userId) => getProjectBrandConsciousness(projectId, userId, db),
-    };
-    return { db, memory, media, events, runId: run.runId, directorDeps };
+    return { db, memory, media, events, runId: run.runId };
 }
 
 const noSecret = (label: string, value: unknown) => assert.ok(!JSON.stringify(value ?? null).includes(SECRET), `${label} leaked project A data`);
@@ -94,32 +86,6 @@ test('brand bleed: nothing of project A reaches project B (same company) or comp
     // Assets (media index)
     assert.deepEqual((await w.media.search('pB', 'co1', { query: `${SECRET} espresso` })).results, []);
     assert.equal((await w.media.search('pA', 'co1', { query: 'espresso' })).results.length, 1);
-
-    // Calendar piece / post of A requested for B: skipped, and B's brand is used.
-    const ctxB = await loadDirectorContext({ userId: 'co1', projectId: 'pB', calendarPieceId: 'pieceA' }, w.directorDeps);
-    noSecret('director context (piece)', ctxB);
-    assert.equal(ctxB.brand?.name, 'Bolt');
-    assert.ok(ctxB.warnings.some((x) => /another project/.test(x)));
-    const ctxPost = await loadDirectorContext({ userId: 'co1', projectId: 'pB', postId: 'postA' }, w.directorDeps);
-    noSecret('director context (post)', ctxPost);
-    const ctxC = await loadDirectorContext({ userId: 'co2', projectId: 'pC', calendarPieceId: 'pieceA' }, w.directorDeps);
-    noSecret('director context (company 2)', ctxC);
-
-    // Director turn for B: neither the prompt nor the response carries A's data; B's autonomy (default) applies.
-    const prompts: string[] = [];
-    const client: any = {
-        provider: 'claude',
-        generateWithTools: async (p: string) => { prompts.push(p); return { text: '', toolCalls: [{ id: 't1', name: 'removeSilences', args: {} }, { id: 't2', name: 'finish_edit', args: { summary: 'ok' } }] }; },
-    };
-    const words = 'so here is the thing about the gym'.split(' ').map((t, i) => ({ text: t, startMs: 1000 + i * 400, endMs: 1300 + i * 400 }));
-    const res = await VideoAIDirectorService.getInstance().directMobile(
-        MobileAIDirectRequestSchema.parse({ prompt: 'remove the pauses', projectId: 'pB', media: { durationMs: 6000, width: 1080, height: 1920, transcript: { words } } }),
-        { llmClient: client, context: ctxB, memoryContext: await w.memory.buildMemoryContext('pB', 'co1', 'director') },
-    );
-    noSecret('director prompt', prompts);
-    noSecret('director response', res);
-    assert.equal(res.autoApplied, false, "A's AUTO autonomy does not apply to B");
-    assert.equal(toBrandContext(await getProjectBrandConsciousness('pA', 'co1', w.db), 'pA').autonomy?.editing, 'AUTO');
 
     // Accounts: B's post cannot publish through A's account, even when the variant names it explicitly.
     setPublishingDb(w.db);

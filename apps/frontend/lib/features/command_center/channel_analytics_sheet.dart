@@ -11,7 +11,7 @@ import '../../core/widgets/universal_skeleton.dart';
 import '../../data/models/platform.dart';
 import '../../data/models/vault_item.dart';
 import '../library/vault_provider.dart';
-import '../studio/teleprompter_setup_sheet.dart';
+import '../capture/teleprompter_setup_sheet.dart';
 import 'cc_widgets.dart';
 import 'video_detail_sheet.dart';
 

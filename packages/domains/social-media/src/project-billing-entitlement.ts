@@ -1,4 +1,13 @@
 import { cacheSetJson, getNamespaceVersion, getOrSetCacheJson, getSharedCacheAdapter, prisma as defaultPrisma } from '@workspace/db';
+import {
+    getIncludedProjectsForPlanId,
+    getPlanLimits,
+    hasPlanFeature,
+    normalizePaidPlanId,
+    PlanFeatureLockedError,
+    type PaidPlanId,
+    type PlanId,
+} from './plan-entitlements';
 
 export const MONTHLY_PRICE_INR = 1499;
 export const DAILY_BASE_DAYS = 28;
@@ -60,11 +69,16 @@ export interface BaseAccessWindow {
     canAccess: boolean;
     isTrial: boolean;
     hasActivePlan: boolean;
+    planId: PlanId | null;
+    includedProjects: number;
+    startsAt: string | null;
     expiresAt: string | null;
+    cycleKey: string | null;
 }
 
 export interface ResolvedProjectEntitlements {
     baseAccess: BaseAccessWindow;
+    includedProjects: number;
     ordered: ProjectBillingSummary[];
     byProjectId: Map<string, ProjectBillingSummary>;
     unclaimedExtraSlots: UnclaimedExtraSlot[];
@@ -108,11 +122,18 @@ export function resolveBaseAccessWindow(user: any, nowMs: number = Date.now()): 
     if (pass?.expiresAt) {
         const expMs = new Date(pass.expiresAt).getTime();
         if (Number.isFinite(expMs) && expMs > nowMs) {
+            const planId: PaidPlanId = normalizePaidPlanId(pass.planId);
+            const startsMs = pass.startsAt ? new Date(pass.startsAt).getTime() : NaN;
+            const startsAt = Number.isFinite(startsMs) ? new Date(startsMs).toISOString() : null;
             return {
                 canAccess: true,
                 isTrial: false,
                 hasActivePlan: true,
+                planId,
+                includedProjects: getIncludedProjectsForPlanId(planId),
+                startsAt,
                 expiresAt: new Date(expMs).toISOString(),
+                cycleKey: startsAt ? `paid:${planId}:${startsAt}` : `paid:${planId}:${new Date(expMs).toISOString()}`,
             };
         }
     }
@@ -124,7 +145,11 @@ export function resolveBaseAccessWindow(user: any, nowMs: number = Date.now()): 
                 canAccess: true,
                 isTrial: true,
                 hasActivePlan: false,
+                planId: 'trial',
+                includedProjects: getIncludedProjectsForPlanId('trial'),
+                startsAt: user?.createdAt ? new Date(user.createdAt).toISOString() : null,
                 expiresAt: new Date(trialMs).toISOString(),
+                cycleKey: `trial:${new Date(trialMs).toISOString()}`,
             };
         }
     }
@@ -133,7 +158,11 @@ export function resolveBaseAccessWindow(user: any, nowMs: number = Date.now()): 
         canAccess: false,
         isTrial: false,
         hasActivePlan: false,
+        planId: null,
+        includedProjects: 1,
+        startsAt: null,
         expiresAt: null,
+        cycleKey: null,
     };
 }
 
@@ -170,10 +199,13 @@ export function resolveProjectEntitlements(
     let pausedExtraProjectsCount = 0;
     let activeExtraProjectsCount = 0;
 
+    const includedProjects = baseAccess.includedProjects;
+    const planAllowsExtraProjects = !baseAccess.planId || hasPlanFeature(baseAccess.planId, 'extra_projects');
+
     nonDeleted.forEach((project, idx) => {
-        const slotKind: 'base' | 'extra' = idx < BASE_INCLUDED_PROJECTS ? 'base' : 'extra';
+        const slotKind: 'base' | 'extra' = idx < includedProjects ? 'base' : 'extra';
         const extraExpMs = project.extraAccessExpiresAt ? new Date(project.extraAccessExpiresAt).getTime() : 0;
-        const hasValidExtraAccess = Number.isFinite(extraExpMs) && extraExpMs > nowMs;
+        const hasValidExtraAccess = planAllowsExtraProjects && Number.isFinite(extraExpMs) && extraExpMs > nowMs;
 
         let isActive: boolean;
         let pauseReason: ProjectBillingPauseReason = null;
@@ -210,6 +242,7 @@ export function resolveProjectEntitlements(
 
     return {
         baseAccess,
+        includedProjects,
         ordered,
         byProjectId,
         unclaimedExtraSlots,
@@ -255,6 +288,7 @@ export async function getCachedProjectEntitlements(
     const ver = await getNamespaceVersion(`billing:${userId}`).catch(() => '1');
     const cached = await getOrSetCacheJson<{
         baseAccess: BaseAccessWindow;
+        includedProjects: number;
         ordered: ProjectBillingSummary[];
         unclaimedExtraSlots: UnclaimedExtraSlot[];
         unclaimedExtraSlotsCount: number;
@@ -269,6 +303,7 @@ export async function getCachedProjectEntitlements(
             if (!res) return null;
             return {
                 baseAccess: res.baseAccess,
+                includedProjects: res.includedProjects,
                 ordered: res.ordered,
                 unclaimedExtraSlots: res.unclaimedExtraSlots,
                 unclaimedExtraSlotsCount: res.unclaimedExtraSlotsCount,
@@ -313,6 +348,7 @@ export async function warmCachedProjectEntitlements(
         `billing:entitlements:v${nsVer}:${userId}`,
         {
             baseAccess: resolved.baseAccess,
+            includedProjects: resolved.includedProjects,
             ordered: resolved.ordered,
             unclaimedExtraSlots: resolved.unclaimedExtraSlots,
             unclaimedExtraSlotsCount: resolved.unclaimedExtraSlotsCount,
@@ -406,12 +442,19 @@ export async function releaseProjectBillingSlotOnDelete(
     let slotOwner: any = null;
     let slotExpMs = 0;
 
+    const userRow = await db.user.findUnique({
+        where: { id: String(userId) },
+        select: { id: true, billingMetadata: true, trialEndDate: true, createdAt: true },
+    });
+    const baseAccess = resolveBaseAccessWindow(userRow, nowMs);
+    const includedProjects = baseAccess.includedProjects;
+
     if (Number.isFinite(deletedExpMs) && deletedExpMs > nowMs) {
         slotOwner = deletedProject;
         slotExpMs = deletedExpMs;
-    } else if (deletedIdx < BASE_INCLUDED_PROJECTS) {
+    } else if (deletedIdx < includedProjects) {
         const remaining = ordered.filter((p) => String(p.id) !== String(projectId));
-        for (const candidate of remaining.slice(0, BASE_INCLUDED_PROJECTS)) {
+        for (const candidate of remaining.slice(0, includedProjects)) {
             const candExpMs = candidate?.extraAccessExpiresAt
                 ? new Date(candidate.extraAccessExpiresAt).getTime()
                 : 0;
@@ -427,10 +470,6 @@ export async function releaseProjectBillingSlotOnDelete(
         return { restoredExtraSlot: false, slotExpiresAt: null, releasedFromProjectId: null };
     }
 
-    const userRow = await db.user.findUnique({
-        where: { id: String(userId) },
-        select: { id: true, billingMetadata: true },
-    });
     if (!userRow) {
         return { restoredExtraSlot: false, slotExpiresAt: null, releasedFromProjectId: null };
     }
@@ -556,6 +595,48 @@ export async function assertAndRecordTrialChannelClaim(
                 throw new TrialChannelAlreadyUsedError(normPlatform);
             }
         }
+    }
+}
+
+/**
+ * Atomically verifies `maxConnectedPlatforms` (Starter/Trial = 1 platform; Creator/Pro = unlimited)
+ * inside DB persistence so two concurrent OAuth callbacks cannot connect two different platforms.
+ */
+export async function assertUserPlatformAllowed(
+    db: any,
+    userId: string,
+    targetPlatform: string,
+    nowMs: number = Date.now()
+): Promise<void> {
+    if (!db || !userId || !targetPlatform) return;
+    if (typeof db.user?.findUnique !== 'function' || typeof db.socialAccount?.findMany !== 'function') {
+        return;
+    }
+    const user = await db.user.findUnique({ where: { id: String(userId) } });
+    if (!user) return;
+    const baseAccess = resolveBaseAccessWindow(user, nowMs);
+    if (!baseAccess.planId) return;
+    const limits = getPlanLimits(baseAccess.planId);
+    if (limits.maxConnectedPlatforms == null) return;
+
+    const normTarget = String(targetPlatform).toLowerCase().trim();
+    const existing = await db.socialAccount
+        .findMany({
+            where: { userId: String(userId), isActive: true },
+            select: { platform: true },
+        })
+        .catch(() => []);
+    const connectedPlatforms = new Set<string>(
+        (existing || []).map((a: any) => String(a?.platform || '').toLowerCase().trim()).filter(Boolean)
+    );
+    if (connectedPlatforms.size >= limits.maxConnectedPlatforms && !connectedPlatforms.has(normTarget)) {
+        throw new PlanFeatureLockedError({
+            code: 'PLAN_FEATURE_LOCKED',
+            feature: 'multi_platform',
+            currentPlanId: baseAccess.planId,
+            requiredPlanId: 'creator_1000',
+            message: `Your ${limits.name} plan supports connecting ${limits.maxConnectedPlatforms} social platform (${Array.from(connectedPlatforms)[0]}). Upgrade to Creator (₹1,000/mo) to connect ${normTarget} and all platforms.`,
+        });
     }
 }
 

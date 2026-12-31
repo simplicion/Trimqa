@@ -36,6 +36,7 @@ const desktopRoutes = require('./api/v1/desktop/desktop.routes').default;
 const videoAgentModule = require('./api/v1/video-agent/video-agent.routes');
 const videoAgentRoutes = videoAgentModule.default;
 const videoAgentInternalRouter = videoAgentModule.videoAgentInternalRouter;
+const captionEditorRoutes = require('./api/v1/caption-editor/caption-editor.routes').default;
 const { carouselInternalRouter } = require('./api/v1/social-media/creative/creative.routes');
 const { VideoAgentCalendarScheduler } = require('./api/v1/video-agent/video-agent-calendar.service');
 const { WorkerAutoscalerService } = require('./services/infra/worker-autoscaler.service');
@@ -328,6 +329,10 @@ app.use('/social-media', protect, socialMediaRoutes);
 app.use('/api/v1/media-editor', protect, requireActiveSubscriptionOrPass, mediaEditorRoutes);
 app.use('/v1/media-editor', protect, requireActiveSubscriptionOrPass, mediaEditorRoutes);
 app.use('/media-editor', protect, requireActiveSubscriptionOrPass, mediaEditorRoutes);
+
+// ─── Shorts Caption & Template Sandbox Editor ─────────────────────────────────
+app.use('/api/v1/caption-editor', protect, requireActiveSubscriptionOrPass, captionEditorRoutes);
+app.use('/v1/caption-editor', protect, requireActiveSubscriptionOrPass, captionEditorRoutes);
 
 // ─── Creator Feature Flags & Billing Compatibility ────────────────────────────
 app.get('/api/feature-flags', (req: Request, res: Response) => {

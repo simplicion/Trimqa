@@ -23,6 +23,16 @@ import { isVaultConfigured } from './video-agent-vault';
 import { FREE_BYOK_GATEWAY_PRESETS } from './video-agent-gateways';
 import { resolveHttpProjectScope } from '../social-media/route-errors';
 import {
+    countRenderFamilyRevisions,
+    detectExplicit3dRequest,
+    extractMaxAssetDurationSec,
+    getRequestEntitlements,
+    releaseVideoRenderQuotaOnSetupFailure,
+    requirePlanFeature,
+    reserveVideoRenderQuota,
+} from '../../../middleware/plan-feature-guard';
+import { hasPlanFeature, PlanFeatureLockedError } from '@workspace/social-media';
+import {
     ATTACHMENT_LIMITS,
     ALLOWED_VOICE_IDS,
     VOICE_CATALOG,
@@ -147,6 +157,12 @@ function handleError(res: Response, err: any) {
         success: false,
         code,
         error: message,
+        message,
+        ...(err?.feature ? { feature: err.feature } : {}),
+        ...(err?.currentPlanId ? { currentPlanId: err.currentPlanId } : {}),
+        ...(err?.requiredPlanId ? { requiredPlanId: err.requiredPlanId } : {}),
+        ...(err?.requiredPriceInr !== undefined ? { requiredPriceInr: err.requiredPriceInr } : {}),
+        ...(String(code).startsWith('PLAN_') ? { upgradeRequired: true } : {}),
         ...(err?.details && typeof err.details === 'object' ? { details: err.details } : {}),
     });
 }
@@ -261,7 +277,9 @@ router.post('/accounts/:provider/api-key', async (req: AuthenticatedRequest, res
     try {
         const userId = requireUser(req);
         const provider = normalizeProvider(req.params.provider);
-        const { apiKey, accountLabel, projectId, gatewayId, baseUrl, model, accountId, email } = req.body || {};
+        const { apiKey, accountLabel, projectId, gatewayId, baseUrl, model, accountId, email, verify } = req.body || {};
+        const verifyLive =
+            verify === false ? false : process.env.NODE_ENV !== 'test' || verify === true;
         const account = await connectAgentApiKey({
             userId,
             provider,
@@ -273,8 +291,9 @@ router.post('/accounts/:provider/api-key', async (req: AuthenticatedRequest, res
             model: model ? String(model) : undefined,
             accountId: accountId ? String(accountId) : undefined,
             email: email ? String(email) : undefined,
+            verifyLive,
         });
-        return res.json({ success: true, account });
+        return res.json({ success: true, account, message: 'Connected and running' });
     } catch (err) {
         return handleError(res, err);
     }
@@ -465,7 +484,7 @@ router.delete('/styles/:id', async (req: AuthenticatedRequest, res: Response) =>
 
 // ─── Content Calendar Multi-Date AI 2D Auto-Pilot ────────────────────────────
 
-router.get('/calendar-automation/:calendarId', async (req: AuthenticatedRequest, res: Response) => {
+router.get('/calendar-automation/:calendarId', requirePlanFeature('auto_post'), async (req: AuthenticatedRequest, res: Response) => {
     try {
         const userId = requireUser(req);
         const data = await listCalendarAi2dAutomations({
@@ -478,7 +497,7 @@ router.get('/calendar-automation/:calendarId', async (req: AuthenticatedRequest,
     }
 });
 
-router.post('/calendar-automation/batch', async (req: AuthenticatedRequest, res: Response) => {
+router.post('/calendar-automation/batch', requirePlanFeature('auto_post'), async (req: AuthenticatedRequest, res: Response) => {
     try {
         const userId = requireUser(req);
         const body = req.body || {};
@@ -524,7 +543,7 @@ router.delete('/calendar-automation/:calendarId/pieces', async (req: Authenticat
     }
 });
 
-router.post('/calendar-automation/:id/trigger-now', async (req: AuthenticatedRequest, res: Response) => {
+router.post('/calendar-automation/:id/trigger-now', requirePlanFeature('auto_post'), async (req: AuthenticatedRequest, res: Response) => {
     try {
         const userId = requireUser(req);
         const out = await triggerCalendarAutomationNow({
@@ -537,7 +556,7 @@ router.post('/calendar-automation/:id/trigger-now', async (req: AuthenticatedReq
     }
 });
 
-router.post('/calendar-automation/:id/retry', async (req: AuthenticatedRequest, res: Response) => {
+router.post('/calendar-automation/:id/retry', requirePlanFeature('auto_post'), async (req: AuthenticatedRequest, res: Response) => {
     try {
         const userId = requireUser(req);
         const out = await retryCalendarAutomation({
@@ -550,7 +569,7 @@ router.post('/calendar-automation/:id/retry', async (req: AuthenticatedRequest, 
     }
 });
 
-router.post('/calendar-automation/:id/publish-delayed', async (req: AuthenticatedRequest, res: Response) => {
+router.post('/calendar-automation/:id/publish-delayed', requirePlanFeature('auto_post'), async (req: AuthenticatedRequest, res: Response) => {
     try {
         const userId = requireUser(req);
         const out = await approveDelayedAutomation({
@@ -570,11 +589,17 @@ const upload = multer({
 
 // ─── Private Per-User Media Attachment Upload (Video / Image / Audio) ─────────
 
-router.get('/upload-limits', (_req: AuthenticatedRequest, res: Response) => {
+router.get('/upload-limits', async (req: AuthenticatedRequest, res: Response) => {
+    const ent = await getRequestEntitlements(req).catch(() => null);
     return res.json({
         success: true,
-        maxDurationSec: 300,
+        maxDurationSec: ent?.maxVideoDurationSec ?? 180,
         maxTotalMb: 1024,
+        planId: ent?.planId ?? null,
+        maxVideosPerMonth: ent?.maxVideosPerMonth ?? null,
+        videosUsed: ent?.usage.videosCreatedCount ?? 0,
+        videosRemaining: ent ? Math.max(0, ent.maxVideosPerMonth - ent.usage.videosCreatedCount) : null,
+        maxRevisionsPerVideo: ent?.maxRevisionsPerVideo ?? 3,
         limits: {
             video: { maxFiles: ATTACHMENT_LIMITS.video.maxFiles, maxMb: 500, maxTotalMb: 1024 },
             image: { maxFiles: ATTACHMENT_LIMITS.image.maxFiles, maxMb: 2 },
@@ -779,6 +804,7 @@ async function enrichRenderInstructions(params: {
     styleId?: string | null;
     skillIds?: unknown[];
     speakingCharacterId?: string | null;
+    allow3D?: boolean;
 }): Promise<{ styleId: string | null; instructions: Record<string, any> }> {
     const rawIns =
         params.rawInstructions && typeof params.rawInstructions === 'object'
@@ -852,13 +878,14 @@ async function enrichRenderInstructions(params: {
         enhanceMedia: rawIns.enhanceMedia !== false,
         voiceMode: typeof rawIns.voiceMode === 'string' ? String(rawIns.voiceMode) : undefined,
         hasSpeakingCharacter: Boolean(speakingCharacter),
+        allow3D: params.allow3D !== false,
     };
 
     // Fast synchronous deterministic tool plan (<0.1ms) keeps POST /jobs sub-50ms under 1,000-VU storms.
     // Cached AI refinement is used immediately on hits and refined asynchronously without blocking HTTP 201.
     const toolHash = crypto
         .createHash('sha1')
-        .update(`${params.prompt.slice(0, 400)}|${effectiveInputMode}|${stylePreset || ''}|${clipCount}|${useStockImages}|${useBackgroundMusic}|${useSoundEffects}|${useVideoEffects}|${Boolean(speakingCharacter)}`)
+        .update(`${params.prompt.slice(0, 400)}|${effectiveInputMode}|${stylePreset || ''}|${clipCount}|${useStockImages}|${useBackgroundMusic}|${useSoundEffects}|${useVideoEffects}|${Boolean(speakingCharacter)}|${params.allow3D !== false}`)
         .digest('hex');
 
     const toolCacheKey = `va:toolplan:v1:${toolHash}`;
@@ -982,6 +1009,20 @@ router.post('/jobs', async (req: AuthenticatedRequest, res: Response) => {
         }
         const { provider, prompt, instructions, sourceAssetUrls, sourceAssets, calendarPieceId, skillIds, styleId, speakingCharacterId } = req.body || {};
         const projectId = (await resolveHttpProjectScope(req, userId, { fromBody: true, requiredIfUserHasProjects: true })) ?? undefined;
+        const ent = await getRequestEntitlements(req);
+        const allow3D = ent ? hasPlanFeature(ent.planId, 'video_3d') : true;
+
+        const rawInsCheck = (instructions && typeof instructions === 'object' ? instructions : {}) as Record<string, any>;
+        const studioType = String(rawInsCheck.studioType || '').toLowerCase().trim();
+        if (studioType === 'shorts_caption') {
+            const rawAssetsList = Array.isArray(sourceAssets) ? sourceAssets : (Array.isArray(rawInsCheck.sourceAssets) ? rawInsCheck.sourceAssets : []);
+            const hasVideoClip =
+                rawAssetsList.some((a: any) => String(a?.category || '').toLowerCase() === 'video' || String(a?.mimeType || '').toLowerCase().startsWith('video/')) ||
+                (Array.isArray(sourceAssetUrls) && sourceAssetUrls.some((u: any) => /\.(mp4|mov|webm|m4v)(\?|$)/i.test(String(u))));
+            if (!hasVideoClip) {
+                throw new VideoAgentError(400, 'VIDEO_CLIP_REQUIRED_FOR_SHORTS_CAPTIONS', 'Shorts Caption Editing accepts uploaded video clips only.');
+            }
+        }
 
         const enriched = await enrichRenderInstructions({
             userId,
@@ -993,24 +1034,47 @@ router.post('/jobs', async (req: AuthenticatedRequest, res: Response) => {
             styleId: styleId ? String(styleId) : null,
             skillIds,
             speakingCharacterId: speakingCharacterId ? String(speakingCharacterId) : undefined,
+            allow3D,
+        });
+
+        const insObj = (enriched.instructions || {}) as Record<string, any>;
+        const requestedDurationSec = insObj.durationSec != null ? Number(insObj.durationSec) : null;
+        const assetDurationSec = extractMaxAssetDurationSec(insObj);
+        const effectiveDurationSec =
+            requestedDurationSec != null && assetDurationSec != null
+                ? Math.max(requestedDurationSec, assetDurationSec)
+                : (requestedDurationSec ?? assetDurationSec);
+        const is3dJob = detectExplicit3dRequest(insObj);
+
+        const reservation = await reserveVideoRenderQuota(req, {
+            is3d: is3dJob,
+            durationSec: effectiveDurationSec,
         });
 
         const billingSnapshot = (req as any).__billingStatus;
-        const job = await createRenderJob({
-            userId,
-            provider: provider ? normalizeProvider(String(provider)) : undefined,
-            prompt: String(prompt || ''),
-            instructions: enriched.instructions,
-            sourceAssetUrls: Array.isArray(sourceAssetUrls) ? sourceAssetUrls.map(String) : [],
-            projectId: projectId ?? null,
-            calendarPieceId: calendarPieceId ? String(calendarPieceId) : null,
-            styleId: enriched.styleId,
-            skipBillingRecheck: Boolean(billingSnapshot),
-            activeExtraProjectsCount:
-                typeof billingSnapshot?.activeExtraProjectsCount === 'number'
-                    ? Number(billingSnapshot.activeExtraProjectsCount)
-                    : undefined,
-        });
+        let job: any;
+        try {
+            job = await createRenderJob({
+                userId,
+                provider: provider ? normalizeProvider(String(provider)) : undefined,
+                prompt: String(prompt || ''),
+                instructions: enriched.instructions,
+                sourceAssetUrls: Array.isArray(sourceAssetUrls) ? sourceAssetUrls.map(String) : [],
+                projectId: projectId ?? null,
+                calendarPieceId: calendarPieceId ? String(calendarPieceId) : null,
+                styleId: enriched.styleId,
+                skipBillingRecheck: Boolean(billingSnapshot),
+                activeExtraProjectsCount:
+                    typeof billingSnapshot?.activeExtraProjectsCount === 'number'
+                        ? Number(billingSnapshot.activeExtraProjectsCount)
+                        : undefined,
+            });
+        } catch (err) {
+            if (reservation.reserved) {
+                await releaseVideoRenderQuotaOnSetupFailure(userId, reservation.cycleKey);
+            }
+            throw err;
+        }
         return res.status(201).json({ success: true, job });
     } catch (err) {
         return handleError(res, err);
@@ -1026,6 +1090,9 @@ router.post('/jobs/:id/revise', async (req: AuthenticatedRequest, res: Response)
             jobId: String(req.params.id),
             projectId: projectId ? String(projectId) : undefined,
         });
+
+        const ent = await getRequestEntitlements(req);
+        const allow3D = ent ? hasPlanFeature(ent.planId, 'video_3d') : true;
 
         const prevIns = prev.instructions && typeof prev.instructions === 'object' ? (prev.instructions as Record<string, any>) : {};
         const nextRawIns = instructions && typeof instructions === 'object'
@@ -1050,7 +1117,43 @@ router.post('/jobs/:id/revise', async (req: AuthenticatedRequest, res: Response)
                 speakingCharacterId !== undefined
                     ? (speakingCharacterId ? String(speakingCharacterId) : null)
                     : undefined,
+            allow3D,
         });
+
+        if (ent) {
+            const revIns = (enriched.instructions || {}) as Record<string, any>;
+            if (!allow3D && detectExplicit3dRequest(revIns)) {
+                throw new PlanFeatureLockedError({
+                    code: 'PLAN_FEATURE_LOCKED',
+                    feature: 'video_3d',
+                    currentPlanId: ent.planId,
+                    requiredPlanId: 'creator_1000',
+                    message: '3D AI videos (Three.js, Blender & PBR scenes) unlock on Creator (₹1,000/mo) and Pro (₹1,500/mo).',
+                });
+            }
+            const durSec = revIns.durationSec != null ? Number(revIns.durationSec) : null;
+            if (durSec != null && Number.isFinite(durSec) && durSec > ent.maxVideoDurationSec) {
+                const maxLabel = ent.maxVideoDurationSec === 90 ? '1 min 30 sec' : `${Math.round(ent.maxVideoDurationSec / 60)} min`;
+                throw new PlanFeatureLockedError({
+                    code: 'PLAN_DURATION_EXCEEDED',
+                    feature: 'video_duration',
+                    currentPlanId: ent.planId,
+                    requiredPlanId: ent.planId === 'starter_500' || ent.planId === 'trial' ? 'creator_1000' : 'pro_1500',
+                    message: `Max video duration on ${ent.planName} is ${maxLabel} (${ent.maxVideoDurationSec}s). Upgrade to Creator (₹1,000/mo) for up to 3 minutes.`,
+                });
+            }
+            const family = await countRenderFamilyRevisions(userId, String(prev.id));
+            const usedRevisions = Math.max(Number(prev.revisionCount || 0), family.revisionCount);
+            if (usedRevisions >= ent.maxRevisionsPerVideo) {
+                throw new PlanFeatureLockedError({
+                    code: 'PLAN_REVISION_LIMIT_REACHED',
+                    feature: 'video_revision',
+                    currentPlanId: ent.planId,
+                    requiredPlanId: ent.planId === 'starter_500' || ent.planId === 'trial' ? 'creator_1000' : 'pro_1500',
+                    message: `Your ${ent.planName} plan allows ${ent.maxRevisionsPerVideo} revision${ent.maxRevisionsPerVideo === 1 ? '' : 's'} per video. Upgrade to Creator (₹1,000/mo) for 3 revisions.`,
+                });
+            }
+        }
 
         const job = await reviseRenderJob({
             userId,
@@ -1214,6 +1317,22 @@ router.delete('/jobs/:id', async (req: AuthenticatedRequest, res: Response) => {
             req.query.family === 'true' ||
             req.query.family === '1' ||
             req.body?.family === true;
+        const ent = await getRequestEntitlements(req);
+        if (ent && !ent.allowDeleteCreatedVideos) {
+            const target = await getUserRenderJob({ userId, jobId: String(req.params.id), projectId }).catch(() => null);
+            const targetNonFailed = Boolean(target && String(target.status || '').toUpperCase() !== 'FAILED');
+            const familyNonFailed = deleteFamily
+                ? (await countRenderFamilyRevisions(userId, String(req.params.id))).familyHasNonFailed
+                : false;
+            if (targetNonFailed || familyNonFailed) {
+                throw new PlanFeatureLockedError({
+                    code: 'PLAN_FEATURE_LOCKED',
+                    feature: 'delete_created_video',
+                    currentPlanId: ent.planId,
+                    message: 'Created Studio videos cannot be deleted from your account.',
+                });
+            }
+        }
         const out = await deleteUserRenderJob({ userId, jobId: String(req.params.id), projectId, deleteFamily });
         return res.json({ success: true, ...out });
     } catch (err) {
@@ -1240,6 +1359,24 @@ router.post('/jobs/batch-delete', async (req: AuthenticatedRequest, res: Respons
         const jobIds = Array.isArray(req.body?.jobIds) ? req.body.jobIds.map(String) : [];
         const target = req.body?.target === 'checkpoints' ? 'checkpoints' : 'history';
         const projectId = req.body?.projectId ? String(req.body.projectId) : undefined;
+        if (target === 'history' && jobIds.length > 0) {
+            const ent = await getRequestEntitlements(req);
+            if (ent && !ent.allowDeleteCreatedVideos && typeof (prisma as any).videoRenderJob?.count === 'function') {
+                const nonFailed = await (prisma as any).videoRenderJob
+                    .count({
+                        where: { id: { in: jobIds }, userId, status: { not: 'FAILED' } },
+                    })
+                    .catch(() => 0);
+                if (nonFailed > 0) {
+                    throw new PlanFeatureLockedError({
+                        code: 'PLAN_FEATURE_LOCKED',
+                        feature: 'delete_created_video',
+                        currentPlanId: ent.planId,
+                        message: 'Created Studio videos cannot be deleted from your account.',
+                    });
+                }
+            }
+        }
         const out = await batchDeleteUserRenderItems({ userId, jobIds, target, projectId });
         return res.json({ success: true, ...out });
     } catch (err) {

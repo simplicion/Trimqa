@@ -324,42 +324,6 @@ test("chat-completions agent turn: system message, tool messages, images follow 
   assert.equal(m[4].content[0].type, "image_url");
 });
 
-// ── Director wiring ──────────────────────────────────────────────────────────────────────────────
-
-test("the Director sends persona + rules as the system prompt, with effort and the Director model", async () => {
-  const { VideoAIDirectorService } = await import("../src/builders/video-ai-director.service");
-  const { MobileAIDirectRequestSchema } = await import("@workspace/video-contracts");
-  const seen: any[] = [];
-  const client: any = {
-    provider: "claude",
-    generate: async () => "",
-    generateStream: async () => "",
-    generateWithTools: async (prompt: string, _tools: any[], options: any) => {
-      seen.push({ prompt, options });
-      return { text: "", toolCalls: [{ id: "1", name: "removeSilences", args: { minDurationSec: 0.5 } }, { id: "2", name: "finish_edit", args: { summary: "ok" } }] };
-    },
-  };
-  const info = console.info;
-  console.info = () => {};
-  try {
-    const words = "hello there this is a test".split(" ").map((text, i) => ({ text, startMs: 200 + i * 400, endMs: 500 + i * 400 }));
-    await VideoAIDirectorService.getInstance().directMobile(
-      MobileAIDirectRequestSchema.parse({ prompt: "remove the pauses", media: { durationMs: 5000, width: 1080, height: 1920, transcript: { words } } }),
-      { llmClient: client }
-    );
-  } finally {
-    console.info = info;
-  }
-  const plan = seen.find((s) => s.options?.system);
-  assert.ok(plan, "a planning call with a system prompt");
-  assert.match(plan.options.system, /You do not see the video's frames/);
-  assert.match(plan.options.system, /The most important rule/);
-  assert.ok(!plan.prompt.includes("The most important rule"), "rules are not repeated in the user message");
-  assert.match(plan.prompt, /remove the pauses/);
-  assert.equal(plan.options.effort, "medium");
-  assert.equal(plan.options.model, DIRECTOR_DEFAULTS.claude);
-});
-
 test("Gemini: tool results followed by the next instruction become ONE user turn", async () => {
   const { toGeminiContents } = await import("../src/kernel/ai-provider.service");
   const c = toGeminiContents([

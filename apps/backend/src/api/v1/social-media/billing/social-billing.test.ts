@@ -180,7 +180,7 @@ test('getBillingStatus auto-reconciles pending 180 Pay sessions from server', as
     }
 });
 
-test('createCheckout converts >= 28 days automatically to ₹1,499 INR monthly plan', async () => {
+test('createCheckout converts >= 28 days to ₹1,500 Pro monthly plan and uses authoritative 3-tier pricing', async () => {
     const dbStub = stubUserDb();
     const origFetch = globalThis.fetch;
     const origNodeEnv = process.env.NODE_ENV;
@@ -199,17 +199,26 @@ test('createCheckout converts >= 28 days automatically to ₹1,499 INR monthly p
         });
         assert.equal(co.type, 'monthly');
         assert.equal(co.days, 30);
-        assert.equal(co.amount, 1499);
+        assert.equal(co.amount, 1500);
         assert.equal(co.currency, 'INR');
 
-        const co7 = await SocialBillingService.createCheckout('user_1', 'u@example.com', {
-            type: 'recharge',
-            days: 7,
+        const coStarter = await SocialBillingService.createCheckout('user_1', 'u@example.com', {
+            planId: 'starter_500',
         });
-        assert.equal(co7.type, 'recharge');
-        assert.equal(co7.days, 7);
-        assert.equal(co7.amount, 375);
-        assert.equal(co7.currency, 'INR');
+        assert.equal(coStarter.planId, 'starter_500');
+        assert.equal(coStarter.amount, 500);
+
+        const coCreator = await SocialBillingService.createCheckout('user_1', 'u@example.com', {
+            planId: 'creator_1000',
+        });
+        assert.equal(coCreator.planId, 'creator_1000');
+        assert.equal(coCreator.amount, 1000);
+
+        const coPro = await SocialBillingService.createCheckout('user_1', 'u@example.com', {
+            planId: 'pro_1500',
+        });
+        assert.equal(coPro.planId, 'pro_1500');
+        assert.equal(coPro.amount, 1500);
     } finally {
         globalThis.fetch = origFetch;
         process.env.NODE_ENV = origNodeEnv;

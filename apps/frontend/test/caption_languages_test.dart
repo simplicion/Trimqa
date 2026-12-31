@@ -1,8 +1,8 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:social_studio_mobile/core/native_engine/edit_ir.dart';
 import 'package:social_studio_mobile/core/network/audio_transcription_service.dart';
-import 'package:social_studio_mobile/features/studio/caption_languages.dart';
-import 'package:social_studio_mobile/features/studio/caption_template_apply.dart';
+import 'package:social_studio_mobile/features/captions/caption_languages.dart';
+import 'package:social_studio_mobile/features/captions/caption_template_apply.dart';
 
 /// Captions v2 Phase 8 on the phone: the generated language list, casing, and caption grouping per language.
 void main() {

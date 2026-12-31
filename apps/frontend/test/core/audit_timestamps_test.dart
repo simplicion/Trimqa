@@ -232,8 +232,9 @@ void main() {
   });
 
   testWidgets('LibraryScreen displays folder Created/Edited and file Added timestamps cleanly', (tester) async {
-    final created = DateTime(2026, 12, 28, 14, 10);
-    final editedLater = DateTime(2026, 12, 28, 18, 45);
+    final yr = DateTime.now().year;
+    final created = DateTime(yr, 12, 28, 14, 10);
+    final editedLater = DateTime(yr, 12, 28, 18, 45);
     final folderUntouched = VaultFolder(
       id: 'f1',
       name: 'Raw Shoots',

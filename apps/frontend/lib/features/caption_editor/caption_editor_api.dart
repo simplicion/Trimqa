@@ -1,0 +1,159 @@
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+
+import '../../core/network/api_client.dart';
+import '../../core/providers.dart';
+import '../video_agent/models/video_agent_models.dart';
+import 'caption_editor_models.dart';
+
+class CaptionEditorPrepareResult {
+  const CaptionEditorPrepareResult({
+    required this.durationMs,
+    required this.width,
+    required this.height,
+    required this.hasAudio,
+    required this.language,
+    required this.silences,
+    required this.words,
+    required this.segments,
+  });
+
+  final int durationMs;
+  final int width;
+  final int height;
+  final bool hasAudio;
+  final String language;
+  final List<CaptionEditorSilenceRange> silences;
+  final List<CaptionEditorWord> words;
+  final List<CaptionEditorSegment> segments;
+
+  factory CaptionEditorPrepareResult.fromJson(Map<String, dynamic> json) => CaptionEditorPrepareResult(
+        durationMs: (json['durationMs'] as num?)?.round() ?? 0,
+        width: (json['width'] as num?)?.round() ?? 1080,
+        height: (json['height'] as num?)?.round() ?? 1920,
+        hasAudio: json['hasAudio'] != false,
+        language: (json['language'] ?? 'auto').toString(),
+        silences: (json['silences'] as List<dynamic>? ?? const [])
+            .whereType<Map>()
+            .map((e) => CaptionEditorSilenceRange.fromJson(Map<String, dynamic>.from(e)))
+            .toList(),
+        words: (json['words'] as List<dynamic>? ?? const [])
+            .whereType<Map>()
+            .map((e) => CaptionEditorWord.fromJson(Map<String, dynamic>.from(e)))
+            .toList(),
+        segments: (json['segments'] as List<dynamic>? ?? const [])
+            .whereType<Map>()
+            .map((e) => CaptionEditorSegment.fromJson(Map<String, dynamic>.from(e)))
+            .toList(),
+      );
+}
+
+class CaptionEditorApi {
+  CaptionEditorApi(this._client);
+  final ApiClient _client;
+
+  static const _base = '/api/v1/caption-editor';
+
+  Future<CaptionEditorPrepareResult> prepareClip({
+    required String r2Key,
+    required CaptionEditorAutoSettings autoSettings,
+    int maxWordsPerSegment = 4,
+  }) async {
+    final json = await _client.post(
+      '$_base/prepare',
+      body: {
+        'r2Key': r2Key,
+        'language': autoSettings.language,
+        'scriptMode': autoSettings.scriptMode,
+        'cleanVoiceNoise': autoSettings.cleanVoiceNoise,
+        'punctuation': autoSettings.punctuation,
+        'titleCase': autoSettings.titleCase,
+        'showCurseWords': autoSettings.showCurseWords,
+        'maxWordsPerSegment': maxWordsPerSegment,
+      },
+    );
+    return CaptionEditorPrepareResult.fromJson(Map<String, dynamic>.from(json));
+  }
+
+  Future<List<CaptionEditorSegment>> translateSegments({
+    required List<CaptionEditorSegment> segments,
+    required String targetLanguage,
+    String scriptMode = 'native',
+  }) async {
+    final json = await _client.post(
+      '$_base/translate',
+      body: {
+        'targetLanguage': targetLanguage,
+        'script': scriptMode == 'roman_only' ? 'roman' : 'native',
+        'captions': [
+          for (final s in segments) {'id': s.id, 'text': s.text},
+        ],
+      },
+    );
+    final raw = (json['segments'] as List<dynamic>?) ??
+        ((json['data'] is Map) ? (json['data']['captions'] as List<dynamic>?) : null) ??
+        const <dynamic>[];
+    final byId = <String, String>{};
+    for (final item in raw) {
+      if (item is Map) {
+        final id = item['id']?.toString() ?? '';
+        final txt = item['text']?.toString() ?? '';
+        if (id.isNotEmpty && txt.isNotEmpty) byId[id] = txt;
+      }
+    }
+    return [
+      for (final s in segments)
+        if (byId.containsKey(s.id)) s.copyWith(text: byId[s.id]!, words: const []),
+    ];
+  }
+
+  Future<Map<String, dynamic>> extractAudio({
+    required String r2Key,
+    String format = 'mp3',
+    bool masterAudio = true,
+  }) async {
+    final json = await _client.post(
+      '$_base/extract-audio',
+      body: {
+        'r2Key': r2Key,
+        'format': format,
+        'masterAudio': masterAudio,
+      },
+    );
+    return Map<String, dynamic>.from(json);
+  }
+
+  Future<VideoRenderJob> submitRender({
+    required CaptionEditorRenderSpec spec,
+    String? projectId,
+  }) async {
+    final json = await _client.post(
+      '$_base/render',
+      body: spec.toRequestPayload(projectId: projectId),
+    );
+    return VideoRenderJob.fromJson(Map<String, dynamic>.from(json['job'] as Map));
+  }
+
+  Future<List<Map<String, dynamic>>> searchStockAudio({
+    required String query,
+    String type = 'music', // music | sfx
+  }) async {
+    final json = await _client.get(
+      '/api/v1/media-editor/stock/unified',
+      query: {
+        'query': query.trim().isEmpty ? (type == 'sfx' ? 'whoosh pop' : 'upbeat creator') : query.trim(),
+        'type': type,
+        'perPage': '12',
+      },
+    );
+    final raw = (json['audio'] as List<dynamic>?) ?? (json['tracks'] as List<dynamic>?) ?? const <dynamic>[];
+    return raw
+        .whereType<Map>()
+        .map((e) => Map<String, dynamic>.from(e))
+        .where((e) => (e['kind']?.toString() ?? type) == type || raw.isNotEmpty)
+        .toList();
+  }
+}
+
+final captionEditorApiProvider = Provider<CaptionEditorApi>((ref) {
+  return CaptionEditorApi(ref.watch(apiClientProvider));
+});

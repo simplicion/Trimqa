@@ -6,6 +6,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:video_player/video_player.dart';
 
+import '../../../core/billing/plan_access_guard.dart';
 import '../../../core/config/app_config.dart';
 import '../../../core/providers.dart';
 import '../../../core/routing/app_navigation.dart';
@@ -18,6 +19,7 @@ import '../providers/video_agent_providers.dart';
 import 'revise_video_sheet.dart';
 import 'video_agent_settings_screen.dart';
 import 'video_job_actions.dart';
+import 'video_versions_sheet.dart';
 
 /// Full-screen in-app MP4 player with CDN + authenticated API streaming fallback,
 /// back-and-forth scrubbing (-10s / Seek Slider / +10s), speed/mute/fit controls,
@@ -290,7 +292,10 @@ class _VideoRenderPlayerScreenState extends ConsumerState<VideoRenderPlayerScree
       if (mounted) Navigator.of(context).pop();
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Could not delete video: ${errorText(e)}')));
+        final handled = await handlePlanLockError(context, ref, e);
+        if (!handled && mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Could not delete video: ${errorText(e)}')));
+        }
       }
     } finally {
       if (mounted) setState(() => _busy = false);
@@ -299,6 +304,8 @@ class _VideoRenderPlayerScreenState extends ConsumerState<VideoRenderPlayerScree
 
   @override
   Widget build(BuildContext context) {
+    final billing = watchCreatorBilling(ref);
+    final canDeleteVideo = !(widget.job.isCompleted) || (billing?.allowDeleteCreatedVideos ?? false);
     final ctrl = _controller;
     final initialized = ctrl != null && ctrl.value.isInitialized;
     final duration = initialized ? ctrl.value.duration : Duration.zero;
@@ -535,11 +542,12 @@ class _VideoRenderPlayerScreenState extends ConsumerState<VideoRenderPlayerScree
                                     mediaUrl: widget.job.outputVideoUrl,
                                   ),
                                 ),
-                              IconButton(
-                                icon: const Icon(Icons.delete_outline_rounded, color: Color(0xFFF87171)),
-                                tooltip: 'Delete video',
-                                onPressed: _busy ? null : _delete,
-                              ),
+                              if (canDeleteVideo)
+                                IconButton(
+                                  icon: const Icon(Icons.delete_outline_rounded, color: Color(0xFFF87171)),
+                                  tooltip: 'Delete video',
+                                  onPressed: _busy ? null : _delete,
+                                ),
                             ],
                           ),
                         ),
@@ -647,6 +655,23 @@ class _VideoRenderPlayerScreenState extends ConsumerState<VideoRenderPlayerScree
                                 overflow: TextOverflow.ellipsis,
                                 style: const TextStyle(color: Colors.white70, fontSize: 12.5),
                               ),
+                              if (widget.job.captionEditorOutputs?.hasAny == true) ...[
+                                const SizedBox(height: 8),
+                                Align(
+                                  alignment: Alignment.centerLeft,
+                                  child: ActionChip(
+                                    key: const Key('player.captionOutputsChip'),
+                                    avatar: const Icon(Icons.subtitles_rounded, size: 15, color: Colors.white),
+                                    label: const Text(
+                                      'Subtitles (SRT/VTT/ASS) & Audio',
+                                      style: TextStyle(color: Colors.white, fontSize: 11.5, fontWeight: FontWeight.w600),
+                                    ),
+                                    backgroundColor: Colors.white.withValues(alpha: 0.14),
+                                    side: const BorderSide(color: Colors.white30),
+                                    onPressed: () => showCaptionOutputsSheet(context, widget.job),
+                                  ),
+                                ),
+                              ],
                               const SizedBox(height: 10),
                               Row(
                                 children: [

@@ -279,6 +279,41 @@ enum VideoAgentProvider {
         _ => false,
       };
 
+  /// Engines displayed in the top auto-enabled Free tier box (logos only + Free tag).
+  bool get isDefaultFreePool => switch (this) {
+        VideoAgentProvider.kiloCode || VideoAgentProvider.opencode => true,
+        _ => false,
+      };
+
+  /// Engines with direct one-tap browser / device sign-in shown as app icons in the 4-col grid.
+  bool get isDirectBrowserApp => switch (this) {
+        VideoAgentProvider.antigravity ||
+        VideoAgentProvider.claudeCode ||
+        VideoAgentProvider.devin ||
+        VideoAgentProvider.codexCli ||
+        VideoAgentProvider.githubCopilot =>
+          true,
+        _ => false,
+      };
+
+  String get logoAssetPath => switch (this) {
+        VideoAgentProvider.antigravity => 'assets/ai_logos/antigravity.png',
+        VideoAgentProvider.claudeCode => 'assets/ai_logos/claude.png',
+        VideoAgentProvider.devin => 'assets/ai_logos/devin.png',
+        VideoAgentProvider.codexCli => 'assets/ai_logos/codex.png',
+        VideoAgentProvider.kiroCli => 'assets/ai_logos/kiro.png',
+        VideoAgentProvider.clineCli => 'assets/ai_logos/cline.png',
+        VideoAgentProvider.gooseCli => 'assets/ai_logos/goose.png',
+        VideoAgentProvider.kiloCode => 'assets/ai_logos/kilo.png',
+        VideoAgentProvider.githubCopilot => 'assets/ai_logos/copilot.png',
+        VideoAgentProvider.geminiCli => 'assets/ai_logos/gemini.png',
+        VideoAgentProvider.opencode => 'assets/ai_logos/opencode.png',
+        VideoAgentProvider.qwenCode => 'assets/ai_logos/qwen.png',
+        VideoAgentProvider.aiderCli => 'assets/ai_logos/aider.png',
+        VideoAgentProvider.mistralVibe => 'assets/ai_logos/mistral.png',
+        VideoAgentProvider.rovoDev => 'assets/ai_logos/rovo.png',
+      };
+
   bool get supportsByokGateway => switch (this) {
         VideoAgentProvider.clineCli ||
         VideoAgentProvider.gooseCli ||
@@ -513,6 +548,15 @@ class VideoAgentAccountsSnapshot {
 
   VideoAgentProvider? get bestAvailableProvider => bestAvailableAccount?.provider;
 
+  /// True when the user has not linked any personal account yet (only free pool active)
+  /// AND all free pool credits are currently exhausted.
+  bool get areOnlyFreeModelsExhausted {
+    final conn = accounts.where((a) => a.connected).toList();
+    if (conn.isEmpty) return false;
+    final onlyFree = conn.every((a) => a.authMode == 'free_tier' || a.provider.isDefaultFreePool);
+    return onlyFree && conn.every((a) => a.isQuotaActivelyExhausted);
+  }
+
   factory VideoAgentAccountsSnapshot.fromJson(Map<String, dynamic> json) {
     final rawList = (json['accounts'] as List?) ?? const [];
     final defaultRaw = json['defaultProvider']?.toString();
@@ -729,6 +773,39 @@ class VideoRenderVersion {
   }
 }
 
+class CaptionEditorOutputs {
+  const CaptionEditorOutputs({
+    this.srtUrl,
+    this.vttUrl,
+    this.assUrl,
+    this.captionsJsonUrl,
+    this.extractedAudioUrl,
+    this.extractedAudioFormat,
+  });
+
+  final String? srtUrl;
+  final String? vttUrl;
+  final String? assUrl;
+  final String? captionsJsonUrl;
+  final String? extractedAudioUrl;
+  final String? extractedAudioFormat;
+
+  bool get hasAny =>
+      (srtUrl?.isNotEmpty ?? false) ||
+      (vttUrl?.isNotEmpty ?? false) ||
+      (assUrl?.isNotEmpty ?? false) ||
+      (extractedAudioUrl?.isNotEmpty ?? false);
+
+  factory CaptionEditorOutputs.fromJson(Map<String, dynamic> json) => CaptionEditorOutputs(
+        srtUrl: json['srtUrl']?.toString(),
+        vttUrl: json['vttUrl']?.toString(),
+        assUrl: json['assUrl']?.toString(),
+        captionsJsonUrl: json['captionsJsonUrl']?.toString(),
+        extractedAudioUrl: json['extractedAudioUrl']?.toString(),
+        extractedAudioFormat: json['extractedAudioFormat']?.toString(),
+      );
+}
+
 class VideoRenderJob {
   const VideoRenderJob({
     required this.id,
@@ -740,6 +817,8 @@ class VideoRenderJob {
     this.calendarPieceId,
     this.parentJobId,
     this.styleId,
+    this.jobType,
+    this.captionEditorOutputs,
     this.instructions = const {},
     this.progressMessage,
     this.errorCode,
@@ -774,6 +853,8 @@ class VideoRenderJob {
   final String? calendarPieceId;
   final String? parentJobId;
   final String? styleId;
+  final String? jobType;
+  final CaptionEditorOutputs? captionEditorOutputs;
   final Map<String, dynamic> instructions;
   final String? progressMessage;
   final String? errorCode;
@@ -814,6 +895,8 @@ class VideoRenderJob {
     String? calendarPieceId,
     String? parentJobId,
     String? styleId,
+    String? jobType,
+    CaptionEditorOutputs? captionEditorOutputs,
     Map<String, dynamic>? instructions,
     String? progressMessage,
     bool clearProgressMessage = false,
@@ -852,6 +935,8 @@ class VideoRenderJob {
       calendarPieceId: calendarPieceId ?? this.calendarPieceId,
       parentJobId: parentJobId ?? this.parentJobId,
       styleId: styleId ?? this.styleId,
+      jobType: jobType ?? this.jobType,
+      captionEditorOutputs: captionEditorOutputs ?? this.captionEditorOutputs,
       instructions: instructions ?? this.instructions,
       progressMessage: clearProgressMessage ? null : (progressMessage ?? this.progressMessage),
       errorCode: clearError ? null : (errorCode ?? this.errorCode),
@@ -1030,6 +1115,13 @@ class VideoRenderJob {
         (parsedVersions.isNotEmpty
             ? parsedVersions.length
             : ((json['revisionCount'] as num?)?.toInt() ?? 0) + 1);
+    final rawIns = json['instructions'] is Map
+        ? Map<String, dynamic>.from(json['instructions'] as Map)
+        : const <String, dynamic>{};
+    final rawOutputs = json['captionEditorOutputs'] ?? rawIns['captionEditorOutputs'];
+    final parsedOutputs = rawOutputs is Map
+        ? CaptionEditorOutputs.fromJson(Map<String, dynamic>.from(rawOutputs))
+        : null;
     return VideoRenderJob(
       id: json['id']?.toString() ?? '',
       provider: VideoAgentProvider.fromApi(json['provider']?.toString()),
@@ -1040,9 +1132,9 @@ class VideoRenderJob {
       calendarPieceId: json['calendarPieceId']?.toString(),
       parentJobId: json['parentJobId']?.toString(),
       styleId: json['styleId']?.toString(),
-      instructions: json['instructions'] is Map
-          ? Map<String, dynamic>.from(json['instructions'] as Map)
-          : const {},
+      jobType: json['jobType']?.toString() ?? rawIns['jobType']?.toString(),
+      captionEditorOutputs: parsedOutputs,
+      instructions: rawIns,
       progressMessage: json['progressMessage']?.toString(),
       errorCode: json['errorCode']?.toString(),
       errorMessage: json['errorMessage']?.toString(),

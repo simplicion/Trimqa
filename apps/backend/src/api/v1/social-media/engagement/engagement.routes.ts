@@ -2,6 +2,7 @@ import { Router, Request, Response } from 'express';
 import { EngagementRuleService, EngagementMatcher, InboundEngagementEvent, MetaEngagementPoller, LinkedInCommentPoller, SocialInboxService, SocialDomainError } from '@workspace/social-media';
 import { resolveHttpProjectScope, sendRouteError } from '../route-errors';
 import { requestContext } from '@workspace/db';
+import { assertRequestPlanFeature } from '../../../../middleware/plan-feature-guard';
 
 const router = Router();
 
@@ -44,6 +45,12 @@ router.get('/rules', async (req: Request, res: Response) => {
 router.post('/rules', async (req: Request, res: Response) => {
     try {
         const userId = getUserId(req);
+        const body = req.body || {};
+        if (body.postId || body.platformMediaId || body.mode === 'existing_post' || body.applyToExistingPosts === true) {
+            await assertRequestPlanFeature(req, 'engagement_existing_post');
+        } else {
+            await assertRequestPlanFeature(req, 'engagement_comment_funnel');
+        }
         const rule = await EngagementRuleService.createRule(userId, req.body);
         res.status(201).json({ success: true, rule });
     } catch (error: any) {
@@ -75,6 +82,10 @@ router.get('/rules/:id', async (req: Request, res: Response) => {
 router.put('/rules/:id', async (req: Request, res: Response) => {
     try {
         const userId = getUserId(req);
+        const body = req.body || {};
+        if (body.postId || body.platformMediaId || body.mode === 'existing_post' || body.applyToExistingPosts === true) {
+            await assertRequestPlanFeature(req, 'engagement_existing_post');
+        }
         const rule = await EngagementRuleService.updateRule(userId, String(req.params.id), req.body);
         res.json({ success: true, rule });
     } catch (error: any) {

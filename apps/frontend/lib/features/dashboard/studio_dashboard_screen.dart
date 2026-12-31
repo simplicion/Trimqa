@@ -6,6 +6,7 @@ import 'package:go_router/go_router.dart';
 import 'package:intl/intl.dart';
 import 'package:url_launcher/url_launcher.dart';
 
+import '../../core/billing/plan_access_guard.dart';
 import '../../core/config/app_config.dart';
 import '../../core/providers.dart';
 import '../../core/routing/app_router.dart';
@@ -366,12 +367,13 @@ void showProfileAndAccountsSheet(BuildContext context, WidgetRef ref) {
                         String badgeText = 'Subscribe';
                         String actionLabel = 'Upgrade';
                         Color badgeColor = AppTheme.warning;
-                        String planSub = 'Choose custom days or ₹1,499/mo';
+                        String planSub = 'Starter ₹500 · Creator ₹1,000 · Pro ₹1,500';
                         if (billing?.hasActiveSubscription == true) {
+                          final activeSpec = kTrimqaPlans.where((p) => p.id == billing!.effectivePlanId).firstOrNull;
                           planTitle = 'Monthly Plan';
                           badgeText = billing!.cancelAtPeriodEnd
                               ? 'Cancelled'
-                              : '₹1,499/mo';
+                              : (activeSpec != null ? '${activeSpec.name} · ₹${activeSpec.priceInr}/mo' : 'Active');
                           actionLabel = 'Manage';
                           badgeColor = billing.cancelAtPeriodEnd
                               ? AppTheme.warning
@@ -403,7 +405,7 @@ void showProfileAndAccountsSheet(BuildContext context, WidgetRef ref) {
                           badgeColor = (trialRem != null && trialRem.inHours < 24)
                               ? AppTheme.error
                               : AppTheme.warning;
-                          planSub = 'Tap to upgrade or add custom days';
+                          planSub = 'Tap to choose Starter, Creator or Pro';
                         }
                         return Container(
                           decoration: BoxDecoration(
@@ -896,6 +898,11 @@ class StudioDashboardScreen extends ConsumerWidget {
               tourActive: isTourShowing,
             ),
           );
+        } else {
+          final pendingCliProjectId = CliAgentsManagerSheet.consumePendingAutoPromptProjectId();
+          if (pendingCliProjectId != null && !isTourShowing) {
+            unawaited(CliAgentsManagerSheet.showManager(context, projectId: pendingCliProjectId));
+          }
         }
       });
     }
@@ -944,9 +951,19 @@ class StudioDashboardScreen extends ConsumerWidget {
                   context,
                   projectId: active.valueOrNull!.id,
                 ),
-                onOpenSharedContent: () => context.push(
-                  '/projects/${active.valueOrNull!.id}/shared_content',
-                ),
+                onOpenSharedContent: () async {
+                  final ok = await guardPlanFeature(
+                    context,
+                    ref,
+                    featureKey: 'shared_content',
+                    title: 'Shared Content Locked',
+                    message: 'Cross-app Shared Content curation unlocks on Creator (₹1,000/mo) and Pro (₹1,500/mo).',
+                  );
+                  if (!ok || !context.mounted) return;
+                  context.push(
+                    '/projects/${active.valueOrNull!.id}/shared_content',
+                  );
+                },
               ),
             ),
     );
@@ -1573,14 +1590,37 @@ class _OverviewState extends ConsumerState<_Overview> {
     String projectId,
     SocialPlatform platform,
   ) async {
+    final activePlatforms = (ref.read(activeProjectProvider).valueOrNull?.socialAccounts ?? const <SocialAccount>[])
+        .where((a) => a.isActive)
+        .map((a) => a.platform)
+        .toSet();
+    if (!hasPlanFeature(ref, 'multi_platform') &&
+        activePlatforms.isNotEmpty &&
+        !activePlatforms.contains(platform)) {
+      await guardPlanFeature(
+        context,
+        ref,
+        featureKey: 'multi_platform',
+        title: '1 Platform Connected on Starter',
+        message:
+            'Starter & Free Trial support 1 connected social platform. Upgrade to Creator (₹1,000/mo) or Pro (₹1,500/mo) to connect multiple platforms.',
+      );
+      return;
+    }
     await ref.read(inFlightActionsProvider.notifier).runExclusive(
       'account:connect:${platform.id}',
       () async {
-        final uri = await guarded(
-          context,
-          () => ref.read(socialApiProvider).startAccountOAuth(platform, projectId: projectId),
-        );
-        if (uri == null || !context.mounted) return;
+        Uri? uri;
+        try {
+          uri = await ref.read(socialApiProvider).startAccountOAuth(platform, projectId: projectId);
+        } catch (e) {
+          if (context.mounted) {
+            final handled = await handlePlanLockError(context, ref, e);
+            if (!handled && context.mounted) showError(context, errorText(e));
+          }
+          return;
+        }
+        if (!context.mounted) return;
         if (uri.scheme == AppConfig.deepLinkScheme) {
           ref.read(deepLinksProvider).routeFor(uri);
           return;

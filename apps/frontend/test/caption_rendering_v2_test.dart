@@ -1,6 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:social_studio_mobile/core/native_engine/edit_ir.dart';
-import 'package:social_studio_mobile/features/studio/text_motion.dart';
+import 'package:social_studio_mobile/features/captions/text_motion.dart';
 
 void main() {
   group('Phase 3: TextMotion v2 & Closed-form Spring Parity', () {

@@ -7,8 +7,8 @@ import 'package:social_studio_mobile/data/models/vault_item.dart';
 import 'package:social_studio_mobile/features/command_center/channel_analytics_sheet.dart';
 import 'package:social_studio_mobile/features/info/more_info_screen.dart';
 import 'package:social_studio_mobile/features/library/vault_provider.dart';
-import 'package:social_studio_mobile/features/studio/camera_screen.dart';
-import 'package:social_studio_mobile/features/studio/teleprompter_setup_sheet.dart';
+import 'package:social_studio_mobile/features/capture/camera_screen.dart';
+import 'package:social_studio_mobile/features/capture/teleprompter_setup_sheet.dart';
 
 import '../support/app_harness.dart';
 import '../support/fixtures.dart';
@@ -218,11 +218,12 @@ void main() {
     expect(find.text('24h AI Agent'), findsNothing);
   });
 
-  testWidgets('showPostShootClipSheet shows clean Clip title + Save/Retake/Shoot Next Clip -> Save sheet options', (tester) async {
+  testWidgets('showPostShootClipSheet locks sheet & Shoot Next Clip until saved, and uses 2x2 Save rows with Share icon', (tester) async {
     bool retaken = false;
     bool nextShot = false;
     bool savedPhone = false;
     bool edited = false;
+    bool shared = false;
 
     await tester.pumpWidget(
       MaterialApp(
@@ -249,7 +250,9 @@ void main() {
                       edited = true;
                       return true;
                     },
-                    onOpenInstagramEdits: () async {},
+                    onOpenInstagramEdits: () async {
+                      shared = true;
+                    },
                   );
                 },
                 child: const Text('Open Post Shoot'),
@@ -263,41 +266,126 @@ void main() {
     await tester.tap(find.text('Open Post Shoot'));
     await tester.pumpAndSettle();
 
-    // First sheet: clean title, no "Take Shoot", only Save + Retake + Shoot Next Clip
+    // First sheet: clean title, no "Take Shoot", Done hidden & Shoot Next Clip disabled before saving to a folder
     expect(find.text('Clip 1'), findsOneWidget);
     expect(find.text('14s'), findsOneWidget);
     expect(find.textContaining('Take Shoot'), findsNothing);
     expect(find.text('Save'), findsOneWidget);
     expect(find.text('Retake'), findsOneWidget);
     expect(find.text('Shoot Next Clip'), findsOneWidget);
-    expect(find.text('Add Clip to Folder'), findsNothing);
-    expect(find.text('Save Video to Phone'), findsNothing);
+    expect(find.byKey(const ValueKey('camera.doneAfterSave')), findsNothing);
 
-    // Tapping Save opens second sheet with folder, phone, editor & Instagram Edits options
+    // Tapping outside barrier must NOT dismiss the sheet while unsaved
+    await tester.tapAt(const Offset(10, 10));
+    await tester.pumpAndSettle();
+    expect(find.text('Clip 1'), findsOneWidget);
+
+    // Tapping Shoot Next Clip before saving to folder must NOT fire
+    await tester.tap(find.byKey(const ValueKey('camera.shootNext')));
+    await tester.pumpAndSettle();
+    expect(nextShot, isFalse);
+
+    // Tapping Save opens second sheet with 2 side-by-side rows and NO "Open in Instagram Edits" text
     await tester.tap(find.byKey(const ValueKey('camera.savePrimary')));
     await tester.pumpAndSettle();
 
     expect(find.text('Save Clip 1'), findsOneWidget);
     expect(find.text('Add Clip to Folder'), findsOneWidget);
-    expect(find.text('Save Video to Phone'), findsOneWidget);
     expect(find.text('Edit Video'), findsOneWidget);
-    expect(find.text('Open in Instagram Edits'), findsOneWidget);
+    expect(find.text('Save to Phone'), findsOneWidget);
+    expect(find.text('Open in Instagram Edits'), findsNothing);
+    expect(find.byIcon(Icons.share_rounded), findsOneWidget);
+
+    // Row 1 side-by-side: Add Clip to Folder & Edit Video share the same row center Y
+    final folderY = tester.getCenter(find.byKey(const ValueKey('camera.addToFolder'))).dy;
+    final editY = tester.getCenter(find.byKey(const ValueKey('camera.editVideo'))).dy;
+    expect((folderY - editY).abs(), lessThan(4.0));
+
+    // Row 2 side-by-side: Save to Phone & Share icon share the same row center Y
+    final phoneY = tester.getCenter(find.byKey(const ValueKey('camera.saveToGallery'))).dy;
+    final shareY = tester.getCenter(find.byKey(const ValueKey('camera.openInstagramEdits'))).dy;
+    expect((phoneY - shareY).abs(), lessThan(4.0));
+
+    // Save to folder unlocks Shoot Next Clip + Done on Sheet 1
+    await tester.tap(find.byKey(const ValueKey('camera.addToFolder')));
+    await tester.pumpAndSettle();
+    expect(find.text('Saved in "Reels"'), findsOneWidget);
 
     await tester.tap(find.byKey(const ValueKey('camera.saveToGallery')));
     await tester.pumpAndSettle();
     expect(savedPhone, isTrue);
 
+    await tester.tap(find.byKey(const ValueKey('camera.openInstagramEdits')));
+    await tester.pumpAndSettle();
+    expect(shared, isTrue);
+
+    // Close Save options sheet -> Sheet 1 now shows Shoot Next Clip unlocked and Done button
+    await tester.tap(find.byKey(const ValueKey('camera.closeSaveOptions')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('camera.doneAfterSave')), findsOneWidget);
+
+    await tester.tap(find.byKey(const ValueKey('camera.shootNext')));
+    await tester.pumpAndSettle();
+    expect(nextShot, isTrue);
+
+    // Reopen Sheet 1 -> test Save -> Edit Video
+    await tester.tap(find.text('Open Post Shoot'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('camera.savePrimary')));
+    await tester.pumpAndSettle();
     await tester.tap(find.byKey(const ValueKey('camera.editVideo')));
     await tester.pumpAndSettle();
     expect(edited, isTrue);
 
-    // Reopen first sheet and test Retake
+    // Reopen Sheet 1 -> test Retake
     await tester.tap(find.text('Open Post Shoot'));
     await tester.pumpAndSettle();
     await tester.tap(find.byKey(const ValueKey('camera.retake')));
     await tester.pumpAndSettle();
     expect(retaken, isTrue);
-    expect(nextShot, isFalse);
+  });
+
+  testWidgets('showPostShootClipSheet unlocks Shoot Next Clip immediately when active session folder exists', (tester) async {
+    bool nextShot = false;
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: Builder(
+            builder: (ctx) => Center(
+              child: ElevatedButton(
+                onPressed: () {
+                  showPostShootClipSheet(
+                    ctx,
+                    clipTitle: 'Clip 2',
+                    durationSeconds: 10,
+                    initialActiveFolderName: 'Reels',
+                    onRetake: () {},
+                    onShootNextClip: () async {
+                      nextShot = true;
+                      return true;
+                    },
+                    onAddToFolder: (_) async => 'Reels',
+                    onSaveToPhone: () async => true,
+                    onEditVideo: () async => true,
+                    onOpenInstagramEdits: () async {},
+                  );
+                },
+                child: const Text('Open Clip 2'),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+
+    await tester.tap(find.text('Open Clip 2'));
+    await tester.pumpAndSettle();
+
+    expect(find.textContaining('Target folder: "Reels"'), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('camera.shootNext')));
+    await tester.pumpAndSettle();
+    expect(nextShot, isTrue);
   });
 }
 

@@ -1,8 +1,8 @@
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
-import 'package:social_studio_mobile/features/studio/caption_catalog.dart';
-import 'package:social_studio_mobile/features/studio/caption_template_apply.dart';
+import 'package:social_studio_mobile/features/captions/caption_catalog.dart';
+import 'package:social_studio_mobile/features/captions/caption_template_apply.dart';
 
 /// Captions v2: the phone's catalog is generated from packages/video-contracts/src/caption-templates.ts.
 void main() {
@@ -43,7 +43,7 @@ void main() {
     final dquoted = RegExp(r'"(?:[^"\\]|\\.)*"');
     final hits = <String>[];
     for (final f in Directory('lib').listSync(recursive: true).whereType<File>().where((f) => f.path.endsWith('.dart'))) {
-      final generated = f.path.replaceAll('\\', '/').endsWith('features/studio/caption_catalog.g.dart');
+      final generated = f.path.replaceAll('\\', '/').endsWith('features/captions/caption_catalog.g.dart');
       final lines = f.readAsLinesSync();
       for (var i = 0; i < lines.length; i++) {
         final line = lines[i];

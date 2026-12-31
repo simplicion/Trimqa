@@ -19,8 +19,10 @@ import {
     getActiveUnclaimedExtraSlots,
     parseBillingMetadata,
     releaseProjectBillingSlotOnDelete,
+    resolveBaseAccessWindow,
     resolveProjectEntitlements,
 } from './project-billing-entitlement';
+import { PlanFeatureLockedError } from './plan-entitlements';
 
 import {
     brandPatchFromCreateBody,
@@ -276,7 +278,7 @@ export class SocialProjectService {
 
             const billingSummary = entitlements
                 ? {
-                      baseIncludedProjects: BASE_INCLUDED_PROJECTS,
+                      baseIncludedProjects: entitlements.includedProjects,
                       extraProjectPriceInr: EXTRA_PROJECT_PRICE_INR,
                       unclaimedExtraSlotsCount: entitlements.unclaimedExtraSlotsCount,
                       pausedExtraProjectsCount: entitlements.pausedExtraProjectsCount,
@@ -400,9 +402,20 @@ export class SocialProjectService {
                 const existingCount = await projModel.count({
                     where: { userId, deletedAt: null },
                 });
-                if (existingCount >= BASE_INCLUDED_PROJECTS) {
-                    if (typeof userModel?.findUnique === 'function') {
-                        userRecord = await userModel.findUnique({ where: { id: userId } });
+                if (typeof userModel?.findUnique === 'function') {
+                    userRecord = await userModel.findUnique({ where: { id: userId } });
+                }
+                const baseAccess = resolveBaseAccessWindow(userRecord);
+                const includedProjects = userRecord ? baseAccess.includedProjects : BASE_INCLUDED_PROJECTS;
+                if (existingCount >= includedProjects) {
+                    if (baseAccess.planId === 'starter_500' || baseAccess.planId === 'trial') {
+                        throw new PlanFeatureLockedError({
+                            code: 'PLAN_FEATURE_LOCKED',
+                            feature: 'extra_projects',
+                            currentPlanId: baseAccess.planId,
+                            requiredPlanId: 'pro_1500',
+                            message: 'Starter includes 1 active project. Upgrade to Pro (₹1,500/mo) for 2 projects + 80 AI videos/month.',
+                        });
                     }
                     const activeSlots = userRecord
                         ? getActiveUnclaimedExtraSlots(userRecord)
@@ -410,7 +423,11 @@ export class SocialProjectService {
                               .sort((a, b) => new Date(a.expiresAt).getTime() - new Date(b.expiresAt).getTime())
                         : [];
                     if (activeSlots.length === 0) {
-                        throw new SocialProjectLimitError();
+                        const err = new SocialProjectLimitError(
+                            `Your plan includes ${includedProjects} active project${includedProjects === 1 ? '' : 's'}. Pay ₹${EXTRA_PROJECT_PRICE_INR}/month for an extra project (+35 AI videos/month).`,
+                        );
+                        err.baseIncludedProjects = includedProjects;
+                        throw err;
                     }
                     consumedSlot = activeSlots[0];
                 }

@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:image_picker/image_picker.dart';
 
+import '../../core/billing/plan_access_guard.dart';
 import '../../core/config/app_config.dart';
 import '../../core/content_languages.dart';
 import '../../core/network/api_exception.dart';
@@ -18,6 +19,7 @@ import '../../data/models/brand_voice.dart';
 import '../../data/models/project.dart';
 import '../../data/repositories/brand_catalog_repository.dart';
 import '../auth/auth_provider.dart';
+import '../video_agent/widgets/cli_agents_sheet.dart';
 import 'brand_input_widgets.dart';
 import 'brand_voice_form.dart';
 import 'project_provider.dart';
@@ -68,13 +70,16 @@ class ProjectCreationSheetFlow {
       _openStep1Context = null;
     }
     if (created != null && context.mounted) {
-      await ProjectSetupCompletionSheet.show(
+      final setupCompleted = await ProjectSetupCompletionSheet.show(
         context,
         ref,
         project: created,
         initialStep: 2,
         fromStep1Handoff: true,
       );
+      if (setupCompleted == true && context.mounted) {
+        await CliAgentsManagerSheet.showManager(context, projectId: created.id);
+      }
     }
     return created;
   }
@@ -224,23 +229,38 @@ class _Step1CreateProjectSheetState
     try {
       project = await ref.read(socialApiProvider).createProject(input);
     } on ApiException catch (e) {
-      if ((e.code == 'PROJECT_LIMIT_REACHED' ||
+      if (e.isPlanLocked && mounted) {
+        await handlePlanLockError(context, ref, e);
+      } else if ((e.code == 'PROJECT_LIMIT_REACHED' ||
               e.code == 'EXTRA_PROJECT_PAYMENT_REQUIRED') &&
           mounted) {
-        final unlock = await confirm(
-          context,
-          title: 'Unlock Extra Project (₹$kExtraProjectPriceInr/mo)',
-          message:
-              'Your base plan includes $kMaxProjectsPerUser active projects. Pay ₹$kExtraProjectPriceInr/month to unlock and create "$name" right now.',
-          action: 'Pay ₹$kExtraProjectPriceInr',
-        );
-        if (unlock == true && mounted) {
-          final unlocked = await _unlockExtraSlotViaCheckout();
-          if (unlocked && mounted) {
-            project = await guarded(
-              context,
-              () => ref.read(socialApiProvider).createProject(input),
-            );
+        final includedLimit = readCreatorBilling(ref)?.effectiveIncludedProjects ?? 1;
+        if (!hasPlanFeature(ref, 'extra_projects')) {
+          await guardPlanFeature(
+            context,
+            ref,
+            featureKey: 'extra_projects',
+            title: 'Project Limit Reached',
+            message:
+                'Starter includes 1 project. Upgrade to Pro (₹1,500/mo) for 2 projects + 80 AI videos/mo.',
+            recommendedPlanId: 'pro_1500',
+          );
+        } else {
+          final unlock = await confirm(
+            context,
+            title: 'Unlock Extra Project (₹$kExtraProjectPriceInr/mo)',
+            message:
+                'Your plan includes $includedLimit active project${includedLimit == 1 ? '' : 's'}. Pay ₹$kExtraProjectPriceInr/month to unlock and create "$name" right now.',
+            action: 'Pay ₹$kExtraProjectPriceInr',
+          );
+          if (unlock == true && mounted) {
+            final unlocked = await _unlockExtraSlotViaCheckout();
+            if (unlocked && mounted) {
+              project = await guarded(
+                context,
+                () => ref.read(socialApiProvider).createProject(input),
+              );
+            }
           }
         }
       } else if (mounted) {
@@ -282,15 +302,12 @@ class _Step1CreateProjectSheetState
   @override
   Widget build(BuildContext context) {
     final existingCount = ref.watch(allProjectsProvider).valueOrNull?.length ?? 0;
-    final unclaimedSlots = ref
-            .watch(sessionProvider)
-            .valueOrNull
-            ?.entitlement
-            .creatorBilling
-            ?.unclaimedExtraSlotsCount ??
-        0;
+    final billing = watchCreatorBilling(ref);
+    final includedLimit = billing?.effectiveIncludedProjects ?? 1;
+    final canAddExtra = hasPlanFeature(ref, 'extra_projects');
+    final unclaimedSlots = billing?.unclaimedExtraSlotsCount ?? 0;
     final needsExtraPayment =
-        existingCount >= kMaxProjectsPerUser && unclaimedSlots == 0;
+        existingCount >= includedLimit && unclaimedSlots == 0;
 
     final primaryColor = _parseColor(_primaryHex, AppTheme.primary);
     final secondaryColor = _parseColor(_secondaryHex, AppTheme.accent);
@@ -313,7 +330,9 @@ class _Step1CreateProjectSheetState
               border: Border.all(color: AppTheme.primary.withValues(alpha: 0.35)),
             ),
             child: Text(
-              'Base plan covers $kMaxProjectsPerUser projects. Project #${existingCount + 1} prompts for ₹$kExtraProjectPriceInr/month via 180 Pay.',
+              canAddExtra
+                  ? 'Your plan covers $includedLimit project${includedLimit == 1 ? '' : 's'}. Project #${existingCount + 1} prompts for ₹$kExtraProjectPriceInr/month via 180 Pay (+35 videos/mo).'
+                  : 'Starter includes 1 project. Upgrade to Pro (₹1,500/mo) to run 2 isolated projects.',
               style: TextStyle(
                 fontSize: 12,
                 color: AppTheme.textPrimary,
@@ -321,7 +340,7 @@ class _Step1CreateProjectSheetState
               ),
             ),
           )
-        else if (existingCount >= kMaxProjectsPerUser && unclaimedSlots > 0)
+        else if (existingCount >= includedLimit && unclaimedSlots > 0)
           Container(
             margin: const EdgeInsets.only(bottom: 12),
             padding: const EdgeInsets.all(11),

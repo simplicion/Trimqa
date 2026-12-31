@@ -130,8 +130,20 @@ void main() {
       expect(find.byKey(const Key('calendarDaySheet.addPost')), findsOneWidget);
 
       // Defaults to Upcoming
-      expect(find.text('Day 2 Scheduled Video'), findsOneWidget);
-      expect(find.text('Day 2 Planned Carousel'), findsNothing);
+      expect(
+        find.descendant(
+          of: find.byKey(const Key('homeCalendar.daySheet')),
+          matching: find.text('Day 2 Scheduled Video'),
+        ),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(
+          of: find.byKey(const Key('homeCalendar.daySheet')),
+          matching: find.text('Day 2 Planned Carousel'),
+        ),
+        findsNothing,
+      );
 
       // Switch to Content Calendar tab
       await tester.tap(find.byKey(const Key('daySheet.tab.calendar')));

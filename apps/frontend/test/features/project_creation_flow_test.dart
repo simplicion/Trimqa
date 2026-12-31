@@ -307,9 +307,21 @@ void main() {
     expect(find.byType(ProjectSetupCompletionSheet), findsNothing);
   });
 
-  appTest('Step 1 sheet shows ₹650 extra-slot prompt at 2-project base limit & handles EXTRA_PROJECT_PAYMENT_REQUIRED',
+  appTest('Step 1 sheet shows ₹650 extra-slot prompt at 2-project Pro limit & handles EXTRA_PROJECT_PAYMENT_REQUIRED',
       (tester) async {
     final b = seededBackend()
+      ..json('GET', '$sm/billing/status', {
+        'success': true,
+        'canAccess': true,
+        'isTrial': false,
+        'planId': 'pro_1500',
+        'hasActiveSubscription': true,
+        'entitlements': {
+          'planId': 'pro_1500',
+          'includedProjects': 2,
+          'allowedFeatures': ['extra_projects'],
+        },
+      })
       ..json('GET', '$sm/projects', {
         'success': true,
         'projects': [
@@ -327,7 +339,7 @@ void main() {
     await tapVisible(tester, find.text('Add Extra Project (₹650)'));
     await settle(tester);
 
-    expect(find.textContaining('Base plan covers 2 projects'), findsOneWidget);
+    expect(find.textContaining('Your plan covers 2 projects'), findsOneWidget);
     await tester.enterText(find.byKey(const Key('newProject.nameField')), 'Third Brand');
     await tapVisible(tester, find.byKey(const Key('newProject.step1Submit')));
     await settle(tester);

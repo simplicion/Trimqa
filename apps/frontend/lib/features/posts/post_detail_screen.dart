@@ -9,6 +9,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:url_launcher/url_launcher.dart';
 
+import '../../core/billing/plan_access_guard.dart';
 import '../../core/config/app_config.dart';
 import '../../core/providers.dart';
 import '../../core/services/active_tasks_service.dart';
@@ -328,7 +329,12 @@ class _PostBodyState extends ConsumerState<_PostBody> {
     HapticFeedback.selectionClick();
     setState(() => _busy = label);
     try {
-      await guarded(context, action);
+      await action();
+    } catch (e) {
+      if (mounted) {
+        final handled = await handlePlanLockError(context, ref, e);
+        if (!handled && mounted) showError(context, e);
+      }
     } finally {
       if (mounted) setState(() => _busy = null);
     }
@@ -491,7 +497,17 @@ class _PostBodyState extends ConsumerState<_PostBody> {
     }
   }
 
-  Future<void> _publish() => _run('publish', () async {
+  Future<void> _publish() async {
+    final allowed = await guardPlanFeature(
+      context,
+      ref,
+      featureKey: 'auto_post',
+      title: 'Direct Auto-Posting Locked',
+      message:
+          'Starter includes Manual Download & Share. Upgrade to Creator (₹1,000/mo) or Pro (₹1,500/mo) for Direct Auto-Posting & Scheduling.',
+    );
+    if (!allowed || !mounted) return;
+    await _run('publish', () async {
         final unpublishedVariants = p.variants
             .where((v) => v.status != 'published' && v.status != 'delivered')
             .toList();
@@ -883,6 +899,7 @@ class _PostBodyState extends ConsumerState<_PostBody> {
           ),
         );
       });
+  }
 
   Future<void> _addFootageLink() async {
     final url = await promptText(context, title: 'Add raw footage link', label: 'Drive, Dropbox, WeTransfer… URL', action: 'Add');
@@ -898,11 +915,22 @@ class _PostBodyState extends ConsumerState<_PostBody> {
     });
   }
 
-  Future<void> _retry(SocialPlatform platform) => _run('retry', () async {
-        await ref.read(socialApiProvider).retryVariant(p.id, platform.id);
-        _refresh();
-        if (mounted) showInfo(context, 'Retried ${platform.label}');
-      });
+  Future<void> _retry(SocialPlatform platform) async {
+    final allowed = await guardPlanFeature(
+      context,
+      ref,
+      featureKey: 'auto_post',
+      title: 'Direct Auto-Posting Locked',
+      message:
+          'Starter includes Manual Download & Share. Upgrade to Creator (₹1,000/mo) or Pro (₹1,500/mo) for Direct Auto-Posting.',
+    );
+    if (!allowed || !mounted) return;
+    await _run('retry', () async {
+      await ref.read(socialApiProvider).retryVariant(p.id, platform.id);
+      _refresh();
+      if (mounted) showInfo(context, 'Retried ${platform.label}');
+    });
+  }
 
   @override
   Widget build(BuildContext context) {

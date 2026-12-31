@@ -21,7 +21,7 @@ import '../../core/util/audit_timestamps.dart';
 import '../../core/widgets/ai_command_edit_bar.dart';
 import '../../core/widgets/common.dart';
 import '../projects/project_provider.dart';
-import '../studio/teleprompter_setup_sheet.dart';
+import '../capture/teleprompter_setup_sheet.dart';
 import '../video_agent/providers/video_agent_providers.dart';
 import 'carousel_slide_renderer.dart';
 import 'carousel_template_picker_sheet.dart';

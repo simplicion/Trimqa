@@ -9,7 +9,7 @@ import '../../core/theme/app_theme.dart';
 import '../../core/widgets/platform_brand_icon.dart';
 import '../../data/models/platform.dart';
 import '../../data/models/social_post.dart';
-import '../studio/video_thumbnails.dart';
+import '../../core/media/video_thumbnails.dart';
 
 /// Interactive native-fidelity preview across Instagram, YouTube, LinkedIn, and Facebook.
 /// Supports photos, swipeable carousels, reels/stories/videos, and text posts, with per-platform

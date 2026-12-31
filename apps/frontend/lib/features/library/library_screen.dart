@@ -5,7 +5,6 @@ import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:go_router/go_router.dart';
 import 'package:share_plus/share_plus.dart';
 
 import '../../core/native_engine/device_media_handoff_service.dart';
@@ -17,8 +16,8 @@ import '../../core/widgets/radial_arc_fab.dart';
 import '../../data/models/vault_item.dart';
 import '../dashboard/studio_dashboard_screen.dart';
 import '../projects/project_provider.dart';
-import '../studio/teleprompter_setup_sheet.dart';
-import '../studio/video_thumbnails.dart';
+import '../capture/teleprompter_setup_sheet.dart';
+import '../../core/media/video_thumbnails.dart';
 import '../video_agent/providers/video_agent_providers.dart';
 import '../video_agent/widgets/edit_destination_sheet.dart';
 import '../shared_content/content_viewer_sheet.dart';
@@ -107,13 +106,6 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
           projectId: activeProjectId,
           pieceId: item.pieceId,
           initialDurationSec: item.durationMs > 0 ? (item.durationMs / 1000).ceil() : null,
-          onOpenTimelineEditor: () => context.push(
-            '/studio/session${activeProjectId != null ? '?projectId=$activeProjectId' : ''}',
-            extra: {
-              'sourcePath': item.localPath ?? item.preferredPlaybackUrl,
-              'hook': item.name,
-            },
-          ),
         );
         return;
       }

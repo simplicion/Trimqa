@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
+import '../../core/billing/plan_access_guard.dart';
 import '../../core/providers.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/util/audit_timestamps.dart';
@@ -36,9 +37,11 @@ class _ProjectsListScreenState extends ConsumerState<ProjectsListScreen> {
     final projects = ref.watch(projectListProvider(filter));
     final allProjects = ref.watch(allProjectsProvider).valueOrNull;
     final totalCount = allProjects?.length ?? projects.valueOrNull?.length ?? 0;
-    final unclaimedSlots =
-        ref.watch(sessionProvider).valueOrNull?.entitlement.creatorBilling?.unclaimedExtraSlotsCount ?? 0;
-    final atBaseLimit = totalCount >= kMaxProjectsPerUser && unclaimedSlots == 0;
+    final billing = watchCreatorBilling(ref);
+    final includedLimit = billing?.effectiveIncludedProjects ?? 1;
+    final canAddExtra = hasPlanFeature(ref, 'extra_projects');
+    final unclaimedSlots = billing?.unclaimedExtraSlotsCount ?? 0;
+    final atBaseLimit = totalCount >= includedLimit && unclaimedSlots == 0;
     final activeId = ref.watch(activeProjectProvider).valueOrNull?.id;
     return Scaffold(
       appBar: AppBar(
@@ -53,13 +56,29 @@ class _ProjectsListScreenState extends ConsumerState<ProjectsListScreen> {
       ),
       floatingActionButton: FloatingActionButton.extended(
         heroTag: 'projects.new',
-        onPressed: () => ProjectCreationSheetFlow.show(context, ref),
-        icon: const Icon(Icons.add_rounded),
+        onPressed: () async {
+          if (atBaseLimit && !canAddExtra) {
+            await guardPlanFeature(
+              context,
+              ref,
+              featureKey: 'extra_projects',
+              title: '1 Project Included on Starter',
+              message:
+                  'Starter includes 1 project. Upgrade to Pro (₹1,500/mo) for 2 isolated projects + 80 AI videos/mo.',
+              recommendedPlanId: 'pro_1500',
+            );
+            return;
+          }
+          ProjectCreationSheetFlow.show(context, ref);
+        },
+        icon: Icon(atBaseLimit && !canAddExtra ? Icons.lock_outline_rounded : Icons.add_rounded),
         label: Text(
           unclaimedSlots > 0
               ? 'New project ($unclaimedSlots slot${unclaimedSlots == 1 ? '' : 's'} ready)'
               : atBaseLimit
-                  ? 'Add Extra Project (₹$kExtraProjectPriceInr)'
+                  ? (canAddExtra
+                      ? 'Add Extra Project (₹$kExtraProjectPriceInr)'
+                      : 'Upgrade for More Projects')
                   : 'New project',
         ),
       ),

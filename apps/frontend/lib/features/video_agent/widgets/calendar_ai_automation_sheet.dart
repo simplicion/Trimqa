@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
 
+import '../../../core/billing/plan_access_guard.dart';
 import '../../../core/state/optimistic_ui.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../../data/models/content_calendar.dart';
@@ -268,6 +269,15 @@ class _CalendarAiAutomationSheetState extends ConsumerState<CalendarAiAutomation
   }
 
   Future<void> _saveAutomation() async {
+    final okPlan = await guardPlanFeature(
+      context,
+      ref,
+      featureKey: 'auto_post',
+      title: 'Calendar Auto-Posting Locked',
+      message:
+          'Automated calendar rendering & direct auto-posting unlock on Creator (₹1,000/mo) and Pro (₹1,500/mo).',
+    );
+    if (!okPlan || !mounted) return;
     if (_selectedAccountIds.isEmpty) {
       setState(() => _error = 'Select at least one compatible connected platform.');
       return;
@@ -309,7 +319,10 @@ class _CalendarAiAutomationSheetState extends ConsumerState<CalendarAiAutomation
           if (mounted) Navigator.of(context).pop(true);
         } catch (e) {
           if (mounted) {
-            setState(() => _error = e.toString().replaceFirst('Exception: ', ''));
+            final handled = await handlePlanLockError(context, ref, e);
+            if (!handled && mounted) {
+              setState(() => _error = e.toString().replaceFirst('Exception: ', ''));
+            }
           }
         } finally {
           if (mounted) setState(() => _saving = false);

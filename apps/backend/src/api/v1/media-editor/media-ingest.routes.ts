@@ -38,6 +38,8 @@ import { Request, Response } from "express";
 import { AICompanyConfigService, aiProviderService } from "@workspace/ai";
 import { YtDlpService, AutoClipperService, ProductionRenderQueue, type LlmHighlightRankerFn } from "@workspace/video-engine-runtime";
 import { NotificationService } from "../../../services/notifications/notification.service";
+import { assertRequestPlanFeature, serializePlanError } from "../../../middleware/plan-feature-guard";
+import { PlanFeatureLockedError } from "@workspace/social-media";
 import path from "path";
 import fs from "fs";
 
@@ -186,6 +188,14 @@ export async function ingestDownloadHandler(req: Request, res: Response) {
 }
 
 export async function ingestAutoClipHandler(req: Request, res: Response) {
+  try {
+    await assertRequestPlanFeature(req, "auto_clipper");
+  } catch (err: any) {
+    if (err instanceof PlanFeatureLockedError || err?.code === "PLAN_FEATURE_LOCKED") {
+      return res.status(403).json(serializePlanError(err));
+    }
+    return res.status(500).json({ success: false, error: "PLAN_CHECK_FAILED", message: err?.message || "Plan check failed." });
+  }
   if (process.env.ENABLE_AUTO_CLIPPER !== "true") {
     return res.status(503).json({
       success: false,

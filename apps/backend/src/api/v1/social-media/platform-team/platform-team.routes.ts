@@ -24,6 +24,7 @@
  */
 import { Router, Request, Response } from 'express';
 import type { PlatformTeamService } from '@workspace/social-media';
+import { requirePlanFeature } from '../../../../middleware/plan-feature-guard';
 
 const defaultService = (): PlatformTeamService => require('@workspace/social-media').getPlatformTeamService();
 const parsePlatform = (raw: unknown) => require('@workspace/social-media').parsePlatform(raw);
@@ -32,7 +33,18 @@ function sendError(res: Response, err: any) {
     // SocialDomainError / AutopilotError carry statusCode; PublishError (provider, token vault) carries httpStatus.
     const status = err?.statusCode ?? err?.httpStatus;
     if (err?.code && status) {
-        return res.status(status).json({ success: false, code: err.code, error: err.message, ...(err.details ? { details: err.details } : {}) });
+        return res.status(status).json({
+            success: false,
+            code: err.code,
+            error: err.message,
+            message: err.message,
+            ...(err.feature ? { feature: err.feature } : {}),
+            ...(err.currentPlanId ? { currentPlanId: err.currentPlanId } : {}),
+            ...(err.requiredPlanId ? { requiredPlanId: err.requiredPlanId } : {}),
+            ...(err.requiredPriceInr !== undefined ? { requiredPriceInr: err.requiredPriceInr } : {}),
+            ...(String(err.code).startsWith('PLAN_') ? { upgradeRequired: true } : {}),
+            ...(err.details ? { details: err.details } : {}),
+        });
     }
     console.error('[platform-team.routes] unexpected error', err);
     return res.status(500).json({ success: false, code: 'INTERNAL', error: 'Unexpected error' });
@@ -129,9 +141,9 @@ export function createPlatformTeamRouter(getService: () => PlatformTeamService =
         });
     }));
 
-    router.post('/draft', handle(({ svc, platform, userId, req }) => svc.draft(platform, { userId, projectId: req.body?.projectId ? String(req.body.projectId) : undefined, body: req.body })));
-    router.post('/repurpose', handle(({ svc, platform, userId, req }) => svc.repurpose(platform, { userId, projectId: req.body?.projectId ? String(req.body.projectId) : undefined, body: req.body })));
-    router.post('/discover-ideas', handle(({ svc, platform, userId, req }) => svc.discoverIdeas(platform, { userId, projectId: req.body?.projectId ? String(req.body.projectId) : undefined, body: req.body })));
+    router.post('/draft', requirePlanFeature('trend_draft_from_idea'), handle(({ svc, platform, userId, req }) => svc.draft(platform, { userId, projectId: req.body?.projectId ? String(req.body.projectId) : undefined, body: req.body })));
+    router.post('/repurpose', requirePlanFeature('trend_draft_from_idea'), handle(({ svc, platform, userId, req }) => svc.repurpose(platform, { userId, projectId: req.body?.projectId ? String(req.body.projectId) : undefined, body: req.body })));
+    router.post('/discover-ideas', requirePlanFeature('trend_draft_from_idea'), handle(({ svc, platform, userId, req }) => svc.discoverIdeas(platform, { userId, projectId: req.body?.projectId ? String(req.body.projectId) : undefined, body: req.body })));
 
     return router;
 }

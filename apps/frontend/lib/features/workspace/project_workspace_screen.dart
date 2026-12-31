@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
+import '../../core/billing/plan_access_guard.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/widgets/ai_brand_icon.dart';
 import '../../core/widgets/common.dart';
@@ -16,7 +17,7 @@ import 'accounts_tab.dart';
 import 'brand_tab.dart';
 import 'content_tab.dart';
 import 'engagement_tab.dart';
-import '../studio/auto_clipper_sheet.dart';
+import '../auto_clipper/auto_clipper_sheet.dart';
 import '../shared_content/shared_content_screen.dart';
 
 /// `/projects/:id/:tab`: one section of a project's workspace (web `/social-projects/:id?tab=`).
@@ -109,7 +110,7 @@ class ProjectWorkspaceScreen extends ConsumerWidget {
                         ],
                       ),
                     ),
-                  Expanded(child: _tabBody(d)),
+                  Expanded(child: _tabBody(context, ref, d)),
                 ],
               ),
             ),
@@ -126,15 +127,82 @@ class ProjectWorkspaceScreen extends ConsumerWidget {
     );
   }
 
-  Widget _tabBody(ProjectDetail d) => switch (tab) {
+  Widget _tabBody(BuildContext context, WidgetRef ref, ProjectDetail d) => switch (tab) {
     'content' => ContentTab(project: d.project),
     'publishing' => ContentTab(project: d.project, initialSection: ContentSection.publishing),
     'inbox' => ConversationList(projectId: d.project.id),
     'engagement' => EngagementTab(project: d.project),
     'brand' => BrandTab(project: d.project),
     'accounts' => AccountsTab(project: d.project),
-    'auto_clipper' => const AutoClipperComingSoonView(),
-    'shared_content' => SharedContentTab(projectId: d.project.id),
+    'auto_clipper' => hasPlanFeature(ref, 'auto_clipper')
+        ? AutoClipperStudioSheet(projectId: d.project.id)
+        : _PlanLockedTabCard(
+            featureKey: 'auto_clipper',
+            title: 'Auto-Clipper Locked',
+            message: 'Auto-Clipper unlocks on Creator (₹1,000/mo) and Pro (₹1,500/mo).',
+          ),
+    'shared_content' => hasPlanFeature(ref, 'shared_content')
+        ? SharedContentTab(projectId: d.project.id)
+        : _PlanLockedTabCard(
+            featureKey: 'shared_content',
+            title: 'Shared Content Locked',
+            message: 'Shared Content curation unlocks on Creator (₹1,000/mo) and Pro (₹1,500/mo).',
+          ),
     _ => SizedBox.shrink(),
   };
+}
+
+class _PlanLockedTabCard extends ConsumerWidget {
+  const _PlanLockedTabCard({
+    required this.featureKey,
+    required this.title,
+    required this.message,
+  });
+
+  final String featureKey;
+  final String title;
+  final String message;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    return Center(
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 380),
+        child: Padding(
+          padding: const EdgeInsets.all(24),
+          child: SectionCard(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(Icons.lock_outline_rounded, size: 42, color: AppTheme.warning),
+                const SizedBox(height: 12),
+                Text(
+                  title,
+                  textAlign: TextAlign.center,
+                  style: TextStyle(fontSize: 17, fontWeight: FontWeight.w800, color: AppTheme.textPrimary),
+                ),
+                const SizedBox(height: 8),
+                Text(
+                  message,
+                  textAlign: TextAlign.center,
+                  style: TextStyle(fontSize: 13, color: AppTheme.textSecondary, height: 1.4),
+                ),
+                const SizedBox(height: 16),
+                FilledButton(
+                  onPressed: () => guardPlanFeature(
+                    context,
+                    ref,
+                    featureKey: featureKey,
+                    title: title,
+                    message: message,
+                  ),
+                  child: const Text('Upgrade Plan'),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
 }

@@ -368,37 +368,45 @@ export async function claimNextEligibleJob(
             continue;
         }
 
+        const isDeterministicCaptionJob = Boolean(
+            candidate?.instructions &&
+            typeof candidate.instructions === 'object' &&
+            (candidate.instructions as Record<string, unknown>).jobType === 'caption_editor',
+        );
         // Before spinning up Docker, check if target account is connected and non-exhausted;
         // if exhausted, auto-switch inside the SAME project before starting.
-        const currentAcc = candidate.agentAccountId
-            ? await db.userVideoAgentAccount.findUnique({ where: { id: candidate.agentAccountId } }).catch(() => null)
-            : null;
-        if (!currentAcc || currentAcc.status !== 'CONNECTED' || isAccountQuotaActivelyExhausted(currentAcc, now)) {
-            const switched = await tryFailoverProjectJobOnQuota(db, candidate, {
-                resetAt: currentAcc?.quotaResetAt ? new Date(currentAcc.quotaResetAt) : null,
-                exhaustedMessage:
-                    currentAcc?.lastQuotaMessage ||
-                    `${providerDisplayName(candidate.provider)} credits exhausted.`,
-                now,
-            });
-            if (!switched.switched) {
-                await db.videoRenderJob.updateMany({
-                    where: { id: candidate.id, status: 'QUEUED' },
-                    data: {
-                        status: 'FAILED',
-                        errorCode: !currentAcc || currentAcc.status !== 'CONNECTED' ? 'AGENT_NOT_CONNECTED' : 'AGENT_QUOTA_REACHED',
-                        errorMessage: !currentAcc || currentAcc.status !== 'CONNECTED'
-                            ? 'Linked AI engine was disconnected. Reconnect to continue.'
-                            : 'All connected AI engines in this project have exhausted credits.',
-                        progressMessage: 'Credits exhausted across project engines.',
-                        completedAt: now,
-                    },
+        // Deterministic caption_editor jobs do not depend on external CLI OAuth/quota.
+        if (!isDeterministicCaptionJob) {
+            const currentAcc = candidate.agentAccountId
+                ? await db.userVideoAgentAccount.findUnique({ where: { id: candidate.agentAccountId } }).catch(() => null)
+                : null;
+            if (!currentAcc || currentAcc.status !== 'CONNECTED' || isAccountQuotaActivelyExhausted(currentAcc, now)) {
+                const switched = await tryFailoverProjectJobOnQuota(db, candidate, {
+                    resetAt: currentAcc?.quotaResetAt ? new Date(currentAcc.quotaResetAt) : null,
+                    exhaustedMessage:
+                        currentAcc?.lastQuotaMessage ||
+                        `${providerDisplayName(candidate.provider)} credits exhausted.`,
+                    now,
                 });
-                continue;
+                if (!switched.switched) {
+                    await db.videoRenderJob.updateMany({
+                        where: { id: candidate.id, status: 'QUEUED' },
+                        data: {
+                            status: 'FAILED',
+                            errorCode: !currentAcc || currentAcc.status !== 'CONNECTED' ? 'AGENT_NOT_CONNECTED' : 'AGENT_QUOTA_REACHED',
+                            errorMessage: !currentAcc || currentAcc.status !== 'CONNECTED'
+                                ? 'Linked AI engine was disconnected. Reconnect to continue.'
+                                : 'All connected AI engines in this project have exhausted credits.',
+                            progressMessage: 'Credits exhausted across project engines.',
+                            completedAt: now,
+                        },
+                    });
+                    continue;
+                }
+                const updatedCandidate = await db.videoRenderJob.findUnique({ where: { id: candidate.id } }).catch(() => null);
+                if (!updatedCandidate || updatedCandidate.status !== 'QUEUED') continue;
+                Object.assign(candidate, updatedCandidate);
             }
-            const updatedCandidate = await db.videoRenderJob.findUnique({ where: { id: candidate.id } }).catch(() => null);
-            if (!updatedCandidate || updatedCandidate.status !== 'QUEUED') continue;
-            Object.assign(candidate, updatedCandidate);
         }
 
         // Atomic claim with worker lease identity so multi-worker nodes never double-claim or overwrite each other
@@ -411,7 +419,9 @@ export async function claimNextEligibleJob(
                 startedAt: now,
                 attemptCount: { increment: 1 },
                 progressPercent: Math.max(5, Number(candidate.progressPercent || 0)),
-                progressMessage: `Building with ${providerDisplayName(candidate.provider)}...`,
+                progressMessage: isDeterministicCaptionJob
+                    ? 'Preparing Shorts Caption & Media Sandbox...'
+                    : `Building with ${providerDisplayName(candidate.provider)}...`,
             },
         });
         if (claimed.count === 0) continue;
@@ -444,8 +454,15 @@ async function processJob(job: any): Promise<void> {
         void safeUpdateJob(job.id, { workerId: WORKER_ID, workerHeartbeatAt: new Date() }).catch(() => {});
     }, 30_000);
     try {
-        const account = await prisma.userVideoAgentAccount.findUnique({ where: { id: job.agentAccountId } });
-        if (!account || account.status !== 'CONNECTED') {
+        const isDeterministicCaptionJob = Boolean(
+            job?.instructions &&
+            typeof job.instructions === 'object' &&
+            (job.instructions as Record<string, unknown>).jobType === 'caption_editor',
+        );
+        const account = job.agentAccountId
+            ? await prisma.userVideoAgentAccount.findUnique({ where: { id: job.agentAccountId } }).catch(() => null)
+            : null;
+        if (!isDeterministicCaptionJob && (!account || account.status !== 'CONNECTED')) {
             throw new Error('AGENT_NOT_CONNECTED: Linked agent account is disconnected or expired.');
         }
 
@@ -460,7 +477,7 @@ async function processJob(job: any): Promise<void> {
 
         const out = await runIsolatedRenderJob({
             job,
-            account,
+            account: isDeterministicCaptionJob ? null : account,
             parentSourceBundleKey,
             isCancelled: async () => {
                 const latest = await prisma.videoRenderJob.findUnique({
@@ -474,10 +491,12 @@ async function processJob(job: any): Promise<void> {
                 await safeUpdateJob(job.id, { status, progressPercent, progressMessage });
             },
             onUpdatedCredentialBundle: async (encrypted, keyId) => {
-                await prisma.userVideoAgentAccount.update({
-                    where: { id: account.id },
-                    data: { credentialBundleEnc: encrypted, credentialKeyId: keyId, lastUsedAt: new Date() },
-                });
+                if (!isDeterministicCaptionJob && account?.id) {
+                    await prisma.userVideoAgentAccount.update({
+                        where: { id: account.id },
+                        data: { credentialBundleEnc: encrypted, credentialKeyId: keyId, lastUsedAt: new Date() },
+                    });
+                }
             },
         });
 
@@ -488,11 +507,14 @@ async function processJob(job: any): Promise<void> {
         if (out.transcriptText) {
             instBeforeUpdate.transcriptText = out.transcriptText;
         }
+        if (out.captionEditorOutputs) {
+            instBeforeUpdate.captionEditorOutputs = out.captionEditorOutputs;
+        }
 
         const updated = await safeUpdateJob(job.id, {
             status: 'COMPLETED',
             progressPercent: 100,
-            progressMessage: 'Your 2D video is ready!',
+            progressMessage: isDeterministicCaptionJob ? 'Your captioned short is ready!' : 'Your 2D video is ready!',
             errorCode: null,
             errorMessage: null,
             instructions: instBeforeUpdate,
@@ -511,16 +533,18 @@ async function processJob(job: any): Promise<void> {
             console.warn(`[render-worker] Job ${job.id} no longer exists in DB (skipped completion update).`);
             return;
         }
-        await prisma.userVideoAgentAccount.update({
-            where: { id: account.id },
-            data: {
-                lastUsedAt: new Date(),
-                lastError: null,
-                quotaExhaustedAt: null,
-                quotaResetAt: null,
-                lastQuotaMessage: null,
-            },
-        });
+        if (!isDeterministicCaptionJob && account?.id) {
+            await prisma.userVideoAgentAccount.update({
+                where: { id: account.id },
+                data: {
+                    lastUsedAt: new Date(),
+                    lastError: null,
+                    quotaExhaustedAt: null,
+                    quotaResetAt: null,
+                    lastQuotaMessage: null,
+                },
+            });
+        }
         const inst =
             job.instructions && typeof job.instructions === 'object'
                 ? (job.instructions as Record<string, unknown>)

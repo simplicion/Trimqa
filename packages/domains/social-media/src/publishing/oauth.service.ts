@@ -7,9 +7,10 @@
  *   getSelection()/completeSelection() → Meta pages / IG accounts and LinkedIn member vs organisations picker.
  */
 import crypto from 'crypto';
+import { withAtomicUserTransaction } from '@workspace/db';
 import { PublishPlatform, isPlatformConfigured, isSimulationMode, normalizePlatform, oauthCallbackUrl, requireAppCredentials } from './config';
 import { PublishError, isPublishError } from './errors';
-import { TrialChannelAlreadyUsedError, assertAndRecordTrialChannelClaim, assertProjectActiveForBilling } from '../project-billing-entitlement';
+import { TrialChannelAlreadyUsedError, assertAndRecordTrialChannelClaim, assertProjectActiveForBilling, assertUserPlatformAllowed } from '../project-billing-entitlement';
 import { getDb, timing } from './http';
 import { CandidateAccount, getOAuthProvider } from './oauth-providers';
 import { decryptSecret, encryptSecret, stateSigningKey } from './token-crypto';
@@ -358,20 +359,23 @@ export class SocialOAuthService {
             }
             throw err;
         }
-        const existing = await db.socialAccount.findFirst({ where: { userId, platform: c.platform, platformAccountId: c.platformAccountId } });
-        const base = {
-            accountName: c.accountName,
-            username: c.username,
-            profileImageUrl: c.profileImageUrl ?? null,
-            metadata: { ...(existing?.metadata || {}), ...c.metadata, kind: c.kind },
-            isActive: true,
-            reauthRequired: false,
-            reauthReason: null,
-            ...(projectId ? { projectId } : {}),
-        };
-        const account = existing
-            ? await db.socialAccount.update({ where: { id: existing.id }, data: base })
-            : await db.socialAccount.create({ data: { userId, platform: c.platform, platformAccountId: c.platformAccountId, scopes: c.tokens.scopes || [], ...base } });
+        const account = await withAtomicUserTransaction(db, `social_acc:${userId}`, async (txDb) => {
+            await assertUserPlatformAllowed(txDb, userId, c.platform);
+            const existing = await txDb.socialAccount.findFirst({ where: { userId, platform: c.platform, platformAccountId: c.platformAccountId } });
+            const base = {
+                accountName: c.accountName,
+                username: c.username,
+                profileImageUrl: c.profileImageUrl ?? null,
+                metadata: { ...(existing?.metadata || {}), ...c.metadata, kind: c.kind },
+                isActive: true,
+                reauthRequired: false,
+                reauthReason: null,
+                ...(projectId ? { projectId } : {}),
+            };
+            return existing
+                ? await txDb.socialAccount.update({ where: { id: existing.id }, data: base })
+                : await txDb.socialAccount.create({ data: { userId, platform: c.platform, platformAccountId: c.platformAccountId, scopes: c.tokens.scopes || [], ...base } });
+        });
         await SocialTokenVault.saveTokens(account.id, userId, c.tokens);
         // Best-effort Meta webhook subscription & IG messaging user_id capture so automations and DMs receive real-time events.
         if (c.platform === 'instagram' || c.platform === 'facebook') {

@@ -634,6 +634,28 @@ test('createRenderJob auto-switches to another healthy connected provider in SAM
             (err: any) => err?.code === 'AGENT_QUOTA_REACHED' && err?.statusCode === 429
         );
 
+        // Attach count/upsert delegates for connectAgentApiKey verification assertions
+        db.userVideoAgentAccount.count = async ({ where }: any) =>
+            accounts.filter(
+                (a) =>
+                    a.userId === where.userId &&
+                    a.projectId === where.projectId &&
+                    (!where.status || a.status === where.status)
+            ).length;
+        db.userVideoAgentAccount.upsert = async ({ where, update, create }: any) => {
+            const key = where?.userId_projectId_provider;
+            const existing = accounts.find(
+                (a) => a.userId === key?.userId && a.projectId === key?.projectId && a.provider === key?.provider
+            );
+            if (existing) {
+                Object.assign(existing, update);
+                return existing;
+            }
+            const created = { id: `acc_${accounts.length + 1}`, ...create };
+            accounts.push(created);
+            return created;
+        };
+
         // BYOK gateway & Rovo email validation
         await assert.rejects(
             () =>
@@ -689,6 +711,62 @@ test('createRenderJob auto-switches to another healthy connected provider in SAM
                 }),
             (err: any) => err?.code === 'INVALID_GATEWAY_URL'
         );
+
+        // Live API key & credit verification checks (mocked HTTPS responses)
+        const origFetch = globalThis.fetch;
+        try {
+            globalThis.fetch = (async () =>
+                new Response(
+                    JSON.stringify({ error: { message: 'Your credit balance is too low to access the API.' } }),
+                    { status: 402, headers: { 'Content-Type': 'application/json' } }
+                )) as any;
+
+            await assert.rejects(
+                () =>
+                    connectAgentApiKey({
+                        userId: 'u_failover',
+                        provider: 'CLAUDE_CODE',
+                        apiKey: 'sk-ant-empty-1234567890',
+                        verifyLive: true,
+                    }),
+                (err: any) => err?.code === 'INSUFFICIENT_CREDITS' && err?.statusCode === 402
+            );
+
+            globalThis.fetch = (async () =>
+                new Response(
+                    JSON.stringify({ error: { message: 'Incorrect API key provided.' } }),
+                    { status: 401, headers: { 'Content-Type': 'application/json' } }
+                )) as any;
+
+            await assert.rejects(
+                () =>
+                    connectAgentApiKey({
+                        userId: 'u_failover',
+                        provider: 'CODEX_CLI',
+                        apiKey: 'sk-invalid-1234567890',
+                        verifyLive: true,
+                    }),
+                (err: any) => err?.code === 'INVALID_API_KEY' && err?.statusCode === 400
+            );
+
+            globalThis.fetch = (async () =>
+                new Response(
+                    JSON.stringify({ id: 'ok', choices: [{ message: { content: 'ok' } }] }),
+                    { status: 200, headers: { 'Content-Type': 'application/json' } }
+                )) as any;
+
+            const verifiedAccount = await connectAgentApiKey({
+                userId: 'u_failover',
+                provider: 'GEMINI_CLI',
+                apiKey: 'AIzaSyLiveValidKey_123456',
+                email: 'founder@trimqa.app',
+                verifyLive: true,
+            });
+            assert.equal(verifiedAccount.connected, true);
+            assert.equal(verifiedAccount.accountLabel, 'founder@trimqa.app');
+        } finally {
+            globalThis.fetch = origFetch;
+        }
     } finally {
         db.videoRenderJob = origJob;
         db.userVideoAgentAccount = origAcc;

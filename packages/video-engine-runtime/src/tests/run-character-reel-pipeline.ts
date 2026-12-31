@@ -13,7 +13,6 @@ import {
   MediaAssetDescriptor,
   MediaIntelligenceGraph,
 } from "@workspace/video-contracts";
-import { VideoAIDirectorService } from "../../../domains/ai/src/builders/video-ai-director.service";
 
 async function runCharacterReelPipeline() {
   console.log("========================================================================");

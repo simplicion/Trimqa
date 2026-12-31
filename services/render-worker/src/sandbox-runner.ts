@@ -134,6 +134,10 @@ export interface SandboxResourceProfile {
  * Classifies render jobs into 2D (`2800m` / `2 CPU` on multi-slot hosts) vs heavy 3D (`3800m`–`4200m` / `3 CPU`)
  * so concurrent 2D renders fit cleanly without starving co-located Postgres/Redis/API services.
  */
+export function isCaptionEditorInstructions(instructions: unknown): boolean {
+    return Boolean(instructions && typeof instructions === 'object' && (instructions as Record<string, unknown>).jobType === 'caption_editor');
+}
+
 export function resolveSandboxResourceProfile(params: {
     prompt?: string;
     instructions?: Record<string, unknown> | null;
@@ -145,6 +149,13 @@ export function resolveSandboxResourceProfile(params: {
     const cpuCount = Math.max(1, params.cpuCount ?? os.cpus().length);
     const totalMemBytes = Math.max(1, params.totalMemBytes ?? os.totalmem());
     const instructions = params.instructions || {};
+    if (isCaptionEditorInstructions(instructions)) {
+        return {
+            workloadClass: '2d',
+            memory: env.RENDER_CAPTION_EDITOR_MEMORY?.trim() || '2500m',
+            cpus: env.RENDER_SANDBOX_CPUS?.trim() || String(Math.max(1, Math.min(2, cpuCount))),
+        };
+    }
     const prompt = String(params.prompt || '');
     const simplicityOnly = /\b(simple 2d|minimalist flat|no 3d|skip 3d|plain text only)\b/i.test(prompt);
     const toolPlan = (instructions.toolPlan && typeof instructions.toolPlan === 'object'
@@ -312,17 +323,31 @@ export interface RunRenderJobInput {
         instructions: unknown;
         sourceAssetUrls: string[];
     };
-    account: {
+    account?: {
         id: string;
         userId: string;
         provider: AgentProviderId;
         authMode: string;
         credentialBundleEnc: string | null;
-    };
+    } | null;
     parentSourceBundleKey?: string | null;
     isCancelled?: () => Promise<boolean>;
     onProgress: (status: string, percent: number, message: string) => Promise<void>;
     onUpdatedCredentialBundle: (encrypted: string, keyId: string) => Promise<void>;
+}
+
+export interface CaptionEditorOutputFiles {
+    srtKey?: string | null;
+    srtUrl?: string | null;
+    vttKey?: string | null;
+    vttUrl?: string | null;
+    assKey?: string | null;
+    assUrl?: string | null;
+    captionsJsonKey?: string | null;
+    captionsJsonUrl?: string | null;
+    extractedAudioKey?: string | null;
+    extractedAudioUrl?: string | null;
+    extractedAudioFormat?: string | null;
 }
 
 export interface RunRenderJobOutput {
@@ -336,6 +361,7 @@ export interface RunRenderJobOutput {
     logsSnippet: string;
     learnedStyleNotes?: string | null;
     transcriptText?: string | null;
+    captionEditorOutputs?: CaptionEditorOutputFiles | null;
 }
 
 export class SandboxRenderError extends Error {
@@ -828,12 +854,13 @@ function startHostGeminiTtsProxy(socketPath: string): Promise<{ close: () => Pro
  */
 export async function runIsolatedRenderJob(input: RunRenderJobInput): Promise<RunRenderJobOutput> {
     const { job, account } = input;
+    const isDeterministicCaptionJob = isCaptionEditorInstructions(job.instructions);
 
     // Strict ownership enforcement (defense in depth)
-    if (job.userId !== account.userId || job.provider !== account.provider) {
+    if (account && (job.userId !== account.userId || (!isDeterministicCaptionJob && job.provider !== account.provider))) {
         throw new Error('ACCOUNT_OWNERSHIP_MISMATCH: Refusing to run job with another user or provider account.');
     }
-    if (!account.credentialBundleEnc) {
+    if (!isDeterministicCaptionJob && (!account || !account.credentialBundleEnc)) {
         throw new Error('AGENT_CREDENTIAL_MISSING: User agent account has no encrypted credentials.');
     }
 
@@ -843,19 +870,24 @@ export async function runIsolatedRenderJob(input: RunRenderJobInput): Promise<Ru
     const outDir = path.join(workspaceDir, 'out');
     const homeDir = path.join(baseDir, 'home');
     let ttsProxy: { close: () => Promise<void> } | null = null;
+    let aad: { userId: string; provider: AgentProviderId } | null = null;
+    let bundle: any = null;
+    let credMaterial: Awaited<ReturnType<AgentProviderAdapter['prepareCredentials']>> | null = null;
 
     try {
         await input.onProgress('PREPARING_SANDBOX', 10, 'Setting up your workspace...');
         await fs.promises.mkdir(projectDir, { recursive: true, mode: 0o700 });
         await fs.promises.mkdir(outDir, { recursive: true, mode: 0o700 });
         await fs.promises.mkdir(homeDir, { recursive: true, mode: 0o700 });
-        ttsProxy = await startHostGeminiTtsProxy(path.join(workspaceDir, '.tts.sock'));
 
-        // Decrypt ONLY this user's credentials (AAD-bound to userId:provider)
-        const aad = { userId: job.userId, provider: job.provider };
-        const bundle = decryptCredentialBundle(account.credentialBundleEnc, aad);
-        const adapter = getAdapter(job.provider);
-        const credMaterial = await adapter.prepareCredentials(homeDir, bundle, account.authMode);
+        if (!isDeterministicCaptionJob && account?.credentialBundleEnc) {
+            ttsProxy = await startHostGeminiTtsProxy(path.join(workspaceDir, '.tts.sock'));
+            // Decrypt ONLY this user's credentials (AAD-bound to userId:provider)
+            aad = { userId: job.userId, provider: job.provider };
+            bundle = decryptCredentialBundle(account.credentialBundleEnc, aad);
+            const adapter = getAdapter(job.provider);
+            credMaterial = await adapter.prepareCredentials(homeDir, bundle, account.authMode);
+        }
 
         // If resuming from saved checkpoint (revision or cross-provider failover), download source.tar.gz
         const bundleKeyToRestore = input.job.sourceBundleKey || input.parentSourceBundleKey || null;
@@ -1166,6 +1198,74 @@ export async function runIsolatedRenderJob(input: RunRenderJobInput): Promise<Ru
             stockManifestPath = '/workspace/assets/stock/STOCK_MANIFEST.json';
         }
 
+        if (isDeterministicCaptionJob && instructionsObj.captionEditorSpec && typeof instructionsObj.captionEditorSpec === 'object') {
+            const capSpec = instructionsObj.captionEditorSpec as Record<string, any>;
+            const stockDir = path.join(assetsDir, 'stock');
+            const musicDir = path.join(stockDir, 'music');
+            const sfxDir = path.join(stockDir, 'sfx');
+            const isSafeStockUrl = (rawUrl: unknown): string | null => {
+                const s = typeof rawUrl === 'string' ? rawUrl.trim() : '';
+                if (!s) return null;
+                try {
+                    const u = new URL(s);
+                    if (u.protocol !== 'https:') return null;
+                    const h = u.hostname.toLowerCase();
+                    if (
+                        h === 'localhost' ||
+                        h.endsWith('.local') ||
+                        h.endsWith('.internal') ||
+                        /^(127\.|10\.|192\.168\.|169\.254\.|0\.|::1$|fc|fd)/i.test(h) ||
+                        /^172\.(1[6-9]|2\d|3[01])\./.test(h)
+                    ) {
+                        return null;
+                    }
+                    return u.toString();
+                } catch {
+                    return null;
+                }
+            };
+
+            const downloadStockAudio = async (rawUrl: string, destDir: string, stem: string): Promise<string | null> => {
+                const safe = isSafeStockUrl(rawUrl);
+                if (!safe) return null;
+                await fs.promises.mkdir(destDir, { recursive: true, mode: 0o700 });
+                const extMatch = safe.split('?')[0].match(/\.(mp3|wav|ogg|m4a)$/i);
+                const ext = extMatch ? extMatch[0].toLowerCase() : '.mp3';
+                const dest = path.join(destDir, `${stem}${ext}`);
+                try {
+                    const res = await fetch(safe, { signal: AbortSignal.timeout(15_000) });
+                    if (!res.ok) return null;
+                    const buf = Buffer.from(await res.arrayBuffer());
+                    if (buf.length < 256 || buf.length > 35 * 1024 * 1024) return null;
+                    await fs.promises.writeFile(dest, buf);
+                    return `/workspace/assets/stock/${path.basename(destDir)}/${stem}${ext}`;
+                } catch {
+                    return null;
+                }
+            };
+
+            const rawBgmUrl = capSpec.bgmUrl || capSpec.bgm?.url;
+            if (typeof rawBgmUrl === 'string' && capSpec.bgmAssetIndex == null) {
+                const localBgm = await downloadStockAudio(rawBgmUrl, musicDir, 'bgm_stock');
+                if (localBgm) capSpec.bgmStockPath = localBgm;
+            }
+            if (Array.isArray(capSpec.sfx) && capSpec.sfx.length > 0) {
+                const resolvedSfx: any[] = [];
+                for (let i = 0; i < Math.min(12, capSpec.sfx.length); i++) {
+                    const item = capSpec.sfx[i];
+                    if (!item || typeof item !== 'object') continue;
+                    const localSfx = typeof item.url === 'string'
+                        ? await downloadStockAudio(item.url, sfxDir, `sfx_${i}`)
+                        : null;
+                    resolvedSfx.push({
+                        ...item,
+                        ...(localSfx ? { localPath: localSfx } : {}),
+                    });
+                }
+                capSpec.sfx = resolvedSfx;
+            }
+        }
+
         let projectContextPath: string | null = null;
         const projCtx =
             instructionsObj.projectContext && typeof instructionsObj.projectContext === 'object'
@@ -1220,6 +1320,7 @@ export async function runIsolatedRenderJob(input: RunRenderJobInput): Promise<Ru
                 {
                     jobId: job.id,
                     projectId: job.projectId || null,
+                    ...(isDeterministicCaptionJob ? { jobType: 'caption_editor' } : {}),
                     prompt: job.prompt,
                     instructions: job.instructions || {},
                     sourceAssetUrls: job.sourceAssetUrls || [],
@@ -1277,8 +1378,12 @@ export async function runIsolatedRenderJob(input: RunRenderJobInput): Promise<Ru
             '-e', 'OUT_DIR=/workspace/out',
         ];
 
-        for (const [k, v] of Object.entries(credMaterial.env)) {
-            dockerArgs.push('-e', `${k}=${v}`);
+        if (credMaterial && bundle && aad) {
+            for (const [k, v] of Object.entries(credMaterial.env)) {
+                dockerArgs.push('-e', `${k}=${v}`);
+            }
+        } else {
+            dockerArgs.push('-e', 'DETERMINISTIC_CAPTION_JOB=1');
         }
         dockerArgs.push(SANDBOX_IMAGE);
 
@@ -1292,10 +1397,12 @@ export async function runIsolatedRenderJob(input: RunRenderJobInput): Promise<Ru
         );
 
         // Persist refreshed OAuth session back to the owning user's vault if changed
-        const refreshedBundle = await credMaterial.captureUpdatedBundle(homeDir, bundle).catch(() => null);
-        if (refreshedBundle) {
-            const { encrypted, keyId } = encryptCredentialBundle(refreshedBundle, aad);
-            await input.onUpdatedCredentialBundle(encrypted, keyId);
+        if (credMaterial && bundle && aad) {
+            const refreshedBundle = await credMaterial.captureUpdatedBundle(homeDir, bundle).catch(() => null);
+            if (refreshedBundle) {
+                const { encrypted, keyId } = encryptCredentialBundle(refreshedBundle, aad);
+                await input.onUpdatedCredentialBundle(encrypted, keyId);
+            }
         }
 
         if (result.cancelled) {
@@ -1419,6 +1526,37 @@ export async function runIsolatedRenderJob(input: RunRenderJobInput): Promise<Ru
             }
         }
 
+        let captionEditorOutputs: CaptionEditorOutputFiles | null = null;
+        if (isDeterministicCaptionJob) {
+            const extras: CaptionEditorOutputFiles = {};
+            const tryUploadExtra = async (filename: string, mime: string) => {
+                const p = path.join(outDir, filename);
+                if (!fs.existsSync(p)) return null;
+                const st = await fs.promises.stat(p).catch(() => null);
+                if (!st || st.size <= 0) return null;
+                return uploadArtifactToR2(p, `${r2Prefix}/${filename}`, mime).catch(() => null);
+            };
+            const [srtUp, vttUp, assUp, capJsonUp, mp3Up, wavUp, m4aUp] = await Promise.all([
+                tryUploadExtra('subtitles.srt', 'application/x-subrip'),
+                tryUploadExtra('subtitles.vtt', 'text/vtt'),
+                tryUploadExtra('subtitles.ass', 'text/plain'),
+                tryUploadExtra('captions.json', 'application/json'),
+                tryUploadExtra('extracted_audio.mp3', 'audio/mpeg'),
+                tryUploadExtra('extracted_audio.wav', 'audio/wav'),
+                tryUploadExtra('extracted_audio.m4a', 'audio/mp4'),
+            ]);
+            if (srtUp) { extras.srtKey = srtUp.key; extras.srtUrl = srtUp.url; }
+            if (vttUp) { extras.vttKey = vttUp.key; extras.vttUrl = vttUp.url; }
+            if (assUp) { extras.assKey = assUp.key; extras.assUrl = assUp.url; }
+            if (capJsonUp) { extras.captionsJsonKey = capJsonUp.key; extras.captionsJsonUrl = capJsonUp.url; }
+            if (mp3Up) { extras.extractedAudioKey = mp3Up.key; extras.extractedAudioUrl = mp3Up.url; extras.extractedAudioFormat = 'mp3'; }
+            else if (wavUp) { extras.extractedAudioKey = wavUp.key; extras.extractedAudioUrl = wavUp.url; extras.extractedAudioFormat = 'wav'; }
+            else if (m4aUp) { extras.extractedAudioKey = m4aUp.key; extras.extractedAudioUrl = m4aUp.url; extras.extractedAudioFormat = 'm4a'; }
+            if (Object.keys(extras).length > 0) {
+                captionEditorOutputs = extras;
+            }
+        }
+
         return {
             outputVideoKey: uploadedVideo.key,
             outputVideoUrl: uploadedVideo.url,
@@ -1430,6 +1568,7 @@ export async function runIsolatedRenderJob(input: RunRenderJobInput): Promise<Ru
             logsSnippet: result.logs.slice(-2000),
             learnedStyleNotes,
             transcriptText,
+            captionEditorOutputs,
         };
     } finally {
         if (ttsProxy) {

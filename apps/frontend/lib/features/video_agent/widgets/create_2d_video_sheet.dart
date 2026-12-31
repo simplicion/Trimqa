@@ -6,19 +6,20 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:path_provider/path_provider.dart';
 
+import '../../../core/billing/plan_access_guard.dart';
 import '../../../core/native_engine/media_engine_service.dart';
 import '../../../core/services/active_tasks_service.dart';
 import '../../../core/state/optimistic_ui.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../../core/widgets/common.dart';
 import '../../../data/models/vault_item.dart';
+import '../../caption_editor/caption_editor_sheet.dart';
 import '../../library/library_asset_picker_sheet.dart';
 import '../../library/vault_provider.dart';
-import '../../studio/video_thumbnails.dart';
+import '../../../core/media/video_thumbnails.dart';
 import '../data/video_agent_api.dart';
 import '../models/video_agent_models.dart';
 import '../providers/video_agent_providers.dart';
-import 'agent_connect_flow_sheet.dart';
 import 'advanced_video_settings_sheet.dart';
 import 'cli_agents_sheet.dart';
 import 'video_agent_settings_screen.dart';
@@ -105,6 +106,7 @@ class _Create2dVideoSheetState extends ConsumerState<Create2dVideoSheet> {
   String _aspectRatio = '9:16';
   bool _aspectRatioCustomizedByUser = false;
   int? _durationSec;
+  String _studioType = '2d'; // '2d' | '3d' | 'shorts_caption'
   String _stylePreset = 'clean_white_orange';
   VideoAgentEditingStyle? _selectedCustomStyle;
   bool _appliedDefaultStyle = false;
@@ -232,6 +234,9 @@ class _Create2dVideoSheetState extends ConsumerState<Create2dVideoSheet> {
         orElse: () => 300,
       );
     }
+    if (_stylePreset == '3d_studio' && hasPlanFeature(ref, 'video_3d')) {
+      _studioType = '3d';
+    }
 
     final preAttachments = widget.initialAttachmentPaths;
     final preLibrary = widget.initialLibraryItems;
@@ -246,6 +251,51 @@ class _Create2dVideoSheetState extends ConsumerState<Create2dVideoSheet> {
         }
       });
     }
+  }
+
+  Future<void> _selectStudioType(String type) async {
+    if (_studioType == type) return;
+    if (type == '3d') {
+      final ok = await guardPlanFeature(
+        context,
+        ref,
+        featureKey: 'video_3d',
+        title: '3D AI Videos Locked',
+        message: '3D Studio videos unlock on Creator (₹1,000/mo) and Pro (₹1,500/mo).',
+      );
+      if (!ok || !mounted) return;
+      setState(() {
+        _studioType = '3d';
+        _error = null;
+        _selectedCustomStyle = null;
+        _stylePreset = '3d_studio';
+        _selectedSkillIds = {
+          ..._selectedSkillIds,
+          'builtin:3d-pbr-cinematic-engine',
+        };
+      });
+      return;
+    }
+
+    if (type == 'shorts_caption') {
+      setState(() {
+        _studioType = 'shorts_caption';
+        _error = null;
+        if (_stylePreset == '3d_studio') {
+          _stylePreset = 'clean_white_orange';
+        }
+      });
+      _selectInputMode(Create2dInputMode.video);
+      return;
+    }
+
+    setState(() {
+      _studioType = '2d';
+      _error = null;
+      if (_stylePreset == '3d_studio') {
+        _stylePreset = 'clean_white_orange';
+      }
+    });
   }
 
   void _selectInputMode(Create2dInputMode mode) {
@@ -702,6 +752,9 @@ class _Create2dVideoSheetState extends ConsumerState<Create2dVideoSheet> {
           _pollTimer?.cancel();
           ref.invalidate(videoRenderJobsProvider);
           ref.invalidate(videoAgentAccountsProvider);
+          if (updated.isFailed && updated.isQuotaExhausted && mounted) {
+            unawaited(CliAgentsManagerSheet.showManager(context, projectId: effectiveProjectId));
+          }
         }
       } catch (_) {}
     });
@@ -1007,8 +1060,44 @@ class _Create2dVideoSheetState extends ConsumerState<Create2dVideoSheet> {
     };
   }
 
-  void _submit() {
+  Future<void> _submit() async {
     if (_submitting || _handedOffToBackground) return;
+    final billing = readCreatorBilling(ref);
+    final ent = billing?.entitlements;
+    if (ent != null && ent.videosRemaining <= 0) {
+      await showPlanUpgradeBottomSheet(
+        context,
+        ref,
+        title: 'Monthly Video Limit Reached',
+        message:
+            'You have used all ${ent.maxVideosPerMonth} AI videos in this billing cycle. Upgrade your plan for more monthly renders.',
+        requiredPlanId: billing?.effectivePlanId == 'starter_500' ? 'creator_1000' : 'pro_1500',
+      );
+      return;
+    }
+    if (_studioType == '3d' && !hasPlanFeature(ref, 'video_3d')) {
+      await guardPlanFeature(
+        context,
+        ref,
+        featureKey: 'video_3d',
+        title: '3D AI Videos Locked',
+        message: '3D Studio videos unlock on Creator (₹1,000/mo) and Pro (₹1,500/mo).',
+      );
+      return;
+    }
+    final maxDur = billing?.effectiveMaxDurationSec ?? 300;
+    if (_inputMode == Create2dInputMode.script && _durationSec != null && _durationSec! > maxDur) {
+      await showPlanUpgradeBottomSheet(
+        context,
+        ref,
+        title: 'Video Duration Limit',
+        message:
+            'Your current plan supports videos up to ${maxDur ~/ 60}m ${maxDur % 60}s. Upgrade to Creator (₹1,000/mo) for up to 3-minute videos.',
+        requiredPlanId: 'creator_1000',
+      );
+      return;
+    }
+
     final activeItems = _pendingAttachments.where((a) => !a.cancelled).toList();
     if (activeItems.any((a) => a.error != null)) {
       setState(() => _error = 'Remove failed attachment(s) before creating video.');
@@ -1076,7 +1165,8 @@ class _Create2dVideoSheetState extends ConsumerState<Create2dVideoSheet> {
       styleId: _selectedCustomStyle?.id,
       skillIds: _selectedSkillIds.toList(),
       instructions: {
-        'inputMode': _inputMode.name,
+        'studioType': _studioType,
+        'inputMode': _studioType == 'shorts_caption' ? 'video' : _inputMode.name,
         'aspectRatio': _aspectRatio,
         'durationMode': _inputMode == Create2dInputMode.script && _durationSec != null ? 'flexible' : 'auto',
         if (_inputMode == Create2dInputMode.script && _durationSec != null) 'durationSec': _durationSec,
@@ -1202,10 +1292,36 @@ class _Create2dVideoSheetState extends ConsumerState<Create2dVideoSheet> {
               const SizedBox(width: 10),
               Expanded(
                 child: Text(
-                  'AI 2D Studio',
+                  _studioType == '3d'
+                      ? 'AI 3D Studio'
+                      : (_studioType == 'shorts_caption' ? 'Shorts Caption Editing' : 'AI 2D Studio'),
                   style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold, color: textPrimary),
                 ),
               ),
+              Builder(builder: (_) {
+                final b = watchCreatorBilling(ref);
+                final ent = b?.entitlements;
+                final maxDur = b?.effectiveMaxDurationSec ?? 180;
+                if (b == null) return const SizedBox.shrink();
+                return Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
+                  decoration: BoxDecoration(
+                    color: AppTheme.primary.withValues(alpha: 0.12),
+                    borderRadius: BorderRadius.circular(10),
+                    border: Border.all(color: AppTheme.primary.withValues(alpha: 0.3)),
+                  ),
+                  child: Text(
+                    ent != null
+                        ? '${ent.videosRemaining}/${ent.maxVideosPerMonth} left · ${maxDur}s'
+                        : 'Max ${maxDur}s',
+                    style: TextStyle(
+                      fontSize: 11,
+                      fontWeight: FontWeight.w700,
+                      color: AppTheme.primary,
+                    ),
+                  ),
+                );
+              }),
             ],
           ),
           const SizedBox(height: 6),
@@ -1232,7 +1348,97 @@ class _Create2dVideoSheetState extends ConsumerState<Create2dVideoSheet> {
                       },
                     ),
                   ] else ...[
-                    // 3-Way Creation Mode Switcher (Video Upload | Script/Prompt | Voice/Audio)
+                    // 3 Studio Output Types (2D Videos | 3D Videos | Shorts Captions)
+                    Container(
+                      key: const Key('videoAgent.studioTypeSelector'),
+                      padding: const EdgeInsets.all(4),
+                      decoration: BoxDecoration(
+                        color: surface,
+                        borderRadius: BorderRadius.circular(14),
+                        border: Border.all(color: border),
+                      ),
+                      child: Row(
+                        children: [
+                          Expanded(
+                            child: _ModePillButton(
+                              key: const Key('videoAgent.studioType.2d'),
+                              icon: Icons.auto_awesome_motion_rounded,
+                              label: '2D Videos',
+                              selected: _studioType == '2d',
+                              textPrimary: textPrimary,
+                              textSecondary: textSecondary,
+                              onTap: () => _selectStudioType('2d'),
+                            ),
+                          ),
+                          Expanded(
+                            child: _ModePillButton(
+                              key: const Key('videoAgent.studioType.3d'),
+                              icon: hasPlanFeature(ref, 'video_3d')
+                                  ? Icons.view_in_ar_rounded
+                                  : Icons.lock_outline_rounded,
+                              label: '3D Videos',
+                              selected: _studioType == '3d',
+                              textPrimary: textPrimary,
+                              textSecondary: textSecondary,
+                              onTap: () => _selectStudioType('3d'),
+                            ),
+                          ),
+                          Expanded(
+                            child: _ModePillButton(
+                              key: const Key('videoAgent.studioType.shortsCaption'),
+                              icon: Icons.closed_caption_rounded,
+                              label: 'Shorts Captions',
+                              selected: _studioType == 'shorts_caption',
+                              textPrimary: textPrimary,
+                              textSecondary: textSecondary,
+                              onTap: () => _selectStudioType('shorts_caption'),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(height: 8),
+
+                    // 3-Way Creation Mode Switcher (hidden in Shorts Captions mode which is video-upload-only)
+                    if (_studioType == 'shorts_caption')
+                      Container(
+                        key: const Key('videoAgent.shortsCaptionNotice'),
+                        width: double.infinity,
+                        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
+                        decoration: BoxDecoration(
+                          color: AppTheme.primary.withValues(alpha: 0.10),
+                          borderRadius: BorderRadius.circular(12),
+                          border: Border.all(color: AppTheme.primary.withValues(alpha: 0.28)),
+                        ),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              'Shorts Caption Editing accepts uploaded video clips only — AI adds synced word-level captions automatically.',
+                              style: TextStyle(fontSize: 11.5, color: textPrimary, fontWeight: FontWeight.w500),
+                            ),
+                            const SizedBox(height: 6),
+                            Align(
+                              alignment: Alignment.centerLeft,
+                              child: FilledButton.tonalIcon(
+                                key: const Key('videoAgent.openCaptionEditorButton'),
+                                onPressed: () {
+                                  final rootCtx = Navigator.of(context, rootNavigator: true).context;
+                                  Navigator.of(context).pop();
+                                  CaptionEditorSheet.show(
+                                    rootCtx,
+                                    ref: ref,
+                                    projectId: widget.projectId,
+                                  );
+                                },
+                                icon: const Icon(Icons.closed_caption_rounded, size: 16),
+                                label: const Text('Open 40/60 Caption Editor'),
+                              ),
+                            ),
+                          ],
+                        ),
+                      )
+                    else
                     Container(
                       key: const Key('videoAgent.modeSelector'),
                       padding: const EdgeInsets.all(4),
@@ -1303,41 +1509,36 @@ class _Create2dVideoSheetState extends ConsumerState<Create2dVideoSheet> {
 
                     Builder(builder: (_) {
                       final liveSnap = ref.watch(videoAgentAccountsProvider).valueOrNull ?? widget.snapshot;
-                      return VideoAgentEngineSelectorTile(
-                        key: const Key('videoAgent.engineSelector'),
-                        selectedProvider: _selectedProvider,
-                        snapshot: liveSnap,
-                        onTap: _openEngineSelector,
-                        surface: surface,
-                        border: border,
-                        textPrimary: textPrimary,
-                        textSecondary: textSecondary,
+                      return Column(
+                        children: [
+                          VideoAgentEngineSelectorTile(
+                            key: const Key('videoAgent.engineSelector'),
+                            selectedProvider: _selectedProvider,
+                            snapshot: liveSnap,
+                            onTap: _openEngineSelector,
+                            surface: surface,
+                            border: border,
+                            textPrimary: textPrimary,
+                            textSecondary: textSecondary,
+                          ),
+                          if (liveSnap.accountFor(_selectedProvider).isQuotaActivelyExhausted ||
+                              liveSnap.areOnlyFreeModelsExhausted) ...[
+                            const SizedBox(height: 10),
+                            _QuotaWarningBanner(
+                              account: liveSnap.accountFor(_selectedProvider),
+                              onlyFreeExhausted: liveSnap.areOnlyFreeModelsExhausted,
+                              textPrimary: textPrimary,
+                              onSwitchOrAddModel: _openEngineSelector,
+                              onOpenSettings: () {
+                                Navigator.of(context).push(
+                                  MaterialPageRoute(builder: (_) => const VideoAgentSettingsScreen()),
+                                );
+                              },
+                            ),
+                          ],
+                        ],
                       );
                     }),
-                    if (widget.snapshot.accountFor(_selectedProvider).isQuotaActivelyExhausted) ...[
-                      const SizedBox(height: 10),
-                      _QuotaWarningBanner(
-                        account: widget.snapshot.accountFor(_selectedProvider),
-                        textPrimary: textPrimary,
-                        onReconnect: () async {
-                          final nav = Navigator.of(context);
-                          final linked = await AgentConnectFlowSheet.show(
-                            context,
-                            provider: _selectedProvider,
-                            projectId: widget.projectId ?? ref.read(activeVideoAgentProjectIdProvider),
-                          );
-                          if (linked == true && mounted) {
-                            ref.invalidate(videoAgentAccountsProvider);
-                            nav.pop();
-                          }
-                        },
-                        onOpenSettings: () {
-                          Navigator.of(context).push(
-                            MaterialPageRoute(builder: (_) => const VideoAgentSettingsScreen()),
-                          );
-                        },
-                      ),
-                    ],
                     const SizedBox(height: 12),
 
                     // Primary Upload Area first for Video & Voice modes
@@ -1383,7 +1584,8 @@ class _Create2dVideoSheetState extends ConsumerState<Create2dVideoSheet> {
                       const SizedBox(height: 12),
                     ],
 
-                    // Advanced Settings Trigger Row (opens separate modal sheet)
+                    // Advanced Settings Trigger Row (hidden when routed to dedicated Shorts Caption Editor)
+                    if (_studioType != 'shorts_caption')
                     InkWell(
                       key: const Key('videoAgent.advancedSettingsButton'),
                       onTap: _openAdvancedSettings,
@@ -1446,7 +1648,7 @@ class _Create2dVideoSheetState extends ConsumerState<Create2dVideoSheet> {
               ),
             ),
           ),
-          if (_activeJob == null) ...[
+          if (_activeJob == null && _studioType != 'shorts_caption') ...[
             const SizedBox(height: 12),
             SizedBox(
               width: double.infinity,
@@ -1879,19 +2081,28 @@ class _SameScreenJobTracker extends ConsumerWidget {
 class _QuotaWarningBanner extends StatelessWidget {
   const _QuotaWarningBanner({
     required this.account,
+    required this.onlyFreeExhausted,
     required this.textPrimary,
-    required this.onReconnect,
+    required this.onSwitchOrAddModel,
     required this.onOpenSettings,
   });
 
   final VideoAgentAccount account;
+  final bool onlyFreeExhausted;
   final Color textPrimary;
-  final VoidCallback onReconnect;
+  final VoidCallback onSwitchOrAddModel;
   final VoidCallback onOpenSettings;
 
   @override
   Widget build(BuildContext context) {
     final resetLabel = account.quotaResetLabel;
+    final headline = onlyFreeExhausted
+        ? 'Free AI model credits exhausted'
+        : '${account.provider.displayName} credits exhausted'
+            '${resetLabel != null ? ' · Resets in $resetLabel' : ''}';
+    final detail = onlyFreeExhausted
+        ? 'Free model credits are currently empty. Add your own AI account or Custom API key to continue rendering.'
+        : 'Hold or tap Configure CLI Agents to switch to another AI model or disconnect this account.';
     return Container(
       padding: const EdgeInsets.all(12),
       decoration: BoxDecoration(
@@ -1908,8 +2119,7 @@ class _QuotaWarningBanner extends StatelessWidget {
               const SizedBox(width: 8),
               Expanded(
                 child: Text(
-                  '${account.provider.displayName} credits exhausted'
-                  '${resetLabel != null ? ' · Resets in $resetLabel' : ''}',
+                  headline,
                   style: TextStyle(color: AppTheme.warning, fontSize: 12.5, fontWeight: FontWeight.bold),
                 ),
               ),
@@ -1917,7 +2127,7 @@ class _QuotaWarningBanner extends StatelessWidget {
           ),
           const SizedBox(height: 6),
           Text(
-            'Switch to another engine or link a fresh ID so your next render starts immediately.',
+            detail,
             style: TextStyle(color: textPrimary, fontSize: 11.5),
           ),
           const SizedBox(height: 8),
@@ -1926,14 +2136,19 @@ class _QuotaWarningBanner extends StatelessWidget {
             runSpacing: 8,
             children: [
               OutlinedButton(
-                onPressed: onReconnect,
+                onPressed: onSwitchOrAddModel,
                 style: OutlinedButton.styleFrom(
                   foregroundColor: AppTheme.warning,
                   side: BorderSide(color: AppTheme.warning),
                   minimumSize: const Size(0, 38),
                   padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
                 ),
-                child: const Text('Link New ID', maxLines: 1, softWrap: false, style: TextStyle(fontSize: 12)),
+                child: Text(
+                  onlyFreeExhausted ? 'Add AI Account' : 'Switch Model',
+                  maxLines: 1,
+                  softWrap: false,
+                  style: const TextStyle(fontSize: 12),
+                ),
               ),
               TextButton(
                 onPressed: onOpenSettings,

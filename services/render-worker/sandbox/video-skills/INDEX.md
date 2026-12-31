@@ -32,7 +32,8 @@ Explore and `cat /opt/video-skills/<slug>.md` whenever the user prompt calls for
 | `reel-image2pipe-renderer` | `reel_engine` | auto/opt | Stream deterministic Chromium frames directly into FFmpeg pipe with zero temp PNG bloat. |
 | `reel-style-matcher` | `reel_engine` | auto/opt | Match palette, contrast/saturation grade, transition duration, and pacing from a style profile. |
 | `reel-silence-trim` | `reel_engine` | auto/opt | Tighten pauses cleanly using /usr/local/bin/auto-editor (plus FFmpeg fallback) for high-retention Reels. |
-| `reel-kinetic-captions` | `reel_engine` | auto/opt | Sample-accurate word timestamps via faster-whisper synced to clean, uncluttered mobile-safe captions. |
+| `reel-kinetic-captions` | `reel_engine` | auto/opt | Sample-accurate word timestamps via faster-whisper synced to 52 curated Caption V2 templates (./lib/CaptionOverlay.tsx) & 40 fonts. |
+| `pro-2d-themes` | `2d_animation` | auto/opt | Access all 20 curated Pro 2D Aesthetic Themes (./lib/proTemplatesCatalog.ts) with locked palettes, typography, and motion directives. |
 | `reel-talking-head-card` | `reel_engine` | auto/opt | Pair speaker talking-head cards seamlessly with full-screen 2D animated proof scenes. |
 | `reel-ig-pacing-125x` | `reel_engine` | auto/opt | Energetic 1.15x-1.25x voice tempo via pitch-preserving FFmpeg atempo for Reels/Shorts. |
 | `reel-campaign-creatives` | `reel_engine` | auto/opt | Export matching dark/light banners (1920x1080) and carousel slide frames (1080x1350). |
@@ -55,7 +56,8 @@ Explore and `cat /opt/video-skills/<slug>.md` whenever the user prompt calls for
 | `stock-broll-card-compositor` | `visuals_seo` | auto/opt | Use Openverse CC0/CC-BY, Pexels & Pixabay photography + audio cleanly inside structured rounded UI proof cards. |
 | `gsap-deterministic-timelines` | `2d_animation` | auto/opt | Drive GSAP stagger, power3/back/expo easing and SVG morph motion deterministically per Remotion frame via ./lib/gsapTimeline.ts. |
 | `motionmaxxing-kinetic-polish` | `2d_animation` | auto/opt | High-impact overshoot springs, punch-in camera rigs, whip-pan transitions, and rubber stamp slams via ./lib/motionPrimitives.tsx. |
-| `hyperframes-callout-cards` | `2d_animation` | auto/opt | Instant metric counters, Vox explainers, SaaS checkmarks & split-comparison SVG cards via /usr/local/bin/hyperframe-render. |
+| `hyperframes-callout-cards` | `2d_animation` | auto/opt | Instant metric counters, Vox explainers, SaaS checkmarks & split-comparison SVG/React cards via `/usr/local/bin/hyperframe-render` and `./lib/HyperFrameCards.tsx`. |
+| `ffmpeg-visual-fx` | `video_fx` | auto/opt | Film grain, vignette, chromatic VHS glitch, handheld shake, speed ramps, censor blur & BeatZoomEffect recipes. |
 | `kinetic-carousel-reels` | `reel_engine` | auto/opt | Swipeable horizontal slide cards, 3-2-1 circular countdown rings, strike-through reframes & interactive Comment CTA boxes. |
 | `audio-pacing-sfx-mastering` | `audio_voice` | auto/opt | Deterministic word timing (align-words), silence compression (tighten-pauses), voice checks (voice-check), and riser/whoosh/ambience mixing (mix-audio) over /opt/sfx-library. |
 | `visual-qa-and-contact-sheet` | `visuals_seo` | auto/opt | Automated post-render frame/cut/audio verification (verify-final), style/motion QA scoring (qa-score), storyboard labeling (board-sheet) & script pacing check (script-check). |

@@ -152,8 +152,15 @@ test('strict per-project isolation for connected agents, render jobs, styles, an
     db.user = {
         findUnique: async () => ({
             id: 'user_multi_proj',
+            subscriptionStatus: 'active',
             trialEndDate: new Date(Date.now() + 2 * 86400_000),
-            billingMetadata: {},
+            billingMetadata: {
+                creatorPass: {
+                    planId: 'pro_1500',
+                    status: 'ACTIVE',
+                    expiresAt: new Date(Date.now() + 30 * 86400_000).toISOString(),
+                },
+            },
         }),
     };
     db.project = {

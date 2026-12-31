@@ -6,8 +6,8 @@ import '../../core/util/json.dart';
 import '../../data/models/brand_voice.dart';
 import '../../data/models/project.dart';
 
-/// Base number of projects included in the ₹1,499/mo Creator Plan.
-/// Extra projects can be added without limit at ₹650/month per project.
+/// Base number of projects included in the ₹1,500/mo Pro Plan (Starter & Creator include 1 project).
+/// Extra projects can be added at ₹650/month per project (+35 AI videos/slot).
 const int kMaxProjectsPerUser = 2;
 const int kExtraProjectPriceInr = 650;
 

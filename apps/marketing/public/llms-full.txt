@@ -12,9 +12,11 @@
 Independent creators and founders usually bounce across six separate apps: scripts in notes, filming in a teleprompter app, cutting on a timeline editor, captioning in a subtitle app, cleaning voice audio manually, hiring or opening desktop tools for 2D motion graphics, and paying another scheduler for social channels. Trimqa brings filming, AI 2D motion creation, word-level captions, audio mastering, content planning, and cross-platform publishing together inside one mobile app.
 
 ## Pricing & Plan Limits (Exact Facts)
-- **Trial:** Every new Trimqa account includes a **3-day free trial** with full workflow access.
-- **Monthly Subscription:** **₹1,499/month** (about ~₹50/day — less than the cost of 3 pizzas a month).
-- **Projects Included:** **2 completely isolated Project workspaces** per account included, plus unlimited extra projects at **₹650/month per extra project**.
+- **Trial:** Every new Trimqa account includes a **3-day free trial** (2 AI videos, ≤ 1m 30s, 1 revision, 1 project, any 1 platform).
+- **Starter (₹500/month):** **1 Project**, any **1 platform**, **35 AI videos/mo** (≤ 1m 30s, 1 revision/video), **2D Videos & Shorts Caption Editing**, **1 Content Calendar/mo**, Comment Funnel, Check & Trends.
+- **Creator (₹1,000/month):** **1 Project**, **ALL platforms**, **45 AI videos/mo** (≤ 3m 00s, 3 revisions/video), **ALL features unlocked** (2D + 3D Videos, Shared Content, Auto-Clipper, Direct Auto-Post, Autopilot, Existing Post DM).
+- **Pro (₹1,500/month):** **2 isolated Projects included**, **ALL platforms**, **80 AI videos/mo** (45 + 35 bundled, ≤ 3m 00s, 3 revisions/video), **ALL features unlocked**.
+- **Extra Projects:** **₹650/month per extra project** on Creator & Pro (**+35 AI videos/month per slot**).
 - **Channels per Project:** Connect dedicated **YouTube, Instagram, Facebook Pages, and LinkedIn** accounts inside each project independently.
 - **Bring-Your-Own AI CLI Engines:** Connect supported CLI accounts per project (Google Antigravity, Claude Code, Devin, OpenAI Codex CLI, Kilo Code, GitHub Copilot, Gemini CLI, OpenCode, and Mistral Vibe) with automatic checkpointing & credit failover.
 
@@ -26,7 +28,7 @@ Independent creators and founders usually bounce across six separate apps: scrip
 5. **Security & Privacy:** OAuth 2.0 channel tokens encrypted with AES-256-GCM at rest, ephemeral per-render sandbox containers with zero credential leakage, strict per-project isolation, and full project deletion upon password confirmation.
 
 ## Frequently Asked Questions
-- **Q: How many projects can I create?** Base ₹1,499/month includes 2 isolated projects, and you can unlock unlimited extra projects at ₹650/month each.
+- **Q: How many projects can I create?** Starter (₹500/mo) and Creator (₹1,000/mo) include 1 isolated project; Pro (₹1,500/mo) includes 2 isolated projects, and Creator/Pro can unlock extra projects at ₹650/month each (+35 AI videos/mo per slot).
 - **Q: Can both projects connect separate social accounts?** Yes. Each project maintains its own separate YouTube, Instagram, Facebook, and LinkedIn connections.
 - **Q: What happens when credits run out on one AI engine?** If multiple CLI engines are connected inside that project, Trimqa checkpoints progress (`source.tar.gz`) and fails over cleanly to the next healthy engine.
 - **Q: How do I contact support?** Email `simplicion.com@gmail.com`.

@@ -9,21 +9,28 @@ import '../../../core/theme/app_theme.dart';
 import '../../../core/widgets/common.dart';
 import '../models/video_agent_models.dart';
 import '../providers/video_agent_providers.dart';
+import 'ai_provider_logo.dart';
 
 /// Connects any of the supported autonomous AI CLI engines via:
-/// 1. Instant Free Tier ($0 OpenCode / Kilo models)
-/// 2. Live OAuth / Device-Code Sign-In (with auto-polling completion)
-/// 3. Encrypted BYOK API Key (Gemini CLI, Mistral Vibe, OpenAI, Anthropic, etc.)
+/// 1. Live OAuth / Device-Code Sign-In (auto-launching browser when tapped from App Grid)
+/// 2. Encrypted BYOK API Key with live key & credit verification
 class AgentConnectFlowSheet extends ConsumerStatefulWidget {
-  const AgentConnectFlowSheet({super.key, required this.provider, this.projectId});
+  const AgentConnectFlowSheet({
+    super.key,
+    required this.provider,
+    this.projectId,
+    this.autoLaunchSignIn = false,
+  });
 
   final VideoAgentProvider provider;
   final String? projectId;
+  final bool autoLaunchSignIn;
 
   static Future<bool?> show(
     BuildContext context, {
     required VideoAgentProvider provider,
     String? projectId,
+    bool autoLaunchSignIn = false,
   }) {
     return showModalBottomSheet<bool>(
       context: context,
@@ -32,7 +39,11 @@ class AgentConnectFlowSheet extends ConsumerStatefulWidget {
       useSafeArea: true,
       backgroundColor: Colors.transparent,
       barrierColor: Colors.black.withValues(alpha: 0.72),
-      builder: (_) => AgentConnectFlowSheet(provider: provider, projectId: projectId),
+      builder: (_) => AgentConnectFlowSheet(
+        provider: provider,
+        projectId: projectId,
+        autoLaunchSignIn: autoLaunchSignIn,
+      ),
     );
   }
 
@@ -69,6 +80,16 @@ class _AgentConnectFlowSheetState extends ConsumerState<AgentConnectFlowSheet>
         (g) => g.id == 'openrouter_free',
         orElse: () => kFreeByokGateways.first,
       );
+    }
+    if (widget.autoLaunchSignIn &&
+        widget.provider.supportsOAuth &&
+        !_useApiKey &&
+        !_useFreeInstant) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && _session == null && !_busy) {
+          unawaited(_startOAuth());
+        }
+      });
     }
   }
 
@@ -333,7 +354,7 @@ class _AgentConnectFlowSheetState extends ConsumerState<AgentConnectFlowSheet>
             const SizedBox(height: 14),
             Row(
               children: [
-                Icon(provider.icon, color: accent, size: 22),
+                AiProviderLogo(provider: provider, size: 32, borderRadius: 9),
                 const SizedBox(width: 10),
                 Expanded(
                   child: Text(
@@ -830,6 +851,560 @@ class _ModeTabButton extends StatelessWidget {
             color: selected ? Colors.white : textSecondary,
           ),
         ),
+      ),
+    );
+  }
+}
+
+/// Focused Custom AI Connection sheet:
+/// 1. Select Model (opens searchable picker across all supported AI engines)
+/// 2. Account Email
+/// 3. API Key
+/// 4. Connect -> validates live key & available credits before saving.
+class CustomAgentConnectSheet extends ConsumerStatefulWidget {
+  const CustomAgentConnectSheet({
+    super.key,
+    this.projectId,
+    this.initialProvider = VideoAgentProvider.geminiCli,
+  });
+
+  final String? projectId;
+  final VideoAgentProvider initialProvider;
+
+  static Future<bool?> show(
+    BuildContext context, {
+    String? projectId,
+    VideoAgentProvider initialProvider = VideoAgentProvider.geminiCli,
+  }) {
+    return showModalBottomSheet<bool>(
+      context: context,
+      useRootNavigator: true,
+      isScrollControlled: true,
+      useSafeArea: true,
+      backgroundColor: Colors.transparent,
+      barrierColor: Colors.black.withValues(alpha: 0.72),
+      builder: (_) => CustomAgentConnectSheet(
+        projectId: projectId,
+        initialProvider: initialProvider,
+      ),
+    );
+  }
+
+  @override
+  ConsumerState<CustomAgentConnectSheet> createState() => _CustomAgentConnectSheetState();
+}
+
+class _CustomAgentConnectSheetState extends ConsumerState<CustomAgentConnectSheet> {
+  final _emailController = TextEditingController();
+  final _apiKeyController = TextEditingController();
+  final _cfAccountIdController = TextEditingController();
+  final _baseUrlController = TextEditingController();
+
+  late VideoAgentProvider _selectedProvider;
+  VideoAgentGatewayPreset? _selectedGateway;
+  bool _busy = false;
+  bool _obscureKey = true;
+  String? _error;
+
+  @override
+  void initState() {
+    super.initState();
+    _selectedProvider = widget.initialProvider;
+    _syncDefaultGatewayFor(_selectedProvider);
+  }
+
+  void _syncDefaultGatewayFor(VideoAgentProvider p) {
+    if (p == VideoAgentProvider.clineCli ||
+        p == VideoAgentProvider.gooseCli ||
+        p == VideoAgentProvider.qwenCode ||
+        p == VideoAgentProvider.aiderCli) {
+      _selectedGateway = kFreeByokGateways.firstWhere(
+        (g) => g.id == 'openrouter_free',
+        orElse: () => kFreeByokGateways.first,
+      );
+    } else if (p == VideoAgentProvider.geminiCli) {
+      _selectedGateway = null; // Direct Google AI Studio endpoint
+    } else {
+      _selectedGateway = null;
+    }
+  }
+
+  @override
+  void dispose() {
+    _emailController.dispose();
+    _apiKeyController.dispose();
+    _cfAccountIdController.dispose();
+    _baseUrlController.dispose();
+    super.dispose();
+  }
+
+  String? get _effectiveProjectId =>
+      widget.projectId ?? ref.read(activeVideoAgentProjectIdProvider);
+
+  Future<void> _pickModel() async {
+    final picked = await _SearchableModelPickerSheet.show(
+      context,
+      selected: _selectedProvider,
+    );
+    if (picked != null && mounted) {
+      setState(() {
+        _selectedProvider = picked;
+        _syncDefaultGatewayFor(picked);
+        _error = null;
+      });
+    }
+  }
+
+  Future<void> _connect() async {
+    final email = _emailController.text.trim();
+    final key = _apiKeyController.text.trim();
+    if (!email.contains('@')) {
+      setState(() => _error = 'Enter your account email.');
+      return;
+    }
+    if (key.length < 12) {
+      setState(() => _error = 'Enter a valid API key.');
+      return;
+    }
+    final gw = _selectedGateway;
+    if (gw != null && gw.requiresAccountId && _cfAccountIdController.text.trim().isEmpty) {
+      setState(() => _error = 'Enter your Cloudflare Account ID.');
+      return;
+    }
+    if (gw != null && gw.isCustomUrl && _baseUrlController.text.trim().isEmpty) {
+      setState(() => _error = 'Enter your custom HTTPS Base URL.');
+      return;
+    }
+
+    setState(() {
+      _busy = true;
+      _error = null;
+    });
+    try {
+      await ref.read(videoAgentApiProvider).connectApiKey(
+            provider: _selectedProvider,
+            apiKey: key,
+            email: email,
+            accountLabel: email,
+            projectId: _effectiveProjectId,
+            gatewayId: gw?.id,
+            baseUrl: gw?.isCustomUrl == true ? _baseUrlController.text.trim() : null,
+            accountId: gw?.requiresAccountId == true ? _cfAccountIdController.text.trim() : null,
+            verify: true,
+          );
+      if (!mounted) return;
+      showSuccess(context, '${_selectedProvider.displayName} connected and running');
+      Navigator.of(context).pop(true);
+    } catch (e) {
+      if (mounted) {
+        setState(() => _error = errorText(e));
+      }
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final isLight = AppTheme.isLightOf(context);
+    final bg = isLight ? const Color(0xFFFFFFFF) : const Color(0xFF121214);
+    final surface = isLight ? const Color(0xFFF4F4F5) : const Color(0xFF18181B);
+    final border = isLight ? const Color(0xFFE4E4E7) : const Color(0xFF27272A);
+    final textPrimary = isLight ? const Color(0xFF09090B) : const Color(0xFFFAFAFA);
+    final textSecondary = isLight ? const Color(0xFF52525B) : const Color(0xFFA1A1AA);
+    final accent = _selectedProvider.accentColor;
+
+    InputDecoration fieldDeco(String hint, {Widget? suffix}) => InputDecoration(
+          hintText: hint,
+          hintStyle: TextStyle(color: textSecondary, fontSize: 13),
+          filled: true,
+          fillColor: surface,
+          suffixIcon: suffix,
+          contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 13),
+          border: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: BorderSide(color: border)),
+          enabledBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: BorderSide(color: border)),
+          focusedBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: BorderSide(color: accent, width: 1.5)),
+        );
+
+    return Container(
+      constraints: BoxConstraints(maxHeight: MediaQuery.of(context).size.height * 0.85),
+      padding: EdgeInsets.only(
+        left: 20,
+        right: 20,
+        top: 14,
+        bottom: MediaQuery.of(context).viewInsets.bottom + MediaQuery.of(context).padding.bottom + 20,
+      ),
+      decoration: BoxDecoration(
+        color: bg,
+        borderRadius: const BorderRadius.vertical(top: Radius.circular(24)),
+        border: Border(top: BorderSide(color: border)),
+      ),
+      child: SingleChildScrollView(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Center(
+              child: Container(
+                width: 40,
+                height: 4,
+                decoration: BoxDecoration(color: border, borderRadius: BorderRadius.circular(2)),
+              ),
+            ),
+            const SizedBox(height: 14),
+            Text(
+              'Connect Custom AI Model',
+              style: TextStyle(fontSize: 17.5, fontWeight: FontWeight.bold, color: textPrimary),
+            ),
+            const SizedBox(height: 4),
+            Text(
+              'We verify key validity & active credits before saving.',
+              style: TextStyle(fontSize: 12, color: textSecondary),
+            ),
+            const SizedBox(height: 16),
+            Text(
+              'Select Model',
+              style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: textSecondary),
+            ),
+            const SizedBox(height: 6),
+            InkWell(
+              key: const Key('customAgent.selectModel'),
+              onTap: _busy ? null : _pickModel,
+              borderRadius: BorderRadius.circular(12),
+              child: Container(
+                width: double.infinity,
+                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                decoration: BoxDecoration(
+                  color: surface,
+                  borderRadius: BorderRadius.circular(12),
+                  border: Border.all(color: border),
+                ),
+                child: Row(
+                  children: [
+                    AiProviderLogo(provider: _selectedProvider, size: 34, borderRadius: 9),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            _selectedProvider.displayName,
+                            style: TextStyle(color: textPrimary, fontSize: 14, fontWeight: FontWeight.w700),
+                          ),
+                          Text(
+                            _selectedProvider.subtitle,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(color: textSecondary, fontSize: 11.5),
+                          ),
+                        ],
+                      ),
+                    ),
+                    Icon(Icons.keyboard_arrow_down_rounded, color: textSecondary),
+                  ],
+                ),
+              ),
+            ),
+            const SizedBox(height: 14),
+            Text(
+              'Account Email',
+              style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: textSecondary),
+            ),
+            const SizedBox(height: 6),
+            TextField(
+              key: const Key('customAgent.emailField'),
+              controller: _emailController,
+              keyboardType: TextInputType.emailAddress,
+              style: TextStyle(color: textPrimary, fontSize: 14),
+              decoration: fieldDeco('you@example.com'),
+            ),
+            const SizedBox(height: 14),
+            Text(
+              'API Key',
+              style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: textSecondary),
+            ),
+            const SizedBox(height: 6),
+            TextField(
+              key: const Key('customAgent.apiKeyField'),
+              controller: _apiKeyController,
+              obscureText: _obscureKey,
+              style: TextStyle(color: textPrimary, fontSize: 14),
+              decoration: fieldDeco(
+                _selectedGateway?.keyHint ?? 'Paste your API key',
+                suffix: IconButton(
+                  icon: Icon(
+                    _obscureKey ? Icons.visibility_outlined : Icons.visibility_off_outlined,
+                    size: 19,
+                    color: textSecondary,
+                  ),
+                  onPressed: () => setState(() => _obscureKey = !_obscureKey),
+                ),
+              ),
+            ),
+            if (_selectedProvider.supportsByokGateway) ...[
+              const SizedBox(height: 10),
+              SingleChildScrollView(
+                scrollDirection: Axis.horizontal,
+                child: Row(
+                  children: [
+                    ChoiceChip(
+                      label: const Text('Direct Key', style: TextStyle(fontSize: 11)),
+                      selected: _selectedGateway == null,
+                      selectedColor: accent.withValues(alpha: 0.16),
+                      side: BorderSide(color: _selectedGateway == null ? accent : border),
+                      onSelected: (_) => setState(() => _selectedGateway = null),
+                    ),
+                    const SizedBox(width: 6),
+                    for (final gw in kFreeByokGateways) ...[
+                      ChoiceChip(
+                        label: Text(gw.shortName, style: const TextStyle(fontSize: 11)),
+                        selected: _selectedGateway?.id == gw.id,
+                        selectedColor: accent.withValues(alpha: 0.16),
+                        side: BorderSide(color: _selectedGateway?.id == gw.id ? accent : border),
+                        onSelected: (_) => setState(() => _selectedGateway = gw),
+                      ),
+                      const SizedBox(width: 6),
+                    ],
+                  ],
+                ),
+              ),
+            ],
+            if (_selectedGateway?.requiresAccountId == true) ...[
+              const SizedBox(height: 10),
+              TextField(
+                controller: _cfAccountIdController,
+                style: TextStyle(color: textPrimary, fontSize: 14),
+                decoration: fieldDeco('Cloudflare Account ID'),
+              ),
+            ],
+            if (_selectedGateway?.isCustomUrl == true) ...[
+              const SizedBox(height: 10),
+              TextField(
+                controller: _baseUrlController,
+                style: TextStyle(color: textPrimary, fontSize: 14),
+                decoration: fieldDeco('https://your-endpoint/v1'),
+              ),
+            ],
+            if (_error != null) ...[
+              const SizedBox(height: 12),
+              Container(
+                width: double.infinity,
+                padding: const EdgeInsets.all(10),
+                decoration: BoxDecoration(
+                  color: AppTheme.error.withValues(alpha: 0.1),
+                  borderRadius: BorderRadius.circular(10),
+                  border: Border.all(color: AppTheme.error.withValues(alpha: 0.45)),
+                ),
+                child: Row(
+                  children: [
+                    Icon(Icons.error_outline_rounded, size: 17, color: AppTheme.error),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        _error!,
+                        style: TextStyle(color: AppTheme.error, fontSize: 12, fontWeight: FontWeight.w600),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+            const SizedBox(height: 16),
+            SizedBox(
+              width: double.infinity,
+              height: 48,
+              child: ElevatedButton(
+                key: const Key('customAgent.connectBtn'),
+                onPressed: _busy ? null : _connect,
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: AppTheme.primary,
+                  foregroundColor: Colors.white,
+                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                ),
+                child: _busy
+                    ? const Row(
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        children: [
+                          SizedBox(
+                            width: 18,
+                            height: 18,
+                            child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
+                          ),
+                          SizedBox(width: 10),
+                          Text('Verifying Key & Credits...', style: TextStyle(fontWeight: FontWeight.bold)),
+                        ],
+                      )
+                    : const Text('Connect & Verify', style: TextStyle(fontWeight: FontWeight.bold)),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _SearchableModelPickerSheet extends StatefulWidget {
+  const _SearchableModelPickerSheet({required this.selected});
+
+  final VideoAgentProvider selected;
+
+  static Future<VideoAgentProvider?> show(
+    BuildContext context, {
+    required VideoAgentProvider selected,
+  }) {
+    return showModalBottomSheet<VideoAgentProvider>(
+      context: context,
+      useRootNavigator: true,
+      isScrollControlled: true,
+      useSafeArea: true,
+      backgroundColor: Colors.transparent,
+      barrierColor: Colors.black.withValues(alpha: 0.72),
+      builder: (_) => _SearchableModelPickerSheet(selected: selected),
+    );
+  }
+
+  @override
+  State<_SearchableModelPickerSheet> createState() => _SearchableModelPickerSheetState();
+}
+
+class _SearchableModelPickerSheetState extends State<_SearchableModelPickerSheet> {
+  final _searchCtl = TextEditingController();
+  String _query = '';
+
+  @override
+  void dispose() {
+    _searchCtl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final isLight = AppTheme.isLightOf(context);
+    final bg = isLight ? const Color(0xFFFFFFFF) : const Color(0xFF121214);
+    final surface = isLight ? const Color(0xFFF4F4F5) : const Color(0xFF18181B);
+    final border = isLight ? const Color(0xFFE4E4E7) : const Color(0xFF27272A);
+    final textPrimary = isLight ? const Color(0xFF09090B) : const Color(0xFFFAFAFA);
+    final textSecondary = isLight ? const Color(0xFF52525B) : const Color(0xFFA1A1AA);
+
+    final q = _query.trim().toLowerCase();
+    final filtered = VideoAgentProvider.values.where((p) {
+      if (q.isEmpty) return true;
+      return '${p.displayName} ${p.shortLabel} ${p.subtitle} ${p.apiValue}'
+          .toLowerCase()
+          .contains(q);
+    }).toList();
+
+    return Container(
+      constraints: BoxConstraints(maxHeight: MediaQuery.of(context).size.height * 0.82),
+      padding: EdgeInsets.only(
+        left: 18,
+        right: 18,
+        top: 12,
+        bottom: MediaQuery.of(context).viewInsets.bottom + MediaQuery.of(context).padding.bottom + 16,
+      ),
+      decoration: BoxDecoration(
+        color: bg,
+        borderRadius: const BorderRadius.vertical(top: Radius.circular(24)),
+        border: Border(top: BorderSide(color: border)),
+      ),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Center(
+            child: Container(
+              width: 40,
+              height: 4,
+              decoration: BoxDecoration(color: border, borderRadius: BorderRadius.circular(2)),
+            ),
+          ),
+          const SizedBox(height: 12),
+          Text(
+            'Select AI Model',
+            style: TextStyle(fontSize: 17, fontWeight: FontWeight.bold, color: textPrimary),
+          ),
+          const SizedBox(height: 10),
+          TextField(
+            key: const Key('customAgent.modelSearch'),
+            controller: _searchCtl,
+            onChanged: (v) => setState(() => _query = v),
+            style: TextStyle(color: textPrimary, fontSize: 13.5),
+            decoration: InputDecoration(
+              hintText: 'Search all AI models (Gemini, Kiro, Cline, Mistral, Qwen...)',
+              hintStyle: TextStyle(color: textSecondary, fontSize: 12.5),
+              prefixIcon: Icon(Icons.search_rounded, size: 19, color: textSecondary),
+              filled: true,
+              fillColor: surface,
+              isDense: true,
+              contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 11),
+              border: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: BorderSide(color: border)),
+              enabledBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: BorderSide(color: border)),
+              focusedBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: BorderSide(color: AppTheme.primary)),
+            ),
+          ),
+          const SizedBox(height: 10),
+          Flexible(
+            child: filtered.isEmpty
+                ? Center(
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(vertical: 28),
+                      child: Text('No AI model matches "$_query".', style: TextStyle(color: textSecondary)),
+                    ),
+                  )
+                : ListView.separated(
+                    shrinkWrap: true,
+                    itemCount: filtered.length,
+                    separatorBuilder: (_, _) => const SizedBox(height: 6),
+                    itemBuilder: (_, idx) {
+                      final p = filtered[idx];
+                      final isSelected = p == widget.selected;
+                      return InkWell(
+                        key: Key('customAgent.modelOption.${p.apiValue}'),
+                        onTap: () => Navigator.of(context).pop(p),
+                        borderRadius: BorderRadius.circular(12),
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                          decoration: BoxDecoration(
+                            color: isSelected ? AppTheme.primary.withValues(alpha: 0.12) : surface,
+                            borderRadius: BorderRadius.circular(12),
+                            border: Border.all(color: isSelected ? AppTheme.primary : border),
+                          ),
+                          child: Row(
+                            children: [
+                              AiProviderLogo(provider: p, size: 36, borderRadius: 10),
+                              const SizedBox(width: 10),
+                              Expanded(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Text(
+                                      p.displayName,
+                                      style: TextStyle(
+                                        color: textPrimary,
+                                        fontSize: 13.5,
+                                        fontWeight: FontWeight.w700,
+                                      ),
+                                    ),
+                                    Text(
+                                      p.subtitle,
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: TextStyle(color: textSecondary, fontSize: 11.5),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                              if (isSelected)
+                                Icon(Icons.check_circle_rounded, color: AppTheme.primary, size: 19),
+                            ],
+                          ),
+                        ),
+                      );
+                    },
+                  ),
+          ),
+        ],
       ),
     );
   }

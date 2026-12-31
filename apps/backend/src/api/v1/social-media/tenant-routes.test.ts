@@ -19,7 +19,6 @@ import { setPublishingDb } from '@workspace/social-media';
 import socialPostRoutes from './posts/social-post.routes';
 import contentCalendarRoutes from './content-calendar/content-calendar.routes';
 import socialAccountRoutes from './accounts/social-account.routes';
-import { VideoStudioController } from '../workspace-tools/video-studio/video-studio.controller';
 
 type Row = Record<string, any>;
 
@@ -109,7 +108,6 @@ before(async () => {
     app.use('/posts', socialPostRoutes);
     app.use('/content-calendar', contentCalendarRoutes);
     app.use('/accounts', socialAccountRoutes);
-    app.get('/video-studio/projects', VideoStudioController.listProjects);
     server = app.listen(0);
     await new Promise((r) => server.once('listening', r));
     base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
@@ -206,9 +204,4 @@ test('content-calendar: an unexpected error is a generic 500 without internals',
 
 test('accounts/connect: requires authenticated user', async () => {
     assert.equal((await call('POST', '/accounts/connect', { body: {} })).status, 401);
-});
-
-test('video-studio: the owner never comes from x-company-id (401 without a JWT user)', async () => {
-    const r = await call('GET', '/video-studio/projects', { headers: { 'x-company-id': 'co-1' } });
-    assert.equal(r.status, 401);
 });

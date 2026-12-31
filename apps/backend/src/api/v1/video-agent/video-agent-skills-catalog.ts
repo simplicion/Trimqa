@@ -499,13 +499,27 @@ export const BUILT_IN_VIDEO_SKILLS: BuiltInVideoSkill[] = [
         category: 'reel_engine',
         source: 'rahul_vidat',
         isBase: false,
-        description: 'Sample-accurate word timestamps via faster-whisper synced to clean, uncluttered mobile-safe captions.',
-        tags: ['whisper', 'captions', 'subtitles', 'ass', 'kinetic'],
+        description: 'Sample-accurate word timestamps via faster-whisper synced to 52 curated Caption V2 templates (./lib/CaptionOverlay.tsx) & 40 fonts.',
+        tags: ['whisper', 'captions', 'subtitles', 'ass', 'kinetic', 'caption-templates'],
         instructionsMd: [
-            '# Whisper Word-Level Kinetic Captions',
+            '# Whisper Word-Level Kinetic Captions & 52 Curated Caption V2 Templates',
             '- Always run `/usr/local/bin/whisper-transcribe --audio <vo_wav_or_source_mp4> --out /workspace/project/captions.json` to get millisecond `words: [{ word, start, end }]` timestamps.',
-            '- Render crisp, uncluttered captions (3-4 words per chunk) highlighting only the active spoken word using the scene single accent color.',
+            '- Import `{ CaptionOverlay, resolveCaptionTemplate, CAPTION_TEMPLATES_52 }` from `./lib/CaptionOverlay` / `./lib/captionTemplates` for any of Trimqa’s 52 curated Caption V2 styles (IMPACT_BOLD, SPOTLIGHT_WORD, KEYWORD_POP, FOUNDER_PUNCH, MUMBAI_STUDIO, DECCAN_GLOW, BOLD_DESI, DESI_DEVANAGARI, SOUTHERN_BOLD, etc.) with semantic keyword emphasis and safe zones.',
             '- Keep bottom margin cleanly above mobile chrome (`bottom >= 200px` on 1080x1920).',
+        ].join('\n'),
+    },
+    {
+        slug: 'pro-2d-themes',
+        name: '20 Pro 2D Aesthetic Themes',
+        category: '2d_animation',
+        source: 'core_base',
+        isBase: false,
+        description: 'Access all 20 curated Pro 2D Aesthetic Themes (./lib/proTemplatesCatalog.ts) with locked palettes, typography, and motion directives.',
+        tags: ['themes', 'palette', 'editorial', 'minimal', 'saas', 'pro-templates'],
+        instructionsMd: [
+            '# 20 Pro 2D Aesthetic Themes (`./lib/proTemplatesCatalog.ts`)',
+            '- Import `{ PRO_TEMPLATES_2D, getProTemplate2D }` from `./lib/proTemplatesCatalog` whenever creating 2D explainers, SaaS reels, or editorial videos.',
+            '- Themes include: `obsidian_minimal`, `warm_cream_editorial`, `swiss_mono_print`, `notion_linen`, `apple_keynote_clean`, `stripe_slate_precision`, `ivory_explainer_pro`, `nordic_frosted_glass`, `midnight_monograph`, `bold_contrast_pro`, `architect_blueprint`, `financier_wsj_serif`, `saas_demo_split`, `podcast_waveform_mono`, `docu_chapter_noir`, `clean_clinical_lab`, `luxury_champagne_edit`, `founder_memo_notes`, `split_comparison_pro`, `kinetic_diagram_flow`.',
         ].join('\n'),
     },
     {
@@ -1202,6 +1216,13 @@ export function resolveBuiltInSkillsForJob(params: {
     }
     if (/\b(bento|saas|dashboard|app mockup|whatsapp|carousel|countdown|real estate|workflow diagram)\b/i.test(promptText)) {
         ensureSkill('bento-ui-saas-explainer');
+        ensureSkill('pro-2d-themes');
+    }
+    if (/\b(minimal|editorial|swiss|monograph|blueprint|keynote|stripe|notion|theme)\b/i.test(promptText)) {
+        ensureSkill('pro-2d-themes');
+    }
+    if (params.inputMode === 'script' || params.inputMode === 'voice' || params.inputMode === 'video') {
+        ensureSkill('reel-kinetic-captions');
     }
     if (/\b(carousel|slide|swipe|5 steps|3 seconds)\b/i.test(promptText)) {
         ensureSkill('kinetic-carousel-reels');

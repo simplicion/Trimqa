@@ -808,6 +808,28 @@ router.post('/onboarding/project', protect, requireActiveSubscriptionOrPass, asy
 
         return res.status(201).json({ success: true, project });
     } catch (err: any) {
+        if (err?.code === 'PLAN_FEATURE_LOCKED' || err?.name === 'PlanFeatureLockedError') {
+            return res.status(403).json({
+                success: false,
+                code: err.code,
+                feature: err.feature,
+                currentPlanId: err.currentPlanId,
+                requiredPlanId: err.requiredPlanId,
+                requiredPriceInr: err.requiredPriceInr,
+                upgradeRequired: true,
+                error: err.message,
+                message: err.message,
+            });
+        }
+        if (err?.code === 'PROJECT_LIMIT_REACHED') {
+            return res.status(403).json({
+                success: false,
+                code: 'PROJECT_LIMIT_REACHED',
+                upgradeRequired: true,
+                error: err.message,
+                message: err.message,
+            });
+        }
         if (err?.name === 'BrandConsciousnessError') {
             return res.status(err.status || 400).json({
                 success: false,

@@ -3,7 +3,7 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:social_studio_mobile/features/studio/caption_v2_painter.dart';
+import 'package:social_studio_mobile/features/captions/caption_v2_painter.dart';
 
 import '../integration_test/caption_v2_fixtures.dart';
 

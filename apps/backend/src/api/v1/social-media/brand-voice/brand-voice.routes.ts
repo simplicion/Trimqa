@@ -1,5 +1,6 @@
 import { Router, Request, Response } from 'express';
 import { BrandVoiceService, generateContentIdeas, generateFromIdentity, SocialInsightsError } from '@workspace/social-media';
+import { requirePlanFeature } from '../../../../middleware/plan-feature-guard';
 
 const router = Router();
 
@@ -39,7 +40,7 @@ router.post('/:projectId/ideas', async (req: Request, res: Response) => {
 });
 
 // Guided "Generate from Identity": single deliverable (video script / carousel / text) or 7-30 day calendar plan
-router.post('/:projectId/generate', async (req: Request, res: Response) => {
+router.post('/:projectId/generate', requirePlanFeature('trend_generate_identity'), async (req: Request, res: Response) => {
     try {
         const userId = (req as any).user?.id;
         const data = await generateFromIdentity({

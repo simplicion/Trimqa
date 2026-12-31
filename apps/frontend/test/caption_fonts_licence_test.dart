@@ -4,7 +4,7 @@ import 'dart:typed_data';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:social_studio_mobile/core/native_engine/caption_v2.dart';
 import 'package:social_studio_mobile/core/native_engine/edit_ir.dart';
-import 'package:social_studio_mobile/features/studio/caption_fonts.dart';
+import 'package:social_studio_mobile/features/captions/caption_fonts.dart';
 
 /// Reads one name record (platform 3, any language) of a TTF/OTF.
 String? _nameRecord(Uint8List bytes, int nameId) {

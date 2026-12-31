@@ -14,7 +14,7 @@ import {
 
 <BaseLayout
   title="Trimqa — AI 2D Video Studio, Teleprompter & Social App for Android"
-  description="Replace six fragmented creator tools with one Android studio. Shoot with a teleprompter, turn scripts or clips into 2D animations, sync word-level captions, and publish across isolated projects (2 included, +₹650/mo per extra) for ₹1,499/month after a 3-day free trial."
+  description="Replace six fragmented creator tools with one Android studio. Choose Starter (₹500/mo), Creator (₹1,000/mo), or Pro (₹1,500/mo with 2 isolated projects, +₹650/mo per extra project) after a 3-day free trial."
   path="/"
   includeAppSchema={true}
   faqItems={HOME_FAQS}
@@ -48,7 +48,7 @@ import {
           </a>
           <ul class="trust-strip" aria-label="Plan highlights">
             <li><span class="trust-dot" aria-hidden="true"></span><span>3-day free trial</span></li>
-            <li><span class="trust-dot" aria-hidden="true"></span><span class="tabular-nums">{SITE.pricing.displayPrice}/mo (~₹50/day)</span></li>
+            <li><span class="trust-dot" aria-hidden="true"></span><span class="tabular-nums">Starter ₹500 · Creator ₹1,000 · Pro ₹1,500/mo</span></li>
           </ul>
         </div>
 
@@ -208,54 +208,36 @@ import {
   <!-- Pricing Section -->
   <section id="pricing" class="section">
     <div class="container">
-      <div class="glass-panel pricing-box">
-        <div>
-          <span class="eyebrow eyebrow--accent card__eyebrow">
-            Simple, Honest Pricing
-          </span>
-          <h2 class="h2-section card__title">
-            Costs less than 3 pizzas a month.
-          </h2>
-          <div class="price-figure tabular-nums">
-            <span class="price-amount">{SITE.pricing.displayPrice}</span>
-            <span class="muted">/ month · {SITE.pricing.dailyEquivalent}</span>
-          </div>
-          <p class="pricing-copy">
-            Start with a full {SITE.pricing.trialDays}-day free trial on every new account. Replace scattered editing, captioning, and scheduling tools without per-channel markups.
-          </p>
-          <a
-            class="btn btn--primary btn--lg"
-            href={SITE.playStoreUrl}
-            target="_blank"
-            rel="noopener noreferrer"
-          >
-            <PlayStoreIcon size={18} />
-            <span>Start 3-Day Free Trial</span>
-          </a>
-        </div>
+      <div class="section-head section-head--center">
+        <span class="eyebrow eyebrow--accent">Simple, Honest Monthly Plans</span>
+        <h2 class="h2-section">Start free, pick the tier that matches your output.</h2>
+        <p class="lead">
+          Every new account starts with a {SITE.pricing.trialDays}-day free trial (2 AI videos). Extra projects on Creator &amp; Pro cost {SITE.pricing.extraProjectDisplayPrice}/month (+35 AI videos/slot).
+        </p>
+      </div>
 
-        <ul class="checklist" aria-label="Included in Trimqa plan">
-          <li>
-            <span class="check-dot" aria-hidden="true">✓</span>
-            <span><strong>{SITE.pricing.maxProjects} isolated project workspaces included</strong> (+{SITE.pricing.extraProjectDisplayPrice}/mo per extra project)</span>
-          </li>
-          <li>
-            <span class="check-dot" aria-hidden="true">✓</span>
-            <span><strong>Connect social media under each project</strong> (YouTube, Instagram, Facebook &amp; LinkedIn via official OAuth 2.0)</span>
-          </li>
-          <li>
-            <span class="check-dot" aria-hidden="true">✓</span>
-            <span><strong>AI 2D Motion Studio</strong> supporting 9 plug-and-play CLI engines with automatic credit failover</span>
-          </li>
-          <li>
-            <span class="check-dot" aria-hidden="true">✓</span>
-            <span><strong>Video, Script &amp; Voice modes</strong> (up to 1 GB clips, 1080p/2K upscaling &amp; neural voice cleanup)</span>
-          </li>
-          <li>
-            <span class="check-dot" aria-hidden="true">✓</span>
-            <span><strong>Teleprompter camera, 52 caption presets, content calendar &amp; auto-DM inbox</strong></span>
-          </li>
-        </ul>
+      <div class="grid-3">
+        {SITE.pricing.plans.map((plan) => (
+          <div class="glass-panel panel-pad--md card">
+            <span class="eyebrow eyebrow--accent card__eyebrow">{plan.projects}</span>
+            <h3 class="h3-card card__title">{plan.name} · {plan.priceDisplay}/mo</h3>
+            <p class="card__body"><strong>{plan.videos}</strong></p>
+            <p class="card__body">{plan.revisions} · {plan.platforms}</p>
+            <p class="card__body">{plan.summary}</p>
+          </div>
+        ))}
+      </div>
+
+      <div style="text-align:center;margin-top:1.75rem;">
+        <a
+          class="btn btn--primary btn--lg"
+          href={SITE.playStoreUrl}
+          target="_blank"
+          rel="noopener noreferrer"
+        >
+          <PlayStoreIcon size={18} />
+          <span>Start {SITE.pricing.trialDays}-Day Free Trial</span>
+        </a>
       </div>
     </div>
   </section>

@@ -31,7 +31,7 @@ import {
 } from './adapters/extra-cli-adapters';
 import { parseWorkerQuotaError } from './quota-parser';
 import { detectSavedDeviceCredential } from './auth-sessions';
-import { parseStageFromLogs, runIsolatedRenderJob, tryReuseCachedPreEnhancedAssets } from './sandbox-runner';
+import { parseStageFromLogs, resolveSandboxResourceProfile, runIsolatedRenderJob, tryReuseCachedPreEnhancedAssets } from './sandbox-runner';
 import {
     claimNextEligibleJob,
     recoverOrphanedJobsWithDeps,
@@ -767,4 +767,71 @@ test('formatAuthStartFailureMessage masks raw docker pull/login errors cleanly',
     assert.ok(authSrc.includes("'kilo', 'account', 'login', '--device'"));
     assert.ok(authSrc.includes("'.codex'"));
     assert.ok(authSrc.includes('kiloapps\\.io'));
+});
+
+test('deterministic caption_editor jobs bypass CLI quota/connection checks and use 2500m sandbox profile', async () => {
+    const profile = resolveSandboxResourceProfile({
+        prompt: 'Shorts Caption Editor',
+        instructions: { jobType: 'caption_editor', stylePreset: '3d_studio' },
+        cpuCount: 4,
+        totalMemBytes: 8 * 1024 * 1024 * 1024,
+        env: {},
+    });
+    assert.equal(profile.workloadClass, '2d');
+    assert.equal(profile.memory, '2500m');
+
+    const now = new Date('2026-12-31T00:00:00.000Z');
+    const accounts: any[] = [
+        {
+            id: 'acc_dis',
+            userId: 'u_cap',
+            projectId: 'proj_cap',
+            provider: 'KILO_CODE',
+            status: 'DISCONNECTED',
+            quotaExhaustedAt: now,
+            quotaResetAt: new Date(now.getTime() + 3600_000),
+        },
+    ];
+    const jobs: any[] = [
+        {
+            id: 'job_cap_1',
+            userId: 'u_cap',
+            projectId: 'proj_cap',
+            agentAccountId: 'acc_dis',
+            provider: 'KILO_CODE',
+            status: 'QUEUED',
+            queuedAt: now,
+            instructions: { jobType: 'caption_editor', captionTemplateId: 'FOUNDER_PUNCH' },
+        },
+    ];
+
+    const match = (r: any, w: any = {}) =>
+        Object.entries(w).every(([k, v]: [string, any]) =>
+            v && typeof v === 'object' && Array.isArray(v.in) ? v.in.includes(r[k]) : r[k] === v
+        );
+
+    const db: any = {
+        userVideoAgentAccount: {
+            findUnique: async ({ where }: any) => accounts.find((a) => a.id === where.id) || null,
+            findMany: async ({ where }: any) => accounts.filter((a) => match(a, where)),
+        },
+        videoRenderJob: {
+            findMany: async ({ where }: any) => jobs.filter((j) => match(j, where)),
+            findUnique: async ({ where }: any) => jobs.find((j) => j.id === where.id) || null,
+            updateMany: async ({ where, data }: any) => {
+                let count = 0;
+                for (const j of jobs) {
+                    if (!match(j, where)) continue;
+                    Object.assign(j, data);
+                    count++;
+                }
+                return { count };
+            },
+        },
+    };
+
+    const claimed = await claimNextEligibleJob(db, { maxActivePerUser: 2, now });
+    assert.equal(claimed?.id, 'job_cap_1');
+    assert.equal(claimed?.status, 'PREPARING_SANDBOX');
+    assert.ok(String(claimed?.progressMessage || '').includes('Shorts Caption'));
 });

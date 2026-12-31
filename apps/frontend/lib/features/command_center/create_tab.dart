@@ -7,7 +7,7 @@ import '../../core/theme/app_theme.dart';
 import '../../core/util/json.dart';
 import '../../core/widgets/common.dart';
 import '../planner/carousel_sheet.dart';
-import '../studio/teleprompter_setup_sheet.dart';
+import '../capture/teleprompter_setup_sheet.dart';
 import '../video_agent/providers/video_agent_providers.dart';
 import 'cc_widgets.dart';
 

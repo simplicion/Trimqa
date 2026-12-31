@@ -18,11 +18,19 @@ import {
     EXTRA_PROJECT_DAYS,
     EXTRA_PROJECT_PRICE_INR,
     MONTHLY_PRICE_INR,
+    PlanFeatureLockedError,
+    TRIMQA_PLAN_CATALOG,
+    buildPlanEntitlementsSummary,
     calculateExtraProjectsAmountInr,
     calculatePlanAmountInr,
+    isValidPaidPlanId,
+    normalizePaidPlanId,
     parseBillingMetadata,
     resolveProjectEntitlements,
     warmCachedProjectEntitlements,
+    type PaidPlanId,
+    type PlanEntitlementsSummary,
+    type PlanId,
     type ProjectBillingSummary,
     type UnclaimedExtraSlot,
 } from '@workspace/social-media';
@@ -53,9 +61,11 @@ export interface SocialBillingStatus {
     passDaysRemaining: number;
     hoursRemaining: number;
     subscriptionEndDate: string | null;
+    planId: PlanId | null;
     planName: string | null;
     dailyRate: number;
     monthlyRate: number;
+    entitlements?: PlanEntitlementsSummary;
     baseIncludedProjects: number;
     extraProjectPriceInr: number;
     unclaimedExtraSlotsCount: number;
@@ -72,6 +82,7 @@ export interface SocialBillingStatus {
     refundPolicy?: 'no_refund';
     passDetails?: {
         type: 'monthly' | 'recharge';
+        planId?: PaidPlanId;
         days: number;
         startsAt: string;
         expiresAt: string;
@@ -247,7 +258,7 @@ export class SocialBillingService {
             }
         }
         return {
-            baseIncludedProjects: BASE_INCLUDED_PROJECTS,
+            baseIncludedProjects: resolved.includedProjects,
             extraProjectPriceInr: EXTRA_PROJECT_PRICE_INR,
             unclaimedExtraSlotsCount: resolved.unclaimedExtraSlotsCount,
             unclaimedExtraSlots: resolved.unclaimedExtraSlots,
@@ -363,6 +374,42 @@ export class SocialBillingService {
         const userProjects = await this.loadUserProjects(user.id);
         const projectBillingFields = await this.buildProjectBillingFields(user, userProjects, now);
 
+        const loadUsageForCycle = async (cycleKey: string | null, startsIso?: string | null) => {
+            const db = prisma as any;
+            if (
+                cycleKey &&
+                db?.billingCycleUsage &&
+                typeof db.billingCycleUsage.findUnique === 'function' &&
+                (!hasStubbedPrismaDelegates(db) || '_modelName' in db.billingCycleUsage || Object.getPrototypeOf(db.billingCycleUsage) === Object.prototype)
+            ) {
+                const row = await db.billingCycleUsage
+                    .findUnique({ where: { userId_cycleKey: { userId: String(user.id), cycleKey } } })
+                    .catch(() => null);
+                if (row) {
+                    return {
+                        videosCreatedCount: Number(row.videosCreatedCount || 0),
+                        carouselsCount: Number(row.carouselsCount || 0),
+                        textPostsCount: Number(row.textPostsCount || 0),
+                        calendarsCreated: Number(row.calendarsCreated || 0),
+                    };
+                }
+            }
+            if (typeof db?.videoRenderJob?.count === 'function' && startsIso) {
+                try {
+                    const cnt = await db.videoRenderJob.count({
+                        where: {
+                            userId: String(user.id),
+                            parentJobId: null,
+                            createdAt: { gte: new Date(startsIso) },
+                            status: { not: 'FAILED' },
+                        },
+                    });
+                    return { videosCreatedCount: Number(cnt || 0) };
+                } catch (_) {}
+            }
+            return {};
+        };
+
         if (pass && pass.expiresAt) {
             const expiresAtMs = new Date(pass.expiresAt).getTime();
 
@@ -373,6 +420,17 @@ export class SocialBillingService {
                 const remainingLabel = formatRemainingDuration(msRemaining);
                 const isMonthly = pass.type === 'monthly';
                 const isCancelled = Boolean(pass.cancelAtPeriodEnd || pass.status === 'CANCELLED');
+                const activePlanId: PaidPlanId = normalizePaidPlanId(pass.planId);
+                const planDef = TRIMQA_PLAN_CATALOG[activePlanId];
+                const startsAtIso = pass.startsAt || new Date().toISOString();
+                const cycleKey = `paid:${activePlanId}:${startsAtIso}`;
+                const usage = await loadUsageForCycle(cycleKey, startsAtIso);
+                const entitlements = buildPlanEntitlementsSummary({
+                    planId: activePlanId,
+                    cycleKey,
+                    activeExtraProjectsCount: projectBillingFields.activeExtraProjectsCount,
+                    usage,
+                });
 
                 return {
                     canAccess: true,
@@ -387,9 +445,11 @@ export class SocialBillingService {
                     passDaysRemaining,
                     hoursRemaining,
                     subscriptionEndDate: new Date(expiresAtMs).toISOString(),
-                    planName: isMonthly ? 'Monthly Creator Subscription (₹1,499/mo)' : `Recharge Pass (${passDaysRemaining}d remaining)`,
+                    planId: activePlanId,
+                    planName: `${planDef.name} Plan (₹${planDef.priceInr}/mo)`,
                     dailyRate: DAILY_RATE_INR,
-                    monthlyRate: MONTHLY_PRICE_INR,
+                    monthlyRate: planDef.priceInr,
+                    entitlements,
                     welcomeTourSeen: Boolean(metadata.welcomeTourSeenAt),
                     ...projectBillingFields,
                     cancelAtPeriodEnd: isCancelled,
@@ -397,11 +457,12 @@ export class SocialBillingService {
                     refundPolicy: 'no_refund',
                     message: isCancelled
                         ? `Plan cancelled (no refund). Access remains until ${new Date(expiresAtMs).toISOString().slice(0, 10)}.`
-                        : `Active ${isMonthly ? 'monthly subscription' : 'pass'}: ${hoursRemaining} hours remaining.`,
+                        : `Active ${planDef.name} Plan (₹${planDef.priceInr}/mo): ${hoursRemaining} hours remaining.`,
                     passDetails: {
                         type: pass.type,
+                        planId: activePlanId,
                         days: pass.days || passDaysRemaining,
-                        startsAt: pass.startsAt || new Date().toISOString(),
+                        startsAt: startsAtIso,
                         expiresAt: new Date(expiresAtMs).toISOString(),
                         hoursRemaining,
                         cancelAtPeriodEnd: isCancelled,
@@ -455,13 +516,22 @@ export class SocialBillingService {
                         userId: String(user.id),
                         type: 'trial_expiring',
                         title: `Free trial ends in ${remainingLabel.replace(/ left$/, '')}`,
-                        message: `Only ${remainingLabel} on your 3-day free trial. Activate your Base Plan (₹1,499/mo or ₹54/day pass) so your autopilots keep running uninterrupted.`,
+                        message: `Only ${remainingLabel} on your 3-day free trial. Choose Starter (₹500), Creator (₹1,000), or Pro (₹1,500) so your workflow stays uninterrupted.`,
                         route: '/billing',
                         link: '/billing',
                         skipPreferenceCheck: true,
                         dedupeKey: `trial_24h:${new Date(now).toISOString().slice(0, 10)}`,
                     }).catch(() => {});
                 }
+                const trialExpiresIso = new Date(trialEndMs).toISOString();
+                const trialCycleKey = `trial:${trialExpiresIso}`;
+                const trialUsage = await loadUsageForCycle(trialCycleKey, user?.createdAt ? new Date(user.createdAt).toISOString() : null);
+                const trialEntitlements = buildPlanEntitlementsSummary({
+                    planId: 'trial',
+                    cycleKey: trialCycleKey,
+                    activeExtraProjectsCount: 0,
+                    usage: trialUsage,
+                });
                 return {
                     canAccess: true,
                     isTrial: true,
@@ -469,18 +539,20 @@ export class SocialBillingService {
                     trialSecondsRemaining,
                     remainingLabel,
                     serverNow: new Date(now).toISOString(),
-                    trialEndDate: new Date(trialEndMs).toISOString(),
+                    trialEndDate: trialExpiresIso,
                     hasActiveSubscription: false,
                     hasActivePass: false,
                     passDaysRemaining: 0,
                     hoursRemaining,
                     subscriptionEndDate: null,
-                    planName: '3-Day Free Trial Plan (All Features)',
+                    planId: 'trial',
+                    planName: '3-Day Free Trial (Starter + Check Content)',
                     dailyRate: DAILY_RATE_INR,
-                    monthlyRate: MONTHLY_PRICE_INR,
+                    monthlyRate: TRIMQA_PLAN_CATALOG.starter_500.priceInr,
+                    entitlements: trialEntitlements,
                     welcomeTourSeen: Boolean(metadata.welcomeTourSeenAt),
                     ...projectBillingFields,
-                    message: `You are currently on the free trial plan with full access (${remainingLabel}).`,
+                    message: `You are currently on the 3-day free trial (${remainingLabel}).`,
                     passDetails: null,
                 };
             }
@@ -495,7 +567,7 @@ export class SocialBillingService {
                         userId: String(user.id),
                         type: 'trial_expired',
                         title: 'Your 3-day free trial has ended',
-                        message: 'Unlock full access with a monthly plan (₹1,499) or daily pass (₹54/day). All projects remain safely saved.',
+                        message: 'Choose Starter (₹500), Creator (₹1,000), or Pro (₹1,500/mo). All projects remain safely saved.',
                         route: '/billing',
                         link: '/billing',
                         skipPreferenceCheck: true,
@@ -516,9 +588,14 @@ export class SocialBillingService {
                 passDaysRemaining: 0,
                 hoursRemaining: 0,
                 subscriptionEndDate: expiredDateStr,
+                planId: null,
                 planName: null,
                 dailyRate: DAILY_RATE_INR,
-                monthlyRate: MONTHLY_PRICE_INR,
+                monthlyRate: TRIMQA_PLAN_CATALOG.starter_500.priceInr,
+                entitlements: {
+                    ...buildPlanEntitlementsSummary({ planId: 'starter_500', cycleKey: null, activeExtraProjectsCount: 0 }),
+                    videosRemaining: 0,
+                },
                 welcomeTourSeen: Boolean(metadata.welcomeTourSeenAt),
                 ...projectBillingFields,
                 lockReason: 'subscriptionExpired',
@@ -540,13 +617,15 @@ export class SocialBillingService {
             passDaysRemaining: 0,
             hoursRemaining: 0,
             subscriptionEndDate: expiredDateStr,
+            planId: null,
             planName: null,
             dailyRate: DAILY_RATE_INR,
-            monthlyRate: MONTHLY_PRICE_INR,
+            monthlyRate: TRIMQA_PLAN_CATALOG.starter_500.priceInr,
+            entitlements: buildPlanEntitlementsSummary({ planId: 'starter_500', cycleKey: null, activeExtraProjectsCount: 0 }),
             welcomeTourSeen: Boolean(metadata.welcomeTourSeenAt),
             ...projectBillingFields,
             lockReason: 'subscriptionExpired',
-            message: 'Your creator pass or subscription has ended. Slide to recharge or subscribe to unlock access.',
+            message: 'Your Trimqa subscription has ended. Choose Starter (₹500), Creator (₹1,000), or Pro (₹1,500) to continue.',
             passDetails: null,
         };
     }
@@ -555,6 +634,7 @@ export class SocialBillingService {
         userId: string,
         options: {
             type: 'monthly' | 'recharge';
+            planId?: PaidPlanId | string;
             days?: number;
             amount?: number;
             sessionId?: string;
@@ -580,7 +660,13 @@ export class SocialBillingService {
                 return existingPass || { status: 'ACTIVE', sessionId: options.sessionId };
             }
 
-            const requestedDays = Math.max(1, options.days || 1);
+            const resolvedPlanId: PaidPlanId = isValidPaidPlanId(options.planId)
+                ? options.planId
+                : options.planId
+                  ? normalizePaidPlanId(options.planId)
+                  : (options.amount === 500 ? 'starter_500' : options.amount === 1000 ? 'creator_1000' : 'pro_1500');
+            const planDef = TRIMQA_PLAN_CATALOG[resolvedPlanId];
+            const requestedDays = Math.max(1, options.days || planDef.billingDays);
             const isMonthly = options.type === 'monthly' || requestedDays >= DAILY_BASE_DAYS;
             const type: 'monthly' | 'recharge' = isMonthly ? 'monthly' : 'recharge';
             const days = isMonthly ? 30 : requestedDays;
@@ -589,22 +675,32 @@ export class SocialBillingService {
             let startsAt = new Date(now);
             let expiresAt: Date;
 
-            if (existingPass?.expiresAt && new Date(existingPass.expiresAt).getTime() > now) {
+            const existingPlanId = existingPass?.planId ? normalizePaidPlanId(existingPass.planId) : null;
+            const isActiveSamePlan = Boolean(
+                existingPass?.expiresAt &&
+                new Date(existingPass.expiresAt).getTime() > now &&
+                (!existingPlanId || existingPlanId === resolvedPlanId)
+            );
+            if (isActiveSamePlan) {
                 const existingExpiryMs = new Date(existingPass.expiresAt).getTime();
                 expiresAt = new Date(existingExpiryMs + durationMs);
                 startsAt = new Date(existingPass.startsAt || now);
             } else {
+                // New subscription OR mid-cycle upgrade starts a fresh 30-day cycle with full plan quota immediately
                 expiresAt = new Date(now + durationMs);
+                startsAt = new Date(now);
             }
 
-            const calculatedAmount = calculatePlanAmountInr(type, days);
+            const calculatedAmount = options.planId || type === 'monthly'
+                ? planDef.priceInr
+                : calculatePlanAmountInr(type, days);
 
             const recStatus = await recordSettledSession(txDb, {
                 sessionId: options.sessionId,
                 userId: String(user.id),
                 checkoutKind: type,
                 amountInr: options.amount || calculatedAmount,
-                metadata: { days, transactionId: options.transactionId || null },
+                metadata: { planId: resolvedPlanId, days, transactionId: options.transactionId || null },
             });
             if (recStatus === 'duplicate') {
                 return existingPass || { status: 'ACTIVE', sessionId: options.sessionId };
@@ -616,6 +712,7 @@ export class SocialBillingService {
 
             const newPassData = {
                 type,
+                planId: resolvedPlanId,
                 days,
                 startsAt: startsAt.toISOString(),
                 expiresAt: expiresAt.toISOString(),
@@ -657,8 +754,8 @@ export class SocialBillingService {
                 void NotificationService.dispatch({
                     userId: String(user.id),
                     type: 'billing_activated',
-                    title: type === 'monthly' ? 'Base Plan activated' : `${days}-day Pass activated`,
-                    message: `Your Trimqa ${type === 'monthly' ? 'Monthly Plan (2 projects included)' : `${days}-day Recharge Pass`} is now active.`,
+                    title: `${planDef.name} Plan activated`,
+                    message: `Your Trimqa ${planDef.name} Plan (₹${planDef.priceInr}/mo · ${planDef.includedProjects} project${planDef.includedProjects === 1 ? '' : 's'} included) is now active.`,
                     route: '/billing',
                     link: '/billing',
                     skipPreferenceCheck: true,
@@ -863,6 +960,7 @@ export class SocialBillingService {
         userEmail: string | undefined,
         options: {
             type?: 'monthly' | 'recharge';
+            planId?: PaidPlanId | string;
             days?: number;
             returnUrl?: string;
             checkoutKind?: CheckoutKind;
@@ -888,17 +986,24 @@ export class SocialBillingService {
                     ? 'new_extra_slot'
                     : 'base';
 
-        const rawDays = options.days ? Math.max(1, options.days) : 30;
-        const isMonthly = (options.type || 'monthly') === 'monthly' || rawDays >= DAILY_BASE_DAYS;
+        const selectedBasePlanId: PaidPlanId = isValidPaidPlanId(options.planId)
+            ? options.planId
+            : options.planId
+              ? normalizePaidPlanId(options.planId)
+              : 'pro_1500';
+        const selectedPlanDef = TRIMQA_PLAN_CATALOG[selectedBasePlanId];
+
+        const rawDays = options.days ? Math.max(1, options.days) : selectedPlanDef.billingDays;
+        const isMonthly = Boolean(options.planId) || (options.type || 'monthly') === 'monthly' || rawDays >= DAILY_BASE_DAYS;
         const type: 'monthly' | 'recharge' = isMonthly ? 'monthly' : 'recharge';
         const days = isMonthly ? 30 : rawDays;
 
         let validProjectIds: string[] = [];
         let slotCount = 0;
-        let amount = calculatePlanAmountInr(type, days);
-        let title = isMonthly ? 'Trimqa Creator Monthly' : `Creator Custom Pass (${days} Days)`;
+        let amount = selectedPlanDef.priceInr;
+        let title = `Trimqa ${selectedPlanDef.name} (₹${selectedPlanDef.priceInr}/mo)`;
         let mode: 'subscription' | 'payment' = isMonthly ? 'subscription' : 'payment';
-        let planId = isMonthly ? 'plan_pro_monthly' : 'daily_pass';
+        let planId: string = selectedBasePlanId;
 
         if (checkoutKind === 'extra_projects' || checkoutKind === 'new_extra_slot') {
             const baseStatus = await this.getBillingStatus(canonicalUserId, userEmail, { skipPendingVerify: true });
@@ -907,6 +1012,15 @@ export class SocialBillingService {
                     new Error('Activate or renew your Base Plan first, or pay for Base Plan + Extra Projects together.'),
                     { statusCode: 400, code: 'BASE_PLAN_REQUIRED' },
                 );
+            }
+            if (baseStatus.planId === 'starter_500' || baseStatus.planId === 'trial') {
+                throw new PlanFeatureLockedError({
+                    code: 'PLAN_FEATURE_LOCKED',
+                    feature: 'extra_projects',
+                    currentPlanId: baseStatus.planId,
+                    requiredPlanId: 'pro_1500',
+                    message: 'Extra project slots unlock on Creator (₹1,000/mo) and Pro (₹1,500/mo with 2 projects included).',
+                });
             }
         }
 
@@ -928,8 +1042,9 @@ export class SocialBillingService {
                     });
                 }
                 if (summary.slotKind === 'base') {
+                    const includedCount = entitlements.includedProjects;
                     throw Object.assign(
-                        new Error(`Project "${summary.name}" is already included in your ${BASE_INCLUDED_PROJECTS}-project Base Plan.`),
+                        new Error(`Project "${summary.name}" is already included in your ${includedCount}-project Base Plan.`),
                         { statusCode: 400, code: 'CANNOT_CHARGE_BASE_SLOT_PROJECT' }
                     );
                 }
@@ -945,8 +1060,8 @@ export class SocialBillingService {
                 mode = 'payment';
                 planId = 'extra_project_monthly';
             } else {
-                amount = calculatePlanAmountInr(type, days) + extraAmount;
-                title = `Trimqa Base Plan + ${validProjectIds.length} Extra Project${validProjectIds.length > 1 ? 's' : ''}`;
+                amount = selectedPlanDef.priceInr + extraAmount;
+                title = `Trimqa ${selectedPlanDef.name} + ${validProjectIds.length} Extra Project${validProjectIds.length > 1 ? 's' : ''}`;
                 mode = 'payment';
                 planId = 'base_and_extra_projects';
             }
@@ -986,6 +1101,7 @@ export class SocialBillingService {
                         metadata: {
                             userId: canonicalUserId,
                             userEmail: userEmail || user?.email,
+                            planId: selectedBasePlanId,
                             type,
                             days,
                             checkoutKind,
@@ -1014,6 +1130,7 @@ export class SocialBillingService {
                                 {
                                     sessionId: remoteSessionId,
                                     userId: canonicalUserId,
+                                    planId: selectedBasePlanId,
                                     type,
                                     days,
                                     checkoutKind,
@@ -1055,6 +1172,7 @@ export class SocialBillingService {
                             provider: '180_pay',
                             amount,
                             currency: 'INR',
+                            planId: selectedBasePlanId,
                             type,
                             days,
                             checkoutKind,
@@ -1091,8 +1209,9 @@ export class SocialBillingService {
         if (checkoutKind === 'base' || checkoutKind === 'base_and_extra') {
             activatedPass = await this.activatePass(canonicalUserId, {
                 type,
+                planId: selectedBasePlanId,
                 days,
-                amount: checkoutKind === 'base' ? amount : calculatePlanAmountInr(type, days),
+                amount: checkoutKind === 'base' ? amount : selectedPlanDef.priceInr,
                 sessionId,
                 userEmail: userEmail || user?.email,
             });
@@ -1109,7 +1228,7 @@ export class SocialBillingService {
         }
 
         const baseUrl = process.env.API_BASE_URL || 'https://api.180workspace.com';
-        const checkoutUrl = `${baseUrl}/api/v1/social-media/billing/pay-modal?session_id=${sessionId}&type=${type}&days=${days}&amount=${amount}&checkoutKind=${encodeURIComponent(checkoutKind)}&returnUrl=${encodeURIComponent(returnUrl)}`;
+        const checkoutUrl = `${baseUrl}/api/v1/social-media/billing/pay-modal?session_id=${sessionId}&planId=${encodeURIComponent(selectedBasePlanId)}&type=${type}&days=${days}&amount=${amount}&checkoutKind=${encodeURIComponent(checkoutKind)}&returnUrl=${encodeURIComponent(returnUrl)}`;
 
         return {
             checkoutUrl,
@@ -1118,6 +1237,7 @@ export class SocialBillingService {
             provider: 'local_fallback',
             amount,
             currency: 'INR',
+            planId: selectedBasePlanId,
             type,
             days,
             checkoutKind,
@@ -1192,6 +1312,7 @@ export class SocialBillingService {
 
             const checkoutKind: CheckoutKind =
                 meta.checkoutKind || storedPending?.checkoutKind || 'base';
+            const resolvedPlanId = (meta.planId || storedPending?.planId) as PaidPlanId | undefined;
             const resolvedType = (meta.type || storedPending?.type) === 'recharge' ? 'recharge' : 'monthly';
             const resolvedDays = meta.days
                 ? parseInt(String(meta.days), 10)
@@ -1208,16 +1329,47 @@ export class SocialBillingService {
             const paidAmount = data.amount ? Number(data.amount) : storedPending?.amount;
 
             if (checkoutKind === 'base' || checkoutKind === 'base_and_extra') {
+                const expectedBasePlanId: PaidPlanId = resolvedPlanId
+                    ? (isValidPaidPlanId(resolvedPlanId) ? resolvedPlanId : normalizePaidPlanId(resolvedPlanId))
+                    : 'pro_1500';
+                const expectedBaseInr = TRIMQA_PLAN_CATALOG[expectedBasePlanId].priceInr;
+                const legacyFloorInr =
+                    !resolvedPlanId && expectedBasePlanId === 'pro_1500' && paidAmount === 1499
+                        ? 1499
+                        : expectedBaseInr;
+                if (typeof paidAmount === 'number' && Number.isFinite(paidAmount) && paidAmount > 0 && paidAmount < legacyFloorInr) {
+                    throw Object.assign(
+                        new Error(`Paid amount ₹${paidAmount} is less than required ₹${expectedBaseInr} for ${expectedBasePlanId}.`),
+                        { statusCode: 403, code: 'PAYMENT_AMOUNT_MISMATCH' },
+                    );
+                }
                 pass = await this.activatePass(targetUser, {
                     type: resolvedType,
+                    planId: expectedBasePlanId,
                     days: resolvedDays,
-                    amount: checkoutKind === 'base' ? paidAmount : calculatePlanAmountInr(resolvedType, resolvedDays || 30),
+                    amount: checkoutKind === 'base' ? (paidAmount || expectedBaseInr) : expectedBaseInr,
                     sessionId,
                     transactionId: txId,
                     userEmail: targetMail,
                 });
             }
             if (checkoutKind === 'extra_projects' || checkoutKind === 'new_extra_slot' || checkoutKind === 'base_and_extra') {
+                const expectedExtraInr =
+                    checkoutKind === 'new_extra_slot'
+                        ? calculateExtraProjectsAmountInr(resolvedSlotCount)
+                        : calculateExtraProjectsAmountInr(Math.max(1, resolvedProjectIds.length));
+                if (
+                    checkoutKind !== 'base_and_extra' &&
+                    typeof paidAmount === 'number' &&
+                    Number.isFinite(paidAmount) &&
+                    paidAmount > 0 &&
+                    paidAmount < expectedExtraInr
+                ) {
+                    throw Object.assign(
+                        new Error(`Paid amount ₹${paidAmount} is less than required ₹${expectedExtraInr} for extra project slot(s).`),
+                        { statusCode: 403, code: 'PAYMENT_AMOUNT_MISMATCH' },
+                    );
+                }
                 extraActivation = await this.activateExtraProjects(targetUser, {
                     checkoutKind: checkoutKind === 'new_extra_slot' ? 'new_extra_slot' : 'extra_projects',
                     projectIds: resolvedProjectIds,
@@ -1225,7 +1377,7 @@ export class SocialBillingService {
                     amount:
                         checkoutKind === 'base_and_extra'
                             ? calculateExtraProjectsAmountInr(resolvedProjectIds.length)
-                            : paidAmount,
+                            : (paidAmount || expectedExtraInr),
                     sessionId,
                     transactionId: txId,
                     userEmail: targetMail,
@@ -1350,6 +1502,7 @@ export class SocialBillingService {
 
         if (targetUserId || targetEmail) {
             const checkoutKind: CheckoutKind = meta.checkoutKind || 'base';
+            const resolvedPlanId = (meta.planId || payload?.planId) as PaidPlanId | undefined;
             const resolvedType = (meta.type || payload?.type) === 'recharge' ? 'recharge' : 'monthly';
             const resolvedDays = meta.days || payload?.days ? parseInt(String(meta.days || payload?.days), 10) : undefined;
             const resolvedAmount = obj?.amount || payload?.amount ? Number(obj?.amount || payload?.amount) : undefined;
@@ -1357,16 +1510,45 @@ export class SocialBillingService {
             const resolvedSlotCount = meta.slotCount ? parseInt(String(meta.slotCount), 10) : 1;
 
             if (checkoutKind === 'base' || checkoutKind === 'base_and_extra') {
+                const webhookPlanId: PaidPlanId = resolvedPlanId
+                    ? (isValidPaidPlanId(resolvedPlanId) ? resolvedPlanId : normalizePaidPlanId(resolvedPlanId))
+                    : 'pro_1500';
+                const expectedBaseInr = TRIMQA_PLAN_CATALOG[webhookPlanId].priceInr;
+                const legacyFloorInr =
+                    !resolvedPlanId && webhookPlanId === 'pro_1500' && resolvedAmount === 1499
+                        ? 1499
+                        : expectedBaseInr;
+                if (typeof resolvedAmount === 'number' && Number.isFinite(resolvedAmount) && resolvedAmount > 0 && resolvedAmount < legacyFloorInr) {
+                    const err: any = new Error(`Webhook amount mismatch: paid ₹${resolvedAmount} < ₹${expectedBaseInr}`);
+                    err.statusCode = 403;
+                    throw err;
+                }
                 await this.activatePass(targetUserId || String(targetEmail), {
                     type: resolvedType,
+                    planId: webhookPlanId,
                     days: resolvedDays,
-                    amount: resolvedAmount,
+                    amount: resolvedAmount || expectedBaseInr,
                     sessionId: idempotentSessionId,
                     transactionId,
                     userEmail: targetEmail,
                 });
             }
             if (checkoutKind === 'extra_projects' || checkoutKind === 'new_extra_slot' || checkoutKind === 'base_and_extra') {
+                const expectedExtraInr =
+                    checkoutKind === 'new_extra_slot'
+                        ? calculateExtraProjectsAmountInr(resolvedSlotCount)
+                        : calculateExtraProjectsAmountInr(Math.max(1, resolvedProjectIds.length));
+                if (
+                    checkoutKind !== 'base_and_extra' &&
+                    typeof resolvedAmount === 'number' &&
+                    Number.isFinite(resolvedAmount) &&
+                    resolvedAmount > 0 &&
+                    resolvedAmount < expectedExtraInr
+                ) {
+                    const err: any = new Error(`Webhook amount mismatch: paid ₹${resolvedAmount} < ₹${expectedExtraInr}`);
+                    err.statusCode = 403;
+                    throw err;
+                }
                 await this.activateExtraProjects(targetUserId || String(targetEmail), {
                     checkoutKind: checkoutKind === 'new_extra_slot' ? 'new_extra_slot' : 'extra_projects',
                     projectIds: resolvedProjectIds,
@@ -1455,20 +1637,57 @@ export class SocialBillingService {
     static async getPlans() {
         return [
             {
-                id: 'pro_monthly',
-                name: 'Trimqa Creator Monthly',
-                price: MONTHLY_PRICE_INR,
+                id: TRIMQA_PLAN_CATALOG.starter_500.id,
+                name: 'Starter',
+                badge: TRIMQA_PLAN_CATALOG.starter_500.badge,
+                price: TRIMQA_PLAN_CATALOG.starter_500.priceInr,
                 currency: 'INR',
                 interval: 'monthly',
-                baseIncludedProjects: BASE_INCLUDED_PROJECTS,
+                billingDays: 30,
+                baseIncludedProjects: TRIMQA_PLAN_CATALOG.starter_500.includedProjects,
+                maxVideosPerMonth: TRIMQA_PLAN_CATALOG.starter_500.baseVideosPerMonth,
+                maxVideoDurationSec: TRIMQA_PLAN_CATALOG.starter_500.maxVideoDurationSec,
+                maxRevisionsPerVideo: TRIMQA_PLAN_CATALOG.starter_500.maxRevisionsPerVideo,
+                maxConnectedPlatforms: TRIMQA_PLAN_CATALOG.starter_500.maxConnectedPlatforms,
                 extraProjectPriceInr: EXTRA_PROJECT_PRICE_INR,
-                description: 'Full unlimited access to AI Director, Studio Video Engine, Autopilot Swarm & Multi-Platform Publishing. Includes 2 active projects.',
-                features: [
-                    'Includes 2 Completely Isolated Projects (Personal + Brand/Startup)',
-                    'Add Unlimited Extra Projects at ₹650/mo per project',
-                    'AI Video Director & 52 Kinetic Auto-Captions',
-                    'Autonomous Autopilot Calendar Generator & Direct Auto-Publishing',
-                ],
+                description: TRIMQA_PLAN_CATALOG.starter_500.tagline,
+                features: [...TRIMQA_PLAN_CATALOG.starter_500.highlights],
+            },
+            {
+                id: TRIMQA_PLAN_CATALOG.creator_1000.id,
+                name: 'Creator',
+                badge: TRIMQA_PLAN_CATALOG.creator_1000.badge,
+                price: TRIMQA_PLAN_CATALOG.creator_1000.priceInr,
+                currency: 'INR',
+                interval: 'monthly',
+                billingDays: 30,
+                baseIncludedProjects: TRIMQA_PLAN_CATALOG.creator_1000.includedProjects,
+                maxVideosPerMonth: TRIMQA_PLAN_CATALOG.creator_1000.baseVideosPerMonth,
+                videosPerExtraProject: TRIMQA_PLAN_CATALOG.creator_1000.videosPerExtraProject,
+                maxVideoDurationSec: TRIMQA_PLAN_CATALOG.creator_1000.maxVideoDurationSec,
+                maxRevisionsPerVideo: TRIMQA_PLAN_CATALOG.creator_1000.maxRevisionsPerVideo,
+                maxConnectedPlatforms: TRIMQA_PLAN_CATALOG.creator_1000.maxConnectedPlatforms,
+                extraProjectPriceInr: EXTRA_PROJECT_PRICE_INR,
+                description: TRIMQA_PLAN_CATALOG.creator_1000.tagline,
+                features: [...TRIMQA_PLAN_CATALOG.creator_1000.highlights],
+            },
+            {
+                id: TRIMQA_PLAN_CATALOG.pro_1500.id,
+                name: 'Pro',
+                badge: TRIMQA_PLAN_CATALOG.pro_1500.badge,
+                price: TRIMQA_PLAN_CATALOG.pro_1500.priceInr,
+                currency: 'INR',
+                interval: 'monthly',
+                billingDays: 30,
+                baseIncludedProjects: TRIMQA_PLAN_CATALOG.pro_1500.includedProjects,
+                maxVideosPerMonth: TRIMQA_PLAN_CATALOG.pro_1500.baseVideosPerMonth,
+                videosPerExtraProject: TRIMQA_PLAN_CATALOG.pro_1500.videosPerExtraProject,
+                maxVideoDurationSec: TRIMQA_PLAN_CATALOG.pro_1500.maxVideoDurationSec,
+                maxRevisionsPerVideo: TRIMQA_PLAN_CATALOG.pro_1500.maxRevisionsPerVideo,
+                maxConnectedPlatforms: TRIMQA_PLAN_CATALOG.pro_1500.maxConnectedPlatforms,
+                extraProjectPriceInr: EXTRA_PROJECT_PRICE_INR,
+                description: TRIMQA_PLAN_CATALOG.pro_1500.tagline,
+                features: [...TRIMQA_PLAN_CATALOG.pro_1500.highlights],
             },
             {
                 id: 'extra_project_monthly',
@@ -1476,26 +1695,12 @@ export class SocialBillingService {
                 price: EXTRA_PROJECT_PRICE_INR,
                 currency: 'INR',
                 interval: 'monthly',
-                description: 'Unlock 1 additional isolated project (YouTube, Instagram, Facebook, LinkedIn, AI CLI engines, and Master Calendar) beyond the 2 included projects.',
+                videosAdded: 35,
+                description: 'Unlock 1 additional isolated project plus +35 AI videos/month (Creator & Pro).',
                 features: [
                     '₹650/month per extra project',
-                    'Selectively reactivate paused projects anytime without data loss',
+                    'Adds +35 AI videos/month automatically across your account',
                     'Full brand isolation, OAuth vault, and AI failover',
-                ],
-            },
-            {
-                id: 'daily_pass',
-                name: 'Recharge & Use Pass',
-                price: DAILY_RATE_INR,
-                currency: 'INR',
-                interval: 'daily',
-                baseIncludedProjects: BASE_INCLUDED_PROJECTS,
-                extraProjectPriceInr: EXTRA_PROJECT_PRICE_INR,
-                description: 'Pay as you go per day based on ₹1,499 / 28 days. Exact 24-hour access per day purchased.',
-                features: [
-                    'Full Studio Creator Access for Exact 24 Hours per Day',
-                    'Stackable: Additional days add 24 hours to existing remaining time',
-                    'Zero long-term commitment',
                 ],
             },
         ];

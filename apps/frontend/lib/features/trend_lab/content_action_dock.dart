@@ -12,7 +12,7 @@ import '../library/save_to_folder_sheet.dart';
 import '../planner/assign_to_calendar_sheet.dart';
 import '../planner/carousel_sheet.dart';
 import '../shared_content/carousel_slide_renderer.dart' show saveCarouselSlidesToGallery;
-import '../studio/teleprompter_setup_sheet.dart';
+import '../capture/teleprompter_setup_sheet.dart';
 import '../video_agent/providers/video_agent_providers.dart';
 import '../video_agent/widgets/advanced_video_settings_sheet.dart';
 import 'check_content_sheet.dart';

@@ -131,13 +131,16 @@ void main() {
   });
 
   group('VideoAgent Widgets', () {
-    testWidgets('AgentProviderSheet opens CliAgentsManagerSheet with all engines & search', (tester) async {
+    testWidgets('AgentProviderSheet opens app-style Configure CLI Agents without search, showing Free logo-only box, 4-col OAuth apps, and Custom button', (tester) async {
       final snap = VideoAgentAccountsSnapshot(
         accounts: [
-          for (final p in VideoAgentProvider.values)
+          VideoAgentAccount(provider: VideoAgentProvider.kiloCode, connected: true, status: 'CONNECTED', authMode: 'free_tier', isDefault: true),
+          VideoAgentAccount(provider: VideoAgentProvider.opencode, connected: true, status: 'CONNECTED', authMode: 'free_tier', isDefault: false),
+          for (final p in VideoAgentProvider.values.where((p) => !p.isDefaultFreePool))
             VideoAgentAccount(provider: p, connected: false, status: 'DISCONNECTED', isDefault: false),
         ],
-        hasConnectedAgent: false,
+        hasConnectedAgent: true,
+        defaultProvider: VideoAgentProvider.kiloCode,
       );
       await tester.pumpWidget(
         ProviderScope(
@@ -152,10 +155,24 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(find.text('Configure CLI Agents'), findsOneWidget);
-      expect(find.text('Google Antigravity'), findsOneWidget);
-      expect(find.text('Claude Code'), findsOneWidget);
-      expect(find.text('Devin'), findsOneWidget);
-      expect(find.byKey(const Key('cliAgents.searchInput')), findsOneWidget);
+      expect(find.byKey(const Key('cliAgents.searchInput')), findsNothing);
+      expect(find.byKey(const Key('cliAgents.freeBox')), findsOneWidget);
+      // Free box shows logos only + "Free" tag — no provider words for Kilo Code or OpenCode
+      expect(find.descendant(of: find.byKey(const Key('cliAgents.freeBox')), matching: find.text('Free')), findsOneWidget);
+      expect(find.text('Kilo Code'), findsNothing);
+      expect(find.text('OpenCode'), findsNothing);
+
+      // Direct sign-in 4-col grid shows OAuth apps and omits manual API-key CLIs
+      expect(find.byKey(const Key('cliAgents.appsGrid')), findsOneWidget);
+      expect(find.byKey(const Key('cliAgents.item.ANTIGRAVITY')), findsOneWidget);
+      expect(find.byKey(const Key('cliAgents.item.CLAUDE_CODE')), findsOneWidget);
+      expect(find.byKey(const Key('cliAgents.item.DEVIN')), findsOneWidget);
+      expect(find.byKey(const Key('cliAgents.item.CODEX_CLI')), findsOneWidget);
+      expect(find.byKey(const Key('cliAgents.item.GITHUB_COPILOT')), findsOneWidget);
+      expect(find.byKey(const Key('cliAgents.item.KIRO_CLI')), findsNothing);
+      expect(find.byKey(const Key('cliAgents.item.GEMINI_CLI')), findsNothing);
+      expect(find.byKey(const Key('cliAgents.item.MISTRAL_VIBE')), findsNothing);
+      expect(find.byKey(const Key('cliAgents.customBtn')), findsOneWidget);
     });
 
     testWidgets('SkillsPickerSheet searches, filters categories, and selects checkboxes', (tester) async {
@@ -363,11 +380,11 @@ void main() {
       expect(find.byIcon(Icons.refresh_rounded), findsNothing);
       expect(find.byKey(const Key('videoAgentSettings.moreMenu')), findsOneWidget);
 
-      // Opening header 3-dot sheet surfaces Reconnect & Disconnect controls
+      // Opening header 3-dot sheet surfaces Disconnect without Reconnect / Switch Account
       await tester.tap(find.byKey(const Key('videoAgentSettings.moreMenu')));
       await tester.pumpAndSettle();
       expect(find.text('Disconnect Google Antigravity'), findsOneWidget);
-      expect(find.text('Reconnect / Switch Account'), findsOneWidget);
+      expect(find.text('Reconnect / Switch Account'), findsNothing);
     });
 
     test('parses VideoAgentEditingStyle with MP4 references and learned memory', () {
@@ -877,37 +894,52 @@ void main() {
       expect(find.text('Old cancelled render should stay hidden'), findsNothing);
     });
 
-    testWidgets('CliAgentsManagerSheet orders connected providers first and disconnected providers last',
+    testWidgets('CliAgentsManagerSheet long-press opens Engine Actions without Reconnect/Switch Account & renders exhausted free warning',
         (tester) async {
-      final devinConnected = VideoAgentAccountsSnapshot(
+      final exhaustedFreeSnap = VideoAgentAccountsSnapshot(
         hasConnectedAgent: true,
-        defaultProvider: VideoAgentProvider.devin,
-        accounts: const [
+        defaultProvider: VideoAgentProvider.kiloCode,
+        accounts: [
           VideoAgentAccount(
-            provider: VideoAgentProvider.antigravity,
-            connected: false,
-            status: 'DISCONNECTED',
-            isDefault: false,
+            provider: VideoAgentProvider.kiloCode,
+            connected: true,
+            status: 'CONNECTED',
+            authMode: 'free_tier',
+            isDefault: true,
+            quotaExhausted: true,
+            quotaResetAt: DateTime.now().add(const Duration(hours: 2)),
           ),
           VideoAgentAccount(
-            provider: VideoAgentProvider.claudeCode,
-            connected: false,
-            status: 'DISCONNECTED',
+            provider: VideoAgentProvider.opencode,
+            connected: true,
+            status: 'CONNECTED',
+            authMode: 'free_tier',
             isDefault: false,
+            quotaExhausted: true,
+            quotaResetAt: DateTime.now().add(const Duration(hours: 2)),
           ),
-          VideoAgentAccount(
+          const VideoAgentAccount(
             provider: VideoAgentProvider.devin,
             connected: true,
             status: 'CONNECTED',
-            isDefault: true,
+            isDefault: false,
           ),
+        ],
+      );
+
+      final freeOnlyExhaustedSnap = VideoAgentAccountsSnapshot(
+        hasConnectedAgent: true,
+        defaultProvider: VideoAgentProvider.kiloCode,
+        accounts: [
+          exhaustedFreeSnap.accounts[0],
+          exhaustedFreeSnap.accounts[1],
         ],
       );
 
       await tester.pumpWidget(
         ProviderScope(
           overrides: [
-            videoAgentAccountsProvider.overrideWith((ref) async => devinConnected),
+            videoAgentAccountsProvider.overrideWith((ref) async => freeOnlyExhaustedSnap),
             videoRenderJobsProvider.overrideWith((ref) async => const []),
           ],
           child: const MaterialApp(
@@ -917,11 +949,30 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      final devinDy = tester.getTopLeft(find.text('Devin')).dy;
-      final antigravityDy = tester.getTopLeft(find.text('Google Antigravity')).dy;
-      final claudeDy = tester.getTopLeft(find.text('Claude Code')).dy;
-      expect(devinDy, lessThan(antigravityDy));
-      expect(devinDy, lessThan(claudeDy));
+      // Shows clear free-credit exhausted warning when only free models exist & are depleted
+      expect(find.textContaining('Free AI model credits are exhausted'), findsOneWidget);
+
+      await tester.pumpWidget(
+        ProviderScope(
+          key: const ValueKey('devinHoldScope'),
+          overrides: [
+            videoAgentAccountsProvider.overrideWith((ref) async => exhaustedFreeSnap),
+            videoRenderJobsProvider.overrideWith((ref) async => const []),
+          ],
+          child: const MaterialApp(
+            home: Scaffold(body: CliAgentsManagerSheet()),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // Hold (long-press) Devin app icon -> opens Engine Actions with Set Primary, Render History, Disconnect (NO Reconnect)
+      await tester.longPress(find.byKey(const Key('cliAgents.item.DEVIN')));
+      await tester.pumpAndSettle();
+      expect(find.text('Set as Primary Engine'), findsOneWidget);
+      expect(find.text('Render History & Usage'), findsOneWidget);
+      expect(find.text('Disconnect'), findsOneWidget);
+      expect(find.text('Reconnect / Switch Account'), findsNothing);
     });
 
     test('humanizeTechnicalText strips technical jargon, HTTP codes, and raw engine errors', () {
@@ -984,7 +1035,7 @@ void main() {
       expect(find.text('Post'), findsOneWidget);
       expect(find.text('Revise AI'), findsOneWidget);
       expect(find.byIcon(Icons.share_rounded), findsOneWidget);
-      expect(find.byIcon(Icons.delete_outline_rounded), findsOneWidget);
+      expect(find.byIcon(Icons.delete_outline_rounded), findsNothing);
     });
 
     testWidgets('Revise AI opens ReviseVideoSheet pre-populated with parent settings and submits customized options',
@@ -1073,7 +1124,7 @@ void main() {
       expect(api.lastRevisedInstructions?['useBackgroundMusic'], isTrue);
     });
 
-    testWidgets('VideoAgentSettingsScreen and CliAgentsManagerSheet show exact Logged in ID for Antigravity, Claude & Devin',
+    testWidgets('VideoAgentSettingsScreen shows exact Logged in ID without Reconnect option & CliAgentsManagerSheet opens Custom searchable flow',
         (tester) async {
       final snap = VideoAgentAccountsSnapshot(
         hasConnectedAgent: true,
@@ -1122,10 +1173,12 @@ void main() {
       expect(find.text('Logged in ID'), findsOneWidget);
       expect(find.text('creator.agy@gmail.com'), findsOneWidget);
 
+      final capturingApi = _CapturingVideoAgentApi()..throwCreditErrorNextConnect = true;
       await tester.pumpWidget(
         ProviderScope(
           key: const ValueKey('cliAgentsManagerScope'),
           overrides: [
+            videoAgentApiProvider.overrideWithValue(capturingApi),
             videoAgentAccountsProvider.overrideWith((ref) async => snap),
             videoRenderJobsProvider.overrideWith((ref) async => const []),
             videoAgentStylesProvider.overrideWith((ref) async => const []),
@@ -1137,9 +1190,40 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      expect(find.text('creator.agy@gmail.com'), findsOneWidget);
-      expect(find.text('creator.claude@gmail.com'), findsOneWidget);
-      expect(find.text('creator.devin@company.io'), findsOneWidget);
+      // Tapping + Custom opens CustomAgentConnectSheet with Select Model, Email, and API Key
+      await tester.ensureVisible(find.byKey(const Key('cliAgents.customBtn')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('cliAgents.customBtn')));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('customAgent.selectModel')), findsOneWidget);
+      expect(find.byKey(const Key('customAgent.emailField')), findsOneWidget);
+      expect(find.byKey(const Key('customAgent.apiKeyField')), findsOneWidget);
+      expect(find.byKey(const Key('customAgent.connectBtn')), findsOneWidget);
+
+      // Tapping Select Model opens Searchable Model Picker and selects AWS Kiro CLI
+      await tester.tap(find.byKey(const Key('customAgent.selectModel')));
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byKey(const Key('customAgent.modelSearch')), 'Kiro');
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('customAgent.modelOption.KIRO_CLI')));
+      await tester.pumpAndSettle();
+      expect(find.text('AWS Kiro CLI'), findsOneWidget);
+
+      // Enter Email & API Key -> exhausted credits surfaces inline error and does NOT close sheet
+      await tester.enterText(find.byKey(const Key('customAgent.emailField')), 'founder@trimqa.app');
+      await tester.enterText(find.byKey(const Key('customAgent.apiKeyField')), 'ksk_test_live_key_123456');
+      await tester.ensureVisible(find.byKey(const Key('customAgent.connectBtn')));
+      await tester.tap(find.byKey(const Key('customAgent.connectBtn')));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('Credits are not available'), findsOneWidget);
+
+      // Next attempt with funded key verifies & connects cleanly ("connected and running")
+      capturingApi.throwCreditErrorNextConnect = false;
+      await tester.tap(find.byKey(const Key('customAgent.connectBtn')));
+      await tester.pumpAndSettle();
+      expect(capturingApi.lastConnectedProvider, VideoAgentProvider.kiroCli);
+      expect(capturingApi.lastConnectedVerified, isTrue);
+      expect(find.textContaining('connected and running'), findsOneWidget);
     });
 
     testWidgets('Create2dVideoSheet shows Auto Volume Stabilization toggle ON by default and submits stabilizeVolume flag',
@@ -1921,12 +2005,10 @@ void main() {
       expect(selectorFinder, findsOneWidget);
       expect(find.descendant(of: selectorFinder, matching: find.text('OpenAI Codex CLI')), findsOneWidget);
 
-      // Open searchable CLI Agents sheet & search for OpenCode
+      // Open app-launcher Configure CLI sheet & switch directly to OpenCode Free icon
       await tester.tap(selectorFinder);
       await tester.pumpAndSettle();
-      expect(find.byKey(const Key('cliAgents.searchInput')), findsOneWidget);
-      await tester.enterText(find.byKey(const Key('cliAgents.searchInput')), 'OpenCode');
-      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('cliAgents.searchInput')), findsNothing);
       await tester.tap(find.byKey(const Key('cliAgents.item.OPENCODE')));
       await tester.pumpAndSettle();
 
@@ -2002,7 +2084,7 @@ void main() {
 
       await tester.tap(find.byKey(const Key('videoAgent.resumeChooseCliBtn')));
       await tester.pumpAndSettle();
-      expect(find.byKey(const Key('cliAgents.searchInput')), findsOneWidget);
+      expect(find.byKey(const Key('cliAgents.freeBox')), findsOneWidget);
       await tester.tap(find.byKey(const Key('cliAgents.item.OPENCODE')));
       await tester.pumpAndSettle();
       expect(fakeApi.lastResumedProvider, VideoAgentProvider.opencode);
@@ -2268,6 +2350,37 @@ class _CapturingVideoAgentApi extends _FakeVideoAgentApi {
   String? lastRevisedPrompt;
   Map<String, dynamic>? lastRevisedInstructions;
   final List<String> uploadedPaths = [];
+  bool throwCreditErrorNextConnect = false;
+  VideoAgentProvider? lastConnectedProvider;
+  bool lastConnectedVerified = false;
+
+  @override
+  Future<VideoAgentAccount> connectApiKey({
+    required VideoAgentProvider provider,
+    required String apiKey,
+    String? accountLabel,
+    String? projectId,
+    String? gatewayId,
+    String? baseUrl,
+    String? model,
+    String? accountId,
+    String? email,
+    bool verify = true,
+  }) async {
+    if (throwCreditErrorNextConnect) {
+      throw Exception('Credits are not available in this ${provider.displayName} account.');
+    }
+    lastConnectedProvider = provider;
+    lastConnectedVerified = verify;
+    return VideoAgentAccount(
+      provider: provider,
+      connected: true,
+      status: 'CONNECTED',
+      authMode: 'api_key',
+      accountLabel: email ?? accountLabel,
+      isDefault: false,
+    );
+  }
 
   @override
   Future<UploadedVideoAsset> uploadAttachment({

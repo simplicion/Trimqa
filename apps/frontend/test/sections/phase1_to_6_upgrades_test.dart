@@ -1,12 +1,11 @@
 import 'package:flutter/material.dart';
-import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:social_studio_mobile/core/widgets/ai_brand_icon.dart';
 import 'package:social_studio_mobile/core/widgets/platform_brand_icon.dart';
 import 'package:social_studio_mobile/features/library/save_to_folder_sheet.dart';
 import 'package:social_studio_mobile/features/library/vault_provider.dart';
 import 'package:social_studio_mobile/features/manager/manager_copilot_sheet.dart';
-import 'package:social_studio_mobile/features/studio/studio_session_screen.dart';
+import 'package:social_studio_mobile/features/auto_clipper/auto_clipper_sheet.dart';
 import 'package:social_studio_mobile/features/trend_lab/draft_post_sheet.dart';
 import 'package:social_studio_mobile/features/trend_lab/trend_lab_sheet.dart';
 
@@ -37,12 +36,41 @@ void main() {
     expect(find.byIcon(Icons.psychology_rounded), findsNothing);
   });
 
-  appTest('V3 Phase 2: Auto Clipper section shows Coming Soon', (tester) async {
-    final b = seededBackend();
-    await pumpApp(tester, b, location: '/projects/p1/auto_clipper');
+  appTest('V3 Phase 2: Auto Clipper section unlocks on Creator/Pro and locks on Starter', (tester) async {
+    final creatorBackend = seededBackend()
+      ..json('GET', '$sm/billing/status', {
+        'success': true,
+        'canAccess': true,
+        'isTrial': false,
+        'planId': 'creator_1000',
+        'hasActiveSubscription': true,
+        'entitlements': {
+          'planId': 'creator_1000',
+          'includedProjects': 1,
+          'allowedFeatures': ['auto_clipper', 'video_2d', 'video_3d'],
+        },
+      });
+    await pumpApp(tester, creatorBackend, location: '/projects/p1/auto_clipper');
 
     expect(find.text('Auto Clipper'), findsWidgets);
-    expect(find.text('COMING SOON'), findsOneWidget);
+    expect(find.byType(AutoClipperStudioSheet), findsOneWidget);
+
+    final starterBackend = seededBackend()
+      ..json('GET', '$sm/billing/status', {
+        'success': true,
+        'canAccess': true,
+        'isTrial': false,
+        'planId': 'starter_500',
+        'hasActiveSubscription': true,
+        'entitlements': {
+          'planId': 'starter_500',
+          'includedProjects': 1,
+          'allowedFeatures': ['video_2d', 'shorts_caption_editing'],
+        },
+      });
+    await pumpApp(tester, starterBackend, location: '/projects/p1/auto_clipper');
+    expect(find.text('Auto-Clipper Locked'), findsOneWidget);
+    expect(find.byType(AutoClipperStudioSheet), findsNothing);
   });
 
   appTest('Phase 3: Engagement replaces Inbox Reply All & Conversation deep-link shows AI toggle beside input', (tester) async {
@@ -74,21 +102,6 @@ void main() {
     expect(find.byTooltip('Enable AI for this chat'), findsOneWidget);
     expect(find.text('Take over'), findsNothing);
     expect(find.widgetWithText(TextField, 'Reply'), findsOneWidget);
-  });
-
-  appTest('Phase 4: StudioSessionScreen empty state offers Pro Video Editor gallery picker without teleprompter', (tester) async {
-    await tester.pumpWidget(
-      const ProviderScope(
-        child: MaterialApp(
-          home: StudioSessionScreen(autoPickGallery: false),
-        ),
-      ),
-    );
-    await tester.pumpAndSettle();
-
-    expect(find.text('Choose a video to edit'), findsOneWidget);
-    expect(find.text('Open Gallery'), findsOneWidget);
-    expect(find.text('Record with teleprompter'), findsNothing);
   });
 
   appTest('Phase 6: Trend Lab Draft from Idea opens bottom sheets with Platform Picker, 1-10m slider & Check Hook Before/After', (tester) async {
@@ -191,27 +204,6 @@ void main() {
     expect(find.text('Max Characters'), findsOneWidget);
     expect(find.text('Max Paragraphs'), findsOneWidget);
     expect(find.text('Max Lines'), findsOneWidget);
-  });
-
-  appTest('StudioSessionScreen compact header fits at 320dp width with zero overflow', (tester) async {
-    tester.view.physicalSize = const Size(320, 680);
-    tester.view.devicePixelRatio = 1.0;
-    addTearDown(() {
-      tester.view.resetPhysicalSize();
-      tester.view.resetDevicePixelRatio();
-    });
-    await tester.pumpWidget(
-      const ProviderScope(
-        child: MaterialApp(
-          home: StudioSessionScreen(autoPickGallery: false),
-        ),
-      ),
-    );
-    await tester.pumpAndSettle();
-    expect(find.byIcon(Icons.arrow_back_rounded), findsOneWidget);
-    expect(find.text('Pro Video Editor'), findsOneWidget);
-    expect(find.text('Open Gallery'), findsOneWidget);
-    expect(tester.takeException(), isNull);
   });
 
   appTest('V2 Phase 3: Home hides Workspace header/Leads box & shows single featured Milestone with sheet manager', (tester) async {

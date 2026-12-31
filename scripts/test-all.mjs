@@ -10,7 +10,7 @@ console.log('================================================================\n'
 const suites = [
   { name: 'Video Contracts Compilation & Schemas', cmd: 'pnpm --filter @workspace/video-contracts typecheck' },
   { name: 'Video Engine Runtime Compilation', cmd: 'pnpm --filter @workspace/video-engine-runtime build' },
-  { name: 'AI Director Architecture Contract & Schema Validation', cmd: 'npx tsx packages/domains/ai/tests/video-director.test.ts' }
+  { name: 'AI Multi-Agent & Provider Contract Suite', cmd: 'pnpm --filter @workspace/ai test' }
 ];
 
 let passed = 0;

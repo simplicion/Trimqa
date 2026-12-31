@@ -1313,6 +1313,7 @@ class SocialApi {
   /// Creates a checkout session via 180 Pay for base plan, extra project reactivation, or a new extra slot.
   Future<CreatorCheckoutResult> createBillingCheckout({
     String type = 'monthly',
+    String? planId,
     int? days,
     String? returnUrl,
     String? checkoutKind,
@@ -1321,6 +1322,7 @@ class SocialApi {
   }) async {
     final r = await _api.post('$base/billing/checkout', body: compact({
       'type': type,
+      'planId': planId,
       'days': days,
       'returnUrl': returnUrl,
       'checkoutKind': checkoutKind,

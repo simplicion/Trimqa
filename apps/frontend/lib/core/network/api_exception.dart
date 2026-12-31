@@ -64,6 +64,20 @@ class ApiException implements Exception {
       kind == ApiErrorKind.subscriptionExpired ||
       kind == ApiErrorKind.accountSuspended;
 
+  bool get isPlanLocked =>
+      code == 'PLAN_FEATURE_LOCKED' ||
+      code == 'PLAN_QUOTA_EXCEEDED' ||
+      code == 'PLAN_DURATION_EXCEEDED' ||
+      code == 'PLAN_REVISION_LIMIT_REACHED' ||
+      (data is Map && (data as Map)['upgradeRequired'] == true);
+
+  String? get lockedFeature => data is Map ? (data as Map)['feature']?.toString() : null;
+  String? get requiredPlanId => data is Map ? (data as Map)['requiredPlanId']?.toString() : null;
+  int? get requiredPriceInr {
+    final v = data is Map ? (data as Map)['requiredPriceInr'] : null;
+    return v is num ? v.toInt() : int.tryParse(v?.toString() ?? '');
+  }
+
   /// Field-level issues from a Zod 400 (`issues`), if any.
   List<String> get issues {
     final d = data;

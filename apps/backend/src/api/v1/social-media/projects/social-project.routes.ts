@@ -55,6 +55,19 @@ router.post('/', async (req: Request, res: Response) => {
         res.status(201).json({ success: true, project });
     } catch (error: any) {
         if (error?.name === 'BrandConsciousnessError') return sendBrandError(res, error, 'create project');
+        if (error?.code === 'PLAN_FEATURE_LOCKED') {
+            return res.status(403).json({
+                success: false,
+                code: error.code,
+                feature: error.feature,
+                currentPlanId: error.currentPlanId,
+                requiredPlanId: error.requiredPlanId,
+                requiredPriceInr: error.requiredPriceInr,
+                upgradeRequired: true,
+                error: error.message,
+                message: error.message,
+            });
+        }
         if (error?.code === 'PROJECT_LIMIT_REACHED' || error?.status === 403) {
             return res.status(403).json({
                 success: false,

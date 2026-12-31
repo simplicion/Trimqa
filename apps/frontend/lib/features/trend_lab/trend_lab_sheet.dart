@@ -1,12 +1,14 @@
 import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../core/billing/plan_access_guard.dart';
 import '../../core/theme/app_theme.dart';
 import 'brand_ideas_sheet.dart';
 import 'check_content_sheet.dart';
 import 'draft_post_sheet.dart';
 import 'trend_topic_sheet.dart';
 
-/// Trend Lab entry (home tile): Create from Trends, or Check My Content.
+/// Trend Lab entry (home tile): Create from Trends, Check My Content, Draft from Idea, or Generate from Identity.
 void showTrendLabSheet(BuildContext context, {required String projectId}) {
   showModalBottomSheet(
     context: context,
@@ -18,12 +20,15 @@ void showTrendLabSheet(BuildContext context, {required String projectId}) {
   );
 }
 
-class TrendLabSheet extends StatelessWidget {
+class TrendLabSheet extends ConsumerWidget {
   const TrendLabSheet({super.key, required this.projectId});
   final String projectId;
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
+    final draftUnlocked = hasPlanFeature(ref, 'trend_draft_from_idea');
+    final identityUnlocked = hasPlanFeature(ref, 'trend_generate_identity');
+
     return SafeArea(
       child: SingleChildScrollView(
         padding: AppSpacing.sheetPadding,
@@ -73,8 +78,17 @@ class TrendLabSheet extends StatelessWidget {
             color: AppTheme.success,
             title: 'Draft from Idea',
             topicId: 'draft_from_idea',
-            onTap: () {
+            locked: !draftUnlocked,
+            onTap: () async {
               final hostCtx = Navigator.of(context, rootNavigator: true).context;
+              final ok = await guardPlanFeature(
+                context,
+                ref,
+                featureKey: 'trend_draft_from_idea',
+                title: 'Draft from Idea Locked',
+                message: 'Draft from Idea & AI Repurpose unlock on Creator (₹1,000/mo) and Pro (₹1,500/mo).',
+              );
+              if (!ok || !context.mounted) return;
               Navigator.of(context).pop();
               showDraftOrRepurposeChoiceSheet(hostCtx, projectId: projectId);
             },
@@ -85,8 +99,17 @@ class TrendLabSheet extends StatelessWidget {
             color: AppTheme.primary,
             title: 'Generate from Identity',
             topicId: 'brand_identity',
-            onTap: () {
+            locked: !identityUnlocked,
+            onTap: () async {
               final hostCtx = Navigator.of(context, rootNavigator: true).context;
+              final ok = await guardPlanFeature(
+                context,
+                ref,
+                featureKey: 'trend_generate_identity',
+                title: 'Generate from Identity Locked',
+                message: 'Brand Identity AI generation unlocks on Creator (₹1,000/mo) and Pro (₹1,500/mo).',
+              );
+              if (!ok || !context.mounted) return;
               Navigator.of(context).pop();
               showBrandIdeasSheet(hostCtx, projectId: projectId);
             },
@@ -104,6 +127,7 @@ class _BigCard extends StatelessWidget {
     required this.title,
     required this.topicId,
     required this.onTap,
+    this.locked = false,
   });
 
   final IconData icon;
@@ -111,6 +135,7 @@ class _BigCard extends StatelessWidget {
   final String title;
   final String topicId;
   final VoidCallback onTap;
+  final bool locked;
 
   @override
   Widget build(BuildContext context) => Material(
@@ -137,7 +162,11 @@ class _BigCard extends StatelessWidget {
               ),
               AppInfoButton(topicId: topicId),
               const SizedBox(width: 4),
-              Icon(Icons.chevron_right_rounded, color: AppTheme.textMuted),
+              Icon(
+                locked ? Icons.lock_outline_rounded : Icons.chevron_right_rounded,
+                size: locked ? 18 : 24,
+                color: locked ? AppTheme.warning : AppTheme.textMuted,
+              ),
             ]),
           ),
         ),

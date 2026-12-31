@@ -24,6 +24,7 @@ export interface VideoToolDeciderInput {
     enhanceMedia?: boolean;
     voiceMode?: string;
     hasSpeakingCharacter?: boolean;
+    allow3D?: boolean;
 }
 
 export interface VideoToolPlan {
@@ -95,7 +96,8 @@ const VALID_SKILL_SLUGS = new Set(BUILT_IN_VIDEO_SKILLS.map((s) => s.slug));
 export function classifyVideoArchetype(input: VideoToolDeciderInput): VideoArchetype {
     const prompt = String(input.prompt || '');
     const mode = String(input.inputMode || 'script').toLowerCase().trim();
-    const simplicityOnly = /\b(simple 2d|minimalist flat|no 3d|skip 3d|plain text only)\b/i.test(prompt);
+    const allow3D = input.allow3D !== false;
+    const simplicityOnly = !allow3D || /\b(simple 2d|minimalist flat|no 3d|skip 3d|plain text only)\b/i.test(prompt);
 
     if (!simplicityOnly) {
         if (/\b(equation|calculus|theorem|formula|integral|derivative|matrix|vector proof|coordinate plot|3blue1brown|manim|geometry proof)\b/i.test(prompt)) {
@@ -107,6 +109,8 @@ export function classifyVideoArchetype(input: VideoToolDeciderInput): VideoArche
         ) {
             return 'cinematic_3d_physics';
         }
+    } else if (/\b(equation|calculus|theorem|formula|integral|derivative|matrix|vector proof|coordinate plot|3blue1brown|manim|geometry proof)\b/i.test(prompt)) {
+        return 'math_proof_explainer';
     }
 
     if (mode === 'video' || (input.clipCount && input.clipCount > 0) || /\b(talking head|raw clip|auto[- ]?editor|trim silence|podcast clip|screencast)\b/i.test(prompt)) {
@@ -130,7 +134,8 @@ export function buildDeterministicToolPlan(input: VideoToolDeciderInput): VideoT
     const archetype = classifyVideoArchetype(input);
     const preset = ARCHETYPE_DEFAULTS[archetype];
 
-    const simplicityOnly = /\b(simple 2d|minimalist flat|no 3d|skip 3d|plain text only)\b/i.test(prompt);
+    const allow3DPlan = input.allow3D !== false;
+    const simplicityOnly = !allow3DPlan || /\b(simple 2d|minimalist flat|no 3d|skip 3d|plain text only)\b/i.test(prompt);
     const keepOriginalAudio =
         mode === 'video' ||
         mode === 'voice' ||
@@ -140,7 +145,7 @@ export function buildDeterministicToolPlan(input: VideoToolDeciderInput): VideoT
     const allowStockImages = input.useStockImages === true;
     const allowMusic = input.useBackgroundMusic === true;
     const allowSfx = input.useSoundEffects === true;
-    const allow3D = !simplicityOnly;
+    const allow3D = allow3DPlan && !simplicityOnly;
 
     const toolSet = new Set<string>(preset.tools);
     if (!allow3D) {

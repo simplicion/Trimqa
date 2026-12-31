@@ -1,12 +1,12 @@
 # Trimqa (`com.workspace180.social_studio_mobile`)
 
-> Trimqa by Simplicion Private Limited is an all-in-one Android AI video creation and social publishing studio replacing fragmented teleprompter, subtitle, voice cleanup, 2D motion, and social scheduling tools. New accounts start with a 3-day free trial, followed by ₹1,499/month (less than 3 pizzas/month) with 2 isolated project workspaces included (+₹650/month per extra project) and official OAuth 2.0 publishing across YouTube, Instagram, Facebook, and LinkedIn.
+> Trimqa by Simplicion Private Limited is an all-in-one Android AI video creation and social publishing studio replacing fragmented teleprompter, subtitle, voice cleanup, 2D motion, and social scheduling tools. New accounts start with a 3-day free trial (2 AI videos), followed by Starter (₹500/mo), Creator (₹1,000/mo), or Pro (₹1,500/mo with 2 isolated project workspaces included; +₹650/mo per extra project on Creator/Pro) and official OAuth 2.0 publishing across YouTube, Instagram, Facebook, and LinkedIn.
 
 ## Core Pages & Specs
-- [Home](https://trimqa.com/): Overview, problem solved, Android app download, ₹1,499/mo pricing, and isolated project workspaces
+- [Home](https://trimqa.com/): Overview, problem solved, Android app download, ₹500–₹1,500/mo plans, and isolated project workspaces
 - [Features](https://trimqa.com/features): Complete workflow breakdown (AI 2D Motion Studio, Teleprompter + Multi-Track Editor, Captions, Calendar, Engagement)
 - [Features Spec (Markdown)](https://trimqa.com/features.md): Concise machine-readable technical spec
-- [Pricing Spec (Markdown)](https://trimqa.com/pricing.md): ₹1,499/mo (~₹50/day), 3-day free trial, 2 projects included (+₹650/mo per extra project)
+- [Pricing Spec (Markdown)](https://trimqa.com/pricing.md): Starter ₹500/mo, Creator ₹1,000/mo, Pro ₹1,500/mo + ₹650/mo extra project (+35 videos)
 - [AI Catalog JSON](https://trimqa.com/.well-known/ai-catalog.json): Structured resource directory for agents
 - [Full Site Context](https://trimqa.com/llms-full.txt): Single-file knowledge document with pricing, architecture, security & FAQs
 

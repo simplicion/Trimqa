@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:url_launcher/url_launcher.dart';
 
+import '../../../core/billing/plan_access_guard.dart';
 import '../../../core/services/install_referrer_service.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../../core/util/audit_timestamps.dart';
@@ -11,6 +13,77 @@ import '../providers/video_agent_providers.dart';
 import 'revise_video_sheet.dart';
 import 'video_job_actions.dart';
 import 'video_render_player_screen.dart';
+
+/// Shows downloadable `.srt` / `.vtt` / `.ass` subtitle tracks & extracted audio for completed Caption Editor renders.
+Future<void> showCaptionOutputsSheet(BuildContext context, VideoRenderJob job) async {
+  final outputs = job.captionEditorOutputs;
+  if (outputs == null || !outputs.hasAny) return;
+  final isLight = AppTheme.isLightOf(context);
+  final bg = isLight ? const Color(0xFFFFFFFF) : const Color(0xFF121214);
+  final border = isLight ? const Color(0xFFE4E4E7) : const Color(0xFF27272A);
+  final textPrimary = isLight ? const Color(0xFF09090B) : const Color(0xFFFAFAFA);
+  final textSecondary = isLight ? const Color(0xFF52525B) : const Color(0xFFA1A1AA);
+
+  final items = <(String, String, String, IconData)>[
+    if (outputs.srtUrl?.isNotEmpty ?? false)
+      ('Subtitles (.SRT)', 'Standard timecoded subtitles', outputs.srtUrl!, Icons.subtitles_rounded),
+    if (outputs.vttUrl?.isNotEmpty ?? false)
+      ('Web Subtitles (.VTT)', 'Web & player caption track', outputs.vttUrl!, Icons.closed_caption_rounded),
+    if (outputs.assUrl?.isNotEmpty ?? false)
+      ('Styled Subtitles (.ASS)', 'Rich styled Advanced SubStation track', outputs.assUrl!, Icons.style_rounded),
+    if (outputs.extractedAudioUrl?.isNotEmpty ?? false)
+      (
+        'Extracted Audio (${(outputs.extractedAudioFormat ?? 'mp3').toUpperCase()})',
+        'Mastered standalone audio track',
+        outputs.extractedAudioUrl!,
+        Icons.audiotrack_rounded,
+      ),
+  ];
+
+  await showModalBottomSheet<void>(
+    context: context,
+    useRootNavigator: true,
+    backgroundColor: Colors.transparent,
+    builder: (ctx) => Container(
+      padding: EdgeInsets.fromLTRB(20, 14, 20, MediaQuery.of(ctx).padding.bottom + 20),
+      decoration: BoxDecoration(
+        color: bg,
+        borderRadius: const BorderRadius.vertical(top: Radius.circular(22)),
+        border: Border(top: BorderSide(color: border)),
+      ),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Center(
+            child: Container(
+              width: 36,
+              height: 4,
+              decoration: BoxDecoration(color: border, borderRadius: BorderRadius.circular(2)),
+            ),
+          ),
+          const SizedBox(height: 14),
+          Text('Subtitles & Audio Files', style: TextStyle(fontSize: 17, fontWeight: FontWeight.w700, color: textPrimary)),
+          const SizedBox(height: 4),
+          Text('Generated alongside your Shorts export.', style: TextStyle(fontSize: 12, color: textSecondary)),
+          const SizedBox(height: 12),
+          for (final item in items)
+            ListTile(
+              contentPadding: EdgeInsets.zero,
+              leading: CircleAvatar(
+                backgroundColor: AppTheme.primary.withValues(alpha: 0.14),
+                child: Icon(item.$4, color: AppTheme.primary, size: 19),
+              ),
+              title: Text(item.$1, style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600, color: textPrimary)),
+              subtitle: Text(item.$2, style: TextStyle(fontSize: 11.5, color: textSecondary)),
+              trailing: const Icon(Icons.download_rounded, size: 20),
+              onTap: () => launchUrl(Uri.parse(item.$3), mode: LaunchMode.externalApplication),
+            ),
+        ],
+      ),
+    ),
+  );
+}
 
 /// Drag-down Action Bottom Sheet opened when tapping a Studio video card.
 /// No top-right X close icon — drag down to dismiss cleanly.
@@ -69,6 +142,8 @@ class StudioVideoActionsSheet extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
+    final billing = watchCreatorBilling(ref);
+    final canDeleteVideo = !job.isCompleted || (billing?.allowDeleteCreatedVideos ?? false);
     final isLight = AppTheme.isLightOf(context);
     final bg = isLight ? const Color(0xFFFFFFFF) : const Color(0xFF121214);
     final surface = isLight ? const Color(0xFFF4F4F5) : const Color(0xFF18181B);
@@ -313,6 +388,23 @@ class StudioVideoActionsSheet extends ConsumerWidget {
                           );
                         },
                       ),
+                    if (job.isCompleted && (job.captionEditorOutputs?.hasAny == true))
+                      _SheetActionTile(
+                        key: const Key('studioVideoActions.captionOutputs'),
+                        icon: Icons.subtitles_rounded,
+                        iconColor: const Color(0xFF0EA5E9),
+                        title: 'Subtitles & Audio Files',
+                        subtitle: 'Download .SRT, .VTT, .ASS or extracted audio',
+                        textPrimary: textPrimary,
+                        textSecondary: textSecondary,
+                        onTap: () {
+                          final hostCtx = (parentContext != null && parentContext!.mounted)
+                              ? parentContext!
+                              : Navigator.of(context, rootNavigator: true).context;
+                          Navigator.of(context).pop();
+                          showCaptionOutputsSheet(hostCtx, job);
+                        },
+                      ),
                     if (job.canContinue)
                       _SheetActionTile(
                         key: const Key('studioVideoActions.resume'),
@@ -329,6 +421,23 @@ class StudioVideoActionsSheet extends ConsumerWidget {
                           final activeRef = parentRef ?? ref;
                           Navigator.of(context).pop();
                           resumeOrSwitchAccountForJob(hostCtx, activeRef, job);
+                        },
+                      ),
+                    if (job.isCompleted && (job.captionEditorOutputs?.hasAny == true))
+                      _SheetActionTile(
+                        key: const Key('studioVideoActions.captionOutputs'),
+                        icon: Icons.subtitles_rounded,
+                        iconColor: const Color(0xFF0EA5E9),
+                        title: 'Subtitles & Audio Files',
+                        subtitle: 'Download .SRT, .VTT, .ASS or extracted audio',
+                        textPrimary: textPrimary,
+                        textSecondary: textSecondary,
+                        onTap: () {
+                          final hostCtx = (parentContext != null && parentContext!.mounted)
+                              ? parentContext!
+                              : Navigator.of(context, rootNavigator: true).context;
+                          Navigator.of(context).pop();
+                          showCaptionOutputsSheet(hostCtx, job);
                         },
                       ),
                     if (job.canContinue)
@@ -377,7 +486,7 @@ class StudioVideoActionsSheet extends ConsumerWidget {
                           onDeleteCheckpoint!();
                         },
                       ),
-                    if (!job.isActive)
+                    if (!job.isActive && canDeleteVideo)
                       _SheetActionTile(
                         key: const Key('studioVideoActions.delete'),
                         icon: Icons.delete_outline_rounded,

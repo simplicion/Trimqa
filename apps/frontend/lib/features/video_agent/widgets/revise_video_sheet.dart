@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../../core/billing/plan_access_guard.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../../core/widgets/common.dart';
 import '../models/video_agent_models.dart';
@@ -229,6 +230,42 @@ class _ReviseVideoSheetState extends ConsumerState<ReviseVideoSheet> {
 
   Future<void> _submit() async {
     if (_busy) return;
+    final billing = readCreatorBilling(ref);
+    final maxRev = billing?.effectiveMaxRevisions ?? 3;
+    if (widget.job.revisionCount >= maxRev) {
+      await showPlanUpgradeBottomSheet(
+        context,
+        ref,
+        title: 'Revision Limit Reached',
+        message:
+            'Your plan allows $maxRev revision${maxRev == 1 ? '' : 's'} per video. Upgrade to Creator (₹1,000/mo) or Pro (₹1,500/mo) for up to 3 revisions.',
+        requiredPlanId: 'creator_1000',
+      );
+      return;
+    }
+    if (_stylePreset == '3d_studio' && !hasPlanFeature(ref, 'video_3d')) {
+      final ok3d = await guardPlanFeature(
+        context,
+        ref,
+        featureKey: 'video_3d',
+        title: '3D AI Videos Locked',
+        message: '3D Studio videos unlock on Creator (₹1,000/mo) and Pro (₹1,500/mo).',
+      );
+      if (!ok3d || !mounted) return;
+    }
+    final maxDur = billing?.effectiveMaxDurationSec ?? 300;
+    if (_inputMode == Create2dInputMode.script && _durationSec != null && _durationSec! > maxDur) {
+      await showPlanUpgradeBottomSheet(
+        context,
+        ref,
+        title: 'Video Duration Limit',
+        message:
+            'Your current plan supports up to ${maxDur ~/ 60}m ${maxDur % 60}s per video. Upgrade to Creator (₹1,000/mo) for up to 3-minute videos.',
+        requiredPlanId: 'creator_1000',
+      );
+      return;
+    }
+
     final promptText = _promptController.text.trim();
     if (promptText.length < 3 && !_hasSettingChanges) {
       setState(() => _error = 'Describe the edit you want, or customize settings below.');
@@ -317,9 +354,11 @@ class _ReviseVideoSheetState extends ConsumerState<ReviseVideoSheet> {
       Navigator.of(context).pop(created);
     } catch (e) {
       if (!mounted) return;
+      final handled = await handlePlanLockError(context, ref, e);
+      if (!mounted) return;
       setState(() {
         _busy = false;
-        _error = errorText(e);
+        _error = handled ? null : errorText(e);
       });
     }
   }

@@ -11,15 +11,50 @@ export const SITE = {
   productHuntEmbedUrl: 'https://www.producthunt.com/products/trimqa-ai-social-studio?embed=true&utm_source=badge-featured&utm_medium=badge&utm_campaign=badge-trimqa-ai-social-studio',
   productHuntBadgeSrc: 'https://api.producthunt.com/widgets/embed-image/v1/featured.svg?post_id=1385112&theme=light&t=1798370356192',
   pricing: {
-    inrMonthly: 1499,
+    inrMonthly: 500,
+    starterInr: 500,
+    creatorInr: 1000,
+    proInr: 1500,
     currency: 'INR',
-    displayPrice: '₹1,499',
-    dailyEquivalent: '~₹50/day',
+    displayPrice: 'From ₹500',
+    dailyEquivalent: '₹500 / ₹1,000 / ₹1,500',
     trialDays: 3,
     maxProjects: 2,
     extraProjectInrMonthly: 650,
     extraProjectDisplayPrice: '₹650',
-    pizzaAnalogy: 'Less than 3 pizzas a month',
+    pizzaAnalogy: 'Plans starting at ₹500/month',
+    plans: [
+      {
+        id: 'starter_500',
+        name: 'Starter',
+        priceDisplay: '₹500',
+        projects: '1 Project',
+        videos: '35 AI Videos / mo (≤ 1m 30s)',
+        revisions: '1 revision / video',
+        platforms: 'Any 1 connected platform',
+        summary: '2D Videos, Shorts Captions, 1 Calendar, Comment Funnel, Check & Trends',
+      },
+      {
+        id: 'creator_1000',
+        name: 'Creator',
+        priceDisplay: '₹1,000',
+        projects: '1 Project',
+        videos: '45 AI Videos / mo (≤ 3m 00s)',
+        revisions: '3 revisions / video',
+        platforms: 'All platforms unlimited',
+        summary: '2D + 3D Videos, Shared Content, Auto-Clipper, Direct Auto-Post & Autopilot',
+      },
+      {
+        id: 'pro_1500',
+        name: 'Pro',
+        priceDisplay: '₹1,500',
+        projects: '2 Projects Included',
+        videos: '80 AI Videos / mo (45 + 35, ≤ 3m 00s)',
+        revisions: '3 revisions / video',
+        platforms: 'All platforms across 2 isolated brands',
+        summary: 'Everything in Creator across 2 projects + ₹650/mo extra slot (+35 videos)',
+      },
+    ],
   },
   channels: ['YouTube', 'Instagram', 'Facebook', 'LinkedIn'],
   cliEnginesCount: 9,
@@ -65,10 +100,10 @@ export const CORE_VALUE_PILLARS = [
   {
     id: 'projects-and-publish',
     href: '/features#project-isolation',
-    badge: '2 Included + Unlimited Extra',
+    badge: 'From ₹500/mo · Pro 2 Projects',
     title: 'Keep creator brands isolated — scale anytime',
     description:
-      'Start with 2 isolated project workspaces included and add unlimited extra projects at ₹650/mo each. Every project holds its own YouTube, Instagram, Facebook, and LinkedIn connections, AI accounts, calendar, and inbox.',
+      'Start on Starter (₹500/mo, 1 project, 35 videos), upgrade to Creator (₹1,000/mo, 45 videos & all automation), or choose Pro (₹1,500/mo, 2 isolated projects & 80 videos) and add extra projects at ₹650/mo (+35 videos each).',
   },
 ] as const;
 
@@ -86,7 +121,7 @@ export const WORKFLOW_STEPS = [
   {
     step: '03',
     title: 'Publish across isolated brands without cross-posting',
-    detail: 'Review or schedule directly to each project’s YouTube, Instagram, Facebook Pages, and LinkedIn (2 projects included, extra projects ₹650/mo) with comment/DM automation ready.',
+    detail: 'Review or schedule directly to each project’s YouTube, Instagram, Facebook Pages, and LinkedIn (1 project on Starter/Creator, 2 included on Pro, extra projects ₹650/mo) with comment/DM automation ready.',
   },
 ] as const;
 
@@ -126,7 +161,7 @@ export const FEATURE_GROUPS = [
     tag: 'Workspace Isolation',
     title: 'Isolated Projects & Engagement Inbox',
     points: [
-      'Includes 2 completely separated projects on every account, plus unlimited extra projects for ₹650/mo each.',
+      'Includes 1 isolated project on Starter/Creator, 2 projects on Pro (₹1,500/mo), plus extra projects at ₹650/mo (+35 AI videos/slot).',
       'Project-scoped comment replies, DM automation rules, lead tracking, and analytics with zero cross-project mixing.',
       'AES-256-GCM encryption for OAuth and CLI tokens plus password-confirmed full project deletion.',
     ],
@@ -168,11 +203,11 @@ export const HOME_FAQS = [
   },
   {
     q: 'How much does Trimqa cost and how does the 3-day free trial work?',
-    a: 'Every newly created account begins with a 3-day free trial with full studio access. After the trial ends, the subscription is ₹1,499 per month (~₹50/day, less than three pizzas a month) billed clearly inside the app.',
+    a: 'Every newly created account begins with a 3-day free trial (up to 2 AI videos). After the trial, pick Starter (₹500/mo: 1 project, 35 videos), Creator (₹1,000/mo: 1 project, 45 videos, 3D & all automation unlocked), or Pro (₹1,500/mo: 2 projects, 80 videos, all features).',
   },
   {
     q: 'How many projects and social media accounts can I connect?',
-    a: 'Your base ₹1,499/month subscription includes 2 completely isolated Projects (such as your personal brand and startup channel), and you can unlock unlimited extra projects at ₹650/month per project. Inside each project you can connect separate YouTube, Instagram, Facebook Pages, and LinkedIn accounts with strict data isolation.',
+    a: 'Starter (₹500/mo) supports 1 project and any 1 platform. Creator (₹1,000/mo) supports 1 project and all platforms, while Pro (₹1,500/mo) includes 2 completely isolated Projects and all platforms. Creator and Pro can add extra projects at ₹650/mo (+35 videos/slot).',
   },
   {
     q: 'How do 9 AI CLI engines and automatic failover work?',
@@ -231,9 +266,9 @@ export const BLOG_POSTS: BlogPostEntry[] = [
     slug: 'creator-two-project-social-workspace-architecture',
     title: 'Why Managing Two Brands Needs Isolated Social Workspaces, Not Mixed Folders',
     description:
-      'How strict per-project isolation keeps YouTube, Instagram, Facebook, LinkedIn, AI credits, and drafts separated across 2 projects on one Trimqa account.',
+      'How strict per-project isolation keeps YouTube, Instagram, Facebook, LinkedIn, AI credits, and drafts separated across isolated projects on Pro.',
     quickAnswer:
-      'Sharing one global feed across personal and startup channels invites accidental cross-posts and mixed analytics. Trimqa isolates each of your 2 projects across OAuth tokens, AI accounts, media libraries, and render queues.',
+      'Sharing one global feed across personal and startup channels invites accidental cross-posts and mixed analytics. Trimqa Pro isolates both of your projects across OAuth tokens, AI accounts, media libraries, and render queues.',
     publishedAt: '2026-12-27',
     updatedAt: '2026-12-27',
     category: 'Workspace Architecture',
@@ -266,9 +301,9 @@ export const BLOG_POSTS: BlogPostEntry[] = [
     slug: 'all-in-one-mobile-video-workflow-vs-6-apps',
     title: 'The Real Cost of Stitching Six Creator Apps Together vs One Studio',
     description:
-      'A practical breakdown comparing separate workflows for teleprompters, captions, audio cleanup, 2D motion, and social scheduling against ₹1,499/month.',
+      'A practical breakdown comparing separate workflows for teleprompters, captions, audio cleanup, 2D motion, and social scheduling against plans starting at ₹500/month.',
     quickAnswer:
-      'Paying separately for a teleprompter, subtitle editor, audio denoiser, 2D motion tool, and social scheduler multiplies cost and file-transfer friction. Trimqa unifies them in one Android studio for ₹1,499/month (less than 3 pizzas) after a 3-day free trial.',
+      'Paying separately for a teleprompter, subtitle editor, audio denoiser, 2D motion tool, and social scheduler multiplies cost and file-transfer friction. Trimqa unifies them in one Android studio starting at ₹500/month (Starter), ₹1,000/month (Creator), and ₹1,500/month (Pro).',
     publishedAt: '2026-12-27',
     updatedAt: '2026-12-27',
     category: 'Creator Economics',
@@ -276,7 +311,7 @@ export const BLOG_POSTS: BlogPostEntry[] = [
     author: 'Trimqa Editorial',
     authorRole: 'Simplicion Product Engineering',
     relatedFeatureAnchor: '/#pricing',
-    relatedFeatureLabel: 'Compare Trimqa ₹1,499/mo Plan',
+    relatedFeatureLabel: 'Compare Trimqa Plans (₹500–₹1,500/mo)',
     sections: [
       {
         heading: 'File-transfer friction slows down consistency',
@@ -285,9 +320,9 @@ export const BLOG_POSTS: BlogPostEntry[] = [
         ],
       },
       {
-        heading: 'Predictable ₹1,499/month creator pricing ("3 pizzas a month")',
+        heading: 'Predictable 3-tier creator pricing (₹500 / ₹1,000 / ₹1,500)',
         paragraphs: [
-          'Trimqa uses transparent creator pricing: start free for 3 days, then pay ₹1,499/month (~₹50/day, less than three pizzas) for full mobile studio features, 2 isolated projects, per-project social publishing, and Bring-Your-Own AI CLI connections — plus ₹650/month for each additional project beyond the first 2.',
+          'Trimqa uses transparent creator pricing: start with a 3-day free trial (2 AI videos), then choose Starter (₹500/month: 35 2D/Shorts caption videos up to 90s, 1 project, 1 platform), Creator (₹1,000/month: 45 2D/3D videos up to 3 min, all automation & Auto-Clipper), or Pro (₹1,500/month: 2 isolated projects & 80 AI videos) — plus ₹650/month for each additional project (+35 videos).',
         ],
       },
     ],

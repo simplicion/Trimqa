@@ -153,11 +153,20 @@ test('Phase 4: StudioLibraryService clamps folder names to max 15 characters', a
 
     try {
         await StudioLibraryService.push('co_1', {
-            folders: [{ id: 'f_1', name: 'VeryLongFolderNameExceeding15', colorValue: 0xFF18181B }],
+            folders: [
+                {
+                    id: 'f_1',
+                    name: 'VeryLongFolderNameExceeding64CharactersLimitCheckAddedForSyncSafetyAndMore',
+                    colorValue: 0xFF18181B,
+                },
+            ],
         });
         assert.equal(created.length, 1);
-        assert.equal(created[0].name.length, 15);
-        assert.equal(created[0].name, 'VeryLongFolderN');
+        assert.equal(created[0].name.length, 64);
+        assert.equal(
+            created[0].name,
+            'VeryLongFolderNameExceeding64CharactersLimitCheckAddedForSyncSaf',
+        );
     } finally {
         (prisma as any).studioMediaFolder = origDb.studioMediaFolder;
         (prisma as any).studioMediaAsset = origDb.studioMediaAsset;
@@ -390,10 +399,15 @@ test('V2 Phase 3: Manager memory chunker retrieves 5-day-old topics & summarizes
 
 test('V2 Phase 5: EngagementRuleService.getEngagementStats returns totalAutomations & getLeads supports search/platform/post filter', async () => {
     const origDb = {
+        project: (prisma as any).project,
         socialEngagementRule: (prisma as any).socialEngagementRule,
         socialConversation: (prisma as any).socialConversation,
         lead: (prisma as any).lead,
         socialInteractionLog: (prisma as any).socialInteractionLog,
+    };
+
+    (prisma as any).project = {
+        findFirst: async () => ({ id: 'p1', userId: 'co_1' }),
     };
 
     (prisma as any).socialEngagementRule = {
@@ -465,6 +479,7 @@ test('V2 Phase 5: EngagementRuleService.getEngagementStats returns totalAutomati
         assert.equal(byPost.length, 1);
         assert.equal(byPost[0].name, 'Rohan Sharma');
     } finally {
+        (prisma as any).project = origDb.project;
         (prisma as any).socialEngagementRule = origDb.socialEngagementRule;
         (prisma as any).socialConversation = origDb.socialConversation;
         (prisma as any).lead = origDb.lead;
@@ -473,8 +488,12 @@ test('V2 Phase 5: EngagementRuleService.getEngagementStats returns totalAutomati
 });
 
 test('V3: SocialInboxService.listConversations filters out comments and tags (DMs only)', async () => {
+    const origProject = (prisma as any).project;
     const origFindMany = (prisma as any).socialConversation?.findMany;
     let capturedWhere: any = null;
+    (prisma as any).project = {
+        findFirst: async () => ({ id: 'p1', userId: 'co_1' }),
+    };
     (prisma as any).socialConversation = {
         findMany: async (args: any) => {
             capturedWhere = args?.where;
@@ -490,6 +509,7 @@ test('V3: SocialInboxService.listConversations filters out comments and tags (DM
         assert.ok(capturedWhere.NOT.some((c: any) => c.platformThreadId?.startsWith === 'comment:'));
         assert.ok(capturedWhere.NOT.some((c: any) => c.platformThreadId?.startsWith === 'tag:'));
     } finally {
+        (prisma as any).project = origProject;
         if ((prisma as any).socialConversation) {
             (prisma as any).socialConversation.findMany = origFindMany;
         }
@@ -589,7 +609,7 @@ test('V3: PlatformVideosService aggregates Home platform summaries & video hub c
         const summaries = await PlatformVideosService.getHomePlatformSummaries({ userId: 'co_1', projectId: 'p1' });
         assert.deepEqual(
             summaries.map((s) => s.platform),
-            ['facebook', 'instagram', 'linkedin', 'youtube'],
+            ['instagram', 'youtube', 'linkedin', 'facebook'],
         );
     } finally {
         (prisma as any).project = origDb.project;

@@ -1,6 +1,7 @@
 import { Request, Response } from 'express';
-import { ContentCalendarService } from '@workspace/social-media';
+import { ContentCalendarService, PlanFeatureLockedError } from '@workspace/social-media';
 import { resolveHttpProjectScope, sendRouteError, userOfRequest } from '../route-errors';
+import { decrementCycleCounterOnFailure, getRequestEntitlements, incrementCycleCounter } from '../../../../middleware/plan-feature-guard';
 
 // User = the authenticated user. The service scopes every lookup/write by (id, userId) and throws a
 // typed 404 for ids of another user; unexpected errors become a generic 500 (see route-errors.ts).
@@ -39,8 +40,30 @@ export const createCalendar = async (req: Request, res: Response) => {
     const userId = requireUser(req, res);
     if (!userId) return;
     try {
-        const result = await ContentCalendarService.createCalendar(req.body, (req as any).user, userId);
-        res.status(201).json(result);
+        const ent = await getRequestEntitlements(req);
+        let reservedCalendarSlot = false;
+        if (ent && ent.maxCalendarsPerMonth != null) {
+            if (ent.usage.calendarsCreated >= ent.maxCalendarsPerMonth) {
+                throw new PlanFeatureLockedError({
+                    code: 'PLAN_QUOTA_EXCEEDED',
+                    feature: 'autopilot',
+                    currentPlanId: ent.planId,
+                    requiredPlanId: 'creator_1000',
+                    message: `Your ${ent.planName} plan includes ${ent.maxCalendarsPerMonth} Content Calendar per month. Upgrade to Creator (₹1,000/mo) for unlimited calendars.`,
+                });
+            }
+            await incrementCycleCounter(userId, ent.cycleKey, ent.planId, 'calendarsCreated', ent.maxCalendarsPerMonth);
+            reservedCalendarSlot = true;
+        }
+        try {
+            const result = await ContentCalendarService.createCalendar(req.body, (req as any).user, userId);
+            res.status(201).json(result);
+        } catch (createErr) {
+            if (reservedCalendarSlot && ent) {
+                await decrementCycleCounterOnFailure(userId, ent.cycleKey, 'calendarsCreated');
+            }
+            throw createErr;
+        }
     } catch (err) { sendRouteError(res, err, 'content-calendar.create'); }
 };
 

@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
+import '../../core/billing/plan_access_guard.dart';
 import '../../core/config/app_config.dart';
 import '../../core/network/api_exception.dart';
 import '../../core/network/social_api_client.dart';
@@ -107,21 +108,36 @@ class _CreateProjectScreenState extends ConsumerState<CreateProjectScreen> {
     try {
       project = await ref.read(socialApiProvider).createProject(input);
     } on ApiException catch (e) {
-      if (e.code == 'PROJECT_LIMIT_REACHED' && mounted) {
-        final unlock = await confirm(
-          context,
-          title: 'Unlock Extra Project (₹$kExtraProjectPriceInr/mo)',
-          message:
-              'Your base plan includes $kMaxProjectsPerUser active projects. Pay ₹$kExtraProjectPriceInr/month to unlock and create "${input.name}" right now.',
-          action: 'Pay ₹$kExtraProjectPriceInr',
-        );
-        if (unlock == true && mounted) {
-          final unlocked = await _unlockExtraSlotViaCheckout();
-          if (unlocked && mounted) {
-            project = await guarded(
-              context,
-              () => ref.read(socialApiProvider).createProject(input),
-            );
+      if (e.isPlanLocked && mounted) {
+        await handlePlanLockError(context, ref, e);
+      } else if (e.code == 'PROJECT_LIMIT_REACHED' && mounted) {
+        final includedLimit = readCreatorBilling(ref)?.effectiveIncludedProjects ?? 1;
+        if (!hasPlanFeature(ref, 'extra_projects')) {
+          await guardPlanFeature(
+            context,
+            ref,
+            featureKey: 'extra_projects',
+            title: 'Project Limit Reached',
+            message:
+                'Starter includes 1 project. Upgrade to Pro (₹1,500/mo) for 2 projects + 80 AI videos/mo.',
+            recommendedPlanId: 'pro_1500',
+          );
+        } else {
+          final unlock = await confirm(
+            context,
+            title: 'Unlock Extra Project (₹$kExtraProjectPriceInr/mo)',
+            message:
+                'Your plan includes $includedLimit active project${includedLimit == 1 ? '' : 's'}. Pay ₹$kExtraProjectPriceInr/month to unlock and create "${input.name}" right now.',
+            action: 'Pay ₹$kExtraProjectPriceInr',
+          );
+          if (unlock == true && mounted) {
+            final unlocked = await _unlockExtraSlotViaCheckout();
+            if (unlocked && mounted) {
+              project = await guarded(
+                context,
+                () => ref.read(socialApiProvider).createProject(input),
+              );
+            }
           }
         }
       } else if (mounted) {
@@ -155,9 +171,11 @@ class _CreateProjectScreenState extends ConsumerState<CreateProjectScreen> {
   @override
   Widget build(BuildContext context) {
     final existingCount = ref.watch(allProjectsProvider).valueOrNull?.length ?? 0;
-    final unclaimedSlots =
-        ref.watch(sessionProvider).valueOrNull?.entitlement.creatorBilling?.unclaimedExtraSlotsCount ?? 0;
-    final needsExtraSlotPayment = existingCount >= kMaxProjectsPerUser && unclaimedSlots == 0;
+    final billing = watchCreatorBilling(ref);
+    final includedLimit = billing?.effectiveIncludedProjects ?? 1;
+    final canAddExtra = hasPlanFeature(ref, 'extra_projects');
+    final unclaimedSlots = billing?.unclaimedExtraSlotsCount ?? 0;
+    final needsExtraSlotPayment = existingCount >= includedLimit && unclaimedSlots == 0;
 
     return Scaffold(
       appBar: AppBar(
@@ -176,11 +194,13 @@ class _CreateProjectScreenState extends ConsumerState<CreateProjectScreen> {
                 border: Border.all(color: AppTheme.primary.withValues(alpha: 0.35)),
               ),
               child: Text(
-                'Base plan covers $kMaxProjectsPerUser projects. Creating Project #${existingCount + 1} prompts for ₹$kExtraProjectPriceInr/month via 180 Pay.',
+                canAddExtra
+                    ? 'Your plan covers $includedLimit project${includedLimit == 1 ? '' : 's'}. Creating Project #${existingCount + 1} prompts for ₹$kExtraProjectPriceInr/month via 180 Pay (+35 videos/mo).'
+                    : 'Starter includes 1 project. Upgrade to Pro (₹1,500/mo) to run 2 isolated projects.',
                 style: TextStyle(fontSize: 12.5, color: AppTheme.textPrimary, fontWeight: FontWeight.w600),
               ),
             )
-          else if (existingCount >= kMaxProjectsPerUser && unclaimedSlots > 0)
+          else if (existingCount >= includedLimit && unclaimedSlots > 0)
             Container(
               width: double.infinity,
               margin: const EdgeInsets.fromLTRB(16, 12, 16, 0),

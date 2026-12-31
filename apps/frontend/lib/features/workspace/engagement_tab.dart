@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:url_launcher/url_launcher.dart';
 
+import '../../core/billing/plan_access_guard.dart';
 import '../../core/providers.dart';
 import '../../core/state/optimistic_ui.dart';
 import '../../core/theme/app_theme.dart';
@@ -85,6 +86,15 @@ class _EngagementTabState extends ConsumerState<EngagementTab> {
 
   Future<void> _startExistingPostFlow(BuildContext context) async {
     if (_fabExpanded) setState(() => _fabExpanded = false);
+    final ok = await guardPlanFeature(
+      context,
+      ref,
+      featureKey: 'engagement_existing_post',
+      title: 'Existing Post Automation Locked',
+      message:
+          'Automated replies & DMs on existing posts unlock on Creator (₹1,000/mo) and Pro (₹1,500/mo). Comment Funnel is already available on Starter.',
+    );
+    if (!ok || !context.mounted) return;
     final accounts = ref.read(projectAccountsProvider(project.id)).valueOrNull ?? const <SocialAccount>[];
     final picked = await pickExistingPostAcrossAccounts(context, accounts);
     if (picked == null || !context.mounted) return;

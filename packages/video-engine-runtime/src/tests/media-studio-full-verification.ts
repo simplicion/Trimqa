@@ -11,9 +11,7 @@ import {
   EditIRSchema,
   RationalTimeMath,
   OtioAdapter,
-  VideoCriticService,
 } from "@workspace/video-contracts";
-import { VideoAIDirectorService } from "../../../domains/ai/src/builders/video-ai-director.service";
 import * as crypto from "crypto";
 
 async function runFullVerificationSuite() {
@@ -281,55 +279,8 @@ async function runFullVerificationSuite() {
   });
   console.log(`\n  ✓ Workflow C+D Master Render Complete: ${workflowCDOut} (${fs.statSync(workflowCDOut).size} bytes)`);
 
-  // 6. Workflow E: AI Creative Director & Heuristic Critic Validation
-  console.log("\n[Step 6/6] Workflow E: AI Creative Director AST Compilation & Retention Critic...");
-  const aiDirector = VideoAIDirectorService.getInstance();
-  const directResult = await aiDirector.compileAST({
-    prompt: "Make high energy short with auto-zoom on speaking points",
-    companyId: "test_company",
-    userId: "test_user",
-    meta: {
-      videoPath: testVideoPath,
-      stylePreset: "HORMOZI_PUNCH",
-      telemetry: {
-        mediaId: "test_vid_1",
-        sourcePath: testVideoPath,
-        duration: RationalTimeMath.fromSeconds(5.0),
-        totalFrames: 150,
-        transcript: [
-          { word: "High", startSeconds: 0.5, endSeconds: 0.9, confidence: 0.99, isEmphasis: true },
-          { word: "Velocity", startSeconds: 0.95, endSeconds: 1.5, confidence: 0.99, isEmphasis: true },
-        ],
-        silenceGaps: [
-          { timeRange: { start: RationalTimeMath.fromSeconds(2.0), duration: RationalTimeMath.fromSeconds(0.6) }, averageDecibels: -45, isEligibleForTrim: true },
-        ],
-        energyPeaks: [
-          { timestamp: RationalTimeMath.fromSeconds(1.0), rmsEnergy: 0.92, importanceScore: 0.95 },
-        ],
-        sceneCuts: [],
-        trackedObjects: [
-          { timestamp: RationalTimeMath.fromSeconds(0.5), objectType: "FACE", boundingBox: { x: 0.45, y: 0.35, width: 0.2, height: 0.25 }, confidence: 0.98 },
-        ],
-      },
-    },
-  });
-
-  if (!directResult.ast) {
-    throw new Error("AI Director AST compilation failed");
-  }
-
-  // Strict Schema Validation
-  const validatedAST = EditIRSchema.parse(directResult.ast);
-  console.log(`  ✓ AI Director AST strictly validated against EditIRSchema (Version: ${validatedAST.version})`);
-  console.log(`  ✓ Auto-Zooms generated: ${validatedAST.tracks.cameraTrack.length}`);
-
-  // Run Critic QA Heuristics
-  const criticReport = VideoCriticService.analyze(validatedAST);
-  console.log(`  ✓ AI Critic QA Retention Score: ${criticReport.overallScore}/100`);
-  console.log(`  ✓ Recommended automated repairs: ${criticReport.recommendedRepairs.length}`);
-
   console.log("\n========================================================================");
-  console.log("  🎉 ALL 6 MEDIA STUDIO WORKFLOWS & SUBSYSTEMS FULLY VALIDATED!        ");
+  console.log("  🎉 ALL MEDIA ENGINE WORKFLOWS & SUBSYSTEMS FULLY VALIDATED!           ");
   console.log("========================================================================\n");
 }
 

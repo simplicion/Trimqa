@@ -24,6 +24,7 @@ import captionTemplatesRoutes from '../media-editor/caption-templates.routes';
 import authRoutes from '../../../routes/auth.routes';
 import { requireActiveSubscriptionOrPass } from '../../../middleware/creator-access-guard';
 import { requireActiveProjectBilling } from '../../../middleware/project-billing-guard';
+import { requirePlanFeature } from '../../../middleware/plan-feature-guard';
 
 const router = Router();
 
@@ -44,13 +45,13 @@ router.use(requireActiveSubscriptionOrPass);
 router.use('/platform-team/:platform', requireActiveProjectBilling, platformTeamRoutes);
 
 // Autopilot (WS2) is mounted before the generic project routes so /projects/:id/autopilot/* reaches it.
-router.use('/projects/:id/autopilot', requireActiveProjectBilling, autopilotRoutes);
+router.use('/projects/:id/autopilot', requireActiveProjectBilling, requirePlanFeature('autopilot'), autopilotRoutes);
 // Trend Lab: research a topic, read the report, create a script from it (behind the subscription guard).
 router.use('/projects/:id/trend-lab', requireActiveProjectBilling, trendLabRoutes);
 // Creative engine (WS3): carousels / static posts, also before the generic project routes.
 router.use('/projects/:id/creative', requireActiveProjectBilling, creativeRoutes);
 // Automated Carousel & Text Post publishing settings, capabilities, manual trigger & history.
-router.use('/projects/:id/automation', requireActiveProjectBilling, contentAutomationRoutes);
+router.use('/projects/:id/automation', requireActiveProjectBilling, requirePlanFeature('content_automation'), contentAutomationRoutes);
 // Social OS: run inspector, media index/search, agent memory (/projects/:id/agent-runs, /media-*, /agent-memory).
 router.use('/projects/:id', requireActiveProjectBilling, agentOsRoutes);
 router.use('/projects/:id/*', requireActiveProjectBilling);
@@ -64,8 +65,8 @@ router.use('/inbox', requireActiveProjectBilling, socialInboxRoutes);
 router.use('/engagement', requireActiveProjectBilling, engagementRoutes);
 router.use('/manager', requireActiveProjectBilling, managerRoutes);
 router.use('/library', requireActiveProjectBilling, studioLibraryRoutes);
-router.use('/shared-content', requireActiveProjectBilling, sharedContentRoutes);
-router.use('/share', shareRoutes);
+router.use('/shared-content', requireActiveProjectBilling, requirePlanFeature('shared_content'), sharedContentRoutes);
+router.use('/share', requirePlanFeature('shared_content'), shareRoutes);
 router.use('/caption-templates', captionTemplatesRoutes);
 router.use('/ai', cloudAiRoutes);
 

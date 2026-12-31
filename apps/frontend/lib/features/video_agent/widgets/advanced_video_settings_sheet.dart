@@ -1,9 +1,11 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../../core/billing/plan_access_guard.dart';
 import '../../../core/theme/app_theme.dart';
 import '../models/video_agent_models.dart';
 import '../providers/video_agent_providers.dart';
+import 'ai_provider_logo.dart';
 import 'character_studio_sheet.dart';
 import 'editing_style_sheet.dart';
 import 'skills_picker_sheet.dart';
@@ -70,18 +72,11 @@ class VideoAgentEngineSelectorTile extends StatelessWidget {
         ),
         child: Row(
           children: [
-            Container(
-              width: 34,
-              height: 34,
-              decoration: BoxDecoration(
-                color: selectedProvider.accentColor.withValues(alpha: 0.16),
-                borderRadius: BorderRadius.circular(9),
-              ),
-              child: Icon(
-                selectedProvider.icon,
-                size: 18,
-                color: selectedProvider.accentColor,
-              ),
+            AiProviderLogo(
+              provider: selectedProvider,
+              size: 36,
+              borderRadius: 10,
+              dimmed: !acc.connected,
             ),
             const SizedBox(width: 10),
             Expanded(
@@ -462,7 +457,20 @@ class _AdvancedVideoSettingsSheetState extends ConsumerState<AdvancedVideoSettin
                               DropdownMenuItem<int?>(value: 180, child: Text('3 minutes')),
                               DropdownMenuItem<int?>(value: 300, child: Text('5 minutes (max)')),
                             ],
-                            onChanged: (v) {
+                            onChanged: (v) async {
+                              final billing = readCreatorBilling(ref);
+                              final maxDur = billing?.effectiveMaxDurationSec ?? 300;
+                              if (v != null && v > maxDur) {
+                                await showPlanUpgradeBottomSheet(
+                                  context,
+                                  ref,
+                                  title: '3-Minute Videos Locked',
+                                  message:
+                                      'Your plan allows up to ${maxDur ~/ 60}m ${maxDur % 60}s per render. Upgrade to Creator (₹1,000/mo) for up to 3-minute videos.',
+                                  requiredPlanId: 'creator_1000',
+                                );
+                                return;
+                              }
                               setState(() => _durationSec = v);
                               widget.onDurationChanged(v);
                             },
@@ -537,6 +545,16 @@ class _AdvancedVideoSettingsSheetState extends ConsumerState<AdvancedVideoSettin
                               }
                             } else if (val.startsWith('preset:')) {
                               final preset = val.substring(7);
+                              if (preset == '3d_studio' && !hasPlanFeature(ref, 'video_3d')) {
+                                await guardPlanFeature(
+                                  context,
+                                  ref,
+                                  featureKey: 'video_3d',
+                                  title: '3D Studio Locked',
+                                  message: '3D Studio videos unlock on Creator (₹1,000/mo) and Pro (₹1,500/mo).',
+                                );
+                                return;
+                              }
                               setState(() {
                                 _selectedCustomStyle = null;
                                 _stylePreset = preset;

@@ -19,11 +19,8 @@ import '../posts/post_composer_screen.dart';
 import '../posts/post_detail_screen.dart';
 import '../projects/create_project_screen.dart';
 import '../projects/projects_list_screen.dart';
-import '../studio/camera_screen.dart';
-import '../studio/studio_drafts_service.dart';
-import '../studio/studio_feature_flags.dart';
+import '../capture/camera_screen.dart';
 import '../studio/studio_screen.dart';
-import '../studio/studio_session_screen.dart';
 import '../workspace/leads_screen.dart';
 import '../workspace/oauth_callback_screen.dart';
 import '../workspace/project_workspace_screen.dart';
@@ -262,31 +259,6 @@ List<RouteBase> extraRoutes() => [
             speed: double.tryParse(_q(s, 'speed') ?? '') ?? (x['speed'] as num?)?.toDouble() ?? 1.2,
             fontSize: double.tryParse(_q(s, 'fontSize') ?? '') ?? (x['fontSize'] as num?)?.toDouble() ?? 22.0,
           );
-        },
-      ),
-      GoRoute(
-        path: '/studio/session',
-        builder: (_, s) {
-          if (!StudioFeatureFlags.timelineEditor) {
-            return const TimelineEditorComingSoonScreen();
-          }
-          final x = _extra(s);
-          return studioSupported
-              ? StudioSessionScreen(
-                  sourcePath: jStr(x['sourcePath']),
-                  sourcePaths: jStrList(x['sourcePaths']),
-                  postId: _q(s, 'postId') ?? jStr(x['postId']),
-                  projectId: _q(s, 'projectId') ?? jStr(x['projectId']),
-                  pieceId: _q(s, 'pieceId') ?? jStr(x['pieceId']),
-                  hook: jStr(x['hook']),
-                  script: jStr(x['script']),
-                  folderId: _q(s, 'folderId') ?? jStr(x['folderId']),
-                  folderName: _q(s, 'folderName') ?? jStr(x['folderName']),
-                  draftId: _q(s, 'draftId') ?? jStr(x['draftId']),
-                  draft: x['draft'] is StudioDraft ? x['draft'] as StudioDraft : null,
-                  autoPickGallery: x['autoPickGallery'] == true || _q(s, 'autoPick') == '1',
-                )
-              : StudioScreen();
         },
       ),
       GoRoute(path: '/oauth-callback', builder: (_, s) => OAuthCallbackScreen(query: s.uri.queryParameters)),

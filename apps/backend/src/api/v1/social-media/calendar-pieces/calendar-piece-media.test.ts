@@ -9,7 +9,6 @@ import http from 'http';
 import type { AddressInfo } from 'net';
 import express from 'express';
 import { calendarPieceMediaRouter, CalendarPieceMediaDeps, maxRawFootageBytes } from './calendar-piece-media';
-import { loadDirectorContext, DirectorContextDeps } from '../../media-editor/director-context';
 
 type Row = Record<string, any>;
 let pieces: Row[] = [];
@@ -150,46 +149,4 @@ test('final-video: tenant isolation, published post conflict, limits', async () 
   process.env.MOBILE_VIDEO_UPLOAD_MAX_MB = '1';
   assert.equal((await send('/calendar-pieces/piece_a/final-video', [{ field: 'video', buf: mp4(1024 * 1024 + 10), type: 'video/mp4' }])).status, 413);
   delete process.env.MOBILE_VIDEO_UPLOAD_MAX_MB;
-});
-
-// ---------------------------------------------------------------------------------------------
-// Director context loader (tenant scoping)
-// ---------------------------------------------------------------------------------------------
-const ctxDeps = (): DirectorContextDeps => ({
-  findPost: async (id, userId) => (id === 'post1' && userId === 'c1' ? { id: 'post1', calendarPieceId: 'piece_a', projectId: null } : null),
-  findPiece: async (id, userId) =>
-    id === 'piece_a' && userId === 'c1'
-      ? {
-          id: 'piece_a', headline: 'Stop doing X', platform: 'instagram', contentType: 'reel', callToAction: 'Follow',
-          dateScheduled: '2026-09-27T10:00:00Z', calendar: { projectId: 'proj1', startDate: '2026-09-25T00:00:00Z' },
-          videoScriptOrHooks: JSON.stringify({ teleprompterScript: { hook: 'Stop doing X.', solution: 'Do Y.' }, targetDurationSec: 30 }),
-        }
-      : null,
-  getBrand: async (projectId, userId) => {
-    if (projectId !== 'proj1' || userId !== 'c1') throw new Error('not found');
-    const b: any = { projectId, brandName: 'LiftLab', colors: { primary: '#111111', accent: '#FFC400', text: '#FFFFFF', background: null }, logoUrl: 'https://cdn.example.com/logo.png', font: 'Inter', captionStylePreset: 'HORMOZI_BOUNCE', watermarkEnabled: true, tone: 'bold', targetPlatforms: ['instagram'] };
-    Object.defineProperty(b, 'toPromptContext', { value: () => 'Brand: LiftLab (bold)', enumerable: false });
-    return b;
-  },
-});
-
-test('director context: post -> piece -> project brand, script parsed, day label, prompt context', async () => {
-  const ctx = await loadDirectorContext({ userId: 'c1', postId: 'post1' }, ctxDeps());
-  assert.deepEqual(ctx.warnings, []);
-  assert.equal(ctx.piece?.calendarPieceId, 'piece_a');
-  assert.equal(ctx.piece?.dayLabel, 'Day 3');
-  assert.equal(ctx.piece?.hook, 'Stop doing X.');
-  assert.equal(ctx.piece?.targetDurationSec, 30);
-  assert.ok(ctx.piece?.sections.some((s) => s.kind === 'cta' && s.text === 'Follow'));
-  assert.equal(ctx.brand?.colors.accent, '#FFC400');
-  assert.equal(ctx.brand?.promptContext, 'Brand: LiftLab (bold)');
-});
-
-test('director context: another user gets nothing (warnings only)', async () => {
-  const ctx = await loadDirectorContext({ userId: 'c2', postId: 'post1', calendarPieceId: 'piece_a', projectId: 'proj1' }, ctxDeps());
-  assert.equal(ctx.brand, undefined);
-  assert.equal(ctx.piece, undefined);
-  assert.equal(ctx.warnings.length, 3);
-  const none = await loadDirectorContext({ userId: 'c1' }, ctxDeps());
-  assert.deepEqual(none, { warnings: [] });
 });

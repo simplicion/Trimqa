@@ -3,18 +3,17 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/theme/app_theme.dart';
 import '../../../data/models/vault_item.dart';
-import '../../studio/studio_feature_flags.dart';
+import '../../caption_editor/caption_editor_sheet.dart';
 import '../providers/video_agent_providers.dart';
 import 'create_2d_video_sheet.dart' show Create2dInputMode;
 
 /// Shared choice sheet shown after shooting a clip or tapping "Edit Video"
 /// in Studio / Library so users can route to either:
-/// 1) The on-device Timeline Editor, OR
-/// 2) The AI 2D Motion Studio (Claude Code & Antigravity).
+/// 1) Shorts Caption & Template Editor, OR
+/// 2) AI 2D Motion Studio (Claude Code & Antigravity).
 Future<void> showEditDestinationSheet(
   BuildContext context,
   WidgetRef ref, {
-  required VoidCallback onOpenTimelineEditor,
   String? localVideoPath,
   List<VaultItem>? initialLibraryItems,
   String? projectId,
@@ -79,29 +78,15 @@ Future<void> showEditDestinationSheet(
           ),
           const SizedBox(height: 16),
           _EditorChoiceCard(
-            icon: Icons.movie_edit,
-            accent: StudioFeatureFlags.timelineEditor ? AppTheme.success : AppTheme.textMuted,
+            icon: Icons.closed_caption_rounded,
+            accent: const Color(0xFF0EA5E9),
             surfaceColor: cardBg,
             borderColor: border,
             textPrimary: textPrimary,
             textSecondary: textSecondary,
-            title: 'Video Editor',
-            subtitle: StudioFeatureFlags.timelineEditor
-                ? 'Trim clips, split cuts, color filters & fast device export.'
-                : 'Multi-track cuts & device export are coming soon.',
-            badgeText: StudioFeatureFlags.timelineEditor ? null : 'Coming Soon',
-            onTap: () {
-              if (StudioFeatureFlags.timelineEditor) {
-                Navigator.of(ctx).pop('timeline');
-              } else {
-                Navigator.of(ctx).pop();
-                ScaffoldMessenger.of(context).showSnackBar(
-                  const SnackBar(
-                    content: Text('Video Editor is coming soon. Use AI 2D Studio instead.'),
-                  ),
-                );
-              }
-            },
+            title: 'Shorts Caption & Template Editor',
+            subtitle: '52 templates, 1-click Whisper captions, noise clean & green-screen export',
+            onTap: () => Navigator.of(ctx).pop('shorts_caption'),
           ),
           const SizedBox(height: 10),
           _EditorChoiceCard(
@@ -135,8 +120,14 @@ Future<void> showEditDestinationSheet(
 
   if (!context.mounted || choice == null) return;
 
-  if (choice == 'timeline') {
-    onOpenTimelineEditor();
+  if (choice == 'shorts_caption') {
+    await CaptionEditorSheet.show(
+      context,
+      ref: ref,
+      initialLibraryItems: initialLibraryItems,
+      localVideoPath: localVideoPath,
+      projectId: projectId,
+    );
     return;
   }
 
@@ -194,7 +185,6 @@ class _EditorChoiceCard extends StatelessWidget {
     required this.title,
     required this.subtitle,
     required this.onTap,
-    this.badgeText,
   });
 
   final IconData icon;
@@ -206,7 +196,6 @@ class _EditorChoiceCard extends StatelessWidget {
   final String title;
   final String subtitle;
   final VoidCallback onTap;
-  final String? badgeText;
 
   @override
   Widget build(BuildContext context) {
@@ -237,45 +226,18 @@ class _EditorChoiceCard extends StatelessWidget {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Row(
-                      children: [
-                        Flexible(
-                          child: Text(
-                            title,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: TextStyle(fontSize: 14.5, fontWeight: FontWeight.bold, color: textPrimary),
-                          ),
-                        ),
-                        if (badgeText != null) ...[
-                          const SizedBox(width: 8),
-                          Container(
-                            padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
-                            decoration: BoxDecoration(
-                              color: AppTheme.warning.withValues(alpha: 0.18),
-                              borderRadius: BorderRadius.circular(999),
-                              border: Border.all(color: AppTheme.warning.withValues(alpha: 0.55)),
-                            ),
-                            child: Text(
-                              badgeText!,
-                              maxLines: 1,
-                              softWrap: false,
-                              style: TextStyle(
-                                color: AppTheme.warning,
-                                fontSize: 9.5,
-                                fontWeight: FontWeight.w800,
-                              ),
-                            ),
-                          ),
-                        ],
-                      ],
+                    Text(
+                      title,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(fontSize: 14.5, fontWeight: FontWeight.bold, color: textPrimary),
                     ),
                     const SizedBox(height: 3),
                     Text(subtitle, style: TextStyle(fontSize: 12, color: textSecondary)),
                   ],
                 ),
               ),
-              if (badgeText == null) Icon(Icons.chevron_right_rounded, color: textSecondary),
+              Icon(Icons.chevron_right_rounded, color: textSecondary),
             ],
           ),
         ),

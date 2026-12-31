@@ -16,6 +16,8 @@ ap.add_argument("words")
 ap.add_argument("out")
 ap.add_argument("--music")
 ap.add_argument("--sounds")
+ap.add_argument("--auto-sfx-cues", help="Optional JSON list of beat/scene timestamps (seconds or {t}) to auto-layer subtle transitions")
+ap.add_argument("--jl-cut-ms", type=float, default=0.0, help="Pre-lap audio J/L cut offset in milliseconds")
 ap.add_argument("--bed-db", type=float, default=7.0)
 ap.add_argument("--sfx-dir", default="/opt/sfx-library")
 a = ap.parse_args()
@@ -81,7 +83,17 @@ def whoosh():
 
 fx = np.zeros(n, np.float32)
 count = 0
+cue_items = []
 if a.sounds:
+    cue_items.extend(json.load(open(a.sounds, encoding="utf-8")))
+if a.auto_sfx_cues and os.path.exists(a.auto_sfx_cues):
+    raw_cues = json.load(open(a.auto_sfx_cues, encoding="utf-8"))
+    for idx, c in enumerate(raw_cues):
+        ts = float(c["t"] if isinstance(c, dict) else c)
+        if ts > 0.4:
+            cue_items.append({"t": max(0.0, ts - 0.12), "type": "whoosh" if idx % 2 == 0 else "hit", "gain": -8.0})
+
+if cue_items:
     make = {"hit": hit, "whoosh": whoosh}
     files = {}
 
@@ -96,7 +108,7 @@ if a.sounds:
         return files[kind]
 
     ONE_SHOT_PEAK, LAYER_RMS = 0.30, 0.25 * 10 ** (-16 / 20)
-    for s in json.load(open(a.sounds, encoding="utf-8")):
+    for s in cue_items:
         i0 = int(s["t"] * SR)
         g = 10 ** (s.get("gain", 0) / 20)
         if i0 >= n:
@@ -120,6 +132,10 @@ if a.sounds:
         count += 1
 
 fx = np.tanh(fx / 0.45) * 0.45
+if a.jl_cut_ms > 10.0:
+    shift = min(n // 8, int((a.jl_cut_ms / 1000.0) * SR))
+    if shift > 0:
+        bed = np.roll(bed, -shift)
 mix = voice + bed + fx
 over = np.abs(mix) > 0.7
 mix[over] = np.sign(mix[over]) * (0.7 + 0.27 * np.tanh((np.abs(mix[over]) - 0.7) / 0.27))

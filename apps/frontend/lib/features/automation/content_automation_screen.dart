@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
+import '../../core/billing/plan_access_guard.dart';
 import '../../core/providers.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/util/json.dart';
@@ -173,6 +174,15 @@ class _ContentAutomationScreenState extends ConsumerState<ContentAutomationScree
       };
 
   Future<void> _save() async {
+    final okPlan = await guardPlanFeature(
+      context,
+      ref,
+      featureKey: 'autopilot',
+      title: 'Automations Locked',
+      message:
+          'Automated daily carousels & text auto-posting unlock on Creator (₹1,000/mo) and Pro (₹1,500/mo).',
+    );
+    if (!okPlan || !mounted) return;
     setState(() => _saving = true);
     try {
       final api = ref.read(apiClientProvider);
@@ -188,13 +198,25 @@ class _ContentAutomationScreenState extends ConsumerState<ContentAutomationScree
       });
       showSuccess(context, _enabled ? 'Auto-Post automation saved & active' : 'Automation settings saved');
     } catch (e) {
-      if (mounted) showError(context, errorText(e));
+      if (mounted) {
+        final handled = await handlePlanLockError(context, ref, e);
+        if (!handled && mounted) showError(context, errorText(e));
+      }
     } finally {
       if (mounted) setState(() => _saving = false);
     }
   }
 
   Future<void> _runTestDraft(String kind) async {
+    final okPlan = await guardPlanFeature(
+      context,
+      ref,
+      featureKey: 'autopilot',
+      title: 'Automations Locked',
+      message:
+          'Automated daily carousels & text auto-posting unlock on Creator (₹1,000/mo) and Pro (₹1,500/mo).',
+    );
+    if (!okPlan || !mounted) return;
     setState(() => _testingKind = true);
     try {
       // Persist latest settings first so test run uses the exact selected platforms/presets.

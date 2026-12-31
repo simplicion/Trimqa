@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../../core/billing/plan_access_guard.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../../core/widgets/common.dart';
 import '../models/video_agent_models.dart';
@@ -87,29 +88,30 @@ class _VideoAgentSettingsScreenState extends ConsumerState<VideoAgentSettingsScr
               style: TextStyle(color: textSecondary, fontSize: 12.5),
             ),
             const SizedBox(height: 16),
-            ListTile(
-              contentPadding: EdgeInsets.zero,
-              leading: Icon(Icons.swap_horiz_rounded, color: AppTheme.primary),
-              title: Text(
-                activeAcc.connected ? 'Reconnect / Switch Account' : 'Connect Account',
-                style: TextStyle(color: textPrimary, fontWeight: FontWeight.w600, fontSize: 14),
+            if (!activeAcc.connected)
+              ListTile(
+                contentPadding: EdgeInsets.zero,
+                leading: Icon(Icons.link_rounded, color: AppTheme.primary),
+                title: Text(
+                  'Connect Account',
+                  style: TextStyle(color: textPrimary, fontWeight: FontWeight.w600, fontSize: 14),
+                ),
+                subtitle: Text(
+                  'Sign in or add API key for ${activeAcc.provider.displayName}',
+                  style: TextStyle(color: textSecondary, fontSize: 12),
+                ),
+                onTap: () async {
+                  Navigator.of(ctx).pop();
+                  final ok = await AgentConnectFlowSheet.show(
+                    context,
+                    provider: activeAcc.provider,
+                    projectId: ref.read(activeVideoAgentProjectIdProvider),
+                    autoLaunchSignIn: activeAcc.provider.isDirectBrowserApp,
+                  );
+                  if (ok == true) ref.invalidate(videoAgentAccountsProvider);
+                },
               ),
-              subtitle: Text(
-                'Sign in with a new ${activeAcc.provider.displayName} account',
-                style: TextStyle(color: textSecondary, fontSize: 12),
-              ),
-              onTap: () async {
-                Navigator.of(ctx).pop();
-                final ok = await AgentConnectFlowSheet.show(
-                  context,
-                  provider: activeAcc.provider,
-                  projectId: ref.read(activeVideoAgentProjectIdProvider),
-                );
-                if (ok == true) ref.invalidate(videoAgentAccountsProvider);
-              },
-            ),
             if (activeAcc.connected) ...[
-              Divider(color: border, height: 12),
               ListTile(
                 contentPadding: EdgeInsets.zero,
                 leading: Icon(Icons.link_off_rounded, color: AppTheme.error),
@@ -165,6 +167,14 @@ class _VideoAgentSettingsScreenState extends ConsumerState<VideoAgentSettingsScr
       showError(context, 'Active rendering jobs cannot be deleted. Cancel it first.');
       return;
     }
+    if (job.isCompleted && !(readCreatorBilling(ref)?.allowDeleteCreatedVideos ?? false)) {
+      showInfo(
+        context,
+        'Completed AI Studio videos are preserved in your account and cannot be deleted.',
+        color: AppTheme.warning,
+      );
+      return;
+    }
     final ok = await confirm(
       context,
       title: 'Delete render history entry?',
@@ -191,13 +201,23 @@ class _VideoAgentSettingsScreenState extends ConsumerState<VideoAgentSettingsScr
   }
 
   Future<void> _batchDelete(String target, List<VideoRenderJob> allJobs) async {
+    final allowDeleteCompleted = readCreatorBilling(ref)?.allowDeleteCreatedVideos ?? false;
     final targets = allJobs
         .where((j) =>
             _selectedJobIds.contains(j.id) &&
             !j.isActive &&
+            (target == 'checkpoints' || allowDeleteCompleted || !j.isCompleted) &&
             (target == 'history' || j.hasSourceBundle))
         .toList();
     if (targets.isEmpty) {
+      if (target == 'history' && !allowDeleteCompleted) {
+        showInfo(
+          context,
+          'Completed AI Studio videos are preserved in your account and cannot be deleted.',
+          color: AppTheme.warning,
+        );
+        return;
+      }
       showInfo(
         context,
         target == 'checkpoints'

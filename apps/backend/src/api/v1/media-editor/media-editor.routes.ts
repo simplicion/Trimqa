@@ -1,36 +1,16 @@
 import { Router } from "express";
-import { VideoStudioController } from "../workspace-tools/video-studio/video-studio.controller";
 import { AICompanyConfigService } from "@workspace/ai";
-import { requireDesktopDevice, requireNativeDevice } from "../desktop/desktop-device";
+import { requireNativeDevice } from "../desktop/desktop-device";
 import { audioUpload, transcribeHandler } from "./media-transcription";
 import { translateCaptionsHandler } from "./caption-translation";
-import { directorContextHandler } from "./director-context";
-import { directorReportHandler } from "./director-report";
-import { cachedShotLogHandler, framesUpload, shotLogHandler } from "./vision-shot-log";
-import { critiqueHandler } from "./vision-critique";
 import { ingestMetadataHandler, ingestDownloadHandler, ingestAutoClipHandler, queueJobStatusHandler, ingestUploadHandler, videoUploadMiddleware } from "./media-ingest.routes";
 
 const router: Router = Router();
 
-router.get("/projects", VideoStudioController.listProjects);
-router.get("/projects/:id", VideoStudioController.getProject);
-router.post("/projects", VideoStudioController.saveProject);
-router.post("/ai-direct", requireDesktopDevice, VideoStudioController.executeAIDirector);
-// Mobile: word-level STT for on-device clips (audio upload only; no server-side media processing).
+// Mobile: word-level STT for captions & AutoClipper.
 router.post("/transcribe", requireNativeDevice, audioUpload, transcribeHandler);
-// Caption text to another language or script (words only; timings stay on the device).
+// Caption text translation (dual language subtitles).
 router.post("/captions/translate", requireNativeDevice, translateCaptionsHandler);
-// Brand + calendar-script context and greeting (no media, no LLM). See AI_DIRECTOR_CONTRACT.md §2.5.
-router.get("/director-context", directorContextHandler());
-// Vision pass (consented stills → ShotLog text; stills are never stored). See AI_DIRECTOR_CONTRACT.md 2026-11-13 (b).
-router.get("/vision/shot-log", requireNativeDevice, cachedShotLogHandler());
-router.post("/vision/shot-log", requireNativeDevice, framesUpload, shotLogHandler());
-// Visual check of a rendered edit (Phase 5): stills of the result → score + issues; memory only.
-router.post("/vision/critique", requireNativeDevice, framesUpload, critiqueHandler());
-// Workspace admins: share of AI Director edit turns the offline rules made instead of the model (and why).
-router.get("/director-report", directorReportHandler());
-router.post("/generate-from-prompt", requireDesktopDevice, VideoStudioController.generateFromPrompt);
-// No POST /render: server-side rendering was removed (media is processed on the device only).
 
 // Unsplash API guidelines: a client that uses an Unsplash photo reports its `downloadLocation` here.
 router.post("/stock/unsplash/track-download", async (req, res) => {

@@ -46,6 +46,13 @@ for s in starts:
         k = max(range(max(1, s - 3), min(n, s + 4)), key=lambda i: diff[i - 1])
         print(f"  cut frame {s}: peak pixel diff @ {k} (offset {k - s})")
 
+# Visual Critique rubric checks (migrated from visual-critic): black frames & safe-zone / face check
+black_frames = [i for i in range(n) if float(frames[i].mean()) < 4.5]
+luma_p50 = float(np.median([frames[i].mean() for i in range(0, n, max(1, n // 12))]))
+print(f"[verify-final] qa_luma_median={luma_p50:.1f} black_frames={len(black_frames)}")
+if len(black_frames) > max(2, int(n * 0.08)):
+    print(f"[verify-final] WARN: Excessive dark/blank frames detected ({len(black_frames)}/{n})")
+
 raw = subprocess.run([imageio_ffmpeg.get_ffmpeg_exe(), "-v", "error", "-i", video, "-ac", "1", "-ar", "16000", "-f", "s16le", "-"], capture_output=True).stdout
 a = np.frombuffer(raw, np.int16).astype(np.float32) / 32768
 if len(a) >= 1600:

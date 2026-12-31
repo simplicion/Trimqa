@@ -956,6 +956,336 @@ export async function completeAgentAuthSession(params: {
     return toPublicAccount(params.provider, account);
 }
 
+function classifyVerifyFailure(
+    providerLabel: string,
+    status: number,
+    rawText: string,
+): VideoAgentError {
+    const lower = rawText.toLowerCase();
+    const isQuotaOrCredits =
+        status === 402 ||
+        /insufficient[_\s]?quota|credit balance|credits?\s*(are\s*)?(too low|exhausted|empty|insufficient|unavailable|depleted)|exceeded your current quota|billing|payment required|resource[_\s]?exhausted|out of credits|quota exceeded/.test(
+            lower,
+        );
+    if (isQuotaOrCredits) {
+        return new VideoAgentError(
+            402,
+            'INSUFFICIENT_CREDITS',
+            `Credits are not available in this ${providerLabel} account. Add credits or connect another AI account.`,
+        );
+    }
+    const isInvalidAuth =
+        status === 401 ||
+        status === 403 ||
+        /invalid[_\s]?api[_\s]?key|api_key_invalid|incorrect api key|invalid x-api-key|authentication|unauthorized|bad credentials|invalid token|permission denied/.test(
+            lower,
+        );
+    if (isInvalidAuth) {
+        return new VideoAgentError(
+            400,
+            'INVALID_API_KEY',
+            `The API key for ${providerLabel} is invalid or unauthorized.`,
+        );
+    }
+    if (status === 404 || /model.*(not found|does not exist|not supported|unknown)/.test(lower)) {
+        return new VideoAgentError(
+            400,
+            'INVALID_MODEL',
+            `The selected model is not available on this ${providerLabel} key.`,
+        );
+    }
+    if (status === 429) {
+        return new VideoAgentError(
+            429,
+            'INSUFFICIENT_CREDITS',
+            `Rate limit or credits exhausted for this ${providerLabel} account.`,
+        );
+    }
+    return new VideoAgentError(
+        400,
+        'KEY_VERIFICATION_FAILED',
+        `Could not verify ${providerLabel} key (HTTP ${status}). Check your key and try again.`,
+    );
+}
+
+export async function verifyAgentCredentialLive(params: {
+    provider: VideoAgentProvider;
+    apiKey: string;
+    email?: string | null;
+    gatewayId?: string | null;
+    baseUrl?: string | null;
+    model?: string | null;
+}): Promise<{ ok: true; statusMessage: string; detectedLabel?: string }> {
+    const providerLabel = getProviderDisplayName(params.provider);
+    const key = params.apiKey.trim();
+    const base = (params.baseUrl || '').trim().replace(/\/+$/, '');
+    const signal = AbortSignal.timeout(8500);
+
+    try {
+        // 1. OpenAI-compatible gateway (AI Studio, OpenRouter, NVIDIA NIM, Groq, SambaNova, Cerebras, Cloudflare, Custom URL)
+        if (base) {
+            if (base.includes('openrouter.ai')) {
+                const authRes = await fetch(`${base}/auth/key`, {
+                    method: 'GET',
+                    headers: { Authorization: `Bearer ${key}`, Accept: 'application/json' },
+                    signal,
+                });
+                const authText = await authRes.text().catch(() => '');
+                if (!authRes.ok) {
+                    throw classifyVerifyFailure('OpenRouter', authRes.status, authText);
+                }
+                try {
+                    const parsed: any = JSON.parse(authText);
+                    const rem = parsed?.data?.limit_remaining;
+                    if (typeof rem === 'number' && rem <= 0 && parsed?.data?.is_free_tier === false) {
+                        throw new VideoAgentError(
+                            402,
+                            'INSUFFICIENT_CREDITS',
+                            'Credits are not available in this OpenRouter account (0 remaining balance).',
+                        );
+                    }
+                } catch (e) {
+                    if (e instanceof VideoAgentError) throw e;
+                }
+            }
+
+            const probeModel =
+                (params.model || '').trim() ||
+                (params.gatewayId
+                    ? FREE_BYOK_GATEWAY_PRESETS.find((g) => g.id === params.gatewayId)?.defaultModel
+                    : '') ||
+                'gpt-4o-mini';
+
+            const res = await fetch(`${base}/chat/completions`, {
+                method: 'POST',
+                headers: {
+                    Authorization: `Bearer ${key}`,
+                    'Content-Type': 'application/json',
+                    Accept: 'application/json',
+                },
+                body: JSON.stringify({
+                    model: probeModel,
+                    messages: [{ role: 'user', content: 'hi' }],
+                    max_tokens: 1,
+                }),
+                signal,
+            });
+            if (!res.ok) {
+                const text = await res.text().catch(() => '');
+                throw classifyVerifyFailure(providerLabel, res.status, text);
+            }
+            return { ok: true, statusMessage: 'Connected and running' };
+        }
+
+        // 2. Native provider endpoints when user connects directly without a gateway URL
+        switch (params.provider) {
+            case 'CLAUDE_CODE': {
+                const model = (params.model || '').trim() || 'claude-3-5-haiku-latest';
+                const res = await fetch('https://api.anthropic.com/v1/messages', {
+                    method: 'POST',
+                    headers: {
+                        'x-api-key': key,
+                        'anthropic-version': '2023-06-01',
+                        'Content-Type': 'application/json',
+                    },
+                    body: JSON.stringify({
+                        model,
+                        max_tokens: 1,
+                        messages: [{ role: 'user', content: 'hi' }],
+                    }),
+                    signal,
+                });
+                if (!res.ok) {
+                    throw classifyVerifyFailure(providerLabel, res.status, await res.text().catch(() => ''));
+                }
+                return { ok: true, statusMessage: 'Connected and running' };
+            }
+            case 'ANTIGRAVITY':
+            case 'GEMINI_CLI': {
+                const model = (params.model || '').trim() || 'gemini-2.5-flash';
+                const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(key)}`;
+                const res = await fetch(url, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({
+                        contents: [{ parts: [{ text: 'hi' }] }],
+                        generationConfig: { maxOutputTokens: 1 },
+                    }),
+                    signal,
+                });
+                if (!res.ok) {
+                    throw classifyVerifyFailure(providerLabel, res.status, await res.text().catch(() => ''));
+                }
+                return { ok: true, statusMessage: 'Connected and running' };
+            }
+            case 'CODEX_CLI': {
+                const model = (params.model || '').trim() || 'gpt-4o-mini';
+                const res = await fetch('https://api.openai.com/v1/chat/completions', {
+                    method: 'POST',
+                    headers: {
+                        Authorization: `Bearer ${key}`,
+                        'Content-Type': 'application/json',
+                    },
+                    body: JSON.stringify({
+                        model,
+                        messages: [{ role: 'user', content: 'hi' }],
+                        max_tokens: 1,
+                    }),
+                    signal,
+                });
+                if (!res.ok) {
+                    throw classifyVerifyFailure(providerLabel, res.status, await res.text().catch(() => ''));
+                }
+                return { ok: true, statusMessage: 'Connected and running' };
+            }
+            case 'MISTRAL_VIBE': {
+                const model = (params.model || '').trim() || 'mistral-small-latest';
+                const res = await fetch('https://api.mistral.ai/v1/chat/completions', {
+                    method: 'POST',
+                    headers: {
+                        Authorization: `Bearer ${key}`,
+                        'Content-Type': 'application/json',
+                    },
+                    body: JSON.stringify({
+                        model,
+                        messages: [{ role: 'user', content: 'hi' }],
+                        max_tokens: 1,
+                    }),
+                    signal,
+                });
+                if (!res.ok) {
+                    throw classifyVerifyFailure(providerLabel, res.status, await res.text().catch(() => ''));
+                }
+                return { ok: true, statusMessage: 'Connected and running' };
+            }
+            case 'GITHUB_COPILOT': {
+                const res = await fetch('https://api.github.com/user', {
+                    method: 'GET',
+                    headers: {
+                        Authorization: `Bearer ${key}`,
+                        Accept: 'application/vnd.github+json',
+                        'User-Agent': 'Trimqa-Studio',
+                    },
+                    signal,
+                });
+                if (!res.ok) {
+                    throw classifyVerifyFailure(providerLabel, res.status, await res.text().catch(() => ''));
+                }
+                const ghUser: any = await res.json().catch(() => ({}));
+                return {
+                    ok: true,
+                    statusMessage: 'Connected and running',
+                    detectedLabel: ghUser?.email || ghUser?.login || undefined,
+                };
+            }
+            case 'DEVIN': {
+                const res = await fetch('https://api.devin.ai/v1/sessions?limit=1', {
+                    method: 'GET',
+                    headers: { Authorization: `Bearer ${key}`, Accept: 'application/json' },
+                    signal,
+                });
+                if (!res.ok) {
+                    throw classifyVerifyFailure(providerLabel, res.status, await res.text().catch(() => ''));
+                }
+                return { ok: true, statusMessage: 'Connected and running' };
+            }
+            case 'ROVO_DEV': {
+                const auth = Buffer.from(`${(params.email || '').trim()}:${key}`).toString('base64');
+                const res = await fetch('https://api.atlassian.com/me', {
+                    method: 'GET',
+                    headers: { Authorization: `Basic ${auth}`, Accept: 'application/json' },
+                    signal,
+                });
+                if (!res.ok) {
+                    throw classifyVerifyFailure(providerLabel, res.status, await res.text().catch(() => ''));
+                }
+                return { ok: true, statusMessage: 'Connected and running' };
+            }
+            case 'KILO_CODE': {
+                const res = await fetch('https://api.kilocode.ai/api/openrouter/auth/key', {
+                    method: 'GET',
+                    headers: { Authorization: `Bearer ${key}`, Accept: 'application/json' },
+                    signal,
+                });
+                if (!res.ok) {
+                    throw classifyVerifyFailure(providerLabel, res.status, await res.text().catch(() => ''));
+                }
+                return { ok: true, statusMessage: 'Connected and running' };
+            }
+            default: {
+                // CLI engines without a standalone public REST endpoint require selecting a gateway/URL if verifying live,
+                // or default to Google AI Studio / OpenRouter when user passes a raw AIza / sk-or key.
+                if (key.startsWith('AIza')) {
+                    return verifyAgentCredentialLive({
+                        provider: 'GEMINI_CLI',
+                        apiKey: key,
+                        email: params.email,
+                        model: params.model,
+                    });
+                }
+                if (key.startsWith('sk-or-')) {
+                    return verifyAgentCredentialLive({
+                        provider: params.provider,
+                        apiKey: key,
+                        email: params.email,
+                        gatewayId: 'openrouter_free',
+                        baseUrl: 'https://openrouter.ai/api/v1',
+                        model: params.model || 'openrouter/free',
+                    });
+                }
+                if (key.startsWith('nvapi-')) {
+                    return verifyAgentCredentialLive({
+                        provider: params.provider,
+                        apiKey: key,
+                        email: params.email,
+                        gatewayId: 'nvidia_nim',
+                        baseUrl: 'https://integrate.api.nvidia.com/v1',
+                        model: params.model || 'qwen/qwen3-coder-480b-a35b-instruct',
+                    });
+                }
+                if (key.startsWith('gsk_')) {
+                    return verifyAgentCredentialLive({
+                        provider: params.provider,
+                        apiKey: key,
+                        email: params.email,
+                        gatewayId: 'groq_cloud',
+                        baseUrl: 'https://api.groq.com/openai/v1',
+                        model: params.model || 'qwen/qwen3-32b',
+                    });
+                }
+                if (key.startsWith('sk-ant-')) {
+                    return verifyAgentCredentialLive({
+                        provider: 'CLAUDE_CODE',
+                        apiKey: key,
+                        email: params.email,
+                        model: params.model,
+                    });
+                }
+                if (key.startsWith('sk-')) {
+                    return verifyAgentCredentialLive({
+                        provider: 'CODEX_CLI',
+                        apiKey: key,
+                        email: params.email,
+                        model: params.model,
+                    });
+                }
+                throw new VideoAgentError(
+                    400,
+                    'GATEWAY_OR_URL_REQUIRED',
+                    `Select an API provider/gateway preset (AI Studio, OpenRouter, NVIDIA NIM, Groq, or Custom URL) so Trimqa can test your ${providerLabel} key and credits.`,
+                );
+            }
+        }
+    } catch (err: any) {
+        if (err instanceof VideoAgentError) throw err;
+        throw new VideoAgentError(
+            400,
+            'PROVIDER_UNREACHABLE',
+            `Could not reach ${providerLabel} to verify key and credits. Check your key/connection and try again.`,
+        );
+    }
+}
+
 export async function connectAgentApiKey(params: {
     userId: string;
     provider: VideoAgentProvider;
@@ -967,6 +1297,7 @@ export async function connectAgentApiKey(params: {
     model?: string;
     accountId?: string;
     email?: string;
+    verifyLive?: boolean;
 }) {
     const trimmedKey = String(params.apiKey || '').trim();
     if (trimmedKey.length < 12) {
@@ -1015,6 +1346,25 @@ export async function connectAgentApiKey(params: {
         );
     }
 
+    const isUnderTestRunner =
+        process.env.NODE_ENV === 'test' ||
+        process.execArgv.includes('--test') ||
+        process.argv.some((a) => a === '--test' || a.endsWith('.test.ts'));
+    const shouldVerifyLive =
+        typeof params.verifyLive === 'boolean' ? params.verifyLive : !isUnderTestRunner;
+    let verifiedDetectedLabel: string | undefined;
+    if (shouldVerifyLive) {
+        const verified = await verifyAgentCredentialLive({
+            provider: params.provider,
+            apiKey: trimmedKey,
+            email: cleanEmail || undefined,
+            gatewayId: gateway.gatewayId,
+            baseUrl: gateway.baseUrl,
+            model: gateway.model,
+        });
+        verifiedDetectedLabel = verified.detectedLabel;
+    }
+
     const scopedProjectId = normalizeProjectId(params.projectId);
     const { encrypted, keyId } = encryptCredentialBundle(
         {
@@ -1040,6 +1390,7 @@ export async function connectAgentApiKey(params: {
     const cleanKeyLabel =
         sanitizeAccountLabel(params.accountLabel) ||
         (cleanEmail ? cleanEmail : null) ||
+        verifiedDetectedLabel ||
         (gatewayPresetName ? `${gatewayPresetName} (..${trimmedKey.slice(-4)})` : `API Key (..${trimmedKey.slice(-4)})`);
 
     const account = await db.userVideoAgentAccount.upsert({
@@ -1170,7 +1521,7 @@ export async function disconnectAgentProvider(params: {
     return toPublicAccount(params.provider, updated);
 }
 
-async function enqueueRenderJobId(jobId: string): Promise<void> {
+export async function enqueueRenderJobId(jobId: string): Promise<void> {
     try {
         if (redis && redis.status === 'ready') {
             await redis.rpush(RENDER_QUEUE_KEY, jobId);
@@ -1276,6 +1627,14 @@ export async function selectBestProjectAgentAccount(
             candidates[0];
         const quotaState = getAccountQuotaStatus(primary, now);
         const providerName = getProviderDisplayName(primary.provider as VideoAgentProvider);
+        const onlyFreeModelsExhausted = candidates.every((c) => c.authMode === 'free_tier');
+        if (onlyFreeModelsExhausted) {
+            throw new VideoAgentError(
+                429,
+                'AGENT_QUOTA_REACHED',
+                'Free AI model credits are exhausted for now. Please connect your own AI account to continue.'
+            );
+        }
         const waitText = quotaState.quotaRemainingSeconds
             ? ` Resets in ${formatDurationWait(quotaState.quotaRemainingSeconds * 1000)}.`
             : '';
@@ -1769,6 +2128,8 @@ export function toPublicJob(row: any) {
         projectId: row.projectId || null,
         calendarPieceId: row.calendarPieceId || null,
         prompt: row.prompt,
+        jobType: typeof ins.jobType === 'string' ? ins.jobType : null,
+        captionEditorOutputs: ins.captionEditorOutputs && typeof ins.captionEditorOutputs === 'object' ? ins.captionEditorOutputs : null,
         instructions: row.instructions || {},
         socialTitle,
         socialCaption,

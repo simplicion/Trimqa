@@ -1,10 +1,9 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:url_launcher/url_launcher.dart';
 
+import '../../core/billing/plan_access_guard.dart';
 import '../../core/config/app_config.dart';
 import '../../core/payment/pay_bottom_sheet.dart';
 import '../../core/providers.dart';
@@ -15,16 +14,16 @@ import '../auth/auth_provider.dart';
 import '../auth/auth_repository.dart';
 import '../projects/project_provider.dart';
 
-/// Shown when the creator needs to recharge custom days or unlock the monthly plan.
-/// Opens the 180 Pay checkout directly in-app via PayBottomSheet and verifies
-/// settlement with the backend so access unlocks immediately on payment & app launch.
+/// Shown when the creator manages their subscription, views plan limits, or upgrades plans.
+/// Displays Trimqa's 3 monthly tiers horizontally (Starter ₹500, Creator ₹1,000, Pro ₹1,500)
+/// and opens 180 Pay directly in-app via [startPlanCheckout].
 class FeatureLockView extends ConsumerStatefulWidget {
   const FeatureLockView({super.key});
 
   static (String, String) copyFor(LockReason? reason) => switch (reason) {
         LockReason.subscriptionExpired => (
             '3-Day Free Trial Expired',
-            'Slide to choose custom days or drag to 28-30 days for the ₹1,499/month plan.'
+            'Pick a monthly plan below to continue creating, editing, and scheduling with Trimqa.'
           ),
         LockReason.accountSuspended => (
             'Account Suspended',
@@ -35,8 +34,8 @@ class FeatureLockView extends ConsumerStatefulWidget {
             'Trimqa has been disabled by the platform administrator. Please check back later.'
           ),
         _ => (
-            'Unlock Trimqa',
-            'Choose custom days or slide all the way to 30 days for ₹1,499/month.'
+            'Choose Your Trimqa Plan',
+            'Compare Starter (₹500), Creator (₹1,000), and Pro (₹1,500) side by side.'
           ),
       };
 
@@ -45,8 +44,7 @@ class FeatureLockView extends ConsumerStatefulWidget {
 }
 
 class _FeatureLockViewState extends ConsumerState<FeatureLockView> with WidgetsBindingObserver {
-  int _selectedDays = 7;
-  bool _isLoadingCheckout = false;
+  String? _activeCheckoutPlanId;
   bool _isLoadingExtraCheckout = false;
   bool _isCancelling = false;
   String? _pendingCheckoutSessionId;
@@ -129,8 +127,6 @@ class _FeatureLockViewState extends ConsumerState<FeatureLockView> with WidgetsB
       ref.read(sessionProvider.notifier).refreshEntitlement();
     }
   }
-
-  bool get _isMonthlyTier => _selectedDays >= 28;
 
   String _formatDate(DateTime dt) {
     const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
@@ -272,103 +268,17 @@ class _FeatureLockViewState extends ConsumerState<FeatureLockView> with WidgetsB
     }
   }
 
-  int _calculateRechargeAmount(int days) {
-    if (days >= 28) return 1499;
-    return ((days * 1499) / 28).round().clamp(54, 1499);
-  }
-
-  Future<void> _handleCheckout() async {
-    final isMonthly = _isMonthlyTier;
-    final type = isMonthly ? 'monthly' : 'recharge';
-    final days = isMonthly ? 30 : _selectedDays;
-
+  Future<void> _handlePlanCheckout(String planId) async {
+    if (_activeCheckoutPlanId != null) return;
     setState(() {
-      _isLoadingCheckout = true;
+      _activeCheckoutPlanId = planId;
     });
-
-    CreatorCheckoutResult? checkout;
     try {
-      final api = ref.read(socialApiProvider);
-      checkout = await api.createBillingCheckout(
-        type: type,
-        days: days,
-        returnUrl: AppConfig.oauthRedirectUri,
-      );
-      _pendingCheckoutSessionId = checkout.sessionId;
-
-      final uri = Uri.parse(checkout.checkoutUrl);
-
-      if (!mounted) return;
-
-      // Open in-app 180 Pay bottom sheet directly (Web in-DOM or Mobile in-app WebView)
-      final paid = await PayBottomSheet.show(
-        context,
-        checkoutUrl: uri,
-        returnUrl: AppConfig.oauthRedirectUri,
-      );
-
-      // Verify 180 Pay session settlement server-side (even if user dismissed WebView
-      // slightly early right after paying, polling confirms real settlement cleanly).
-      final sid = checkout.sessionId;
-      var verifiedPaid = paid;
-      if (sid != null && sid.isNotEmpty) {
-        const pollDelaysMs = [0, 1000, 1500, 2000, 3000, 4000, 5000];
-        for (var attempt = 0; attempt < pollDelaysMs.length; attempt++) {
-          if (pollDelaysMs[attempt] > 0) {
-            await Future<void>.delayed(Duration(milliseconds: pollDelaysMs[attempt]));
-          }
-          try {
-            final res = await api.verifyBillingSession(sid);
-            if (res['settled'] == true) {
-              verifiedPaid = true;
-              _pendingCheckoutSessionId = null;
-              break;
-            }
-            final st = (res['status']?.toString() ?? '').toLowerCase();
-            if (st == 'failed' || st == 'expired' || st == 'cancelled' || st == 'canceled') {
-              verifiedPaid = false;
-              _pendingCheckoutSessionId = null;
-              break;
-            }
-          } catch (_) {}
-        }
-      }
-
-      if (verifiedPaid) {
-        if (mounted) {
-          showSuccess(context, 'Payment confirmed. Creator access unlocked.');
-        }
-      } else if (paid && sid != null && sid.isNotEmpty) {
-        if (mounted) {
-          showInfo(context, 'Payment submitted. Verification is still syncing — pull down in a moment if needed.', color: AppTheme.primary);
-        }
-      }
-      await ref.read(sessionProvider.notifier).refreshEntitlement();
-    } catch (e) {
-      // Only fall back to external browser if creating checkout succeeded or wasn't opened in-app yet
-      try {
-        final fallbackCheckout = checkout ??
-            await ref.read(socialApiProvider).createBillingCheckout(
-              type: type,
-              days: days,
-              returnUrl: AppConfig.oauthRedirectUri,
-            );
-        final uri = Uri.parse(fallbackCheckout.checkoutUrl);
-        if (await canLaunchUrl(uri)) {
-          await launchUrl(uri, mode: LaunchMode.externalApplication);
-          if (mounted) {
-            showInfo(context, 'Payment page opened. Return to the app to verify automatically.', color: AppTheme.primary);
-          }
-        }
-      } catch (fallbackErr) {
-        if (mounted) {
-          showError(context, 'Could not start checkout: $e');
-        }
-      }
+      await startPlanCheckout(context, ref, planId: planId);
     } finally {
       if (mounted) {
         setState(() {
-          _isLoadingCheckout = false;
+          _activeCheckoutPlanId = null;
         });
       }
     }
@@ -511,7 +421,6 @@ class _FeatureLockViewState extends ConsumerState<FeatureLockView> with WidgetsB
       headerBadgeColor = AppTheme.error;
     }
 
-    final rechargeCost = _calculateRechargeAmount(_selectedDays);
     final canPop = !isLocked && Navigator.of(context).canPop();
 
     return PopScope(
@@ -661,11 +570,14 @@ class _FeatureLockViewState extends ConsumerState<FeatureLockView> with WidgetsB
 
                 const SizedBox(height: 18),
 
-                // Active plan summary + Cancel (no refund) OR 1–30 day slider across the full page
-                if (hasActivePlan && billing != null)
-                  _buildActivePlanFullPage(billing)
-                else
-                  _buildUnifiedPlanFullPage(rechargeCost),
+                // Active plan summary + horizontal 3-plan selector
+                if (hasActivePlan && billing != null) ...[
+                  _buildActivePlanFullPage(billing),
+                  const SizedBox(height: 22),
+                ],
+                _buildHorizontalPlansSection(
+                  currentPlanId: hasActivePlan ? billing?.effectivePlanId : null,
+                ),
                 if (billing != null &&
                     billing.pausedExtraProjectsCount > 0 &&
                     billing.projectsBilling.any((p) => p.isPaused && p.isExtra)) ...[
@@ -832,13 +744,20 @@ class _FeatureLockViewState extends ConsumerState<FeatureLockView> with WidgetsB
     );
   }
 
-  Widget _buildActivePlanFullPage(dynamic billing) {
-    final isMonthly = billing.hasActiveSubscription == true;
-    final isCancelled = billing.cancelAtPeriodEnd == true;
+  Widget _buildActivePlanFullPage(CreatorBillingStatus billing) {
+    final isCancelled = billing.cancelAtPeriodEnd;
     final accentColor = isCancelled ? AppTheme.warning : AppTheme.success;
-    final planLabel = isMonthly ? 'Monthly Plan (₹1,499/mo)' : 'Daily Pass';
-    final DateTime? expiresAt = billing.subscriptionEndDate as DateTime?;
-    final int daysLeft = billing.passDaysRemaining as int;
+    final effectiveId = billing.effectivePlanId;
+    final activeSpec = kTrimqaPlans.where((p) => p.id == effectiveId).firstOrNull;
+    final planLabel = activeSpec != null
+        ? 'Monthly Plan · ${activeSpec.name} (₹${formatInrPrice(activeSpec.priceInr)}/mo)'
+        : (billing.hasActiveSubscription ? 'Monthly Plan' : 'Daily Pass');
+    final priceTag = activeSpec != null
+        ? '₹${formatInrPrice(activeSpec.priceInr)} / mo'
+        : '${billing.passDaysRemaining} day${billing.passDaysRemaining == 1 ? '' : 's'} left';
+    final DateTime? expiresAt = billing.subscriptionEndDate;
+    final includedProjects = billing.effectiveIncludedProjects;
+    final ent = billing.entitlements;
 
     return Column(
       key: const ValueKey('active_plan_card'),
@@ -862,7 +781,7 @@ class _FeatureLockViewState extends ConsumerState<FeatureLockView> with WidgetsB
             ),
             const Spacer(),
             Text(
-              isMonthly ? '₹1,499 / mo' : '$daysLeft day${daysLeft == 1 ? '' : 's'} left',
+              priceTag,
               style: TextStyle(color: accentColor, fontWeight: FontWeight.w800, fontSize: 15),
             ),
           ],
@@ -879,7 +798,28 @@ class _FeatureLockViewState extends ConsumerState<FeatureLockView> with WidgetsB
               : 'Your creator access is active.',
           style: TextStyle(fontSize: 14, color: AppTheme.textSecondary, height: 1.4),
         ),
-        const SizedBox(height: 16),
+        if (ent != null) ...[
+          const SizedBox(height: 12),
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: [
+              _PlanStatPill(
+                label: '${ent.videosRemaining}/${ent.maxVideosPerMonth} AI videos left',
+                color: AppTheme.primary,
+              ),
+              _PlanStatPill(
+                label: '$includedProjects project${includedProjects == 1 ? '' : 's'} included',
+                color: AppTheme.accent,
+              ),
+              _PlanStatPill(
+                label: 'Max ${ent.maxVideoDurationSec ~/ 60}m${ent.maxVideoDurationSec % 60 > 0 ? ' ${ent.maxVideoDurationSec % 60}s' : ''} · ${ent.maxRevisionsPerVideo} rev',
+                color: AppTheme.textSecondary,
+              ),
+            ],
+          ),
+        ],
+        const SizedBox(height: 14),
         Row(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
@@ -889,14 +829,14 @@ class _FeatureLockViewState extends ConsumerState<FeatureLockView> with WidgetsB
               child: Text(
                 isCancelled
                     ? 'Your plan is cancelled and will not renew. No refund is issued.'
-                    : 'Includes $kMaxProjectsPerUser active projects. If you cancel this plan, you will NOT receive any refund.',
+                    : 'Includes $includedProjects active project${includedProjects == 1 ? '' : 's'}. If you cancel this plan, you will NOT receive any refund.',
                 style: TextStyle(fontSize: 12.5, color: AppTheme.textSecondary, height: 1.4),
               ),
             ),
           ],
         ),
         if (!isCancelled) ...[
-          const SizedBox(height: 24),
+          const SizedBox(height: 20),
           OutlinedButton.icon(
             key: const Key('billing.cancel.openSheetButton'),
             onPressed: _isCancelling ? null : () => _showCancelConfirmation(planLabel, expiresAt),
@@ -916,13 +856,9 @@ class _FeatureLockViewState extends ConsumerState<FeatureLockView> with WidgetsB
     );
   }
 
-  Widget _buildUnifiedPlanFullPage(int rechargeCost) {
-    final isMonthly = _isMonthlyTier;
-    final activeColor = isMonthly ? AppTheme.primary : AppTheme.accent;
-    final priceLabel = isMonthly ? '₹1,499 / mo' : '₹$rechargeCost';
-    final slideLabel = isMonthly
-        ? 'Slide for Monthly — ₹1,499/mo'
-        : 'Slide to Pay — ₹$rechargeCost';
+  Widget _buildHorizontalPlansSection({String? currentPlanId}) {
+    const rank = {'trial': 0, 'starter_500': 1, 'creator_1000': 2, 'pro_1500': 3};
+    final currentRank = rank[currentPlanId] ?? 0;
 
     return Column(
       key: const ValueKey('unified_recharge_card'),
@@ -931,171 +867,53 @@ class _FeatureLockViewState extends ConsumerState<FeatureLockView> with WidgetsB
         Divider(color: AppTheme.borderSubtle, height: 1),
         const SizedBox(height: 18),
         Row(
-          mainAxisAlignment: MainAxisAlignment.spaceBetween,
           children: [
-            Flexible(
-              child: Container(
-                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-                decoration: BoxDecoration(
-                  color: activeColor.withValues(alpha: 0.16),
-                  borderRadius: BorderRadius.circular(12),
-                  border: Border.all(color: activeColor.withValues(alpha: 0.45)),
-                ),
-                child: Text(
-                  isMonthly ? 'MONTHLY PLAN' : 'PAY AS YOU GO',
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    color: activeColor,
-                    fontSize: 10,
-                    fontWeight: FontWeight.bold,
-                    letterSpacing: 0.8,
-                  ),
+            Expanded(
+              child: Text(
+                currentPlanId != null ? 'Compare & Upgrade Plans' : 'Monthly Plans (Swipe to Compare)',
+                style: TextStyle(
+                  fontSize: 16,
+                  fontWeight: FontWeight.w800,
+                  color: AppTheme.textPrimary,
                 ),
               ),
             ),
-            const SizedBox(width: 8),
-            Flexible(
-              child: Text(
-                isMonthly ? '30 Days Full Access' : '~ ₹54 / day',
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: TextStyle(
-                  fontSize: 12.5,
-                  fontWeight: FontWeight.w600,
-                  color: activeColor,
-                ),
+            Text(
+              'Extra Project ₹650/mo',
+              style: TextStyle(
+                fontSize: 11.5,
+                fontWeight: FontWeight.w600,
+                color: AppTheme.primary,
               ),
             ),
           ],
         ),
-        const SizedBox(height: 12),
-        Text(
-          isMonthly ? 'Monthly Creator Plan' : 'Recharge & Use Pass',
-          style: TextStyle(
-            fontSize: 21,
-            fontWeight: FontWeight.bold,
-            color: AppTheme.textPrimary,
-          ),
-        ),
         const SizedBox(height: 4),
         Text(
-          isMonthly
-              ? 'Full unlimited studio access unlocked at ₹1,499 per month (includes $kMaxProjectsPerUser active projects).'
-              : 'Choose custom days below, or slide up to 28-30 days for the ₹1,499/month plan.',
-          style: TextStyle(fontSize: 13.5, color: AppTheme.textSecondary, height: 1.4),
+          'Scroll horizontally across Starter (₹500), Creator (₹1,000), and Pro (₹1,500).',
+          style: TextStyle(fontSize: 12, color: AppTheme.textSecondary),
         ),
-        const SizedBox(height: 18),
-
-        // Days Slider (1 to 30 days)
-        SliderTheme(
-          data: SliderTheme.of(context).copyWith(
-            activeTrackColor: activeColor,
-            inactiveTrackColor: AppTheme.border,
-            thumbColor: Colors.white,
-            overlayColor: activeColor.withValues(alpha: 0.22),
-            trackHeight: 7,
-            thumbShape: _GlowingSliderThumbShape(ringColor: activeColor),
-          ),
-          child: Slider(
-            key: const Key('lock.daysSlider'),
-            value: _selectedDays.toDouble(),
-            min: 1,
-            max: 30,
-            divisions: 29,
-            onChanged: (val) {
-              setState(() {
-                _selectedDays = val.round();
-              });
-            },
-          ),
-        ),
-        Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 4),
+        const SizedBox(height: 14),
+        SingleChildScrollView(
+          key: const Key('lock.plansRow'),
+          scrollDirection: Axis.horizontal,
+          clipBehavior: Clip.none,
           child: Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Flexible(
-                child: Text(
-                  '1 Day (₹54)',
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(fontSize: 11.5, color: AppTheme.textMuted),
+              for (int i = 0; i < kTrimqaPlans.length; i++) ...[
+                if (i > 0) const SizedBox(width: 12),
+                _buildPlanCard(
+                  kTrimqaPlans[i],
+                  isCurrentPlan: currentPlanId == kTrimqaPlans[i].id,
+                  isHigherUpgrade: currentPlanId != null && (rank[kTrimqaPlans[i].id] ?? 0) > currentRank,
+                  isLowerTier: currentPlanId != null && (rank[kTrimqaPlans[i].id] ?? 0) < currentRank,
                 ),
-              ),
-              const SizedBox(width: 8),
-              Flexible(
-                child: Text(
-                  '30 Days (₹1,499/mo)',
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  textAlign: TextAlign.right,
-                  style: TextStyle(fontSize: 11.5, color: AppTheme.textMuted),
-                ),
-              ),
+              ],
             ],
           ),
         ),
-        const SizedBox(height: 18),
-
-        // Summary strip across full page
-        Container(
-          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
-          decoration: BoxDecoration(
-            color: AppTheme.surfaceElevated,
-            borderRadius: BorderRadius.circular(14),
-            border: Border.all(color: activeColor.withValues(alpha: 0.28)),
-          ),
-          child: Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-            children: [
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      isMonthly ? 'Monthly Plan' : 'Custom Access',
-                      style: TextStyle(fontSize: 12, color: AppTheme.textMuted),
-                    ),
-                    const SizedBox(height: 2),
-                    Text(
-                      isMonthly
-                          ? '30 Days Full Access'
-                          : '$_selectedDays Day${_selectedDays > 1 ? 's' : ''} Access',
-                      style: TextStyle(
-                        fontSize: 15,
-                        fontWeight: FontWeight.w700,
-                        color: AppTheme.textPrimary,
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-              const SizedBox(width: 8),
-              Text(
-                priceLabel,
-                style: TextStyle(
-                  fontSize: 21,
-                  fontWeight: FontWeight.w900,
-                  color: activeColor,
-                ),
-              ),
-            ],
-          ),
-        ),
-
-        const SizedBox(height: 20),
-
-        _SlideToPayButton(
-          label: slideLabel,
-          hint: isMonthly
-              ? 'Slide handle right or tap to subscribe at ₹1,499/month'
-              : 'Slide handle right or tap to activate $_selectedDays-day pass',
-          accentColor: activeColor,
-          isLoading: _isLoadingCheckout,
-          onSlideComplete: _handleCheckout,
-        ),
-        const SizedBox(height: 12),
+        const SizedBox(height: 14),
         Center(
           child: Row(
             mainAxisSize: MainAxisSize.min,
@@ -1115,375 +933,222 @@ class _FeatureLockViewState extends ConsumerState<FeatureLockView> with WidgetsB
       ],
     );
   }
-}
 
-class _GlowingSliderThumbShape extends SliderComponentShape {
-  const _GlowingSliderThumbShape({required this.ringColor});
-
-  final Color ringColor;
-
-  @override
-  Size getPreferredSize(bool isEnabled, bool isDiscrete) => const Size(24, 24);
-
-  @override
-  void paint(
-    PaintingContext context,
-    Offset center, {
-    required Animation<double> activationAnimation,
-    required Animation<double> enableAnimation,
-    required bool isDiscrete,
-    required TextPainter labelPainter,
-    required RenderBox parentBox,
-    required SliderThemeData sliderTheme,
-    required TextDirection textDirection,
-    required double value,
-    required double textScaleFactor,
-    required Size sizeWithOverflow,
+  Widget _buildPlanCard(
+    TrimqaPlanSpec plan, {
+    required bool isCurrentPlan,
+    required bool isHigherUpgrade,
+    required bool isLowerTier,
   }) {
-    final canvas = context.canvas;
-    canvas.drawCircle(
-      center,
-      13,
-      Paint()..color = ringColor.withValues(alpha: 0.22),
-    );
-    canvas.drawCircle(
-      center,
-      9.5,
-      Paint()..color = ringColor,
-    );
-    canvas.drawCircle(
-      center,
-      5.5,
-      Paint()..color = Colors.white,
-    );
-  }
-}
+    final isLoadingThis = _activeCheckoutPlanId == plan.id;
+    final buttonDisabled = _activeCheckoutPlanId != null || isCurrentPlan;
+    final priceStr = formatInrPrice(plan.priceInr);
+    final buttonText = isLoadingThis
+        ? 'Opening Checkout...'
+        : isCurrentPlan
+            ? 'Current Plan'
+            : isHigherUpgrade
+                ? 'Upgrade · ₹$priceStr/mo'
+                : isLowerTier
+                    ? 'Switch · ₹$priceStr/mo'
+                    : 'Choose ${plan.name} · ₹$priceStr';
 
-/// Interactive "Slide to Subscribe / Recharge" slider button.
-/// Supports smooth dragging with mouse or touch, progress fill, glowing handle,
-/// shimmering chevrons, tap fallback, and haptic feedback.
-class _SlideToPayButton extends StatefulWidget {
-  const _SlideToPayButton({
-    required this.label,
-    required this.hint,
-    required this.accentColor,
-    required this.isLoading,
-    required this.onSlideComplete,
-  });
-
-  final String label;
-  final String hint;
-  final Color accentColor;
-  final bool isLoading;
-  final VoidCallback onSlideComplete;
-
-  @override
-  State<_SlideToPayButton> createState() => _SlideToPayButtonState();
-}
-
-class _SlideToPayButtonState extends State<_SlideToPayButton>
-    with TickerProviderStateMixin {
-  late final AnimationController _animController;
-  late final AnimationController _shimmerController;
-  late Animation<double> _slideAnimation;
-  double _dragPosition = 0.0;
-  bool _isCompleted = false;
-
-  @override
-  void initState() {
-    super.initState();
-    _animController = AnimationController(
-      vsync: this,
-      duration: const Duration(milliseconds: 260),
-    )..addListener(() {
-        setState(() {
-          _dragPosition = _slideAnimation.value;
-        });
-      });
-
-    _shimmerController = AnimationController(
-      vsync: this,
-      duration: const Duration(milliseconds: 1600),
-    )..repeat();
-  }
-
-  @override
-  void dispose() {
-    _animController.dispose();
-    _shimmerController.dispose();
-    super.dispose();
-  }
-
-  @override
-  void didUpdateWidget(covariant _SlideToPayButton oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    if (!widget.isLoading && oldWidget.isLoading && _isCompleted) {
-      _resetSlider();
-    }
-  }
-
-  void _resetSlider() {
-    if (mounted) {
-      setState(() {
-        _isCompleted = false;
-        _dragPosition = 0.0;
-      });
-    }
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    const double trackHeight = 52.0;
-    const double knobSize = 44.0;
-    const double knobMargin = 4.0;
-
-    return Column(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        LayoutBuilder(
-          builder: (context, constraints) {
-            final maxDrag = (constraints.maxWidth - knobSize - (knobMargin * 2))
-                .clamp(0.0, double.infinity);
-            final progress =
-                maxDrag > 0 ? (_dragPosition / maxDrag).clamp(0.0, 1.0) : 0.0;
-
-            return GestureDetector(
-              onHorizontalDragUpdate: widget.isLoading || _isCompleted
-                  ? null
-                  : (details) {
-                      if (_animController.isAnimating) _animController.stop();
-                      setState(() {
-                        _dragPosition =
-                            (_dragPosition + details.delta.dx).clamp(0.0, maxDrag);
-                      });
-                    },
-              onHorizontalDragEnd: widget.isLoading || _isCompleted
-                  ? null
-                  : (details) {
-                      final currProgress =
-                          maxDrag > 0 ? (_dragPosition / maxDrag) : 0.0;
-                      if (currProgress >= 0.78) {
-                        setState(() {
-                          _dragPosition = maxDrag;
-                          _isCompleted = true;
-                        });
-                        HapticFeedback.mediumImpact();
-                        widget.onSlideComplete();
-                      } else {
-                        _slideAnimation = Tween<double>(
-                          begin: _dragPosition,
-                          end: 0.0,
-                        ).animate(
-                          CurvedAnimation(
-                            parent: _animController,
-                            curve: Curves.easeOutCubic,
-                          ),
-                        );
-                        _animController.forward(from: 0.0);
-                      }
-                    },
-              onTap: widget.isLoading || _isCompleted
-                  ? null
-                  : () {
-                      _slideAnimation = Tween<double>(
-                        begin: _dragPosition,
-                        end: maxDrag,
-                      ).animate(
-                        CurvedAnimation(
-                          parent: _animController,
-                          curve: Curves.easeInOutCubic,
-                        ),
-                      );
-                      _animController.forward(from: 0.0).then((_) {
-                        if (mounted) {
-                          setState(() {
-                            _isCompleted = true;
-                          });
-                          HapticFeedback.mediumImpact();
-                          widget.onSlideComplete();
-                        }
-                      });
-                    },
-              child: Container(
-                height: trackHeight,
-                width: double.infinity,
-                decoration: BoxDecoration(
-                  color: Color.lerp(
-                    widget.accentColor.withValues(alpha: 0.12),
-                    widget.accentColor.withValues(alpha: 0.28),
-                    progress,
+    return Container(
+      key: Key('lock.planCard.${plan.id}'),
+      width: 288,
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        color: AppTheme.surfaceElevated,
+        borderRadius: BorderRadius.circular(18),
+        border: Border.all(
+          color: isCurrentPlan
+              ? AppTheme.success
+              : plan.accentColor.withValues(alpha: plan.id == 'creator_1000' ? 0.85 : 0.45),
+          width: isCurrentPlan || plan.id == 'creator_1000' ? 1.8 : 1.1,
+        ),
+        boxShadow: [
+          BoxShadow(
+            color: plan.accentColor.withValues(alpha: 0.10),
+            blurRadius: 16,
+            offset: const Offset(0, 4),
+          ),
+        ],
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              Flexible(
+                child: Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                  decoration: BoxDecoration(
+                    color: (isCurrentPlan ? AppTheme.success : plan.accentColor).withValues(alpha: 0.16),
+                    borderRadius: BorderRadius.circular(8),
                   ),
-                  borderRadius: BorderRadius.circular(trackHeight / 2),
-                  border: Border.all(
-                    color: widget.accentColor
-                        .withValues(alpha: 0.4 + (0.4 * progress)),
-                    width: 1.5,
+                  child: Text(
+                    isCurrentPlan ? 'ACTIVE' : plan.badge,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: 9.5,
+                      fontWeight: FontWeight.w800,
+                      letterSpacing: 0.5,
+                      color: isCurrentPlan ? AppTheme.success : plan.accentColor,
+                    ),
                   ),
-                  boxShadow: [
-                    BoxShadow(
-                      color: widget.accentColor
-                          .withValues(alpha: 0.15 + (0.2 * progress)),
-                      blurRadius: 14,
-                      offset: const Offset(0, 3),
-                    ),
-                  ],
-                ),
-                child: Stack(
-                  alignment: Alignment.centerLeft,
-                  children: [
-                    // Filled track behind knob
-                    Positioned(
-                      left: 0,
-                      top: 0,
-                      bottom: 0,
-                      width: (knobMargin + _dragPosition + (knobSize / 2))
-                          .clamp(0.0, constraints.maxWidth),
-                      child: Container(
-                        decoration: BoxDecoration(
-                          borderRadius: BorderRadius.circular(trackHeight / 2),
-                          gradient: LinearGradient(
-                            colors: [
-                              widget.accentColor.withValues(alpha: 0.3),
-                              widget.accentColor.withValues(alpha: 0.65),
-                            ],
-                          ),
-                        ),
-                      ),
-                    ),
-
-                    // Centered Text Label & Shimmer Chevrons
-                    Center(
-                      child: Padding(
-                        padding: const EdgeInsets.only(left: 54, right: 16),
-                        child: AnimatedBuilder(
-                          animation: _shimmerController,
-                          builder: (context, child) {
-                            final shimmerVal = _shimmerController.value;
-                            return Opacity(
-                              opacity:
-                                  (1.0 - (progress * 1.6)).clamp(0.0, 1.0),
-                              child: Row(
-                                mainAxisSize: MainAxisSize.min,
-                                mainAxisAlignment: MainAxisAlignment.center,
-                                children: [
-                                  Flexible(
-                                    child: Text(
-                                      widget.label,
-                                      maxLines: 1,
-                                      overflow: TextOverflow.ellipsis,
-                                      style: const TextStyle(
-                                        fontSize: 13.5,
-                                        fontWeight: FontWeight.w700,
-                                        color: Colors.white,
-                                        letterSpacing: 0.2,
-                                      ),
-                                    ),
-                                  ),
-                                  const SizedBox(width: 6),
-                                  Row(
-                                    mainAxisSize: MainAxisSize.min,
-                                    children: List.generate(3, (i) {
-                                      final chevronOpacity =
-                                          ((shimmerVal + (i * 0.25)) % 1.0);
-                                      return Opacity(
-                                        opacity: (0.35 + (0.65 * chevronOpacity))
-                                            .clamp(0.0, 1.0),
-                                        child: Icon(
-                                          Icons.chevron_right_rounded,
-                                          size: 16,
-                                          color: widget.accentColor,
-                                        ),
-                                      );
-                                    }),
-                                  ),
-                                ],
-                              ),
-                            );
-                          },
-                        ),
-                      ),
-                    ),
-
-                    // Draggable Knob / Handle
-                    Positioned(
-                      left: knobMargin + _dragPosition,
-                      top: knobMargin,
-                      child: Container(
-                        width: knobSize,
-                        height: knobSize,
-                        decoration: BoxDecoration(
-                          shape: BoxShape.circle,
-                          gradient: LinearGradient(
-                            colors: [
-                              Color.lerp(widget.accentColor, Colors.white, 0.28)!,
-                              widget.accentColor,
-                            ],
-                            begin: Alignment.topLeft,
-                            end: Alignment.bottomRight,
-                          ),
-                          border: Border.all(
-                            color: Colors.white.withValues(alpha: 0.45),
-                            width: 1.2,
-                          ),
-                          boxShadow: [
-                            BoxShadow(
-                              color: widget.accentColor.withValues(alpha: 0.55),
-                              blurRadius: 12,
-                              offset: const Offset(0, 2),
-                            ),
-                          ],
-                        ),
-                        child: Center(
-                          child: widget.isLoading
-                              ? const SizedBox(
-                                  width: 20,
-                                  height: 20,
-                                  child: CircularProgressIndicator(
-                                    strokeWidth: 2.2,
-                                    color: Colors.white,
-                                  ),
-                                )
-                              : Icon(
-                                  _isCompleted
-                                      ? Icons.check_rounded
-                                      : Icons.arrow_forward_rounded,
-                                  size: 21,
-                                  color: Colors.white,
-                                ),
-                        ),
-                      ),
-                    ),
-                  ],
                 ),
               ),
-            );
-          },
-        ),
-
-        const SizedBox(height: 8),
-
-        // Hint under slider
-        Row(
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: [
-            Icon(Icons.swipe_right_alt_rounded,
-                size: 13, color: AppTheme.textMuted),
-            const SizedBox(width: 5),
-            Flexible(
-              child: Text(
-                widget.hint,
+              const SizedBox(width: 8),
+              Text(
+                plan.projectsLabel,
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
                 style: TextStyle(
-                  fontSize: 11,
-                  color: AppTheme.textMuted,
-                  fontWeight: FontWeight.w500,
+                  fontSize: 11.5,
+                  fontWeight: FontWeight.w700,
+                  color: AppTheme.textSecondary,
                 ),
               ),
+            ],
+          ),
+          const SizedBox(height: 10),
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.baseline,
+            textBaseline: TextBaseline.alphabetic,
+            children: [
+              Expanded(
+                child: Text(
+                  plan.name,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 20,
+                    fontWeight: FontWeight.w800,
+                    color: AppTheme.textPrimary,
+                  ),
+                ),
+              ),
+              const SizedBox(width: 8),
+              Text(
+                '₹${formatInrPrice(plan.priceInr)}',
+                style: TextStyle(
+                  fontSize: 24,
+                  fontWeight: FontWeight.w900,
+                  color: plan.accentColor,
+                ),
+              ),
+              Text(
+                '/mo',
+                style: TextStyle(
+                  fontSize: 12,
+                  fontWeight: FontWeight.w600,
+                  color: AppTheme.textMuted,
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 10),
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+            decoration: BoxDecoration(
+              color: AppTheme.background.withValues(alpha: 0.65),
+              borderRadius: BorderRadius.circular(10),
+              border: Border.all(color: AppTheme.borderSubtle),
             ),
-          ],
-        ),
-      ],
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  '${plan.videosLabel} · ${plan.durationLabel}',
+                  style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: AppTheme.textPrimary),
+                ),
+                const SizedBox(height: 2),
+                Text(
+                  '${plan.revisionsLabel} · ${plan.platformsLabel}',
+                  style: TextStyle(fontSize: 11.5, color: AppTheme.textSecondary),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 12),
+          for (final h in plan.highlights)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 6),
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Icon(Icons.check_circle_rounded, size: 15, color: plan.accentColor),
+                  const SizedBox(width: 7),
+                  Expanded(
+                    child: Text(
+                      h,
+                      style: TextStyle(fontSize: 11.8, color: AppTheme.textPrimary, height: 1.3),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          for (final l in plan.lockedHighlights)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 6),
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Icon(Icons.lock_outline_rounded, size: 15, color: AppTheme.textMuted),
+                  const SizedBox(width: 7),
+                  Expanded(
+                    child: Text(
+                      l,
+                      style: TextStyle(fontSize: 11.5, color: AppTheme.textMuted, height: 1.3),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          const SizedBox(height: 10),
+          FilledButton(
+            key: Key('lock.planCta.${plan.id}'),
+            onPressed: buttonDisabled ? null : () => _handlePlanCheckout(plan.id),
+            style: FilledButton.styleFrom(
+              backgroundColor: isCurrentPlan ? AppTheme.surface : plan.accentColor,
+              foregroundColor: isCurrentPlan ? AppTheme.textSecondary : Colors.white,
+              minimumSize: const Size.fromHeight(44),
+              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+            ),
+            child: isLoadingThis
+                ? const SizedBox(
+                    width: 18,
+                    height: 18,
+                    child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
+                  )
+                : Text(buttonText, style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 13)),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _PlanStatPill extends StatelessWidget {
+  const _PlanStatPill({required this.label, required this.color});
+
+  final String label;
+  final Color color;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+      decoration: BoxDecoration(
+        color: color.withValues(alpha: 0.12),
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(color: color.withValues(alpha: 0.30)),
+      ),
+      child: Text(
+        label,
+        style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700, color: color),
+      ),
     );
   }
 }

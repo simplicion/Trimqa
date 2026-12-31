@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
+import '../../core/billing/plan_access_guard.dart';
 import '../../core/network/api_exception.dart';
 import '../../core/providers.dart';
 import '../../core/services/active_tasks_service.dart';
@@ -166,6 +167,10 @@ class _AutopilotGeneratorState extends ConsumerState<AutopilotGenerator> with Wi
       _follow(r.jobId);
     } on ApiException catch (e) {
       if (!mounted) return;
+      if (e.isPlanLocked) {
+        await handlePlanLockError(context, ref, e);
+        return;
+      }
       final running = e.kind == ApiErrorKind.conflict ? _runningJobId(e) : null;
       if (running != null) {
         showInfo(context, 'A calendar is already being written for this project. Showing its progress.');
