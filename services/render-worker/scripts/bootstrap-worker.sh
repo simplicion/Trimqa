@@ -111,14 +111,19 @@ else
   fi
   df -h /
 
-  # Build into :staging using pulled ECR cache when available, verify core tools + newly added CLIs, then promote atomically to :latest.
-  CACHE_FLAG=""
+  # Build into :staging using pulled ECR cache when available (BuildKit), falling back cleanly to classic builder if needed.
   if [ "${ECR_PULLED}" = "1" ] && [ -n "${RENDER_SANDBOX_ECR_URI:-}" ]; then
-    CACHE_FLAG="--cache-from ${RENDER_SANDBOX_ECR_URI}"
+    sudo env DOCKER_BUILDKIT=1 docker build --cache-from "${RENDER_SANDBOX_ECR_URI}" -t "${STAGING_IMAGE}" \
+      -f services/render-worker/sandbox/Dockerfile.sandbox \
+      services/render-worker/sandbox || \
+    sudo env DOCKER_BUILDKIT=0 docker build -t "${STAGING_IMAGE}" \
+      -f services/render-worker/sandbox/Dockerfile.sandbox \
+      services/render-worker/sandbox
+  else
+    sudo env DOCKER_BUILDKIT=0 docker build -t "${STAGING_IMAGE}" \
+      -f services/render-worker/sandbox/Dockerfile.sandbox \
+      services/render-worker/sandbox
   fi
-  sudo env DOCKER_BUILDKIT=0 docker build ${CACHE_FLAG} -t "${STAGING_IMAGE}" \
-    -f services/render-worker/sandbox/Dockerfile.sandbox \
-    services/render-worker/sandbox
 
   sudo docker run --rm --entrypoint /bin/sh "${STAGING_IMAGE}" -c \
     "node --version && ffmpeg -version >/dev/null && test -x /usr/local/bin/run-job.sh && test -x /usr/local/bin/tts-generate && test -x /usr/local/bin/render-final && test -x /usr/local/bin/cut-retakes && test -f /opt/video-tools/CAPABILITIES.json"
