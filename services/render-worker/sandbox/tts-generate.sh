@@ -80,9 +80,11 @@ HINGLISH_MARKERS = {
     "rahega", "khatam", "jhanjhat", "suno", "mast", "rahi", "raha", "rahe",
     "hoon", "hun", "aapke", "apke", "uda", "neend", "pehla", "dusra", "teesra",
     "samjhao", "bata", "dekha", "chale", "jayenge", "jayega", "karne", "pure",
+    "chaliye", "samajhte", "waqt", "zyada", "asli", "andaza", "zaroori", "magar",
 }
 
 REGIONAL_RANGES = [
+    ("urdu", r"[\u0600-\u06FF]", "ur-PK-AsadNeural", "ur-PK-UzmaNeural"),
     ("tamil", r"[\u0B80-\u0BFF]", "ta-IN-ValluvarNeural", "ta-IN-PallaviNeural"),
     ("telugu", r"[\u0C00-\u0C7F]", "te-IN-MohanNeural", "te-IN-ShrutiNeural"),
     ("bengali", r"[\u0980-\u09FF]", "bn-IN-BashkarNeural", "bn-IN-TanishaaNeural"),
@@ -109,7 +111,7 @@ def detect_language(sample: str):
 lang_kind, regional_info = detect_language(text)
 
 FEMALE_VOICES = {
-    "amy", "priyamvada", "edge_in_neerja", "edge_in_swara",
+    "amy", "priyamvada", "edge_in_neerja", "edge_in_swara", "edge_ur_uzma",
     "gemini_in_ananya", "gemini_in_meera", "gemini_kore", "gemini_aoede", "gemini_sulafat",
 }
 is_female = req_voice in FEMALE_VOICES
@@ -148,7 +150,7 @@ elif lang_kind in ("hinglish", "regional_indic") and req_voice in HI_PIPER_VOICE
 elif lang_kind == "english" and req_voice in HI_PIPER_VOICES:
     print(f"[tts-generate] Detected pure English script; overriding Hindi-only '{req_voice}' -> English voice", flush=True)
     gemini_speaker = "Aoede" if is_female else "Charon"
-elif req_voice.startswith("edge_"):
+elif req_voice.startswith("edge_") or req_voice == "urdu":
     gemini_speaker = None
 
 if not effective_style:
@@ -157,7 +159,10 @@ if not effective_style:
     elif lang_kind == "devanagari":
         effective_style = "Speak in an energetic, clear conversational Hindi creator tone (~155 WPM) with authentic Indian pronunciation and tight phrasing."
     elif lang_kind == "regional_indic" and regional_info:
-        effective_style = f"Speak clearly with upbeat conversational energy (~150 WPM) in {regional_info[0]} with native Indian accent."
+        if regional_info[0] == "urdu":
+            effective_style = "Speak in clear conversational Urdu (~155 WPM) with authentic native pronunciation and punchy creator energy."
+        else:
+            effective_style = f"Speak clearly with upbeat conversational energy (~150 WPM) in {regional_info[0]} with native Indian accent."
     elif lang_kind == "indian_en" or req_voice.startswith("gemini_in_"):
         effective_style = "Speak in a crisp, upbeat modern Indian English creator tone (~155 WPM) with confident energy and tight phrasing."
     else:
@@ -197,32 +202,37 @@ def try_gemini(speaker: str, style: str, body_text: str) -> bool:
     api_key = os.environ.get("GEMINI_API_KEY", "").strip()
     if api_key:
         try:
-            content_obj = {"type": "text", "text": body_text}
-            if style:
-                content_obj["annotations"] = [{"type": "speech_metadata", "style": style}]
-            payload = {
-                "model": "gemini-3.8-flash-tts",
-                "input": [{"type": "user_input", "content": [content_obj]}],
-                "response_format": {"type": "audio"},
-                "generation_config": {"speech_config": [{"voice": speaker}]},
-                "store": False,
+            styled_prompt = f"{style}:\n{body_text}" if style else body_text
+            gc_payload = {
+                "contents": [{"parts": [{"text": styled_prompt}]}],
+                "generationConfig": {
+                    "responseModalities": ["AUDIO"],
+                    "speechConfig": {"voiceConfig": {"prebuiltVoiceConfig": {"voiceName": speaker}}},
+                },
             }
-            req = urllib.request.Request(
-                "https://generativelanguage.googleapis.com/v1beta/interactions",
-                data=json.dumps(payload).encode("utf-8"),
+            gc_req = urllib.request.Request(
+                "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-preview-tts:generateContent",
+                data=json.dumps(gc_payload).encode("utf-8"),
                 headers={"x-goog-api-key": api_key, "Content-Type": "application/json"},
                 method="POST",
             )
-            with urllib.request.urlopen(req, timeout=60) as r:
-                data = json.loads(r.read().decode("utf-8"))
-                for step in data.get("steps", []):
-                    for c in step.get("content", []):
-                        if c.get("type") == "audio" and c.get("data"):
-                            wav_bytes = base64.b64decode(c["data"])
-                            with open(out_wav, "wb") as f:
-                                f.write(wav_bytes)
-                            print(f"[tts-generate] Gemini TTS BYOK ({speaker}, lang={lang_kind}) -> {out_wav}", flush=True)
-                            return True
+            with urllib.request.urlopen(gc_req, timeout=30) as r:
+                gc_data = json.loads(r.read().decode("utf-8"))
+                parts = (gc_data.get("candidates") or [{}])[0].get("content", {}).get("parts", [])
+                inline = next((p.get("inlineData") for p in parts if p.get("inlineData", {}).get("data")), None)
+                if inline and inline.get("data"):
+                    pcm = base64.b64decode(inline["data"])
+                    if pcm[:4] == b"RIFF":
+                        wav_bytes = pcm
+                    else:
+                        import struct
+                        sr = 24000
+                        hdr = struct.pack("<4sI4s4sIHHIIHH4sI", b"RIFF", 36 + len(pcm), b"WAVE", b"fmt ", 16, 1, 1, sr, sr * 2, 2, 16, b"data", len(pcm))
+                        wav_bytes = hdr + pcm
+                    with open(out_wav, "wb") as f:
+                        f.write(wav_bytes)
+                    print(f"[tts-generate] Gemini 2.5 TTS BYOK ({speaker}, lang={lang_kind}) -> {out_wav} ({len(wav_bytes)} bytes)", flush=True)
+                    return True
         except Exception as exc:
             print(f"[tts-generate] Gemini BYOK error: {exc}", file=sys.stderr)
     return False
@@ -233,6 +243,9 @@ def pick_edge_voice() -> str:
         "edge_in_neerja": "en-IN-NeerjaExpressiveNeural",
         "edge_in_madhur": "hi-IN-MadhurNeural",
         "edge_in_swara": "hi-IN-SwaraNeural",
+        "edge_ur_asad": "ur-PK-AsadNeural",
+        "edge_ur_uzma": "ur-PK-UzmaNeural",
+        "urdu": "ur-PK-UzmaNeural" if is_female else "ur-PK-AsadNeural",
     }
     if req_voice in explicit_edge:
         return explicit_edge[req_voice]

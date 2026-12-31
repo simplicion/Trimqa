@@ -4,6 +4,7 @@ import { Reflector } from 'three/examples/jsm/objects/Reflector.js';
 import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js';
 import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
+import { ShaderPass } from 'three/examples/jsm/postprocessing/ShaderPass.js';
 import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
 
 export function seededRandom(seed: number): () => number {
@@ -18,9 +19,13 @@ export interface StudioStageOptions {
   backgroundHex?: number;
   enableShadows?: boolean;
   enableBloom?: boolean;
+  enableColorGrading?: boolean;
   bloomThreshold?: number;
   bloomStrength?: number;
   bloomRadius?: number;
+  gradeContrast?: number;
+  gradeSaturation?: number;
+  vignetteStrength?: number;
   toneMappingExposure?: number;
   envIntensity?: number;
 }
@@ -100,16 +105,57 @@ export function createStudioStage(
   scene.add(rimLight);
 
   let composer: EffectComposer | null = null;
-  if (opts.enableBloom !== false) {
+  const wantsBloom = opts.enableBloom !== false;
+  const wantsGrade = opts.enableColorGrading === true;
+  if (wantsBloom || wantsGrade) {
     composer = new EffectComposer(renderer);
     composer.addPass(new RenderPass(scene, camera));
-    const bloom = new UnrealBloomPass(
-      new THREE.Vector2(width, height),
-      opts.bloomStrength ?? 0.28,
-      opts.bloomRadius ?? 0.35,
-      opts.bloomThreshold ?? 0.88
-    );
-    composer.addPass(bloom);
+    if (wantsBloom) {
+      const bloom = new UnrealBloomPass(
+        new THREE.Vector2(width, height),
+        opts.bloomStrength ?? 0.28,
+        opts.bloomRadius ?? 0.35,
+        opts.bloomThreshold ?? 0.88
+      );
+      composer.addPass(bloom);
+    }
+    if (wantsGrade) {
+      const gradePass = new ShaderPass({
+        uniforms: {
+          tDiffuse: { value: null },
+          uContrast: { value: opts.gradeContrast ?? 1.07 },
+          uSaturation: { value: opts.gradeSaturation ?? 1.1 },
+          uVignette: { value: opts.vignetteStrength ?? 0.24 },
+        },
+        vertexShader: `
+          varying vec2 vUv;
+          void main() {
+            vUv = uv;
+            gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+          }
+        `,
+        fragmentShader: `
+          uniform sampler2D tDiffuse;
+          uniform float uContrast;
+          uniform float uSaturation;
+          uniform float uVignette;
+          varying vec2 vUv;
+          void main() {
+            vec4 tex = texture2D(tDiffuse, vUv);
+            vec3 col = tex.rgb;
+            float luma = dot(col, vec3(0.2126, 0.7152, 0.0722));
+            col = mix(vec3(luma), col, uSaturation);
+            col = (col - 0.5) * uContrast + 0.5;
+            // Subtle warm highlights & cool shadow balance
+            col += mix(vec3(-0.014, 0.002, 0.022), vec3(0.028, 0.014, -0.012), smoothstep(0.18, 0.82, luma));
+            float dist = distance(vUv, vec2(0.5));
+            col *= 1.0 - smoothstep(0.38, 0.92, dist) * uVignette;
+            gl_FragColor = vec4(clamp(col, 0.0, 1.0), tex.a);
+          }
+        `,
+      });
+      composer.addPass(gradePass);
+    }
     composer.addPass(new OutputPass());
   }
 
@@ -369,6 +415,42 @@ export function fbm2DTileable(u: number, v: number, baseFreq: number, octaves: n
   return norm > 0 ? sum / norm : 0;
 }
 
+function buildNormalTextureFromHeight(
+  height: Float32Array,
+  size: number,
+  strength: number,
+  rx: number,
+  ry: number
+): THREE.DataTexture {
+  const norm = new Uint8Array(new ArrayBuffer(size * size * 4));
+  for (let y = 0; y < size; y++) {
+    const ym = (y - 1 + size) % size;
+    const yp = (y + 1) % size;
+    for (let x = 0; x < size; x++) {
+      const xm = (x - 1 + size) % size;
+      const xp = (x + 1) % size;
+      const dx = (height[y * size + xp] - height[y * size + xm]) * strength;
+      const dy = (height[yp * size + x] - height[ym * size + x]) * strength;
+      const nx = -dx;
+      const ny = -dy;
+      const nz = 1.0;
+      const invLen = 1.0 / Math.hypot(nx, ny, nz);
+      const idx4 = (y * size + x) * 4;
+      norm[idx4] = Math.round((nx * invLen * 0.5 + 0.5) * 255);
+      norm[idx4 + 1] = Math.round((ny * invLen * 0.5 + 0.5) * 255);
+      norm[idx4 + 2] = Math.round((nz * invLen * 0.5 + 0.5) * 255);
+      norm[idx4 + 3] = 255;
+    }
+  }
+  const tex = new THREE.DataTexture(norm, size, size, THREE.RGBAFormat);
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.repeat.set(rx, ry);
+  tex.colorSpace = THREE.NoColorSpace;
+  tex.needsUpdate = true;
+  return tex;
+}
+
 /**
  * Generates seamless tileable PBR maps (albedo map, Sobel tangent-space normalMap,
  * roughnessMap splitting shiny/matte regions, displacementMap, and foliage alphaMap).
@@ -503,25 +585,7 @@ export function createProceduralTexturePack(opts: {
     }
   }
 
-  for (let y = 0; y < size; y++) {
-    const ym = (y - 1 + size) % size;
-    const yp = (y + 1) % size;
-    for (let x = 0; x < size; x++) {
-      const xm = (x - 1 + size) % size;
-      const xp = (x + 1) % size;
-      const dx = (height[y * size + xp] - height[y * size + xm]) * strength;
-      const dy = (height[yp * size + x] - height[ym * size + x]) * strength;
-      const nx = -dx;
-      const ny = -dy;
-      const nz = 1.0;
-      const invLen = 1.0 / Math.hypot(nx, ny, nz);
-      const idx4 = (y * size + x) * 4;
-      norm[idx4] = Math.round((nx * invLen * 0.5 + 0.5) * 255);
-      norm[idx4 + 1] = Math.round((ny * invLen * 0.5 + 0.5) * 255);
-      norm[idx4 + 2] = Math.round((nz * invLen * 0.5 + 0.5) * 255);
-      norm[idx4 + 3] = 255;
-    }
-  }
+  const normalMap = buildNormalTextureFromHeight(height, size, strength, rx, ry);
 
   const wrap = (data: Uint8Array<ArrayBuffer>, isSrgb: boolean) => {
     const tex = new THREE.DataTexture(data, size, size, THREE.RGBAFormat);
@@ -535,7 +599,7 @@ export function createProceduralTexturePack(opts: {
 
   return {
     map: wrap(albedo, true),
-    normalMap: wrap(norm, false),
+    normalMap,
     roughnessMap: wrap(rough, false),
     displacementMap: wrap(disp, false),
     ...(alphaData ? { alphaMap: wrap(alphaData, false) } : {}),
@@ -1004,6 +1068,252 @@ export function createProceduralFireMesh(opts: { radius?: number; height?: numbe
     mesh,
     update: (timeSec: number) => {
       uniforms.uTime.value = timeSec;
+    },
+  };
+}
+
+export type StudioSurfaceKind =
+  | 'asphalt'
+  | 'wood'
+  | 'anodized_metal'
+  | 'brushed_metal'
+  | 'pcb'
+  | 'rubber'
+  | 'stucco'
+  | 'cutting_mat';
+
+/**
+ * Generates procedural FBM noise albedo variations, Sobel tangent normal maps, and calibrated
+ * roughness grading maps for studio hardware, streets, metals, rubber, and electronics.
+ */
+export function createStudioSurfaceTextures(opts: {
+  kind: StudioSurfaceKind;
+  baseHex: number;
+  size?: number;
+  seed?: number;
+  repeat?: [number, number];
+  normalStrength?: number;
+}): { map: THREE.DataTexture; normalMap: THREE.DataTexture; roughnessMap: THREE.DataTexture } {
+  const size = opts.size ?? 128;
+  const seed = opts.seed ?? 307;
+  const [rx, ry] = opts.repeat ?? [2, 2];
+  const base = new THREE.Color(opts.baseHex);
+  const br = base.r * 255;
+  const bg = base.g * 255;
+  const bb = base.b * 255;
+
+  const [minRough, maxRough, defaultStrength] =
+    opts.kind === 'brushed_metal'
+      ? [0.16, 0.34, 1.4]
+      : opts.kind === 'anodized_metal'
+        ? [0.22, 0.42, 1.2]
+        : opts.kind === 'pcb'
+          ? [0.34, 0.54, 1.8]
+          : opts.kind === 'cutting_mat'
+            ? [0.58, 0.78, 1.1]
+            : opts.kind === 'wood'
+              ? [0.56, 0.84, 2.2]
+              : opts.kind === 'rubber'
+                ? [0.78, 0.94, 2.6]
+                : opts.kind === 'stucco'
+                  ? [0.80, 0.95, 2.4]
+                  : [0.82, 0.96, 3.0];
+
+  const height = new Float32Array(size * size);
+  const albedo = new Uint8Array(new ArrayBuffer(size * size * 4));
+  const rough = new Uint8Array(new ArrayBuffer(size * size * 4));
+
+  for (let y = 0; y < size; y++) {
+    const v = y / size;
+    for (let x = 0; x < size; x++) {
+      const u = x / size;
+      const idx = y * size + x;
+      const idx4 = idx * 4;
+      let h = 0.5;
+
+      if (opts.kind === 'brushed_metal' || opts.kind === 'anodized_metal') {
+        const streak = fbm2DTileable(u * 0.5, v * 10, 8, 3, seed);
+        const micro = fbm2DTileable(u, v, 24, 2, seed + 17);
+        h = streak * 0.72 + micro * 0.28;
+      } else if (opts.kind === 'wood') {
+        const warp = fbm2DTileable(u, v, 4, 3, seed) * 2.0;
+        const rings = Math.sin((v * 12 + warp) * Math.PI * 2) * 0.5 + 0.5;
+        h = rings * 0.72 + fbm2DTileable(u, v, 16, 2, seed + 19) * 0.28;
+      } else {
+        const macro = fbm2DTileable(u, v, 6, 3, seed);
+        const grit = fbm2DTileable(u, v, 24, 3, seed + 29);
+        h = macro * 0.5 + grit * 0.5;
+      }
+
+      height[idx] = h;
+      const shade = 0.86 + h * 0.28;
+      albedo[idx4] = Math.min(255, Math.max(0, Math.round(br * shade)));
+      albedo[idx4 + 1] = Math.min(255, Math.max(0, Math.round(bg * shade)));
+      albedo[idx4 + 2] = Math.min(255, Math.max(0, Math.round(bb * shade)));
+      albedo[idx4 + 3] = 255;
+
+      const rVal = minRough + (1 - h) * (maxRough - minRough);
+      const rByte = Math.round(Math.min(1, Math.max(0.05, rVal)) * 255);
+      rough[idx4] = rByte;
+      rough[idx4 + 1] = rByte;
+      rough[idx4 + 2] = rByte;
+      rough[idx4 + 3] = 255;
+    }
+  }
+
+  const wrap = (data: Uint8Array<ArrayBuffer>, isSrgb: boolean) => {
+    const tex = new THREE.DataTexture(data, size, size, THREE.RGBAFormat);
+    tex.wrapS = THREE.RepeatWrapping;
+    tex.wrapT = THREE.RepeatWrapping;
+    tex.repeat.set(rx, ry);
+    tex.colorSpace = isSrgb ? THREE.SRGBColorSpace : THREE.NoColorSpace;
+    tex.needsUpdate = true;
+    return tex;
+  };
+
+  return {
+    map: wrap(albedo, true),
+    normalMap: buildNormalTextureFromHeight(height, size, opts.normalStrength ?? defaultStrength, rx, ry),
+    roughnessMap: wrap(rough, false),
+  };
+}
+
+/**
+ * Synthesizes a procedural atmospheric HDRI sky dome + equirectangular PMREM environment map
+ * so metallic/glossy PBR surfaces reflect crisp sky, sun glow, and ground bounce naturally.
+ */
+export function createProceduralHdriSky(
+  renderer: THREE.WebGLRenderer,
+  scene: THREE.Scene,
+  opts: {
+    zenithHex?: number;
+    horizonHex?: number;
+    groundHex?: number;
+    sunDirection?: [number, number, number];
+    radius?: number;
+    addDome?: boolean;
+  } = {}
+): { dome: THREE.Mesh | null; envTexture: THREE.Texture; skyTexture: THREE.CanvasTexture } {
+  const c = document.createElement('canvas');
+  c.width = 512;
+  c.height = 256;
+  const ctx = c.getContext('2d')!;
+
+  const zenith = new THREE.Color(opts.zenithHex ?? 0x2b6cb0);
+  const horizon = new THREE.Color(opts.horizonHex ?? 0xdbeafe);
+  const ground = new THREE.Color(opts.groundHex ?? 0x64748b);
+
+  const grad = ctx.createLinearGradient(0, 0, 0, 256);
+  grad.addColorStop(0.0, `#${zenith.getHexString()}`);
+  grad.addColorStop(0.46, `#${horizon.getHexString()}`);
+  grad.addColorStop(0.51, '#fef3c7');
+  grad.addColorStop(0.62, `#${ground.getHexString()}`);
+  grad.addColorStop(1.0, '#1e293b');
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, 512, 256);
+
+  // Soft sun disc + atmospheric corona
+  const sun = new THREE.Vector3(...(opts.sunDirection ?? [0.55, 0.52, -0.65])).normalize();
+  const sunU = (Math.atan2(sun.z, sun.x) / (Math.PI * 2) + 0.5) * 512;
+  const sunV = (Math.acos(Math.max(-1, Math.min(1, sun.y))) / Math.PI) * 256;
+  const sunG = ctx.createRadialGradient(sunU, sunV, 3, sunU, sunV, 88);
+  sunG.addColorStop(0, 'rgba(255, 251, 235, 1.0)');
+  sunG.addColorStop(0.2, 'rgba(254, 240, 138, 0.65)');
+  sunG.addColorStop(0.65, 'rgba(253, 224, 71, 0.14)');
+  sunG.addColorStop(1, 'rgba(253, 224, 71, 0.0)');
+  ctx.fillStyle = sunG;
+  ctx.fillRect(0, 0, 512, 256);
+
+  const skyTexture = new THREE.CanvasTexture(c);
+  skyTexture.mapping = THREE.EquirectangularReflectionMapping;
+  skyTexture.colorSpace = THREE.SRGBColorSpace;
+
+  const pmrem = new THREE.PMREMGenerator(renderer);
+  const envTexture = pmrem.fromEquirectangular(skyTexture).texture;
+  pmrem.dispose();
+  scene.environment = envTexture;
+
+  let dome: THREE.Mesh | null = null;
+  if (opts.addDome !== false) {
+    dome = new THREE.Mesh(
+      new THREE.SphereGeometry(opts.radius ?? 55, 32, 20),
+      new THREE.MeshBasicMaterial({ map: skyTexture, side: THREE.BackSide, depthWrite: false })
+    );
+    scene.add(dome);
+  }
+
+  return { dome, envTexture, skyTexture };
+}
+
+/**
+ * Soft multi-stop radial ambient occlusion contact decal to seat wheels, props, and structures firmly.
+ */
+export function createContactAoShadow(opts: {
+  width?: number;
+  depth?: number;
+  opacity?: number;
+} = {}): THREE.Mesh {
+  const c = document.createElement('canvas');
+  c.width = 128;
+  c.height = 128;
+  const ctx = c.getContext('2d')!;
+  const grad = ctx.createRadialGradient(64, 64, 8, 64, 64, 62);
+  grad.addColorStop(0, 'rgba(10, 14, 22, 0.72)');
+  grad.addColorStop(0.5, 'rgba(10, 14, 22, 0.34)');
+  grad.addColorStop(1, 'rgba(10, 14, 22, 0.0)');
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, 128, 128);
+  const tex = new THREE.CanvasTexture(c);
+  const mesh = new THREE.Mesh(
+    new THREE.PlaneGeometry(opts.width ?? 2.8, opts.depth ?? 2.8),
+    new THREE.MeshBasicMaterial({
+      map: tex,
+      transparent: true,
+      opacity: opts.opacity ?? 0.65,
+      depthWrite: false,
+    })
+  );
+  mesh.rotation.x = -Math.PI / 2;
+  return mesh;
+}
+
+/**
+ * Velocity-driven motion-blur speed streak ribbons for high-velocity driving or flight passes.
+ */
+export function createMotionBlurStreakGroup(opts: {
+  count?: number;
+  colorHex?: number;
+  length?: number;
+} = {}) {
+  const count = opts.count ?? 14;
+  const group = new THREE.Group();
+  const rng = seededRandom(77);
+  const mat = new THREE.MeshBasicMaterial({
+    color: opts.colorHex ?? 0xf8fafc,
+    transparent: true,
+    opacity: 0.0,
+    depthWrite: false,
+    blending: THREE.AdditiveBlending,
+    side: THREE.DoubleSide,
+  });
+  const baseLen = opts.length ?? 2.4;
+  const items: Array<{ mesh: THREE.Mesh; speed: number; offset: number }> = [];
+  for (let i = 0; i < count; i++) {
+    const m = new THREE.Mesh(new THREE.PlaneGeometry(baseLen * (0.5 + rng() * 0.7), 0.012 + rng() * 0.012), mat);
+    m.position.set((rng() - 0.5) * 4, 0.35 + rng() * 2.2, (rng() - 0.5) * 3.2);
+    group.add(m);
+    items.push({ mesh: m, speed: 5 + rng() * 8, offset: rng() * 10 });
+  }
+  return {
+    group,
+    update: (timeSec: number, intensity: number) => {
+      const clamped = Math.max(0, Math.min(1, intensity));
+      mat.opacity = clamped * 0.14;
+      group.visible = clamped > 0.02;
+      if (!group.visible) return;
+      for (const it of items) {
+        it.mesh.position.x = (((timeSec * it.speed + it.offset) % 8) - 4);
+      }
     },
   };
 }

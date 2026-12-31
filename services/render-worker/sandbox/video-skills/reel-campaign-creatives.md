@@ -1,6 +1,10 @@
-# Multi-Format Campaign Pack
-
-Export matching dark/light banners (1920x1080) and carousel slide frames (1080x1350).
+---
+slug: reel-campaign-creatives
+name: Multi-Format Campaign Pack
+category: reel_engine
+isBase: false
+tags: carousel, banner, campaign, ads
+---
 
 # Multi-Format Campaign Pack
 - Reuse exact video palette, headlines, and brand logo for cohesive banner/thumbnail/carousel slide layouts.

@@ -1,6 +1,10 @@
-# 3D Objects, PBR, Shaders & Bloom
-
-Detailed Three.js 3D pipeline: procedural geometry, PBR materials, instancing, shadows, water shader, emissive lights, particles, N8AO & ACESFilmic bloom.
+---
+slug: 3d-pbr-cinematic-engine
+name: 3D Objects, PBR, Shaders & Bloom
+category: 3d_cgi
+isBase: false
+tags: 3d, threejs, pbr, shaders, bloom, particles, shadows, instancing, aces
+---
 
 # 3D Studio Engine (Three.js + PBR + Shaders)
 Whenever creating any 3D object or 3D scene in `/workspace/project/src`, use `three` + `/workspace/project/src/lib/threeStage.ts` (or `@react-three/fiber` + `@react-three/drei` + `@react-three/postprocessing`) driven deterministically by Remotion `useCurrentFrame() / fps` (with `Config.setChromiumOpenGlRenderer("swangle")` in `remotion.config.ts`).

@@ -100,6 +100,10 @@ export const BUILT_IN_VIDEO_SKILLS: BuiltInVideoSkill[] = [
             '- Before planning scenes, inspect `/opt/video-tools/CAPABILITIES.json`, `/opt/video-skills/INDEX.md`, and `REQUEST.json.toolPlan` so you know every binary and library installed on this server.',
             '- Never rely ONLY on the user having checked UI skill boxes: match the user prompt against `/opt/video-skills/*.md` and `cat` EVERY matching skill before writing code:',
             '  - Photoreal 3D world / cabin / desert / vehicle / water / fire / trees -> read `3d-pbr-cinematic-engine.md`, `3d-world-realism-shaders.md`, `r3f-postprocessing-pipeline.md`.',
+            '  - Engineering explainers / cutaways / pipes / rigged humanoid -> read `3d-engineering-cutaway-kit.md` (`./lib/realStage.ts`, `/opt/3d-assets/sailor.glb`).',
+            '  - Blocky stylized 3D story shorts / Roblox-style casts -> read `3d-blocky-story-engine.md` (`/usr/local/bin/rbx-render`).',
+            '  - Standalone HTML Three.js `window.frame(t)` rendering -> read `webgl-html-frame-renderer.md` (`/usr/local/bin/gl-html-render`).',
+            '  - Word alignment, pause tightening, 28-sound SFX mix & QA checks -> read `audio-pacing-sfx-mastering.md` & `visual-qa-and-contact-sheet.md`.',
             '  - Rigid-body drops, collisions, gravity, dominoes, vehicles -> read `rapier-physics-simulation.md`.',
             '  - Mathematical proofs, equations, vectors, 3Blue1Brown diagrams -> read `manim-math-and-geometry.md`.',
             '  - Dead-air / silence rough cuts on uploaded talking-head clips -> use `/usr/local/bin/auto-editor` (`reel-silence-trim.md`).',
@@ -200,6 +204,41 @@ export const BUILT_IN_VIDEO_SKILLS: BuiltInVideoSkill[] = [
         ].join('\n'),
     },
     {
+        slug: '3d-cinematic-lookdev',
+        name: '3D Cinematic Lookdev, HDRI Sky, AO, Motion Blur & Color Grading',
+        category: '3d_cgi',
+        source: 'core_base',
+        isBase: false,
+        description: 'Procedural noise, tangent normal maps, roughness grading, ambient occlusion, natural shading, HDRI sky IBL, soft shadows, particle simulation, volumetric god-rays, motion blur & cinematic color grading.',
+        tags: [
+            'lookdev',
+            'procedural-noise',
+            'normal-maps',
+            'roughness-grading',
+            'ambient-occlusion',
+            'natural-shading',
+            'hdri-sky',
+            'soft-shadows',
+            'particles',
+            'volumetric-lighting',
+            'motion-blur',
+            'color-grading',
+        ],
+        instructionsMd: [
+            '# 3D Cinematic Lookdev & Filmic Finishing Stack (`/workspace/project/src/lib/threeStage.ts`)',
+            'Apply all 11 lookdev & compositing pillars automatically on every 3D scene unless the user explicitly asks for flat/clay minimalism:',
+            '1. **Procedural Noise & Tangent Normal Maps:** Use `createStudioSurfaceTextures({ kind, baseHex })` or `createProceduralTexturePack()` (`fbm2DTileable` + Sobel tangent `normalMap`) so every metal, PCB, wood, rubber, stucco, and asphalt surface shows crisp micro-relief.',
+            '2. **Roughness Grading:** Never assign uniform specular roughness across disparate materials — split brushed/anodized metal (`0.16-0.38`) from PCB (`0.34-0.54`), wood (`0.56-0.84`), rubber (`0.78-0.94`), and asphalt (`0.82-0.96`).',
+            '3. **Ambient Occlusion & Natural Shading:** Ground every wheel, block, phone, and barrier with `createContactAoShadow()` + `N8AO` (`halfRes`, `aoSamples=8`) and balance warm key + cool sky hemisphere bounce + rim light.',
+            '4. **HDRI Sky & PMREM Reflections:** Call `createProceduralHdriSky(renderer, scene, ...)` for an atmospheric equirectangular sky dome, golden sun corona, and real `PMREMGenerator` environment reflections.',
+            '5. **Soft Shadows:** Enable `PCFSoftShadowMap` (`2048x2048`, calibrated `normalBias: 0.025`) with tight directional shadow frustums tracking hero subjects.',
+            '6. **Particle Simulation:** Layer `createParticleSystem()` for rotor downwash air dust, tire dust motes, assembly sparkle glints, and ambient workshop sunbeams.',
+            '7. **Volumetric Lighting:** Add `createVolumetricShaftCone()` light rays angled from the key sun/window light across hero subjects plus subtle `THREE.FogExp2` depth haze.',
+            '8. **Motion Blur & Velocity Feedback:** Drive `createMotionBlurStreakGroup()` velocity streaks + translucent multi-layer radial wheel/propeller spin blur discs during high-RPM motion.',
+            '9. **Cinematic Color Grading & Bloom:** Enable `enableColorGrading: true` (`ACESFilmicToneMapping`, subtle warm/cool film split, filmic S-curve contrast, soft vignette) + restrained HDR `Bloom` (`threshold >= 0.88`).',
+        ].join('\n'),
+    },
+    {
         slug: 'rapier-physics-simulation',
         name: 'Rapier 3D Deterministic Physics',
         category: '3d_cgi',
@@ -242,6 +281,52 @@ export const BUILT_IN_VIDEO_SKILLS: BuiltInVideoSkill[] = [
             '- Run headless Python modeling scripts via `blender --background --python /tmp/build_asset.py`.',
             '- **CPU NODE GUARDRAIL (NO GPU):** This container runs on CPU (no CUDA/OptiX). NEVER Cycles-render 1,800 frames for a 60s video (that takes hours!).',
             '- **Recommended Fast Hybrid Pattern:** Use Blender Python (`bpy`) for complex Boolean architecture, beveled mechanical chassis, sculptures, or terrain `.glb` export (`bpy.ops.export_scene.gltf(...)`) -> load the resulting `.glb` straight into Three.js / `@react-three/drei` `useGLTF` for 30fps animated lighting, camera flythroughs, water, fire, and Bloom in ~2 minutes; OR render 1–3 high-resolution Cycles hero stills (`samples=32`, OpenImageDenoise ON) and animate parallax/2D callouts in Remotion.',
+        ].join('\n'),
+    },
+    {
+        slug: '3d-blocky-story-engine',
+        name: 'Blocky 3D Story Engine (/opt/rbx-studio)',
+        category: '3d_cgi',
+        source: 'core_base',
+        isBase: false,
+        description: 'Parametric blocky 3D character engine with rigged avatars, expressions, crowds, 16+ clips, 7 parametric sets, day/dusk/night looks & rbx-render CLI.',
+        tags: ['rbx', 'roblox', 'blocky', '3d-story', 'avatars', 'sets', 'storyboard', 'remotion'],
+        instructionsMd: [
+            '# Blocky 3D Story Engine (`/opt/rbx-studio` & `/usr/local/bin/rbx-render`)',
+            '- Use `/opt/rbx-studio` via `/usr/local/bin/rbx-render --project-dir /workspace/rbx-project --project-name story` whenever creating stylized blocky 3D story shorts or multi-character narrative worlds.',
+            '- **Zero Interactive Gates:** Generate narration script (`script.txt`), synthesize speech via `/usr/local/bin/tts-generate`, align words via `/usr/local/bin/align-words`, tighten dead pauses via `/usr/local/bin/tighten-pauses`, write `cast.json` + `story.json`, and mix SFX via `/usr/local/bin/mix-audio --sfx-dir /opt/sfx-library` autonomously in one pass.',
+            '- Built-in 9 registered 3D set IDs (`sets/*.ts`): `aerialKingdoms`, `fireCourtyard`, `waterCourtyard`, `kitchen`, `nightField`, `tabletPlaza`, `fireStreet`, `waterStreet`, `volcano` plus procedural `relief` textures, VFX, dynamic camera keyframes, and bold `Poppins-Bold` word captions.',
+            '- Before final MP4 encode, optionally run `rbx-render --storyboard` (creates `/workspace/out/storyboard.jpg` via `/usr/local/bin/board-sheet`) or `--gl=swangle` directly.',
+        ].join('\n'),
+    },
+    {
+        slug: '3d-engineering-cutaway-kit',
+        name: 'Engineering 3D Cutaways, Flow Pipes & Rigged GLB Kit',
+        category: '3d_cgi',
+        source: 'core_base',
+        isBase: false,
+        description: 'Semi-realistic 30-60m engineering stages (createRealStage, createRealWater, createRealPost), animated pipes, FlowArrows, DropIn rigs & CC0 sailor.glb character.',
+        tags: ['engineering', 'cutaway', 'pipe', 'flow-arrows', 'drop-in', 'glb', 'sailor', 'realstage', 'pbr'],
+        instructionsMd: [
+            '# Engineering 3D Cutaways, Flow Diagrams & Rigged GLB (`/workspace/project/src/lib/realStage.ts`)',
+            '- Import `createRealStage`, `createRealWater`, `createRealPost`, `createAnimatedPipe`, `createFlowArrows`, `computeDropInTransform`, and `loadGltfAsset` from `./lib/realStage` for build-it-up mechanical explainers, fluid/electrical cutaways, and infrastructure breakdowns.',
+            '- **Camera-to-Sun Azimuth Rule:** Call `stage.updateSunBehindCamera(target)` whenever the camera moves so the sunlit face of structures and machines always greets the viewer cleanly.',
+            '- **CC0 Assets (`/opt/3d-assets/`):** Bundled CC0 rigged humanoid `/opt/3d-assets/sailor.glb`, Poly Haven equirectangular sky & PBR maps (`/opt/3d-assets/textures/sky.jpg`, `bark_brown_02.jpg`, `wood_table_001.jpg`, `aerial_beach_01.jpg`), and MIT Three.js static loaders (`/opt/3d-assets/lib/`). Copy needed assets into `/workspace/project/public/` so `staticFile(...)` serves them cleanly.',
+        ].join('\n'),
+    },
+    {
+        slug: 'webgl-html-frame-renderer',
+        name: 'Standalone Three.js HTML Frame-Step Renderer',
+        category: '3d_cgi',
+        source: 'core_base',
+        isBase: false,
+        description: 'Deterministic Chromium WebGL renderer (/usr/local/bin/gl-html-render) for pure static Three.js index.html scenes exposing window.frame(t), with SRT burn-in.',
+        tags: ['gl-html-render', 'webgl', 'html', 'window-frame', 'playwright', 'srt', 'threejs'],
+        instructionsMd: [
+            '# Standalone Three.js HTML Renderer (`/usr/local/bin/gl-html-render`)',
+            '- Use `/usr/local/bin/gl-html-render <scene_dir> <audio_file> <output_dir> [--srt captions.srt] [--preview 0,5,10]` whenever you build a pure standalone HTML/ES-module Three.js scene (`index.html` setting `window.ready = true` and `window.frame = (t) => canvas.toDataURL("image/jpeg", 0.92).split(",")[1]`).',
+            '- Runs headless Chromium under Linux SwiftShader/Angle automatically, verifies frame count and audio sync via `ffprobe`, and optionally burns UTF-8 `.srt` captions via FFmpeg `libass`.',
+            '- Copy offline Three.js r170 modules cleanly from `/opt/3d-assets/lib/` into `<scene_dir>/lib/` and include `<script type="importmap">{"imports":{"three":"./lib/three.js"}}</script>` in `index.html` so `GLTFLoader` resolves 100% offline with zero external CDN requests.',
         ].join('\n'),
     },
 
@@ -778,9 +863,47 @@ export const BUILT_IN_VIDEO_SKILLS: BuiltInVideoSkill[] = [
             '- Use circular SVG countdown rings (`strokeDashoffset` interpolated 3→2→1), crisp strike-through red old-way vs emerald new-way reframes, and a realistic end-card Follow + Comment box typing CTA.',
         ].join('\n'),
     },
+    {
+        slug: 'audio-pacing-sfx-mastering',
+        name: 'Audio Pause-Tightening, Word Alignment & 28-Sound SFX Mix',
+        category: 'audio_voice',
+        source: 'core_base',
+        isBase: false,
+        description: 'Deterministic word timing (align-words), silence compression (tighten-pauses), voice checks (voice-check), and riser/whoosh/ambience mixing (mix-audio) over /opt/sfx-library.',
+        tags: ['audio', 'align-words', 'tighten-pauses', 'mix-audio', 'sfx', 'voice-check', 'urdu'],
+        instructionsMd: [
+            '# Audio Pause-Tightening, Alignment & SFX Mix (`/usr/local/bin/` + `/opt/sfx-library`)',
+            '- `/usr/local/bin/align-words <wav> <script.txt> <words.json>`: Generates exact script-aligned word timestamps using offline Whisper `base` (`/opt/whisper-models`).',
+            '- `/usr/local/bin/tighten-pauses <in.wav> <words.json> <out.wav> --target 0.36`: Shortens long silent gaps without slicing syllables so Shorts maintain punchy `~180+ WPM` pacing.',
+            '- `/usr/local/bin/voice-check` & `/usr/local/bin/voice-profile`: Inspects WPM, median pause, RMS, clipping, and pitch spread.',
+            '- `/usr/local/bin/mix-audio <vo.wav> <words.json> <mix.wav> --sounds sounds.json --sfx-dir /opt/sfx-library`: Combines narration, bed music/chords, ducked CC0 loops (`rain_light`, `rain_heavy`, `fire`, `crowd_*`), risers timed by `lead` seconds, and 18 punctuation WAVs (`whoosh_*`, `pop_*`, `riser*`, `click`, `transition`, `money`, `camera_shutter`, `clock_tick`).',
+            '- `/usr/local/bin/tts-generate` natively supports **Urdu** (`[\u0600-\u06FF]`, `edge_ur_asad`/`edge_ur_uzma`/`urdu`) and **Roman Urdu/Hinglish** alongside Hindi, English, and regional Indian voices.',
+        ].join('\n'),
+    },
+    {
+        slug: 'visual-qa-and-contact-sheet',
+        name: 'Visual QA Scoring, Cut Verification & Contact Sheets',
+        category: 'visuals_seo',
+        source: 'core_base',
+        isBase: false,
+        description: 'Automated post-render frame/cut/audio verification (verify-final), style/motion QA scoring (qa-score), storyboard labeling (board-sheet) & script pacing check (script-check).',
+        tags: ['qa', 'verify-final', 'qa-score', 'contact-sheet', 'board-sheet', 'script-check'],
+        instructionsMd: [
+            '# Visual QA, Cut Verification & Contact Sheets (`/usr/local/bin/`)',
+            '- `/usr/local/bin/qa-score score <video.mp4> <profile.json> <out_dir>`: Measures color/detail histograms, shot lengths, cuts/min, motion median, brightness arc, caption coverage, and silent audio hold.',
+            '- `/usr/local/bin/verify-final <video.mp4> <project_dir> <sheet.jpg>`: Verifies frame transitions match shot boundaries, checks caption switches and trailing audio silence, and outputs a labeled JPEG contact sheet.',
+            '- `/usr/local/bin/board-sheet` & `/usr/local/bin/script-check`: Generates labeled storyboard grids and verifies viral Shorts script word count & sentence rhythm.',
+        ].join('\n'),
+    },
 ];
 
-const AUTO_3D_HINT_RE = /\b(3d|three\.?js|webgl|monolith|pbr|water shader|instancing|shadow map|bloom|voxel|isometric 3d|3d object|jungle|cabin|desert|mad max|boulder|cliff|fractal tree|displacement|caustics|subsurface|fresnel|volumetric|ambient occlusion|n8ao|roughness map|normal map|planar reflection|flow map|r3f|react three fiber|drei|realistic world)\b/i;
+const AUTO_BLOCKY_HINT_RE = /\b(roblox|blocky|rbx|rule world|warning world|storyworld|blocky 3d)\b/i;
+const AUTO_ENGINEERING_HINT_RE = /\b(cutaway|cross[- ]?section|engineering|mechanism|pipe|pipes|flow arrows?|drop[- ]?in|turbine|valve|generator|hydraulics?|pump|sailor\.glb|rigged human)\b/i;
+const AUTO_GL_HTML_HINT_RE = /\b(gl-html|window\.frame|standalone three\.?js|static html three)\b/i;
+const AUTO_AUDIO_QA_HINT_RE = /\b(tighten pauses|align[- ]?words|mix[- ]?audio|sfx[- ]?library|qa[- ]?score|verify[- ]?final|urdu|roman urdu|word[- ]?synced)\b/i;
+
+
+const AUTO_3D_HINT_RE = /\b(3d|three\.?js|webgl|monolith|pbr|water shader|instancing|shadow map|bloom|voxel|isometric 3d|3d object|jungle|cabin|desert|mad max|boulder|cliff|fractal tree|displacement|caustics|subsurface|fresnel|volumetric|ambient occlusion|n8ao|roughness|normal map|planar reflection|flow map|r3f|react three fiber|drei|realistic world|hdri|motion blur|color grad|procedural noise|lookdev)\b/i;
 const AUTO_RAPIER_HINT_RE = /\b(physics|rapier|gravity|collision|rigid ?body|domino|bounce|ragdoll|suspension|simulate|falling objects?)\b/i;
 const AUTO_MANIM_HINT_RE = /\b(manim|equation|calculus|theorem|formula|integral|derivative|matrix|vector proof|coordinate plot|3blue1brown|math animation|geometry proof)\b/i;
 const AUTO_LOTTIE_HINT_RE = /\b(lottie|framer motion|micro[- ]?animation|animated icon|lottie json)\b/i;
@@ -874,7 +997,7 @@ export const SANDBOX_TOOL_CAPABILITIES: ToolCapabilityEntry[] = [
         commandOrPackage: 'three + @react-three/fiber + @react-three/drei + @react-three/postprocessing + n8ao + /workspace/project/src/lib/threeStage.ts',
         whenToUse: 'Photoreal 3D worlds, displacement cliffs/dunes, fractal trees, alpha-masked foliage, PBR roughness/normal maps, planar mirror water + caustics, SSS flags, Fresnel rims, volumetric fog/fire, and studio bloom.',
         guardrail: 'Init WebGL inside React useLayoutEffect; keep N8AO halfRes + aoSamples=8 for headless Chromium swangle CPU speed.',
-        recommendedSkills: ['3d-pbr-cinematic-engine', '3d-world-realism-shaders', 'r3f-postprocessing-pipeline'],
+        recommendedSkills: ['3d-pbr-cinematic-engine', '3d-world-realism-shaders', '3d-cinematic-lookdev', 'r3f-postprocessing-pipeline'],
     },
     {
         id: 'rapier3d',
@@ -926,11 +1049,43 @@ export const SANDBOX_TOOL_CAPABILITIES: ToolCapabilityEntry[] = [
     },
     {
         id: 'tts_whisper',
-        name: 'Piper Local TTS, Gemini Studio Voices & Whisper Alignment',
-        commandOrPackage: '/usr/local/bin/tts-generate + /usr/local/bin/whisper-transcribe',
-        whenToUse: 'Voiceover synthesis (local free Piper or Gemini studio voices with delivery style) and millisecond word captions.',
+        name: 'Piper Local TTS, Gemini Studio Voices, Urdu/Hindi Edge & Whisper Alignment',
+        commandOrPackage: '/usr/local/bin/tts-generate + /usr/local/bin/whisper-transcribe + /usr/local/bin/align-words',
+        whenToUse: 'Voiceover synthesis (English, Hindi, Hinglish, Urdu/Roman Urdu, regional Indian) and millisecond word captions.',
         guardrail: 'Respect voiceMode=original_audio / custom_audio (never overwrite user speech).',
-        recommendedSkills: ['reel-caption-sync-engine', 'ai-voice-audio-mastery'],
+        recommendedSkills: ['reel-caption-sync-engine', 'ai-voice-audio-mastery', 'audio-pacing-sfx-mastering'],
+    },
+    {
+        id: 'rbx_story_engine',
+        name: 'Blocky 3D Story Engine (/opt/rbx-studio)',
+        commandOrPackage: '/usr/local/bin/rbx-render + /opt/rbx-studio',
+        whenToUse: 'Stylized blocky 3D stories, multi-character dialogue scenes, crowds, and 7 built-in 3D sets.',
+        guardrail: 'Always generate audio & JSON autonomously via tts-generate/align-words; render with --gl=swangle.',
+        recommendedSkills: ['3d-blocky-story-engine'],
+    },
+    {
+        id: 'engineering_cutaway_3d',
+        name: 'Engineering 3D Cutaway, Flow Pipe & Rigged GLB Kit',
+        commandOrPackage: '/workspace/project/src/lib/realStage.ts + /opt/3d-assets/sailor.glb',
+        whenToUse: '30-60m mechanical/infrastructure cutaways, animated pipes, directional FlowArrows, DropIn rigs, and CC0 sailor.glb character.',
+        guardrail: 'Keep camera-to-sun azimuth lighting active and copy needed /opt/3d-assets files into public/.',
+        recommendedSkills: ['3d-engineering-cutaway-kit'],
+    },
+    {
+        id: 'gl_html_renderer',
+        name: 'Standalone Three.js HTML Frame Renderer',
+        commandOrPackage: '/usr/local/bin/gl-html-render',
+        whenToUse: 'Pure static index.html Three.js scenes exposing window.frame(t) with preview stills and optional libass SRT captions.',
+        guardrail: 'Keep /opt/3d-assets/lib local inside scene folder with zero external network requests.',
+        recommendedSkills: ['webgl-html-frame-renderer'],
+    },
+    {
+        id: 'audio_qa_suite',
+        name: 'Audio Pause-Tightening, 28-SFX Mix & Visual QA Suite',
+        commandOrPackage: '/usr/local/bin/align-words + tighten-pauses + mix-audio + /opt/sfx-library + qa-score + verify-final',
+        whenToUse: 'Dead-pause tightening, riser-lead audio mixing over 28 CC0 SFX WAVs, voice health checks, and post-render QA contact sheets.',
+        guardrail: 'Run pause tightening before caption/shot alignment so cuts track tightened word timestamps.',
+        recommendedSkills: ['audio-pacing-sfx-mastering', 'visual-qa-and-contact-sheet'],
     },
     {
         id: 'enhance_upscale',
@@ -990,7 +1145,23 @@ export function resolveBuiltInSkillsForJob(params: {
     if (!simplicityOnly && (params.stylePreset === '3d_studio' || AUTO_3D_HINT_RE.test(promptText))) {
         ensureSkill('3d-pbr-cinematic-engine');
         ensureSkill('3d-world-realism-shaders');
+        ensureSkill('3d-cinematic-lookdev');
         ensureSkill('r3f-postprocessing-pipeline');
+    }
+    if (!simplicityOnly && AUTO_BLOCKY_HINT_RE.test(promptText)) {
+        ensureSkill('3d-blocky-story-engine');
+    }
+    if (!simplicityOnly && AUTO_ENGINEERING_HINT_RE.test(promptText)) {
+        ensureSkill('3d-engineering-cutaway-kit');
+    }
+    if (!simplicityOnly && AUTO_GL_HTML_HINT_RE.test(promptText)) {
+        ensureSkill('webgl-html-frame-renderer');
+    }
+    if (AUTO_AUDIO_QA_HINT_RE.test(promptText) || params.useSoundEffects === true) {
+        ensureSkill('audio-pacing-sfx-mastering');
+    }
+    if (/\b(qa|contact sheet|storyboard|verify final)\b/i.test(promptText)) {
+        ensureSkill('visual-qa-and-contact-sheet');
     }
     if (AUTO_RAPIER_HINT_RE.test(promptText)) {
         ensureSkill('rapier-physics-simulation');

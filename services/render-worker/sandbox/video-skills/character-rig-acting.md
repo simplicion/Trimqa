@@ -1,6 +1,10 @@
-# Character Consistency & Acting
-
-Reusable model sheets, offset limb timing, blinks, and expressive poses across scenes.
+---
+slug: character-rig-acting
+name: Character Consistency & Acting
+category: 2d_animation
+isBase: false
+tags: character, acting, rig, consistency
+---
 
 # Character Consistency & Acting
 - Fix face, hair, clothes, proportions, and identity color before Scene 1 and reuse across all scenes.

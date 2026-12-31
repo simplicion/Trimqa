@@ -949,3 +949,36 @@ test('sandbox CLI grants Copilot /workspace + /opt path access and run-job mirro
     assert.equal(refIntent.inputMode, 'script');
     assert.equal(refIntent.voiceMode, 'ai_voice');
 });
+
+test('classifyAndValidateUpload tolerates library items with timecode dots in display name (e.g. "Clip 1 (00:50.0)")', () => {
+    const hlsClip = classifyAndValidateUpload({
+        filename: 'Clip 1 (00:50.0)',
+        mimeType: 'application/vnd.apple.mpegurl',
+        sizeBytes: 120 * 1024 * 1024,
+        key: 'library-media/u1/asset_1/master.m3u8',
+    });
+    assert.equal(hlsClip.category, 'video');
+    assert.equal(hlsClip.ext, '.m3u8');
+    assert.ok(hlsClip.safeFilename.endsWith('.m3u8'), `expected .m3u8 suffix, got ${hlsClip.safeFilename}`);
+
+    const rawClip = classifyAndValidateUpload({
+        filename: 'Clip 1 (00:48.0)',
+        mimeType: 'video/mp4',
+        sizeBytes: 116 * 1024 * 1024,
+        key: 'library-raw/u1/asset_2/raw_take.mp4',
+    });
+    assert.equal(rawClip.category, 'video');
+    assert.equal(rawClip.ext, '.mp4');
+    assert.ok(rawClip.safeFilename.endsWith('.mp4'), `expected .mp4 suffix, got ${rawClip.safeFilename}`);
+
+    assert.throws(
+        () =>
+            classifyAndValidateUpload({
+                filename: 'Clip 1 (00:50.0)',
+                mimeType: 'text/plain',
+                sizeBytes: 100,
+                key: 'library-raw/u1/asset_3/payload.sh',
+            }),
+        { code: 'UNSUPPORTED_FILE_TYPE' },
+    );
+});

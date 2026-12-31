@@ -458,3 +458,77 @@ test('End-to-end tool routing: selectedTools -> toolPlan.skillSlugs -> resolved 
     assert.match(runnerSrc, /toolPlan: instructionsObj\.toolPlan \|\| null/);
     assert.match(runnerSrc, /skillsIndex: '\/workspace\/skills\/INDEX\.md'/);
 });
+
+test('Tool decider selects RBX engine, engineering cutaway, gl-html renderer, audio/QA suite and verifies sandbox assets on disk', async () => {
+    const rbxPlan = buildDeterministicToolPlan({
+        prompt: 'Create a Roblox blocky 3D Rule World story short with pause tightening and Urdu audio',
+    });
+    assert.equal(rbxPlan.archetype, 'cinematic_3d_physics');
+    assert.ok(rbxPlan.selectedTools.includes('rbx_story_engine'));
+    assert.ok(rbxPlan.selectedTools.includes('audio_qa_suite'));
+    assert.ok(rbxPlan.skillSlugs.includes('3d-blocky-story-engine'));
+
+    const engPlan = buildDeterministicToolPlan({
+        prompt: '3D cutaway mechanism of a hydroelectric turbine with flow arrows, pipe animation, and window.frame(t) gl-html scene',
+    });
+    assert.ok(engPlan.selectedTools.includes('engineering_cutaway_3d'));
+    assert.ok(engPlan.selectedTools.includes('gl_html_renderer'));
+
+    const optOutPlan = buildDeterministicToolPlan({
+        prompt: 'Simple 2D flat explainer mentioning Roblox and pipes, no 3D',
+    });
+    assert.equal(optOutPlan.respectOptOuts.allow3D, false);
+    assert.equal(optOutPlan.selectedTools.includes('rbx_story_engine'), false);
+    assert.equal(optOutPlan.selectedTools.includes('engineering_cutaway_3d'), false);
+    assert.equal(optOutPlan.selectedTools.includes('gl_html_renderer'), false);
+
+    const repoRoot = findRepoRoot();
+    const sandboxRoot = path.join(repoRoot, 'services', 'render-worker', 'sandbox');
+    assert.ok(fs.existsSync(path.join(sandboxRoot, '3d-assets', 'sailor.glb')));
+    assert.ok(fs.existsSync(path.join(sandboxRoot, 'rbx-studio', 'package.json')));
+    assert.ok(fs.existsSync(path.join(sandboxRoot, 'rbx-studio', 'remotion.config.ts')));
+    assert.ok(fs.existsSync(path.join(sandboxRoot, 'template-remotion', 'src', 'lib', 'realStage.ts')));
+
+    const credits = JSON.parse(fs.readFileSync(path.join(sandboxRoot, 'sfx-library', 'credits.json'), 'utf8'));
+    assert.equal(Object.keys(credits).length, 28);
+    for (const key of Object.keys(credits)) {
+        assert.match(String(credits[key].licence), /(CC0|user's own sound pack)/i);
+        assert.ok(fs.existsSync(path.join(sandboxRoot, 'sfx-library', `${key}.wav`)));
+    }
+});
+
+test('AI Tool Decider routes blocky RBX stories, engineering cutaways, GL-HTML scenes & Urdu/SFX QA while honoring 2D opt-outs', () => {
+    const rbxPlan = buildDeterministicToolPlan({
+        prompt: 'Create a blocky Roblox Warning World story short in Urdu with tighten pauses',
+        inputMode: 'script',
+    });
+    assert.equal(rbxPlan.archetype, 'cinematic_3d_physics');
+    assert.ok(rbxPlan.selectedTools.includes('rbx_story_engine'));
+    assert.ok(rbxPlan.selectedTools.includes('audio_qa_suite'));
+    assert.ok(rbxPlan.skillSlugs.includes('3d-blocky-story-engine'));
+    assert.ok(rbxPlan.skillSlugs.includes('audio-pacing-sfx-mastering'));
+
+    const engPlan = buildDeterministicToolPlan({
+        prompt: 'Build an interactive cutaway engine turbine with animated pipe flow arrows and rigged sailor.glb standing beside it',
+        inputMode: 'script',
+    });
+    assert.equal(engPlan.archetype, 'cinematic_3d_physics');
+    assert.ok(engPlan.selectedTools.includes('engineering_cutaway_3d'));
+    assert.ok(engPlan.skillSlugs.includes('3d-engineering-cutaway-kit'));
+
+    const glHtmlPlan = buildDeterministicToolPlan({
+        prompt: 'Render a standalone Three.js HTML timeline exposing window.frame(t) with SRT captions via gl-html',
+        inputMode: 'script',
+    });
+    assert.equal(glHtmlPlan.archetype, 'cinematic_3d_physics');
+    assert.ok(glHtmlPlan.selectedTools.includes('gl_html_renderer'));
+    assert.ok(glHtmlPlan.skillSlugs.includes('webgl-html-frame-renderer'));
+
+    const optOut = buildDeterministicToolPlan({
+        prompt: 'Simple 2D flat explainer about Roblox mechanics, no 3D please',
+    });
+    assert.equal(optOut.respectOptOuts.allow3D, false);
+    assert.equal(optOut.selectedTools.includes('rbx_story_engine'), false);
+    assert.equal(optOut.selectedTools.includes('engineering_cutaway_3d'), false);
+    assert.equal(optOut.selectedTools.includes('gl_html_renderer'), false);
+});

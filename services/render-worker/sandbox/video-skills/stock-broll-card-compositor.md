@@ -1,6 +1,10 @@
-# Editorial Stock Photo & Openverse B-Roll Cards
-
-Use Openverse CC0/CC-BY, Pexels & Pixabay photography + audio cleanly inside structured rounded UI proof cards.
+---
+slug: stock-broll-card-compositor
+name: Editorial Stock Photo & Openverse B-Roll Cards
+category: visuals_seo
+isBase: false
+tags: stock, openverse, pixabay, pexels, b-roll, cards, editorial
+---
 
 # Editorial Stock Photo & Openverse B-Roll Cards
 - First inspect `/workspace/assets/stock/STOCK_MANIFEST.json` and `/workspace/assets/stock/images/` pre-curated from Openverse, Pexels, and Pixabay.

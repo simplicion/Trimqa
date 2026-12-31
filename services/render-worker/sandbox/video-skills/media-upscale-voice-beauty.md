@@ -1,6 +1,10 @@
-# Auto Upscale, Beauty, Volume Stabilization & Voice Clean
-
-Inspects source quality, removes voice background noise via DeepFilterNet3, stabilizes low/loud volume to -14 LUFS human level, balances lighting/beauty, and upscales up to 1080p/2K QHD.
+---
+slug: media-upscale-voice-beauty
+name: Auto Upscale, Beauty, Volume Stabilization & Voice Clean
+category: reel_engine
+isBase: false
+tags: upscale, enhance, beauty, denoise, deepfilter, voice-clarity, loudnorm, volume-stabilizer, cas
+---
 
 # Studio Upscale, Volume Stabilization, Beauty Grade & DeepFilterNet3 Voice Clarity
 - Automatically runs `/usr/local/bin/enhance-media` when `instructions.enhanceMedia` (default `true`) or `instructions.stabilizeVolume` (default `true`) is enabled.

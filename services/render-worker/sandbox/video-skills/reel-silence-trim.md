@@ -1,6 +1,10 @@
-# Auto-Editor Silence Trim & Jump-Cut Manifest
-
-Tighten pauses cleanly using /usr/local/bin/auto-editor (plus FFmpeg fallback) for high-retention Reels.
+---
+slug: reel-silence-trim
+name: Auto-Editor Silence Trim & Jump-Cut Manifest
+category: reel_engine
+isBase: false
+tags: auto-editor, silence, jump-cut, retention, ffmpeg
+---
 
 # Auto-Editor Silence Trim & Jump-Cut Manifest
 - On uploaded talking-head clips or screen recordings with pauses, run `/usr/local/bin/auto-editor <input.mp4> --margin 0.1s --edit audio:threshold=4% -o /workspace/project/public/trimmed_cut.mp4` before transcription/rendering.

@@ -1,6 +1,6 @@
 {
-  "generatedAt": "2026-12-28T02:21:07.616Z",
-  "totalSkills": 49,
+  "generatedAt": "2026-12-31T10:15:07.937Z",
+  "totalSkills": 55,
   "baseSkills": [
     "base-deterministic-frames",
     "base-beat-sheet",
@@ -108,6 +108,7 @@
       "recommendedSkills": [
         "3d-pbr-cinematic-engine",
         "3d-world-realism-shaders",
+        "3d-cinematic-lookdev",
         "r3f-postprocessing-pipeline"
       ]
     },
@@ -174,13 +175,55 @@
     },
     {
       "id": "tts_whisper",
-      "name": "Piper Local TTS, Gemini Studio Voices & Whisper Alignment",
-      "commandOrPackage": "/usr/local/bin/tts-generate + /usr/local/bin/whisper-transcribe",
-      "whenToUse": "Voiceover synthesis (local free Piper or Gemini studio voices with delivery style) and millisecond word captions.",
+      "name": "Piper Local TTS, Gemini Studio Voices, Urdu/Hindi Edge & Whisper Alignment",
+      "commandOrPackage": "/usr/local/bin/tts-generate + /usr/local/bin/whisper-transcribe + /usr/local/bin/align-words",
+      "whenToUse": "Voiceover synthesis (English, Hindi, Hinglish, Urdu/Roman Urdu, regional Indian) and millisecond word captions.",
       "guardrail": "Respect voiceMode=original_audio / custom_audio (never overwrite user speech).",
       "recommendedSkills": [
         "reel-caption-sync-engine",
-        "ai-voice-audio-mastery"
+        "ai-voice-audio-mastery",
+        "audio-pacing-sfx-mastering"
+      ]
+    },
+    {
+      "id": "rbx_story_engine",
+      "name": "Blocky 3D Story Engine (/opt/rbx-studio)",
+      "commandOrPackage": "/usr/local/bin/rbx-render + /opt/rbx-studio",
+      "whenToUse": "Stylized blocky 3D stories, multi-character dialogue scenes, crowds, and 7 built-in 3D sets.",
+      "guardrail": "Always generate audio & JSON autonomously via tts-generate/align-words; render with --gl=swangle.",
+      "recommendedSkills": [
+        "3d-blocky-story-engine"
+      ]
+    },
+    {
+      "id": "engineering_cutaway_3d",
+      "name": "Engineering 3D Cutaway, Flow Pipe & Rigged GLB Kit",
+      "commandOrPackage": "/workspace/project/src/lib/realStage.ts + /opt/3d-assets/sailor.glb",
+      "whenToUse": "30-60m mechanical/infrastructure cutaways, animated pipes, directional FlowArrows, DropIn rigs, and CC0 sailor.glb character.",
+      "guardrail": "Keep camera-to-sun azimuth lighting active and copy needed /opt/3d-assets files into public/.",
+      "recommendedSkills": [
+        "3d-engineering-cutaway-kit"
+      ]
+    },
+    {
+      "id": "gl_html_renderer",
+      "name": "Standalone Three.js HTML Frame Renderer",
+      "commandOrPackage": "/usr/local/bin/gl-html-render",
+      "whenToUse": "Pure static index.html Three.js scenes exposing window.frame(t) with preview stills and optional libass SRT captions.",
+      "guardrail": "Keep /opt/3d-assets/lib local inside scene folder with zero external network requests.",
+      "recommendedSkills": [
+        "webgl-html-frame-renderer"
+      ]
+    },
+    {
+      "id": "audio_qa_suite",
+      "name": "Audio Pause-Tightening, 28-SFX Mix & Visual QA Suite",
+      "commandOrPackage": "/usr/local/bin/align-words + tighten-pauses + mix-audio + /opt/sfx-library + qa-score + verify-final",
+      "whenToUse": "Dead-pause tightening, riser-lead audio mixing over 28 CC0 SFX WAVs, voice health checks, and post-render QA contact sheets.",
+      "guardrail": "Run pause tightening before caption/shot alignment so cuts track tightened word timestamps.",
+      "recommendedSkills": [
+        "audio-pacing-sfx-mastering",
+        "visual-qa-and-contact-sheet"
       ]
     },
     {

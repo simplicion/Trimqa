@@ -1,6 +1,10 @@
-# Blender 4.2 LTS Headless CGI & GLB Asset Baker
-
-Use headless /usr/local/bin/blender --background --python to bake custom complex .glb meshes for Three.js or render Cycles hero stills under CPU limits.
+---
+slug: blender-headless-cgi
+name: Blender 4.2 LTS Headless CGI & GLB Asset Baker
+category: 3d_cgi
+isBase: false
+tags: blender, cycles, eevee, glb, gltf, 3d-asset, cgi
+---
 
 # Blender 4.2 LTS Headless CGI (`/usr/local/bin/blender`)
 - Run headless Python modeling scripts via `blender --background --python /tmp/build_asset.py`.

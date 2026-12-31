@@ -102,12 +102,25 @@ test('exported /opt/video-skills disk catalog and CAPABILITIES.json are 100% in 
         'shortcraft',
         'motionmaxxing',
         'tts_whisper',
+        'rbx_story_engine',
+        'engineering_cutaway_3d',
+        'gl_html_renderer',
+        'audio_qa_suite',
     ]) {
         assert.ok(
             cap.tools.some((t: any) => t.id === toolId),
             `CAPABILITIES.json missing tool ${toolId}`
         );
     }
+
+    const rbxAndEng = resolveBuiltInSkillsForJob({
+        prompt: 'Create a blocky Roblox-style storyworld and a 3D cutaway pipe turbine with sailor.glb, tighten pauses, and verify final contact sheet',
+    });
+    const reSlugs = new Set(rbxAndEng.resolved.map((s) => s.slug));
+    assert.ok(reSlugs.has('3d-blocky-story-engine'));
+    assert.ok(reSlugs.has('3d-engineering-cutaway-kit'));
+    assert.ok(reSlugs.has('audio-pacing-sfx-mastering'));
+    assert.ok(reSlugs.has('visual-qa-and-contact-sheet'));
     const catalogSlugs = new Set(BUILT_IN_VIDEO_SKILLS.map((s) => s.slug));
     const diskSkillFiles = fs
         .readdirSync(diskDir)
@@ -135,4 +148,23 @@ test('auto-attaches media-upscale-voice-beauty when enhanceMedia is enabled and 
 
     const disabled = resolveBuiltInSkillsForJob({ prompt: 'Create a 2D explainer video', enhanceMedia: false });
     assert.equal(disabled.resolved.some((s) => s.slug === 'media-upscale-voice-beauty'), false);
+});
+
+test('auto-attaches newly added RBX blocky 3D, engineering cutaway, HTML WebGL, and audio/QA skills cleanly and respects simplicity opt-out', () => {
+    const rbx = resolveBuiltInSkillsForJob({ prompt: 'Create a Roblox blocky storyworld video with rule world suspense' });
+    assert.ok(rbx.resolved.some((s) => s.slug === '3d-blocky-story-engine'));
+
+    const eng = resolveBuiltInSkillsForJob({ prompt: 'Build a 3D turbine engineering cutaway with animated pipes and flow arrows using sailor.glb' });
+    assert.ok(eng.resolved.some((s) => s.slug === '3d-engineering-cutaway-kit'));
+
+    const glHtml = resolveBuiltInSkillsForJob({ prompt: 'Render a standalone Three.js index.html window.frame(t) scene via gl-html-render with libass SRT' });
+    assert.ok(glHtml.resolved.some((s) => s.slug === 'webgl-html-frame-renderer'));
+
+    const audioQa = resolveBuiltInSkillsForJob({ prompt: 'Generate Urdu voiceover, tighten pauses, mix SFX from sfx-library, and run qa-score + verify-final' });
+    assert.ok(audioQa.resolved.some((s) => s.slug === 'audio-pacing-sfx-mastering'));
+    assert.ok(audioQa.resolved.some((s) => s.slug === 'visual-qa-and-contact-sheet'));
+
+    const optOut = resolveBuiltInSkillsForJob({ prompt: 'Simple 2D flat explainer about a Roblox pipe mechanism, no 3D' });
+    assert.equal(optOut.resolved.some((s) => s.slug === '3d-blocky-story-engine'), false);
+    assert.equal(optOut.resolved.some((s) => s.slug === '3d-engineering-cutaway-kit'), false);
 });

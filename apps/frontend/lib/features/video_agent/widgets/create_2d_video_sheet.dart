@@ -773,6 +773,7 @@ class _Create2dVideoSheetState extends ConsumerState<Create2dVideoSheet> {
         continue;
       }
 
+      final uploadSpec = it.resolveUploadFileSpec();
       final category = switch (it.type) {
         VaultItemType.video => 'video',
         VaultItemType.audio => 'audio',
@@ -796,7 +797,7 @@ class _Create2dVideoSheetState extends ConsumerState<Create2dVideoSheet> {
         final attachment = _PendingAttachment(
           id: 'lib_wait_${it.id}_${DateTime.now().microsecondsSinceEpoch}',
           category: category,
-          filename: it.name,
+          filename: uploadSpec.uploadFilename,
           sizeBytes: it.fileSizeBytes > 0 ? it.fileSizeBytes : 1024,
           uploadFuture: completer.future,
           uploadAllFuture: allFuture,
@@ -810,11 +811,12 @@ class _Create2dVideoSheetState extends ConsumerState<Create2dVideoSheet> {
         unawaited(() async {
           try {
             final settled = await activeLibFuture;
+            final settledSpec = settled.resolveUploadFileSpec();
             final ready = UploadedVideoAsset(
               key: settled.r2Key ?? '',
               url: settled.r2Url ?? '',
               category: category,
-              filename: settled.name,
+              filename: settledSpec.uploadFilename,
               mimeType: settled.mimeType ?? mimeType,
               sizeBytes: settled.fileSizeBytes > 0 ? settled.fileSizeBytes : 1024,
             );
@@ -840,14 +842,14 @@ class _Create2dVideoSheetState extends ConsumerState<Create2dVideoSheet> {
           key: it.r2Key!,
           url: it.r2Url!,
           category: category,
-          filename: it.name,
+          filename: uploadSpec.uploadFilename,
           mimeType: mimeType,
           sizeBytes: it.fileSizeBytes > 0 ? it.fileSizeBytes : 1024,
         );
         final attachment = _PendingAttachment(
           id: 'lib_${it.id}_${DateTime.now().microsecondsSinceEpoch}',
           category: category,
-          filename: it.name,
+          filename: uploadSpec.uploadFilename,
           sizeBytes: ready.sizeBytes,
           uploadFuture: Future.value(ready),
           uploadAllFuture: Future.value([ready]),
@@ -872,7 +874,7 @@ class _Create2dVideoSheetState extends ConsumerState<Create2dVideoSheet> {
         final attachment = _PendingAttachment(
           id: 'lib_sync_${it.id}_${DateTime.now().microsecondsSinceEpoch}',
           category: category,
-          filename: it.name,
+          filename: uploadSpec.uploadFilename,
           sizeBytes: it.fileSizeBytes > 0 ? it.fileSizeBytes : 1024,
           uploadFuture: completer.future,
           uploadAllFuture: allFuture,
@@ -885,11 +887,12 @@ class _Create2dVideoSheetState extends ConsumerState<Create2dVideoSheet> {
         unawaited(() async {
           try {
             final settled = await ref.read(vaultItemsProvider.notifier).waitUntilCloudKeyReady(it.id);
+            final settledSpec = settled.resolveUploadFileSpec();
             final ready = UploadedVideoAsset(
               key: settled.r2Key ?? '',
               url: settled.r2Url ?? '',
               category: category,
-              filename: settled.name,
+              filename: settledSpec.uploadFilename,
               mimeType: settled.mimeType ?? mimeType,
               sizeBytes: settled.fileSizeBytes > 0 ? settled.fileSizeBytes : 1024,
             );
@@ -910,17 +913,21 @@ class _Create2dVideoSheetState extends ConsumerState<Create2dVideoSheet> {
 
       if (it.localPath != null && it.localPath!.isNotEmpty) {
         final f = File(it.localPath!);
-        if (await f.exists()) {
-          final ext = it.name.contains('.') ? it.name.split('.').last.toLowerCase() : 'mp4';
+        if (f.existsSync()) {
           localFallbackEntries.add((
-            filename: it.name,
-            ext: ext,
-            sizeBytes: await f.length(),
+            filename: uploadSpec.uploadFilename,
+            ext: uploadSpec.ext,
+            sizeBytes: f.lengthSync(),
             localPath: it.localPath,
             bytes: null,
           ));
+          continue;
         }
       }
+
+      _refreshAttachmentsUi(() {
+        _error = '"${it.name}" is only stored on the original device and is not available locally or in Cloud Library.';
+      });
     }
 
     if (localFallbackEntries.isNotEmpty) {

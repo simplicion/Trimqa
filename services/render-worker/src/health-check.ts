@@ -49,6 +49,11 @@ export interface WorkerHealthSnapshot {
         gsap: boolean;
         hyperframes: boolean;
         openverseFetch: boolean;
+        rbxStudio: boolean;
+        glHtmlRender: boolean;
+        audioQaSuite: boolean;
+        sfxLibrary: boolean;
+        threeDAssets: boolean;
         skillsLibrary: boolean;
     };
     resources: {
@@ -117,6 +122,11 @@ export async function checkWorkerResources(activeJobs: number, maxConcurrency: n
         gsap: false,
         hyperframes: false,
         openverseFetch: false,
+        rbxStudio: false,
+        glHtmlRender: false,
+        audioQaSuite: false,
+        sfxLibrary: false,
+        threeDAssets: false,
         skillsLibrary: false,
     };
 
@@ -163,6 +173,11 @@ export async function checkWorkerResources(activeJobs: number, maxConcurrency: n
                 '[ -d /opt/template-remotion/node_modules/tone ] && echo toneJs',
                 '[ -d /opt/template-remotion/node_modules/@remotion/lottie ] && echo lottie',
                 '[ -d /opt/template-remotion/node_modules/@react-three/drei ] && echo r3fDrei',
+                'command -v rbx-render >/dev/null && [ -d /opt/rbx-studio/node_modules ] && echo rbxStudio',
+                'command -v gl-html-render >/dev/null && echo glHtmlRender',
+                'command -v align-words >/dev/null && command -v tighten-pauses >/dev/null && command -v mix-audio >/dev/null && command -v qa-score >/dev/null && command -v verify-final >/dev/null && echo audioQaSuite',
+                '[ -f /opt/sfx-library/credits.json ] && echo sfxLibrary',
+                '[ -f /opt/3d-assets/sailor.glb ] && echo threeDAssets',
                 '[ -f /opt/video-skills/INDEX.md ] && [ -f /opt/video-tools/CAPABILITIES.json ] && echo skillsLibrary',
             ].join('; ');
             const binProbe = await runQuick(
@@ -207,6 +222,11 @@ export async function checkWorkerResources(activeJobs: number, maxConcurrency: n
             binaries.gsap = lines.has('gsap');
             binaries.hyperframes = lines.has('hyperframes');
             binaries.openverseFetch = lines.has('openverseFetch');
+            binaries.rbxStudio = lines.has('rbxStudio');
+            binaries.glHtmlRender = lines.has('glHtmlRender');
+            binaries.audioQaSuite = lines.has('audioQaSuite');
+            binaries.sfxLibrary = lines.has('sfxLibrary');
+            binaries.threeDAssets = lines.has('threeDAssets');
             binaries.skillsLibrary = lines.has('skillsLibrary');
 
             if (!binaries.ffmpeg || !binaries.ffprobe) issues.push('ffmpeg/ffprobe missing inside sandbox');

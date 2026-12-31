@@ -161,6 +161,18 @@ test('all 21 VOICE_CATALOG voices route cleanly across English, Indian EN, Hingl
     assert.equal(shortHg.lang, 'hinglish');
     assert.equal(shortHg.edge.startsWith('en-IN-'), true);
 
+    // 8. Urdu Arabic script & explicit Urdu voices route cleanly to ur-PK neural speakers
+    const [urAuto, urFemale, urExplicit] = evalTtsMatrix(pyHeader, [
+        { voice: 'auto', text: 'سلام دنیا! آج ہم تھری ڈی ماڈلنگ دیکھیں گے۔' },
+        { voice: 'gemini_aoede', text: 'سلام دنیا! آج ہم تھری ڈی ماڈلنگ دیکھیں گے۔' },
+        { voice: 'edge_ur_asad', text: 'Aaj hum 3D cutaway mechanism samjhenge.' },
+    ]);
+    assert.equal(urAuto.regional, 'urdu');
+    assert.equal(urAuto.edge, 'ur-PK-AsadNeural');
+    assert.ok(urAuto.style.includes('Urdu'));
+    assert.equal(urFemale.edge, 'ur-PK-UzmaNeural');
+    assert.equal(urExplicit.edge, 'ur-PK-AsadNeural');
+
     const rawTtsPath = [
         path.resolve(process.cwd(), '../../services/render-worker/sandbox/tts-generate.sh'),
         path.resolve(process.cwd(), 'services/render-worker/sandbox/tts-generate.sh'),

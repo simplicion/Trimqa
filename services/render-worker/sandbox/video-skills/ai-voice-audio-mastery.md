@@ -1,6 +1,10 @@
-# AI Voice & Audio Cleanup
-
-Voice selection, pronunciation-safe TTS text prep, EQ/de-noise, and voice QA.
+---
+slug: ai-voice-audio-mastery
+name: AI Voice & Audio Cleanup
+category: audio_voice
+isBase: false
+tags: voice, tts, audio, cleanup
+---
 
 # AI Voice & Audio Cleanup
 - Match voice language strictly to script language.

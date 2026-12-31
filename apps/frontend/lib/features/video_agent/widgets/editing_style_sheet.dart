@@ -387,13 +387,14 @@ class _EditingStyleEditorSheetState extends ConsumerState<EditingStyleEditorShee
     try {
       for (final item in picked) {
         if (_refs.length >= 6) break;
+        final spec = item.resolveUploadFileSpec();
         if (item.r2Key != null && item.r2Key!.isNotEmpty && item.r2Url != null && item.r2Url!.isNotEmpty) {
           if (mounted) {
             setState(() => _refs.add(UploadedVideoAsset(
                   key: item.r2Key!,
                   url: item.r2Url!,
                   category: item.type.name,
-                  filename: item.name,
+                  filename: spec.uploadFilename,
                   mimeType: item.mimeType ?? (item.type == VaultItemType.video ? 'video/mp4' : 'image/jpeg'),
                   sizeBytes: item.fileSizeBytes > 0 ? item.fileSizeBytes : 1024,
                 )));
@@ -404,7 +405,7 @@ class _EditingStyleEditorSheetState extends ConsumerState<EditingStyleEditorShee
         if (path != null && path.isNotEmpty && await File(path).exists()) {
           final uploaded = await ref.read(videoAgentApiProvider).uploadAttachment(
                 filePath: path,
-                filename: item.name,
+                filename: spec.uploadFilename,
               );
           if (mounted) setState(() => _refs.add(uploaded));
         }

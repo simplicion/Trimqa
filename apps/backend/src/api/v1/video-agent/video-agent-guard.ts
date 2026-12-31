@@ -21,6 +21,8 @@ export const PIPER_VOICES = [
     { id: 'edge_in_neerja', label: 'Neerja (Indian EN & Hinglish Female)', engine: 'edge' },
     { id: 'edge_in_madhur', label: 'Madhur (Natural Hindi Male)', engine: 'edge' },
     { id: 'edge_in_swara', label: 'Swara (Natural Hindi Female)', engine: 'edge' },
+    { id: 'edge_ur_asad', label: 'Asad (Natural Urdu Male)', engine: 'edge' },
+    { id: 'edge_ur_uzma', label: 'Uzma (Natural Urdu Female)', engine: 'edge' },
 ] as const;
 
 export const GEMINI_VOICES = [
@@ -95,16 +97,20 @@ export function classifyAndValidateUpload(params: {
     const mime = String(params.mimeType || '').toLowerCase().split(';')[0].trim();
     const keyStr = String(params.key || '').trim();
     const isLibraryKey = keyStr.startsWith('library-media/') || keyStr.startsWith('library-raw/');
+    const isKnownExt = (candidate: string): boolean =>
+        (['video', 'image', 'audio'] as AttachmentCategory[]).some((cat) =>
+            ATTACHMENT_LIMITS[cat].extensions.has(candidate)
+        );
 
-    if (!ext && isLibraryKey) {
+    if (isLibraryKey && (!ext || !isKnownExt(ext))) {
         const keyDot = keyStr.lastIndexOf('.');
         const keyExt = keyDot >= 0 ? keyStr.slice(keyDot).toLowerCase() : '';
         if (keyExt === '.m3u8' || mime === 'application/vnd.apple.mpegurl' || mime === 'application/x-mpegurl' || mime.startsWith('video/')) {
-            ext = keyExt === '.m3u8' ? '.m3u8' : '.mp4';
+            ext = keyExt === '.m3u8' ? '.m3u8' : (isKnownExt(keyExt) ? keyExt : '.mp4');
         } else if (mime.startsWith('image/')) {
-            ext = keyExt || '.webp';
+            ext = isKnownExt(keyExt) ? keyExt : '.webp';
         } else if (mime.startsWith('audio/') || mime === 'application/ogg') {
-            ext = keyExt || '.m4a';
+            ext = isKnownExt(keyExt) ? keyExt : '.m4a';
         } else if (keyExt) {
             ext = keyExt;
         }
@@ -157,7 +163,7 @@ export function classifyAndValidateUpload(params: {
     }
 
     let safeFilename = rawName.replace(/[^a-zA-Z0-9._-]/g, '_').slice(0, 96) || `asset${ext}`;
-    if (safeFilename.lastIndexOf('.') < 0) {
+    if (!safeFilename.toLowerCase().endsWith(ext)) {
         safeFilename = `${safeFilename.slice(0, 88)}${ext}`;
     }
     return { category: matched, ext, safeFilename };

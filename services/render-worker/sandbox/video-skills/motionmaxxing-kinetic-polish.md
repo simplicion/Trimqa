@@ -1,6 +1,10 @@
-# Motionmaxxing Camera & Kinetic Spring Polish
-
-High-impact overshoot springs, punch-in camera rigs, whip-pan transitions, and rubber stamp slams via ./lib/motionPrimitives.tsx.
+---
+slug: motionmaxxing-kinetic-polish
+name: Motionmaxxing Camera & Kinetic Spring Polish
+category: 2d_animation
+isBase: false
+tags: motionmaxxing, camera, spring, zoom, whip-pan, stamp, kinetic
+---
 
 # Motionmaxxing Camera & Kinetic Spring Polish
 - Elevate static flat layouts using `/workspace/project/src/lib/motionPrimitives.tsx` (`MotionCameraRig`, `SpringReveal`, `RubberStampSlam`).

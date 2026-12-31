@@ -1,6 +1,10 @@
-# GSAP Deterministic Frame-Locked Timelines
-
-Drive GSAP stagger, power3/back/expo easing and SVG morph motion deterministically per Remotion frame via ./lib/gsapTimeline.ts.
+---
+slug: gsap-deterministic-timelines
+name: GSAP Deterministic Frame-Locked Timelines
+category: 2d_animation
+isBase: false
+tags: gsap, timeline, stagger, svg, easing, 2d
+---
 
 # GSAP Deterministic Frame-Locked Timelines
 - `gsap` is pre-installed in `/workspace/project/node_modules`. NEVER run wall-clock `gsap.to(el, ...)` inside `useEffect` (stills and headless Chromium frames will desync or stay blank).

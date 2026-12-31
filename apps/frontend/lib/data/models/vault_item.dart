@@ -261,6 +261,68 @@ class VaultItem {
   String? get preferredPlaybackUrl =>
       (hlsMasterUrl != null && hlsMasterUrl!.isNotEmpty) ? hlsMasterUrl : r2Url;
 
+  static const _knownVideoExts = {'mp4', 'mov', 'webm', 'mkv', 'm4v'};
+  static const _knownImageExts = {'png', 'jpg', 'jpeg', 'webp', 'gif', 'svg', 'heic', 'heif'};
+  static const _knownAudioExts = {'mp3', 'wav', 'm4a', 'aac', 'ogg', 'flac', 'opus'};
+
+  /// Resolves a valid media extension and upload-safe filename for this asset.
+  ///
+  /// Display names like `Clip 1 (00:50.0)` contain a dot inside the timecode
+  /// without a file extension; this falls back to [localPath], [r2Key],
+  /// [hlsMasterKey], [mimeType], or [type] instead of misreading `.0)` as an extension.
+  ({String ext, String uploadFilename}) resolveUploadFileSpec() {
+    final allowedExts = switch (type) {
+      VaultItemType.video => _knownVideoExts,
+      VaultItemType.image => _knownImageExts,
+      VaultItemType.audio => _knownAudioExts,
+      _ => const <String>{},
+    };
+
+    String? validExtOf(String? candidate) {
+      if (candidate == null || candidate.trim().isEmpty) return null;
+      final leaf = candidate.trim().split(RegExp(r'[/\\]')).last;
+      final dot = leaf.lastIndexOf('.');
+      if (dot < 0 || dot == leaf.length - 1) return null;
+      final ext = leaf.substring(dot + 1).toLowerCase();
+      return allowedExts.contains(ext) ? ext : null;
+    }
+
+    final nameExt = validExtOf(name);
+    if (nameExt != null) {
+      return (ext: nameExt, uploadFilename: name.trim());
+    }
+
+    final fromPath = validExtOf(localPath) ?? validExtOf(r2Key) ?? validExtOf(hlsMasterKey);
+    final resolvedExt = fromPath ??
+        switch (type) {
+          VaultItemType.video => switch (mimeType?.toLowerCase().split(';').first.trim()) {
+              'video/quicktime' => 'mov',
+              'video/webm' => 'webm',
+              'video/x-matroska' => 'mkv',
+              _ => 'mp4',
+            },
+          VaultItemType.audio => switch (mimeType?.toLowerCase().split(';').first.trim()) {
+              'audio/wav' || 'audio/x-wav' => 'wav',
+              'audio/mpeg' => 'mp3',
+              'audio/aac' => 'aac',
+              'audio/ogg' => 'ogg',
+              'audio/flac' => 'flac',
+              _ => 'm4a',
+            },
+          VaultItemType.image => switch (mimeType?.toLowerCase().split(';').first.trim()) {
+              'image/png' => 'png',
+              'image/webp' => 'webp',
+              'image/gif' => 'gif',
+              'image/svg+xml' => 'svg',
+              _ => 'jpg',
+            },
+          _ => 'bin',
+        };
+
+    final base = name.trim().isEmpty ? 'asset' : name.trim();
+    return (ext: resolvedExt, uploadFilename: '$base.$resolvedExt');
+  }
+
   int get effectiveFinalSizeBytes =>
       compressedSizeBytes > 0 ? compressedSizeBytes : fileSizeBytes;
 

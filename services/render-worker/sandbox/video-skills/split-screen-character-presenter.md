@@ -1,6 +1,10 @@
-# Split-Screen UI + Talking Character
-
-Top 58% animated workflow/screencast UI mockup + bottom 42% blinking & lip-synced 2D presenter character card.
+---
+slug: split-screen-character-presenter
+name: Split-Screen UI + Talking Character
+category: 2d_animation
+isBase: false
+tags: split-screen, character, avatar, lip-sync, explainer, mascot
+---
 
 # Split-Screen UI + Talking Character Presenter
 - Layout (9:16): allocate Top ~58% to clean interactive UI cards / step checklists / simulated connector flows, and Bottom ~40% to a rounded presenter stage housing `<SpeakingCharacter />` or character artwork.

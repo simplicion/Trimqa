@@ -88,6 +88,7 @@ scratch/
 *.mkv
 *.webm
 *.wav
+!services/render-worker/sandbox/sfx-library/*.wav
 *.mp3
 *.aac
 *.m4a

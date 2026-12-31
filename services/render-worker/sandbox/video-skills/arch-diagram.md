@@ -1,6 +1,10 @@
-# White-BG Architecture Diagram
-
-Crisp SVG technical diagrams with locked node taxonomy and numbered ①②③ flow arrows.
+---
+slug: arch-diagram
+name: White-BG Architecture Diagram
+category: 2d_animation
+isBase: false
+tags: svg, diagram, architecture, workflow
+---
 
 # White-BG Architecture Diagram
 - Clean `#FFFFFF` background, clear left->right or top->bottom flow, dashed process-boundary containers.

@@ -28,6 +28,7 @@ import 'package:social_studio_mobile/features/shared_content/content_viewer_shee
 import 'package:social_studio_mobile/features/video_agent/data/video_agent_api.dart';
 import 'package:social_studio_mobile/features/video_agent/models/video_agent_models.dart';
 import 'package:social_studio_mobile/features/video_agent/providers/video_agent_providers.dart';
+import 'package:social_studio_mobile/features/video_agent/widgets/create_2d_video_sheet.dart';
 import 'package:social_studio_mobile/features/video_agent/widgets/render_jobs_section.dart';
 import 'package:social_studio_mobile/features/video_agent/widgets/render_job_status_card.dart';
 import 'package:social_studio_mobile/features/workspace/content_feed_provider.dart';
@@ -605,6 +606,97 @@ void main() {
     final folderList = container.read(filteredVaultItemsProvider);
     expect(folderList.map((e) => e.id).toList(), ['it_in_folder']);
   });
+
+  test('VaultItem.resolveUploadFileSpec handles timecode dots like "Clip 1 (00:50.0)"', () {
+    final onDeviceClip = VaultItem(
+      id: 'clip_1',
+      name: 'Clip 1 (00:50.0)',
+      type: VaultItemType.video,
+      localPath: '/data/user/0/app/clips/take_1.mp4',
+    );
+    final spec = onDeviceClip.resolveUploadFileSpec();
+    expect(spec.ext, 'mp4');
+    expect(spec.uploadFilename, 'Clip 1 (00:50.0).mp4');
+
+    final movClip = VaultItem(
+      id: 'clip_2',
+      name: 'Clip 1 (00:48.0)',
+      type: VaultItemType.video,
+      localPath: '/tmp/take_2.mov',
+    );
+    expect(movClip.resolveUploadFileSpec().ext, 'mov');
+    expect(movClip.resolveUploadFileSpec().uploadFilename, 'Clip 1 (00:48.0).mov');
+
+    final namedFile = VaultItem(
+      id: 'clip_3',
+      name: 'intro.v2.mp4',
+      type: VaultItemType.video,
+    );
+    expect(namedFile.resolveUploadFileSpec().ext, 'mp4');
+    expect(namedFile.resolveUploadFileSpec().uploadFilename, 'intro.v2.mp4');
+  });
+
+  testWidgets('Create2dVideoSheet attaches On-Device "Clip 1 (00:50.0)" without Unsupported format ".0)" error', (tester) async {
+    final tmpDir = Directory.systemTemp.createTempSync('trimqa_clip_test_');
+    try {
+      final clipFile = File('${tmpDir.path}/take_50s.mp4');
+      clipFile.writeAsBytesSync(List<int>.filled(2048, 7));
+
+      final fakeApi = _FakeUploadVideoAgentApi();
+      final snapshot = VideoAgentAccountsSnapshot(
+        hasConnectedAgent: true,
+        defaultProvider: VideoAgentProvider.antigravity,
+        accounts: const [
+          VideoAgentAccount(
+            provider: VideoAgentProvider.antigravity,
+            connected: true,
+            status: 'CONNECTED',
+            isDefault: true,
+            accountLabel: 'Antigravity',
+          ),
+        ],
+      );
+      final localClip = VaultItem(
+        id: 'clip_local_50',
+        name: 'Clip 1 (00:50.0)',
+        type: VaultItemType.video,
+        localPath: clipFile.path,
+        fileSizeBytes: 2048,
+        compressionStatus: 'none',
+      );
+
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            videoAgentApiProvider.overrideWithValue(fakeApi),
+            videoAgentAccountsProvider.overrideWith((_) async => snapshot),
+            videoAgentStylesProvider.overrideWith((_) async => const []),
+            videoAgentCharactersProvider.overrideWith((_) async => const []),
+            videoAgentSkillsProvider.overrideWith((_) async => const VideoSkillsCatalog(skills: [], categories: [])),
+            videoRenderJobsProvider.overrideWith((_) async => const []),
+          ],
+          child: MaterialApp(
+            home: Scaffold(
+              body: Create2dVideoSheet(
+                snapshot: snapshot,
+                initialInputMode: Create2dInputMode.video,
+                initialLibraryItems: [localClip],
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pump();
+      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 50)));
+      await tester.pump();
+
+      expect(find.textContaining('Unsupported format'), findsNothing);
+      expect(find.text('Clips & Media (1)'), findsOneWidget);
+      expect(fakeApi.uploadedFilenames, ['Clip 1 (00:50.0).mp4']);
+    } finally {
+      if (tmpDir.existsSync()) tmpDir.deleteSync(recursive: true);
+    }
+  });
 }
 
 class _FakeVideoPlayerController extends Fake implements VideoPlayerController {
@@ -672,4 +764,37 @@ class _TestItemsNotifier extends VaultItemsNotifier {
   Future<List<VaultItem>> build() async => _initial;
   @override
   Future<void> refreshFromServer() async {}
+}
+
+class _FakeUploadVideoAgentApi extends Fake implements VideoAgentApi {
+  final List<String> uploadedFilenames = [];
+
+  @override
+  Future<VideoSkillsCatalog> listSkills({String? projectId, String? search, String? category}) async =>
+      const VideoSkillsCatalog(skills: [], categories: []);
+
+  @override
+  Future<List<VideoAgentEditingStyle>> listStyles({String? projectId, String? search}) async => const [];
+
+  @override
+  Future<List<VideoAgentCharacter>> listCharacters({String? projectId, String? search}) async => const [];
+
+  @override
+  Future<UploadedVideoAsset> uploadAttachment({
+    required String filePath,
+    List<int>? fileBytes,
+    required String filename,
+    String? nativeTaskId,
+    void Function(int sent, int total)? onProgress,
+  }) async {
+    uploadedFilenames.add(filename);
+    return UploadedVideoAsset(
+      key: 'video-agent-uploads/u1/test/$filename',
+      url: 'https://r2.example/$filename',
+      category: 'video',
+      filename: filename,
+      mimeType: 'video/mp4',
+      sizeBytes: 1024,
+    );
+  }
 }

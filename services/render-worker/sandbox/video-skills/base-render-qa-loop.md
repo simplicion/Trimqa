@@ -1,6 +1,10 @@
-# Render QA & Contact-Sheet Loop
-
-Verify preview stills, layout bounds, duration, and H.264/AAC MP4 before completing.
+---
+slug: base-render-qa-loop
+name: Render QA & Contact-Sheet Loop
+category: base
+isBase: true
+tags: base, qa, ffprobe, mp4
+---
 
 # Render QA & Contact-Sheet Loop (BASE)
 - Generate preview stills across key beats to catch clipped text, overlap, or empty frames.

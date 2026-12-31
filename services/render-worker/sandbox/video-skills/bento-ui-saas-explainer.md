@@ -1,6 +1,10 @@
-# Bento UI & Mockup SaaS Explainer
-
-Crisp white grid-paper bento cards, iPhone/browser mockups, live typing search, cursor clicks, notifications, rubber stamps & rising SVG charts.
+---
+slug: bento-ui-saas-explainer
+name: Bento UI & Mockup SaaS Explainer
+category: 2d_animation
+isBase: false
+tags: bento, ui-mockup, saas, white-studio, charts, rubber-stamp, notifications
+---
 
 # Bento UI & Mockup SaaS Explainer
 - Canvas: bright `#F8FAFC` / `#FFFFFF` with subtle SVG graph-paper grid, sharp `#0F172A` typography, one brand accent (`#2563EB` or `#EA580C`), and crisp `1px solid #E2E8F0` bento cards.

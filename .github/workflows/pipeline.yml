@@ -4,12 +4,14 @@ on:
   push:
     branches:
       - production
+      - staging
       - main
       - master
       - develop
   pull_request:
     branches:
       - production
+      - staging
       - main
       - master
   schedule:

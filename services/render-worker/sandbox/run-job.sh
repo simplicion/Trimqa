@@ -22,6 +22,7 @@ if [ ! -f /workspace/project/package.json ] && [ -d /opt/template-remotion ]; th
 elif [ -d /opt/template-remotion/src/lib ]; then
   mkdir -p /workspace/project/src/lib
   cp -f /opt/template-remotion/src/lib/threeStage.ts /workspace/project/src/lib/threeStage.ts
+  cp -f /opt/template-remotion/src/lib/realStage.ts /workspace/project/src/lib/realStage.ts
   cp -f /opt/template-remotion/src/lib/rapierRig.ts /workspace/project/src/lib/rapierRig.ts
   for helper in SpeakingCharacter.tsx gsapTimeline.ts motionPrimitives.tsx shortcraftPrimitives.tsx; do
     if [ -f "/opt/template-remotion/src/lib/${helper}" ]; then
@@ -93,7 +94,7 @@ Requirements:
      - `/usr/local/bin/openverse-fetch`: Zero-key CC0/CC-BY Openverse images & audio (plus `/workspace/assets/stock/STOCK_MANIFEST.json`).
      - `gsap` + `./lib/gsapTimeline.ts`: Deterministic GSAP timeline choreography (`evalGsapState` / `evalGsapTrack`) synced strictly to `useCurrentFrame()`.
      - `./lib/shortcraftPrimitives.tsx` & `./lib/motionPrimitives.tsx`: Scroll-stopping Shortcraft countdown/reframe hooks and Motionmaxxing camera zoom-punch, spring & stamp rigs.
-     - Three.js/R3F/N8AO, Rapier3D physics, `/usr/local/bin/manim`, `/usr/local/bin/motion-python` (MoviePy v2), `/usr/local/bin/blender`, and `/usr/local/bin/sfx-synth`.
+     - Three.js/R3F/N8AO, Rapier3D physics, `./lib/realStage.ts` (`RealStage`, `RealWater`, `RealPost`, `Pipe`, `FlowArrows`, `DropIn`, `loadGltfAsset`), `/opt/3d-assets/sailor.glb`, `/usr/local/bin/rbx-render` (Blocky 3D Story Engine), `/usr/local/bin/gl-html-render` (standalone Three.js `window.frame(t)` HTML renderer), `/usr/local/bin/manim`, `/usr/local/bin/motion-python` (MoviePy v2 + OpenCV + Playwright), `/usr/local/bin/blender`, `/usr/local/bin/sfx-synth`, `/usr/local/bin/align-words`, `/usr/local/bin/tighten-pauses`, `/usr/local/bin/mix-audio` (28 CC0 WAVs in `/opt/sfx-library`), and `/usr/local/bin/qa-score` + `/usr/local/bin/verify-final`.
 2. DESIGN DISCIPLINE, ZERO-BLANK FRAME 0 HOOK & REALISTIC 3D SHADERS:
    - **ZERO-BLANK OPENING FRAME MANDATE (`t = 0.00s` — MANDATORY FOR EVERY VIDEO):** At `frame === 0` (`0.00s`), the full scene MUST ALREADY BE VISIBLY RENDERED (`opacity >= 0.90` on background, hero card/visual subject/character/clip, and bold curiosity headline). NEVER start on a blank canvas, solid black/white screen, or `<Sequence from={15}>` / `opacity: 0 -> 1` delay where voiceover speaks over empty screen for 1-3 seconds! Animate motion-in-place (`scale: 0.95 -> 1.0`, zoom punch, highlight sweep) over already-visible elements.
    - Always make scenes look studio-crafted, clean, clear, and uncluttered (`>= 35%` open whitespace), restricting palettes to 2-3 cohesive tones unless the user asks for vivid colors.

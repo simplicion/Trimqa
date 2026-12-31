@@ -1,6 +1,10 @@
-# Rapier 3D Deterministic Physics
-
-Deterministic fixed-timestep WASM rigid-body collisions, gravity, domino cascades, boulders, and vehicle bounces via @dimforge/rapier3d-compat & @react-three/rapier.
+---
+slug: rapier-physics-simulation
+name: Rapier 3D Deterministic Physics
+category: 3d_cgi
+isBase: false
+tags: rapier, physics, 3d, collision, gravity, rigid-body, simulation
+---
 
 # Deterministic Rapier 3D Physics (`/workspace/project/src/lib/rapierRig.ts`)
 - Always use `bakeRapierTrajectory({ bodies, totalFrames, fps: 30, floorY })` from `./lib/rapierRig` (backed by `@dimforge/rapier3d-compat`) OR step fixed `1/60s` substeps deterministically keyed by Remotion `frame`.

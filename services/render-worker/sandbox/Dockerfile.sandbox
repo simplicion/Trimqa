@@ -176,10 +176,34 @@ RUN cd /opt/template-remotion \
     && npm run typecheck \
     && chown -R renderuser:renderuser /opt/template-remotion
 
+# Incremental Python/Playwright packages & libatomic1 (for playwright driver node) added after base template layers so cached worker layers stay warm
+ENV PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH=/usr/bin/chromium
+RUN apt-get update && apt-get install -y --no-install-recommends libatomic1 \
+    && rm -rf /var/lib/apt/lists/* \
+    && /opt/motion-venv/bin/pip install --no-cache-dir opencv-python-headless playwright faster-whisper imageio-ffmpeg \
+    && chmod -R a+rX /opt/motion-venv
+
+# Shared CC0 3D rigged character + PBR textures (/opt/3d-assets) and 28-sound CC0 SFX library (/opt/sfx-library)
+COPY 3d-assets /opt/3d-assets
+COPY sfx-library /opt/sfx-library
+RUN chmod -R a+rX /opt/3d-assets /opt/sfx-library
+
+# Pre-warmed Blocky 3D Story Engine (/opt/rbx-studio) for parametric avatar stories & storyboards
+COPY rbx-studio/package*.json /opt/rbx-studio/
+RUN cd /opt/rbx-studio \
+    && npm install --no-audit --no-fund \
+    && npm cache clean --force
+COPY rbx-studio /opt/rbx-studio
+RUN cd /opt/rbx-studio \
+    && npm run typecheck \
+    && ln -sfn /opt/sfx-library /opt/rbx-studio/sfx \
+    && chown -R renderuser:renderuser /opt/rbx-studio
+
 # Volatile sandbox scripts and skill docs live at the bottom so edits rebuild in seconds (batched COPYs avoid overlay commit bloat)
 COPY video-skills /opt/video-skills
 COPY carousel-skills /opt/carousel-skills
-COPY tts-generate.sh whisper-transcribe.py enhance-media.py sfx-synth.mjs hyperframes-cli.mjs openverse-fetch.mjs render-final.mjs carousel-cutout.py carousel-crop.py render-carousel-deck.mjs run-agent-cli.sh run-job.sh /tmp/sandbox-bin/
+COPY audio-qa /opt/audio-qa
+COPY tts-generate.sh whisper-transcribe.py enhance-media.py sfx-synth.mjs hyperframes-cli.mjs openverse-fetch.mjs render-final.mjs carousel-cutout.py carousel-crop.py render-carousel-deck.mjs run-agent-cli.sh run-job.sh rbx-render.sh /tmp/sandbox-bin/
 
 RUN mkdir -p /opt/video-tools \
     && mv /tmp/sandbox-bin/tts-generate.sh /usr/local/bin/tts-generate \
@@ -194,17 +218,22 @@ RUN mkdir -p /opt/video-tools \
     && mv /tmp/sandbox-bin/render-carousel-deck.mjs /usr/local/bin/render-carousel-deck \
     && mv /tmp/sandbox-bin/run-agent-cli.sh /usr/local/bin/run-agent-cli \
     && mv /tmp/sandbox-bin/run-job.sh /usr/local/bin/run-job.sh \
+    && mv /tmp/sandbox-bin/rbx-render.sh /usr/local/bin/rbx-render \
     && rmdir /tmp/sandbox-bin \
     && if [ ! -e /usr/local/bin/claude ] && [ -f /usr/local/lib/node_modules/@anthropic-ai/claude-code/cli-wrapper.cjs ]; then ln -sf /usr/local/lib/node_modules/@anthropic-ai/claude-code/cli-wrapper.cjs /usr/local/bin/claude && chmod +x /usr/local/lib/node_modules/@anthropic-ai/claude-code/cli-wrapper.cjs; fi \
     && cp /opt/video-skills/CAPABILITIES.json /opt/video-tools/CAPABILITIES.json \
-    && sed -i 's/\r$//' /usr/local/bin/tts-generate /usr/local/bin/whisper-transcribe /usr/local/bin/enhance-media /usr/local/bin/sfx-synth /usr/local/bin/hyperframe-render /usr/local/bin/openverse-fetch /usr/local/bin/render-final /usr/local/bin/carousel-cutout.py /usr/local/bin/carousel-crop.py /usr/local/bin/render-carousel-deck /usr/local/bin/run-agent-cli /usr/local/bin/run-job.sh \
+    && sed -i 's/\r$//' /opt/audio-qa/*.py /usr/local/bin/tts-generate /usr/local/bin/whisper-transcribe /usr/local/bin/enhance-media /usr/local/bin/sfx-synth /usr/local/bin/hyperframe-render /usr/local/bin/openverse-fetch /usr/local/bin/render-final /usr/local/bin/carousel-cutout.py /usr/local/bin/carousel-crop.py /usr/local/bin/render-carousel-deck /usr/local/bin/run-agent-cli /usr/local/bin/run-job.sh /usr/local/bin/rbx-render \
     && printf '#!/bin/sh\nexec /opt/carousel-venv/bin/python /usr/local/bin/carousel-cutout.py "$@"\n' > /usr/local/bin/carousel-cutout \
     && printf '#!/bin/sh\nexec /opt/carousel-venv/bin/python /usr/local/bin/carousel-crop.py "$@"\n' > /usr/local/bin/carousel-crop \
     && printf '#!/bin/sh\nexec /opt/motion-venv/bin/manim "$@"\n' > /usr/local/bin/manim \
     && printf '#!/bin/sh\nexec /opt/motion-venv/bin/auto-editor "$@"\n' > /usr/local/bin/auto-editor \
     && printf '#!/bin/sh\nexec /opt/motion-venv/bin/python "$@"\n' > /usr/local/bin/motion-python \
-    && chmod +x /usr/local/bin/tts-generate /usr/local/bin/whisper-transcribe /usr/local/bin/enhance-media /usr/local/bin/sfx-synth /usr/local/bin/hyperframe-render /usr/local/bin/openverse-fetch /usr/local/bin/render-final /usr/local/bin/carousel-cutout /usr/local/bin/carousel-crop /usr/local/bin/carousel-cutout.py /usr/local/bin/carousel-crop.py /usr/local/bin/render-carousel-deck /usr/local/bin/run-agent-cli /usr/local/bin/run-job.sh /usr/local/bin/manim /usr/local/bin/auto-editor /usr/local/bin/motion-python \
-    && chmod -R a+rX /opt/video-skills /opt/carousel-skills /opt/video-tools
+    && for pytool in align-words tighten-pauses mix-audio voice-profile voice-check sfx-split sfx-adopt sfx-fetch qa-score verify-final board-sheet script-check gl-html-render; do \
+         printf '#!/bin/sh\nexec /opt/motion-venv/bin/python /opt/audio-qa/%s.py "$@"\n' "$pytool" > "/usr/local/bin/$pytool"; \
+         chmod +x "/usr/local/bin/$pytool"; \
+       done \
+    && chmod +x /usr/local/bin/tts-generate /usr/local/bin/whisper-transcribe /usr/local/bin/enhance-media /usr/local/bin/sfx-synth /usr/local/bin/hyperframe-render /usr/local/bin/openverse-fetch /usr/local/bin/render-final /usr/local/bin/carousel-cutout /usr/local/bin/carousel-crop /usr/local/bin/carousel-cutout.py /usr/local/bin/carousel-crop.py /usr/local/bin/render-carousel-deck /usr/local/bin/run-agent-cli /usr/local/bin/run-job.sh /usr/local/bin/rbx-render /usr/local/bin/manim /usr/local/bin/auto-editor /usr/local/bin/motion-python \
+    && chmod -R a+rX /opt/video-skills /opt/carousel-skills /opt/video-tools /opt/audio-qa
 
 USER renderuser
 WORKDIR /workspace/project

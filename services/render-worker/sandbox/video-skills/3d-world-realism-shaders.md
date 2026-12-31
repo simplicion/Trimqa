@@ -1,6 +1,10 @@
-# Photoreal 3D Environments & Shaders (Jungle / Desert / Water / Fire)
-
-All 19 anti-plastic realism pillars: displacement cliffs, fractal trees, alpha-masked foliage, FBM sand/rust/wood/moss maps, N8AO, Reflector water, flow maps, caustics, SSS, Fresnel, god-rays & blackbody fire.
+---
+slug: 3d-world-realism-shaders
+name: Photoreal 3D Environments & Shaders (Jungle / Desert / Water / Fire)
+category: 3d_cgi
+isBase: false
+tags: 3d, realism, displacement, caustics, subsurface, volumetric, fire, fractal-trees, alpha-mask, flow-map, planar-reflection, fresnel, roughness-map, normal-map, aces
+---
 
 # Photoreal 3D World & Shader Checklist (Anti-Plastic Realism)
 Never prompt yourself with vague words like "make it realistic" — directly compose these concrete mechanisms from `/workspace/project/src/lib/threeStage.ts`:

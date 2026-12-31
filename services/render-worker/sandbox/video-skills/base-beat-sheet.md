@@ -1,6 +1,10 @@
-# Beat Sheet & Storyboard
-
-Structure any prompt into logline, timed beats, and one clear visual read per shot.
+---
+slug: base-beat-sheet
+name: Beat Sheet & Storyboard
+category: base
+isBase: true
+tags: base, storyboard, pacing
+---
 
 # Beat Sheet & Storyboard (BASE)
 - Write a crisp logline before coding scenes.

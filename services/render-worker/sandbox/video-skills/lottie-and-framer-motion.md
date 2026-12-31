@@ -1,6 +1,10 @@
-# Lottie Vector Micro-Motion & Framer Curves
-
-Generate parametric Lottie JSON animations rendered via @remotion/lottie + lottie-web synced frame-by-frame alongside deterministic Framer Motion / spring choreography.
+---
+slug: lottie-and-framer-motion
+name: Lottie Vector Micro-Motion & Framer Curves
+category: 2d_animation
+isBase: false
+tags: lottie, framer-motion, micro-interaction, vector, icons, motion
+---
 
 # Lottie (`@remotion/lottie`) & Deterministic Motion
 - Use `<Lottie animationData={...} />` from `@remotion/lottie` for crisp parametric vector checkmarks, pulse rings, loaders, and kinetic UI icons — `@remotion/lottie` locks playback to `useCurrentFrame()`.

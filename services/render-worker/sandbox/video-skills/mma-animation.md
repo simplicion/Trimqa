@@ -1,6 +1,10 @@
-# MMA HTML Explainer System
-
-Seekable HTML/CSS/JS explainers with 7 themes: classic, dark, blueprint, pop, luxe, minimal, industrial.
+---
+slug: mma-animation
+name: MMA HTML Explainer System
+category: 2d_animation
+isBase: false
+tags: html, themes, explainer, b-roll
+---
 
 # MMA HTML Explainer System
 - Choose one locked theme token set (`classic`, `dark`, `blueprint`, `pop`, `luxe`, `minimal`, or `industrial`).

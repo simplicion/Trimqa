@@ -1,6 +1,10 @@
-# SFX Cue & Ducking Sync
-
-Sync whoosh, pop, click, ding, and alert SFX onto kinetic visual entrances.
+---
+slug: sound-sfx-choreography
+name: SFX Cue & Ducking Sync
+category: audio_voice
+isBase: false
+tags: sfx, whoosh, pop, sync
+---
 
 # SFX Cue & Ducking Sync
 - Fire subtle `whoosh` on scene cuts, `pop`/`click` on card/metric reveals, and `chime`/`ding` on success/CTA beats.

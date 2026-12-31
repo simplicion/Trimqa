@@ -77,7 +77,7 @@ const ARCHETYPE_DEFAULTS: Record<
     },
     cinematic_3d_physics: {
         tools: ['threejs_r3f_postprocessing', 'rapier3d', 'blender', 'sfx_tonejs', 'remotion', 'tts_whisper', 'ffmpeg'],
-        skills: ['3d-pbr-cinematic-engine', '3d-world-realism-shaders', 'r3f-postprocessing-pipeline', 'rapier-physics-simulation', 'blender-headless-cgi', 'tonejs-and-procedural-sfx'],
+        skills: ['3d-pbr-cinematic-engine', '3d-world-realism-shaders', '3d-cinematic-lookdev', 'r3f-postprocessing-pipeline', 'rapier-physics-simulation', 'blender-headless-cgi', 'tonejs-and-procedural-sfx'],
         rationale:
             '3D / physics world: build PBR shaders, N8AO + Reflector water + displacement terrain in Three.js/R3F, pre-bake Rapier3D physics collisions, bake custom .glb props with Blender if needed, and synthesize ambient WAV beds.',
     },
@@ -103,7 +103,7 @@ export function classifyVideoArchetype(input: VideoToolDeciderInput): VideoArche
         }
         if (
             input.stylePreset === '3d_studio' ||
-            /\b(3d|three\.?js|webgl|rapier|physics|domino|collision|blender|\.glb|gltf|jungle|cabin|desert|waterfall|ocean|n8ao|caustics|pbr)\b/i.test(prompt)
+            /\b(3d|three\.?js|webgl|rapier|physics|domino|collision|blender|\.glb|gltf|jungle|cabin|desert|waterfall|ocean|n8ao|caustics|pbr|hdri|volumetric|ambient occlusion|motion blur|color grad|normal map|roughness|roblox|blocky|rbx|rule world|warning world|cutaway|cross[- ]?section|turbine|sailor\.glb|gl-html|window\.frame)\b/i.test(prompt)
         ) {
             return 'cinematic_3d_physics';
         }
@@ -147,6 +147,23 @@ export function buildDeterministicToolPlan(input: VideoToolDeciderInput): VideoT
         toolSet.delete('threejs_r3f_postprocessing');
         toolSet.delete('rapier3d');
         toolSet.delete('blender');
+        toolSet.delete('rbx_story_engine');
+        toolSet.delete('engineering_cutaway_3d');
+        toolSet.delete('gl_html_renderer');
+    } else {
+        if (/\b(roblox|blocky|rbx|rule world|warning world|storyworld)\b/i.test(prompt)) {
+            toolSet.add('rbx_story_engine');
+            toolSet.add('audio_qa_suite');
+        }
+        if (/\b(cutaway|cross[- ]?section|engineering|mechanism|pipe|pipes|flow arrows?|drop[- ]?in|turbine|valve|sailor\.glb|rigged human)\b/i.test(prompt)) {
+            toolSet.add('engineering_cutaway_3d');
+        }
+        if (/\b(gl-html|window\.frame|standalone three\.?js|static html three)\b/i.test(prompt)) {
+            toolSet.add('gl_html_renderer');
+        }
+    }
+    if (allowSfx || /\b(tighten pauses|align[- ]?words|mix[- ]?audio|qa[- ]?score|verify[- ]?final|urdu)\b/i.test(prompt)) {
+        toolSet.add('audio_qa_suite');
     }
     if (!allowEnhanceMedia) {
         toolSet.delete('enhance_upscale');
@@ -272,7 +289,7 @@ export async function decideToolsForVideoJob(
                   .filter((id: string) =>
                       basePlan.respectOptOuts.allow3D
                           ? true
-                          : !['threejs_r3f_postprocessing', 'rapier3d', 'blender'].includes(id)
+                          : !['threejs_r3f_postprocessing', 'rapier3d', 'blender', 'rbx_story_engine', 'engineering_cutaway_3d', 'gl_html_renderer'].includes(id)
                   )
             : [];
         const mergedTools = [...new Set([...basePlan.selectedTools, ...extra])];
