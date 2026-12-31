@@ -111,14 +111,70 @@ else
   fi
   df -h /
 
-  # Build into :staging using pulled ECR cache when available (BuildKit), falling back cleanly to classic builder if needed.
+  # Build into :staging: if base ECR cache image was pulled, apply fast incremental overlay (~1 GB, zero full-disk bloat); otherwise prune & build full Dockerfile.sandbox.
   if [ "${ECR_PULLED}" = "1" ] && [ -n "${RENDER_SANDBOX_ECR_URI:-}" ]; then
-    sudo env DOCKER_BUILDKIT=1 docker build --cache-from "${RENDER_SANDBOX_ECR_URI}" -t "${STAGING_IMAGE}" \
-      -f services/render-worker/sandbox/Dockerfile.sandbox \
-      services/render-worker/sandbox || \
+    echo "Applying incremental sandbox overlay on top of ${RENDER_SANDBOX_ECR_URI}..."
+    cat > services/render-worker/sandbox/Dockerfile.overlay << OVERLAY_EOF
+FROM ${RENDER_SANDBOX_ECR_URI}
+USER root
+ENV PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH=/usr/bin/chromium
+RUN (command -v fc-cache >/dev/null 2>&1 || (apt-get update && apt-get install -y --no-install-recommends fontconfig && rm -rf /var/lib/apt/lists/*)) \
+    && (ldconfig -p 2>/dev/null | grep -q libatomic || (apt-get update && apt-get install -y --no-install-recommends libatomic1 && rm -rf /var/lib/apt/lists/*)) \
+    && (/opt/motion-venv/bin/python -c "import cv2, playwright, faster_whisper, imageio_ffmpeg" 2>/dev/null || /opt/motion-venv/bin/pip install --no-cache-dir opencv-python-headless playwright faster-whisper imageio-ffmpeg) \
+    && chmod -R a+rX /opt/motion-venv
+COPY template-remotion/remotion.config.ts /opt/template-remotion/remotion.config.ts
+COPY template-remotion/src /opt/template-remotion/src
+RUN cd /opt/template-remotion && npm run typecheck && chown -R renderuser:renderuser /opt/template-remotion
+COPY 3d-assets /opt/3d-assets
+COPY sfx-library /opt/sfx-library
+RUN chmod -R a+rX /opt/3d-assets /opt/sfx-library
+COPY rbx-studio/package*.json /opt/rbx-studio/
+RUN if [ ! -d /opt/rbx-studio/node_modules ]; then cd /opt/rbx-studio && npm install --no-audit --no-fund && npm cache clean --force; fi
+COPY rbx-studio /opt/rbx-studio
+RUN cd /opt/rbx-studio && npm run typecheck && ln -sfn /opt/sfx-library /opt/rbx-studio/sfx && chown -R renderuser:renderuser /opt/rbx-studio
+COPY download-caption-fonts.py /tmp/download-caption-fonts.py
+RUN CAPTION_FONTS_DIR=/opt/caption-fonts python3 /tmp/download-caption-fonts.py \
+    && rm -f /tmp/download-caption-fonts.py \
+    && rm -rf /usr/local/share/fonts/caption-fonts \
+    && ln -sfn /opt/caption-fonts /usr/local/share/fonts/caption-fonts \
+    && fc-cache -f || true
+COPY video-skills /opt/video-skills
+COPY carousel-skills /opt/carousel-skills
+COPY audio-qa /opt/audio-qa
+COPY tts-generate.sh whisper-transcribe.py enhance-media.py sfx-synth.mjs hyperframes-cli.mjs openverse-fetch.mjs render-final.mjs carousel-cutout.py carousel-crop.py render-carousel-deck.mjs run-agent-cli.sh run-job.sh rbx-render.sh caption-editor-job.sh caption_editor_runner.py /tmp/sandbox-bin/
+RUN mkdir -p /opt/video-tools \
+    && mv /tmp/sandbox-bin/tts-generate.sh /usr/local/bin/tts-generate \
+    && mv /tmp/sandbox-bin/whisper-transcribe.py /usr/local/bin/whisper-transcribe \
+    && mv /tmp/sandbox-bin/enhance-media.py /usr/local/bin/enhance-media \
+    && mv /tmp/sandbox-bin/sfx-synth.mjs /usr/local/bin/sfx-synth \
+    && mv /tmp/sandbox-bin/hyperframes-cli.mjs /usr/local/bin/hyperframe-render \
+    && mv /tmp/sandbox-bin/openverse-fetch.mjs /usr/local/bin/openverse-fetch \
+    && mv /tmp/sandbox-bin/render-final.mjs /usr/local/bin/render-final \
+    && mv /tmp/sandbox-bin/carousel-cutout.py /usr/local/bin/carousel-cutout.py \
+    && mv /tmp/sandbox-bin/carousel-crop.py /usr/local/bin/carousel-crop.py \
+    && mv /tmp/sandbox-bin/render-carousel-deck.mjs /usr/local/bin/render-carousel-deck \
+    && mv /tmp/sandbox-bin/run-agent-cli.sh /usr/local/bin/run-agent-cli \
+    && mv /tmp/sandbox-bin/run-job.sh /usr/local/bin/run-job.sh \
+    && mv /tmp/sandbox-bin/rbx-render.sh /usr/local/bin/rbx-render \
+    && mv /tmp/sandbox-bin/caption-editor-job.sh /usr/local/bin/caption-editor-job \
+    && mv /tmp/sandbox-bin/caption_editor_runner.py /usr/local/bin/caption_editor_runner.py \
+    && rmdir /tmp/sandbox-bin \
+    && cp /opt/video-skills/CAPABILITIES.json /opt/video-tools/CAPABILITIES.json \
+    && sed -i 's/\r$//' /opt/audio-qa/*.py /usr/local/bin/tts-generate /usr/local/bin/whisper-transcribe /usr/local/bin/enhance-media /usr/local/bin/sfx-synth /usr/local/bin/hyperframe-render /usr/local/bin/openverse-fetch /usr/local/bin/render-final /usr/local/bin/carousel-cutout.py /usr/local/bin/carousel-crop.py /usr/local/bin/render-carousel-deck /usr/local/bin/run-agent-cli /usr/local/bin/run-job.sh /usr/local/bin/rbx-render /usr/local/bin/caption-editor-job /usr/local/bin/caption_editor_runner.py \
+    && for pytool in align-words tighten-pauses cut-retakes mix-audio voice-profile voice-check sfx-split sfx-adopt sfx-fetch qa-score verify-final board-sheet script-check gl-html-render; do \
+         printf '#!/bin/sh\nexec /opt/motion-venv/bin/python /opt/audio-qa/%s.py "$@"\n' "\$pytool" > "/usr/local/bin/\$pytool"; \
+         chmod +x "/usr/local/bin/\$pytool"; \
+       done \
+    && chmod +x /usr/local/bin/tts-generate /usr/local/bin/whisper-transcribe /usr/local/bin/enhance-media /usr/local/bin/sfx-synth /usr/local/bin/hyperframe-render /usr/local/bin/openverse-fetch /usr/local/bin/render-final /usr/local/bin/carousel-cutout /usr/local/bin/carousel-crop /usr/local/bin/carousel-cutout.py /usr/local/bin/carousel-crop.py /usr/local/bin/render-carousel-deck /usr/local/bin/run-agent-cli /usr/local/bin/run-job.sh /usr/local/bin/rbx-render /usr/local/bin/caption-editor-job /usr/local/bin/caption_editor_runner.py /usr/local/bin/manim /usr/local/bin/auto-editor /usr/local/bin/motion-python \
+    && chmod -R a+rX /opt/video-skills /opt/carousel-skills /opt/video-tools /opt/audio-qa
+USER renderuser
+WORKDIR /workspace/project
+ENTRYPOINT ["/usr/local/bin/run-job.sh"]
+OVERLAY_EOF
     sudo env DOCKER_BUILDKIT=0 docker build -t "${STAGING_IMAGE}" \
-      -f services/render-worker/sandbox/Dockerfile.sandbox \
+      -f services/render-worker/sandbox/Dockerfile.overlay \
       services/render-worker/sandbox
+    rm -f services/render-worker/sandbox/Dockerfile.overlay
   else
     sudo env DOCKER_BUILDKIT=0 docker build -t "${STAGING_IMAGE}" \
       -f services/render-worker/sandbox/Dockerfile.sandbox \
