@@ -34,10 +34,12 @@ import {
 } from '../services/storage/r2-storage';
 import { NotificationService } from '../services/notifications/notification.service';
 
+dotenv.config({ path: path.resolve(__dirname, '../.env') });
 dotenv.config({ path: path.resolve(__dirname, '../../.env') });
 dotenv.config({ path: path.resolve(process.cwd(), 'apps/backend/.env') });
 
-const WORKER_CONCURRENCY = Math.max(1, Number(process.env.MEDIA_WORKER_CONCURRENCY || (os.cpus().length >= 4 ? 2 : 1)));
+// Keep max 1 active encode job per <=4 vCPU host so Postgres, Redis & Express never starve under libx264 bursts.
+const WORKER_CONCURRENCY = Math.max(1, Number(process.env.MEDIA_WORKER_CONCURRENCY || (os.cpus().length >= 8 ? 2 : 1)));
 const DB_FALLBACK_POLL_MS = 2500;
 const RAW_GC_INTERVAL_MS = 60 * 60 * 1000; // Hourly GC sweep
 const RAW_GC_MIN_AGE_MS = 2 * 60 * 60 * 1000; // Orphan raw files > 2h old
@@ -158,13 +160,13 @@ async function processSingleAsset(assetId?: string): Promise<boolean> {
             throw new MediaLimitError('MEDIA_TOO_LARGE', 'File exceeds the 300 MB maximum limit.');
         }
 
-        const chunkThreads = os.cpus().length >= 4 ? 3 : 2;
+        const chunkWorkers = Math.max(1, Number(process.env.MEDIA_CHUNK_CONCURRENCY || (os.cpus().length >= 8 ? 3 : 2)));
         const result: ProcessedMediaResult = await processMediaForLibrary({
             inputPath: localRaw,
             workDir,
             type: String(candidate.type || 'document'),
             filename: rawFilename,
-            concurrency: chunkThreads,
+            concurrency: chunkWorkers,
         });
 
         const rawBytes = Number(candidate.rawSizeBytes || candidate.fileSizeBytes || localStat.size || 0);

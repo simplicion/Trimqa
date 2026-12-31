@@ -5,8 +5,9 @@
   "description": "Isolated 2D animation video render worker supporting per-user Claude Code and Google Antigravity CLI sessions",
   "main": "src/index.ts",
   "scripts": {
-    "build": "tsc --noEmit",
-    "start": "tsx src/index.ts",
+    "build": "tsc --noEmit && node ../../scripts/build-prod.mjs render-worker",
+    "start": "node dist/index.cjs",
+    "start:tsx": "tsx src/index.ts",
     "dev": "tsx watch src/index.ts"
   },
   "dependencies": {

@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
-import { registerSharedCacheAdapter } from '../../../../../../../packages/db-social-studio/src';
+import { registerSharedCacheAdapter } from '../../../../../../../packages/db/src';
 import { LIBRARY_URL_IMPORT_QUEUE_KEY } from '../../../../../../../packages/domains/social-media/src/media-pipeline';
 import { redis } from '../../../../config/redis';
 import { LibraryUrlImportService } from '../../../../services/library/url-import.service';

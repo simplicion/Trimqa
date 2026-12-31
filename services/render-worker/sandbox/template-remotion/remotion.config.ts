@@ -1,4 +1,5 @@
 import fs from 'fs';
+import os from 'os';
 import path from 'path';
 import { Config } from '@remotion/cli/config';
 
@@ -31,18 +32,12 @@ function projectUsesWebGL(srcDir: string): boolean {
 }
 
 const usesWebGL = projectUsesWebGL(path.join(process.cwd(), 'src'));
+const cpuCount = Math.max(1, os.cpus().length);
 
 Config.setBrowserExecutable('/usr/bin/chromium');
 Config.setChromiumOpenGlRenderer(usesWebGL ? 'swangle' : 'swiftshader');
 Config.setVideoImageFormat('jpeg');
 Config.setOverwriteOutput(true);
-Config.setConcurrency(usesWebGL ? 2 : 3);
+Config.setConcurrency(Math.min(usesWebGL ? 1 : 2, cpuCount));
 Config.setCodec('h264');
 Config.setPixelFormat('yuv420p');
-Config.overrideWebpackConfig((currentConfiguration) => ({
-  ...currentConfiguration,
-  cache: {
-    type: 'filesystem',
-    cacheDirectory: '/tmp/remotion-webpack-cache',
-  },
-}));

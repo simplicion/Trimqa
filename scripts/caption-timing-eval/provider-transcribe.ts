@@ -9,7 +9,7 @@
  */
 import { readFileSync, writeFileSync, mkdirSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { transcribeWithProvider, type SttProvider } from "../../apps/180-social-studio-backend/src/api/v1/media-editor/media-transcription";
+import { transcribeWithProvider, type SttProvider } from "../../apps/backend/src/api/v1/media-editor/media-transcription";
 
 const MIME: Record<string, string> = { flac: "audio/flac", mp3: "audio/mpeg", wav: "audio/wav", m4a: "audio/mp4" };
 

@@ -1,6 +1,5 @@
 export * from './universal-builder.interface';
 export * from './video-ai-director.service';
-export * from './video-critic.service';
 export * from './context-resolver';
 export * from './creative-planner';
 export * from './director-turn-log';

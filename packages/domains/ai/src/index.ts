@@ -8,14 +8,9 @@ export * from './kernel/model-config';
 // Agent run event log (AgentStarted … AgentFailed) for every agent
 export * from './agent-runs';
 
-// Real (ffmpeg/STT-backed) Media Analysis for the Video AI Director
-export * from './media/media-analysis.service';
 export * from './media/transcriber';
 export * from './media/local-speech-transcriber';
 export * from './media/local-whisper';
-
-// Agent Memory Service
-export * from './memory/agent-memory.service';
 
 // Social Studio Video AI Director Builders
 export * from './builders';

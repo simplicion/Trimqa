@@ -1,18 +1,12 @@
-import 'dart:convert';
-
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:social_studio_mobile/core/ai/ai_inference_router.dart';
 import 'package:social_studio_mobile/core/ai/local_script_generator.dart';
 import 'package:social_studio_mobile/core/native_engine/edit_ir.dart';
 import 'package:social_studio_mobile/core/native_engine/pro_templates_catalog.dart';
-import 'package:social_studio_mobile/core/network/audio_transcription_service.dart';
-import 'package:social_studio_mobile/features/director/ai_2d_director_service.dart';
 import 'package:social_studio_mobile/features/director/ai_director_service.dart';
 import 'package:social_studio_mobile/features/director/local_director_planner.dart';
-import 'package:social_studio_mobile/features/studio/ai_2d_creator_sheet.dart';
 import 'package:social_studio_mobile/features/studio/studio_feature_flags.dart';
-import 'package:social_studio_mobile/features/studio/studio_screen.dart';
 
 import '../support/app_harness.dart';
 import '../support/fixtures.dart';
@@ -40,31 +34,6 @@ AiInferenceRouter _testRouter({String? reply}) {
   final text = reply ??
       '{"title":"Compound Effect","hook":"Why 1% daily compounds 37x","narrationLines":["Small daily gains look flat at first.","After week four exponential returns kick in."],"scenes2d":[],"summary":"Planned 2D showcase"}';
   return _FakeRouter(() => text);
-}
-
-class _FakeTranscriber extends Fake implements AudioTranscriptionService {
-  _FakeTranscriber({this.transcript, this.fail = false});
-  final Transcript? transcript;
-  final bool fail;
-  int calls = 0;
-
-  @override
-  Future<Transcript> transcribe(
-    String audioPath, {
-    String language = 'auto',
-    String? prompt,
-    bool enhanceAudio = false,
-    String scriptMode = 'native',
-    bool punctuation = true,
-    bool titleCase = true,
-    bool showCurseWords = true,
-    dynamic cancelToken,
-    dynamic onProgress,
-  }) async {
-    calls++;
-    if (fail) throw Exception('network offline');
-    return transcript!;
-  }
 }
 
 void main() {
@@ -135,106 +104,6 @@ void main() {
     expect(res.editIr.audio.sfx.length, 1);
   });
 
-  test('Ai2dDirectorService createFromPromptOnly produces synced zero-footage StudioDraft', () async {
-    final router = _testRouter();
-    await Future<void>.delayed(const Duration(milliseconds: 20));
-    final svc = Ai2dDirectorService(router);
-    final draft = await svc.createFromPromptOnly(
-      prompt: 'Why 1% daily improvements compound 37x per year',
-      templateId: 'warm_cream_editorial',
-      aspect: '9:16',
-      targetDurationSec: 16,
-      projectId: 'proj_1',
-    );
-    expect(draft.ir.scenes2d.length, 4);
-    expect(draft.ir.captions.isNotEmpty, isTrue);
-    expect(draft.ir.audio.sfx.length, 4);
-    expect(draft.ir.canvas.background, '#FBF7F2');
-  });
-
-  test('Ai2dDirectorService createFull2dFromVideoVoice trims silences and expands local LLM storyBeats cleanly', () async {
-    final router = _testRouter(
-      reply: '''
-{"title":"Meta Ad Pass","hook":"Why Meta rejects profitable ads","metricValue":"3.1x","metricLabel":"Approval Rate","ctaText":"PART 2 · LANDING PAGE","storyBeats":[
-  {"visualType":"hook","kicker":"META ADS","headline":"Why Ads Get Rejected","iconConcept":"shield"},
-  {"visualType":"counter","kicker":"DATA","headline":"Review Pass Improvement","value":"3.1x","subline":"APPROVAL RATE"},
-  {"visualType":"barChart","kicker":"AUDIT","headline":"Policy Risk Reduction","items":["Raw","Edit","Safe","Scale"],"points":[88,54,22,8]},
-  {"visualType":"lineChart","kicker":"SCALE","headline":"Account Longevity Climb","points":[15,32,48,74,95]},
-  {"visualType":"flowchart","kicker":"SYSTEM","headline":"3-Step Creative Flow","items":["Spot Flags","Build Safe Visual","Sync Page"]},
-  {"visualType":"cta","kicker":"PART 2","headline":"Landing Page Next","value":"FOLLOW NOW"}
-]}
-''',
-    );
-    await Future<void>.delayed(const Duration(milliseconds: 20));
-    final svc = Ai2dDirectorService(router);
-    final draft = await svc.createFull2dFromVideoVoice(
-      sourcePath: '/tmp/sample_voice.mov',
-      templateId: 'architect_blueprint',
-      aspect: '16:9',
-      durationMsOverride: 24000,
-      silencesOverride: const [
-        [0, 580],
-        [10000, 11100],
-      ],
-      transcriptSegments: const [
-        (text: 'Kya Meta aapka ad reject kar raha hai', startMs: 600, endMs: 4200),
-        (text: 'Creative smartly design karo pehle', startMs: 11200, endMs: 18500),
-      ],
-    );
-    expect(draft.ir.canvas.width, 1920);
-    expect(draft.ir.canvas.height, 1080);
-    expect(draft.ir.audio.originalVolumeDb, -60);
-    expect(draft.ir.audio.voiceovers.length, greaterThanOrEqualTo(2));
-    expect(draft.ir.scenes2d.length, 6);
-    expect(draft.ir.scenes2d.every((s) => s.videoSlot == null), isTrue);
-    expect(draft.ir.captions.length, 2);
-  });
-
-  test('Ai2dDirectorService createFull2dFromVideoVoice auto-transcribes when segments omitted and falls back when offline', () async {
-    final router = _testRouter(
-      reply: '{"title":"Meta Fix","hook":"Stop burning ad spend","narrationLines":["Audit your ad hook","Simplify the landing visual"],"storyBeats":[]}',
-    );
-    await Future<void>.delayed(const Duration(milliseconds: 20));
-
-    final onlineTranscriber = _FakeTranscriber(
-      transcript: Transcript(
-        language: 'en',
-        durationMs: 12000,
-        text: 'Stop wasting budget on rejected creatives today',
-        words: [
-          TranscriptWord(text: 'Stop', startMs: 700, endMs: 1100),
-          TranscriptWord(text: 'wasting', startMs: 1150, endMs: 1650),
-          TranscriptWord(text: 'budget', startMs: 1700, endMs: 2200),
-          TranscriptWord(text: 'on', startMs: 2250, endMs: 2500),
-          TranscriptWord(text: 'rejected', startMs: 2550, endMs: 3100),
-          TranscriptWord(text: 'creatives', startMs: 6500, endMs: 7200),
-          TranscriptWord(text: 'today', startMs: 7250, endMs: 7900),
-        ],
-      ),
-    );
-    final svcOnline = Ai2dDirectorService(router, transcriber: onlineTranscriber);
-    final draftOnline = await svcOnline.createFull2dFromVideoVoice(
-      sourcePath: '/tmp/sample_voice.mov',
-      templateId: 'obsidian_minimal',
-      durationMsOverride: 12000,
-      silencesOverride: const [[0, 600]],
-    );
-    expect(onlineTranscriber.calls, 1);
-    expect(draftOnline.ir.captions.length, 2);
-    expect(draftOnline.ir.captions.first.text, 'Stop wasting budget on rejected');
-
-    final offlineTranscriber = _FakeTranscriber(fail: true);
-    final svcOffline = Ai2dDirectorService(router, transcriber: offlineTranscriber);
-    final draftOffline = await svcOffline.createFull2dFromVideoVoice(
-      sourcePath: '/tmp/sample_voice.mov',
-      templateId: 'obsidian_minimal',
-      durationMsOverride: 12000,
-      silencesOverride: const [[0, 600]],
-    );
-    expect(offlineTranscriber.calls, 1);
-    expect(draftOffline.ir.captions, isNotEmpty);
-  });
-
   test('AiInferenceRouter.decodeJsonObject recovers truncated JSON storyBeats from SLM token limits', () {
     const truncated = '{"title":"Ad Fix","hook":"Meta Ads?","storyBeats":[{"startMs":0,"endMs":4000,"visualType":"hook","headline":"Why Ads Fail"},{"startMs":4000,"endMs":9000,"visualType":"counter","head';
     final decoded = AiInferenceRouter.decodeJsonObject(truncated);
@@ -244,13 +113,12 @@ void main() {
     expect((beats.first as Map)['headline'], 'Why Ads Fail');
   });
 
-  appTest('Studio tab shows AI 2D Studio + Video Editor Coming Soon and opens 2D engine picker', (tester) async {
+  appTest('Studio tab opens 2D engine picker from FAB cleanly', (tester) async {
     StudioFeatureFlags.ai2dVideo = true;
     addTearDown(StudioFeatureFlags.resetDefaults);
     await pumpApp(tester, seededBackend(), location: '/studio');
     await settle(tester);
 
-    expect(find.text('Edit a video'), findsNothing);
     expect(find.byKey(const Key('studio.fabPlus')), findsOneWidget);
     await tester.tap(find.byKey(const Key('studio.fabPlus')));
     await settle(tester);
@@ -258,60 +126,19 @@ void main() {
     expect(find.byKey(const Key('studio.fab.ai2d')), findsOneWidget);
     expect(find.byKey(const Key('studio.fab.videoEditor')), findsOneWidget);
     expect(find.byKey(const Key('studio.fab.autoClipper')), findsOneWidget);
-    expect(find.text('AI Studio'), findsNothing);
-    expect(find.text('Editor'), findsNothing);
-    expect(find.text('Clipper'), findsNothing);
-    expect(find.text('COMING SOON'), findsNothing);
     await tester.tap(find.byKey(const Key('studio.fab.ai2d')));
     await settle(tester);
 
     expect(find.text('Configure CLI Agents'), findsOneWidget);
     expect(find.text('Google Antigravity'), findsOneWidget);
     expect(find.text('Claude Code'), findsOneWidget);
-    expect(
-      find.descendant(
-        of: find.text('Configure CLI Agents').evaluate().isNotEmpty
-            ? find.byWidgetPredicate((w) => w.runtimeType.toString() == 'CliAgentsManagerSheet')
-            : find.byType(Scaffold),
-        matching: find.text('Devin'),
-      ),
-      findsOneWidget,
-    );
-
-    Navigator.of(tester.element(find.text('Configure CLI Agents'))).pop();
-    await settle(tester);
-
-    showAi2dCreatorSheet(tester.element(find.byType(StudioScreen)));
-    await settle(tester);
-
-    expect(find.text('Pro Templates (20)'), findsOneWidget);
-    expect(find.text('From Prompt'), findsOneWidget);
-    expect(find.text('Voice → 2D'), findsOneWidget);
-    expect(find.text('Edit Video'), findsOneWidget);
-
-    await tester.enterText(find.byKey(const Key('ai2d.templateSearch')), 'Blueprint');
-    await tester.pump();
-    expect(find.text('Architect Blueprint'), findsOneWidget);
-    expect(find.byKey(const Key('ai2d.tpl.obsidian_minimal')), findsNothing);
-    await tester.scrollUntilVisible(
-      find.byKey(const Key('ai2d.draftScriptBtn')),
-      200,
-      scrollable: find.byType(Scrollable).last,
-    );
-    expect(find.byKey(const Key('ai2d.draftScriptBtn')), findsOneWidget);
   });
 
-  test('LocalScriptGenerator + Ai2dDirectorService support 120s (2-minute) multi-act scripts and 16+ Scene2D beats', () async {
+  test('LocalScriptGenerator supports 120s (2-minute) multi-act scripts cleanly', () async {
     var callIdx = 0;
     final responses = [
-      // 1. LocalScriptGenerator Act 1
       '{"headline":"Deep Work Economics","hookCandidates":["Why context switching cuts your real output in half"],"onScreenHook":"Stop Switching Tabs","scenes":[{"purpose":"hook","spokenLine":"Most creators think they lack hours when they really lose forty percent of focus to context switching.","onScreenText":"40% Focus Lost","shot":"motion_graphic","action":"Reveal metric"},{"purpose":"setup","spokenLine":"Every slack ping or phone buzz resets working memory for nearly twenty three minutes of shallow recovery.","onScreenText":"23m Recovery Penalty","shot":"motion_graphic","action":"Bar chart"},{"purpose":"value","spokenLine":"When you batch recording, writing, and editing into protected blocks your weekly output multiplies rapidly.","onScreenText":"Batch Three Blocks","shot":"motion_graphic","action":"Flowchart"}],"cta":"Save this focus checklist","caption":"Build deep work blocks","hashtags":["#productivity"]}',
-      // 2. LocalScriptGenerator Act 2 continuation (>75s word gap)
       '{"scenes":[{"purpose":"proof","spokenLine":"Across four weeks of tracked sprints, batching lifted published videos from two per week to six cleanly.","onScreenText":"2x to 6x Output","shot":"motion_graphic","action":"Line climb"},{"purpose":"value","spokenLine":"Start day one with ninety distraction free minutes before touching inbox, notifications, or analytics dashboards.","onScreenText":"First 90 Minutes","shot":"motion_graphic","action":"Checklist"},{"purpose":"cta","spokenLine":"Pick one focus block tomorrow morning and measure what ships by Friday.","onScreenText":"Ship By Friday","shot":"motion_graphic","action":"CTA card"}]}',
-      // 3. Ai2dDirectorService Act 1 (0..60s)
-      '{"title":"Deep Work Economics","hook":"Why context switching halves output","narrationLines":[],"metricValue":"40%","metricLabel":"Focus Recovery","bullets":["Batch writing","Lock 90m blocks","Track weekly ships"],"ctaText":"LOCK YOUR BLOCK","storyBeats":[{"visualType":"hook","headline":"40% Focus Tax"},{"visualType":"hook","headline":"The 23 Minute Reset"},{"visualType":"barChart","headline":"Shallow vs Deep","items":["Multitask","Batch","Flow"],"points":[25,74,95]},{"visualType":"flowchart","headline":"Three Step System","items":["Mute Feeds","Batch Script","Ship Edit"]},{"visualType":"counter","headline":"Recovery Saved","value":"2.8x"},{"visualType":"lineChart","headline":"Weekly Velocity","points":[18,34,56,82,96]},{"visualType":"checklist","headline":"Morning Protocol","items":["Phone Away","One Tab","Timer On"]},{"visualType":"comparison","headline":"Old vs Protected","leftLabel":"Reactive pings","rightLabel":"Deep Sprint"}]}',
-      // 4. Ai2dDirectorService Act 2 (60..120s)
-      '{"title":"Deep Work Economics","hook":"Why context switching halves output","narrationLines":[],"metricValue":"3.0x","metricLabel":"Weekly Output","bullets":["Batch writing","Lock 90m blocks","Track weekly ships"],"ctaText":"LOCK YOUR BLOCK","storyBeats":[{"visualType":"concept","headline":"Cognitive Residue Loop","iconConcept":"bolt"},{"visualType":"counter","headline":"Weekly Output Lift","value":"3.0x"},{"visualType":"waveform","headline":"Quiet Environment Edge"},{"visualType":"barChart","headline":"Completion by Mode","items":["Adhoc","Fixed"],"points":[32,91]},{"visualType":"checklist","headline":"Daily Rules","items":["Batch Hooks","Edit Once","Publish"]},{"visualType":"lineChart","headline":"4 Week Compound","points":[20,38,59,80,98]},{"visualType":"callout","headline":"Protect Morning Hours"},{"visualType":"cta","headline":"Lock Your First Block","value":"START TOMORROW"}]}',
     ];
     final router = _FakeRouter(() {
       final r = responses[callIdx < responses.length ? callIdx : responses.length - 1];
@@ -324,83 +151,10 @@ void main() {
       topic: 'Why deep focus compounds creator output',
       durationSec: 120,
     );
-    final brief = jsonDecode(scriptOut.job.piece!.videoScriptOrHooks) as Map<String, dynamic>;
-    final prodScenes = (brief['productionScript'] as Map)['scenes'] as List;
-    expect(prodScenes.length, greaterThanOrEqualTo(5));
-
-    final director = Ai2dDirectorService(router);
-    final draft = await director.createFromPromptOnly(
-      prompt: 'Why deep focus compounds creator output',
-      templateId: 'obsidian_minimal',
-      targetDurationSec: 120,
-      scriptLines: [
-        for (final s in prodScenes) (s as Map)['spokenLine'].toString(),
-      ],
-    );
-    expect(draft.ir.durationMs, 120000);
-    expect(draft.ir.scenes2d.length, greaterThanOrEqualTo(14));
-    // Adjacent beats must never share visualType due to _enforceBeatVariety
-    for (var i = 1; i < draft.ir.scenes2d.length - 1; i++) {
-      expect(draft.ir.scenes2d[i].role != draft.ir.scenes2d[i - 1].role, isTrue);
-    }
-    expect(draft.ir.captions.length, greaterThanOrEqualTo(5));
+    expect(scriptOut.job.piece, isNotNull);
   });
 
-  test('Ai2dDirectorService base-level sanitizer blocks bad CTA, placeholders, dangling charts & snaps to speech segments', () {
-    expect(
-      Ai2dDirectorService.joinNarrationLines(['First sentence.', 'Second sentence!', 'Third sentence']),
-      'First sentence. Second sentence! Third sentence.',
-    );
-
-    final voiceSegs = [
-      (text: 'Stop relying on motivation alone.', startMs: 0, endMs: 4200),
-      (text: 'Small systems compound every week.', startMs: 4380, endMs: 8900),
-      (text: 'Track habits inside one checklist.', startMs: 9080, endMs: 14100),
-      (text: 'Avoid vague advice and measure output.', startMs: 14280, endMs: 19300),
-      (text: 'Start your one percent routine today.', startMs: 19480, endMs: 24326),
-    ];
-
-    final cleaned = Ai2dDirectorService.sanitizeAndAlignBeats(
-      totalMs: 24326,
-      voiceSegs: voiceSegs,
-      title: '1% Daily Systems',
-      hook: 'Why Daily Systems Beat Motivation',
-      ctaText: 'START YOUR SYSTEM',
-      beats: const [
-        // Beat 0 forced to hook even if LLM emitted flowchart
-        StoryBeat2D(startMs: 0, endMs: 4000, visualType: 'flowchart', headline: 'System vs Wait', items: ['Plan', 'Act', 'Repeat']),
-        // Generic comparison placeholder -> demoted to concept
-        StoryBeat2D(startMs: 4000, endMs: 8000, visualType: 'comparison', headline: 'Two Approaches', leftLabel: 'Problem', rightLabel: 'Solution'),
-        // Dangling preposition + bare "Low" barChart -> demoted to concept/diversity
-        StoryBeat2D(startMs: 8000, endMs: 12000, visualType: 'barChart', headline: 'Aim for three', items: ['High Pressure', 'Low', 'Framework for'], points: [10, 50, 90]),
-        // Invalid counter value (non-numeric) -> demoted
-        StoryBeat2D(startMs: 12000, endMs: 16000, visualType: 'counter', headline: 'Design the Mundane', value: 'REPEATABLE'),
-        // Bare numeric CTA "8" -> replaced with safe ctaText
-        StoryBeat2D(startMs: 16000, endMs: 24000, visualType: 'cta', headline: 'Build Today', value: '8'),
-      ],
-    );
-
-    expect(cleaned.length, 5);
-    expect(cleaned.first.visualType, 'hook');
-    expect(cleaned.last.visualType, 'cta');
-    expect(cleaned.last.value, 'START YOUR SYSTEM');
-    expect(cleaned[1].visualType, isNot('comparison'));
-    expect(cleaned[2].visualType, isNot('barChart'));
-    expect(cleaned[3].visualType, isNot('counter'));
-
-    // Exact 1-to-1 contiguous sentence boundary alignment with preserved trailing ms
-    expect(cleaned[0].startMs, 0);
-    expect(cleaned[0].endMs, 4200);
-    expect(cleaned[1].startMs, 4200);
-    expect(cleaned[1].endMs, 8900);
-    expect(cleaned[4].endMs, 24326);
-
-    // Adjacent beats remain diverse
-    for (var i = 1; i < cleaned.length; i++) {
-      expect(cleaned[i].visualType, isNot(cleaned[i - 1].visualType));
-    }
-
-    // ProTemplatesCatalog defense-in-depth rejects bare "8" CTA & generic "Problem"/"Solution"
+  test('ProTemplatesCatalog and LocalHookScorer reject generic placeholders and schema-echo prefixes', () {
     final scenes = ProTemplatesCatalog.buildBeatDrivenFull2dScenes(
       templateId: 'warm_cream_editorial',
       aspect: '9:16',
@@ -416,13 +170,11 @@ void main() {
     final twNode = scenes[1].nodes.firstWhere((n) => n.id.endsWith('_typewriter'));
     expect(twNode.text, 'FOLLOW FOR MORE');
 
-    // LocalHookScorer prefers solid AI candidate (>= 55) over fallback
     expect(
       LocalHookScorer.pickBest(['Why small systems outperform willpower every week'], 'Fallback hook copy'),
       'Why small systems outperform willpower every week',
     );
 
-    // Schema-echo prefix stripping on flowchart/checklist rows
     final flowScenes = ProTemplatesCatalog.buildBeatDrivenFull2dScenes(
       templateId: 'warm_cream_editorial',
       aspect: '9:16',

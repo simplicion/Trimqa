@@ -4,7 +4,7 @@ import os from 'os';
 import path from 'path';
 import Redis from 'ioredis';
 import { Worker } from 'bullmq';
-import { PrismaClient } from '../../../packages/db-social-studio/generated/client';
+import { PrismaClient } from '../../../packages/db/generated/client';
 import { SandboxRenderError, runIsolatedRenderJob, setWorkerPrismaClient } from './sandbox-runner';
 import { computeAutoHostContainerLimit, getHostContainerStatus, hasHostContainerHeadroom } from './host-container-semaphore';
 import {

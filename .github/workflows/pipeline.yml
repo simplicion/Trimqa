@@ -401,18 +401,22 @@ jobs:
             chmod 600 apps/backend/.env
 
             pnpm install --frozen-lockfile || pnpm install
-            pnpm --filter @workspace/db exec prisma generate
             pnpm db:generate
             if grep -qE '^DIRECT_URL=|^DATABASE_URL=' apps/backend/.env 2>/dev/null; then
               DB_URL=$(grep '^DIRECT_URL=' apps/backend/.env 2>/dev/null | head -n 1 | cut -d= -f2- | sed 's/^"//; s/"$//' || true)
               if [ -z "$DB_URL" ]; then
                 DB_URL=$(grep '^DATABASE_URL=' apps/backend/.env | head -n 1 | cut -d= -f2- | sed 's/^"//; s/"$//')
               fi
-              DATABASE_URL="$DB_URL" DIRECT_URL="$DB_URL" pnpm --filter @workspace/db-social-studio exec prisma db push --accept-data-loss
+              DATABASE_URL="$DB_URL" DIRECT_URL="$DB_URL" pnpm --filter @workspace/db exec prisma db push --accept-data-loss
             fi
             pnpm --filter @workspace/video-contracts build
+            pnpm build:prod
 
             node -e "const c = require('@napi-rs/canvas').createCanvas(4, 4); const b = c.toBuffer('image/jpeg', 85); if (!b || b.length < 10) process.exit(1); console.log('Canvas native smoke check OK:', b.length, 'bytes');"
+
+            if [ -f "apps/backend/.env" ]; then
+              node -e 'const fs=require("fs"),env=fs.readFileSync("apps/backend/.env","utf8").split("\n").find(l=>l.startsWith("REDIS_URL="))?.slice(10).trim().replace(/^["\x27]|["\x27]$/g,""); if(!env) process.exit(0); const Redis=require("ioredis"),r=new Redis(env); r.config("SET","maxmemory-policy","noeviction").then(()=>r.config("REWRITE").catch(()=>{})).catch(()=>{}).finally(()=>r.disconnect());' >/dev/null 2>&1 || true
+            fi
 
             if [ -d "services/trend-worker" ] && [ ! -f "services/trend-worker/.venv/bin/uvicorn" ]; then
               bash services/trend-worker/setup.sh || echo "::warning::trend-worker setup failed"
@@ -420,27 +424,21 @@ jobs:
               services/trend-worker/.venv/bin/pip install --quiet "youtube-transcript-api>=0.6.3,<2" || echo "::warning::trend-worker pip update failed"
             fi
 
-            if [ -d "services/diarize-worker" ] && [ ! -f "services/diarize-worker/.venv/bin/uvicorn" ] && command -v ffmpeg >/dev/null \
-               && grep -q '^HF_TOKEN=' apps/backend/.env 2>/dev/null; then
-              bash services/diarize-worker/setup.sh || echo "::warning::diarize-worker setup failed"
+            pm2 delete 180socialstudio-diarize-worker 180socialstudio-align-worker 2>/dev/null || true
+            # Cleanly recreate backend if switching cluster <-> fork or tsx -> dist/server.cjs
+            CURRENT_BE_MODE=$(pm2 jlist 2>/dev/null | node -e 'const s=require("fs").readFileSync(0,"utf8"); try{const a=JSON.parse(s).find(p=>p.name==="180socialstudio-backend"); console.log(a?.pm2_env?.exec_mode||"")}catch{}' || true)
+            if [ -n "$CURRENT_BE_MODE" ] && [ "$CURRENT_BE_MODE" != "fork_mode" ] && [ -z "${API_INSTANCES:-}" ]; then
+              pm2 delete 180socialstudio-backend 2>/dev/null || true
             fi
-
-            if [ -d "services/align-worker" ] && [ ! -f "services/align-worker/.venv/bin/uvicorn" ] && command -v ffmpeg >/dev/null \
-               && grep -q '^ALIGN_WORKER_URL=' apps/backend/.env 2>/dev/null; then
-              bash services/align-worker/setup.sh || echo "::warning::align-worker setup failed"
-            fi
-
-            pm2 startOrReload ecosystem.config.cjs --only 180socialstudio-backend --update-env || pm2 start ecosystem.config.cjs --only 180socialstudio-backend
+            pm2 startOrReload ecosystem.config.cjs --only 180socialstudio-backend --update-env || { pm2 delete 180socialstudio-backend 2>/dev/null || true; pm2 start ecosystem.config.cjs --only 180socialstudio-backend; }
             if grep -q '^ENABLE_MEDIA_WORKER=false' apps/backend/.env 2>/dev/null || grep -q '^ENABLE_MEDIA_WORKER="false"' apps/backend/.env 2>/dev/null; then
               pm2 delete 180socialstudio-media-worker 2>/dev/null || true
-            elif [ -f "apps/backend/src/workers/media-worker.ts" ]; then
-              pm2 startOrReload ecosystem.config.cjs --only 180socialstudio-media-worker --update-env || echo "::warning::media-worker reload failed"
+            elif [ -f "apps/backend/dist/media-worker.cjs" ] || [ -f "apps/backend/src/workers/media-worker.ts" ]; then
+              pm2 startOrReload ecosystem.config.cjs --only 180socialstudio-media-worker --update-env || { pm2 delete 180socialstudio-media-worker 2>/dev/null || true; pm2 start ecosystem.config.cjs --only 180socialstudio-media-worker; }
             fi
             [ -f "services/trend-worker/.venv/bin/uvicorn" ] && (pm2 startOrReload ecosystem.config.cjs --only 180socialstudio-trend-worker || echo "::warning::trend-worker reload failed")
-            [ -f "services/diarize-worker/.venv/bin/uvicorn" ] && (pm2 startOrReload ecosystem.config.cjs --only 180socialstudio-diarize-worker || echo "::warning::diarize-worker reload failed")
-            [ -f "services/align-worker/.venv/bin/uvicorn" ] && (pm2 startOrReload ecosystem.config.cjs --only 180socialstudio-align-worker || echo "::warning::align-worker reload failed")
-            if command -v docker >/dev/null 2>&1 && docker info >/dev/null 2>&1 && [ -f "services/render-worker/src/index.ts" ]; then
-              pm2 startOrReload ecosystem.config.cjs --only 180socialstudio-render-worker || echo "::warning::render-worker reload failed"
+            if command -v docker >/dev/null 2>&1 && docker info >/dev/null 2>&1 && { [ -f "services/render-worker/dist/index.cjs" ] || [ -f "services/render-worker/src/index.ts" ]; }; then
+              pm2 startOrReload ecosystem.config.cjs --only 180socialstudio-render-worker --update-env || { pm2 delete 180socialstudio-render-worker 2>/dev/null || true; pm2 start ecosystem.config.cjs --only 180socialstudio-render-worker; }
             fi
             pm2 save
 

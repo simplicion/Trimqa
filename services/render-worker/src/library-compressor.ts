@@ -139,12 +139,13 @@ export async function processLibraryAssetById(
             throw new MediaLimitError('MEDIA_TOO_LARGE', 'File exceeds the 300 MB maximum limit.');
         }
 
+        const chunkWorkers = deps.concurrency ?? Math.max(1, Number(process.env.MEDIA_CHUNK_CONCURRENCY || (os.cpus().length >= 8 ? 3 : 2)));
         const out = await compressFn({
             inputPath: localRaw,
             workDir,
             type: String(candidate.type || 'document'),
             filename: rawFilename,
-            concurrency: deps.concurrency,
+            concurrency: chunkWorkers,
         });
 
         // Normalize legacy `{ finalPath, finalExt, contentType, compressed }` test mocks

@@ -22,10 +22,19 @@ export interface ResolvedFont {
     source: 'fonts-dir' | 'bundled' | 'google-fonts' | 'inter-fallback';
 }
 
-// Same depth from src/creative and dist/creative.
-export const BUNDLED_FONTS_DIR = path.resolve(__dirname, '..', '..', 'assets', 'fonts');
+function resolveAssetDir(sub: string): string {
+    const candidates = [
+        path.resolve(__dirname, '..', '..', 'assets', sub),
+        path.resolve(__dirname, '..', '..', 'packages', 'domains', 'social-media', 'assets', sub),
+        path.resolve(process.cwd(), 'packages', 'domains', 'social-media', 'assets', sub),
+    ];
+    return candidates.find((p) => fs.existsSync(p)) || candidates[0];
+}
+
+// Resolves from src/creative, dist/creative, or bundled apps/backend/dist.
+export const BUNDLED_FONTS_DIR = resolveAssetDir('fonts');
 /** Where `npm run fonts:fetch` puts WS1's curated brand fonts by default. */
-export const PREFETCHED_FONTS_DIR = path.resolve(__dirname, '..', '..', 'assets', 'brand-fonts');
+export const PREFETCHED_FONTS_DIR = resolveAssetDir('brand-fonts');
 const CACHE_DIR = path.join(os.tmpdir(), '180ws-creative-fonts');
 
 const registered = new Map<string, ResolvedFont>();

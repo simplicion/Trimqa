@@ -40,7 +40,7 @@ export interface WordTimestamp {
   text: string;
   startMs: number;
   endMs: number;
-  /** Who says the word ("S1", "S2"...), when speaker diarization ran (DIARIZE_WORKER_URL). */
+  /** Optional speaker tag ("S1", "S2"...), preserved for contract compatibility. */
   speaker?: string;
 }
 
@@ -54,16 +54,6 @@ export interface TranscriptionResponse {
   words: WordTimestamp[];
   /** The provider that produced this transcript. */
   provider?: SttProvider;
-  /** Distinct speakers found by diarization; absent when it did not run. */
-  speakers?: number;
-  /** labelled: words carry `speaker`; off: not configured; unavailable / failed: the words have no speakers. */
-  diarization?: "labelled" | "off" | "unavailable" | "failed";
-  /**
-   * Word times refined by forced alignment (ALIGN_WORKER_URL): aligned. Otherwise the provider's times are kept and this
-   * says why: off (not configured), unsupported (no model for the language), unavailable (worker down / loading) or
-   * failed (bad answer).
-   */
-  alignment?: "aligned" | "off" | "unsupported" | "unavailable" | "failed";
   /** True when the optional FFmpeg pre-STT cleanup pass ran before transcription. */
   enhanced?: boolean;
   /** Echoed script mode (`native` | `roman_mix` | `roman_only`). */
@@ -145,163 +135,6 @@ export async function enhanceAudioBuffer(
   } finally {
     await fs.rm(tmpDir, { recursive: true, force: true }).catch(() => {});
   }
-}
-
-export interface SpeakerTurn {
-  speaker: string;
-  startMs: number;
-  endMs: number;
-}
-
-/**
- * Who speaks when, from the diarize worker (services/diarize-worker: pyannote speaker-diarization-community-1).
- * Null when it is not configured; throws DiarizationUnavailableError when it is down / loading, so the transcript is
- * still returned (without speakers) and the reason is reported.
- */
-export class DiarizationUnavailableError extends Error {}
-
-export async function diarizeAudio(
-  audio: Buffer,
-  filename: string,
-  mimeType: string,
-  fetchImpl: typeof fetch = fetch,
-  env: Record<string, string | undefined> = process.env
-): Promise<SpeakerTurn[] | null> {
-  const url = (env.DIARIZE_WORKER_URL || "").replace(/\/+$/, "");
-  const secret = env.DIARIZE_WORKER_SECRET || env.TREND_WORKER_SECRET || "";
-  if (!url) return null;
-  const form = new FormData();
-  form.append("audio", new Blob([new Uint8Array(audio)], { type: mimeType }), filename || "audio.m4a");
-  const res = await fetchImpl(`${url}/diarize`, {
-    method: "POST",
-    headers: { "X-Worker-Secret": secret },
-    body: form,
-    signal: AbortSignal.timeout(Number(env.DIARIZE_TIMEOUT_MS) || 120_000),
-  });
-  if (!res.ok) throw new DiarizationUnavailableError(`diarize worker answered ${res.status}`);
-  const data: any = await res.json();
-  const segs: any[] = Array.isArray(data?.segments) ? data.segments : [];
-  return segs
-    .filter((s) => typeof s?.speaker === "string" && typeof s?.startMs === "number" && typeof s?.endMs === "number" && s.endMs > s.startMs)
-    .map((s) => ({ speaker: String(s.speaker).slice(0, 40), startMs: Math.round(s.startMs), endMs: Math.round(s.endMs) }))
-    .sort((a, b) => a.startMs - b.startMs);
-}
-
-/**
- * Gives each word the speaker whose turn overlaps it most; a word in a gap between turns takes the nearest turn
- * within 500 ms, otherwise it stays unlabelled (never guessed).
- */
-export function labelWordsWithSpeakers(words: WordTimestamp[], turns: SpeakerTurn[], maxGapMs = 500): WordTimestamp[] {
-  if (!turns.length) return words.map(({ speaker: _s, ...w }) => w);
-  let from = 0;
-  return words.map(({ speaker: _s, ...w }) => {
-    while (from < turns.length && turns[from].endMs < w.startMs - maxGapMs) from++;
-    let best: SpeakerTurn | undefined;
-    let bestOverlap = 0;
-    let nearest: SpeakerTurn | undefined;
-    let nearestGap = Infinity;
-    for (let i = from; i < turns.length && turns[i].startMs <= w.endMs + maxGapMs; i++) {
-      const t = turns[i];
-      const overlap = Math.min(w.endMs, t.endMs) - Math.max(w.startMs, t.startMs);
-      if (overlap > bestOverlap) {
-        bestOverlap = overlap;
-        best = t;
-      }
-      const gap = Math.max(t.startMs - w.endMs, w.startMs - t.endMs, 0);
-      if (gap < nearestGap) {
-        nearestGap = gap;
-        nearest = t;
-      }
-    }
-    const who = best ?? (nearest && nearestGap <= maxGapMs ? nearest : undefined);
-    return who ? { ...w, speaker: who.speaker } : w;
-  });
-}
-
-export class AlignmentUnavailableError extends Error {}
-export class AlignmentUnsupportedError extends Error {}
-
-/**
- * Word times refined by the align worker (services/align-worker: wav2vec2 CTC forced alignment). Sends the same
- * extracted audio /transcribe received, plus the provider's words. Null when ALIGN_WORKER_URL is not set; throws when
- * the worker is down, has no model for the language, or answers with something that does not match the words sent.
- * The caller keeps the provider's times in every one of those cases.
- */
-export async function alignWordTimes(
-  audio: Buffer,
-  filename: string,
-  mimeType: string,
-  words: WordTimestamp[],
-  language: string,
-  fetchImpl: typeof fetch = fetch,
-  env: Record<string, string | undefined> = process.env
-): Promise<WordTimestamp[] | null> {
-  const url = (env.ALIGN_WORKER_URL || "").replace(/\/+$/, "");
-  if (!url) return null;
-  if (!words.length) return words;
-  const secret = env.ALIGN_WORKER_SECRET || env.TREND_WORKER_SECRET || "";
-  const form = new FormData();
-  form.append("audio", new Blob([new Uint8Array(audio)], { type: mimeType }), filename || "audio.m4a");
-  form.append("words", JSON.stringify(words.map((w) => ({ text: w.text, startMs: w.startMs, endMs: w.endMs }))));
-  form.append("language", language);
-  const res = await fetchImpl(`${url}/align`, {
-    method: "POST",
-    headers: { "X-Worker-Secret": secret },
-    body: form,
-    signal: AbortSignal.timeout(Number(env.ALIGN_TIMEOUT_MS) || 60_000),
-  });
-  if (res.status === 422) throw new AlignmentUnsupportedError(`align worker has no model for "${language}"`);
-  if (!res.ok) throw new AlignmentUnavailableError(`align worker answered ${res.status}`);
-  const data: any = await res.json();
-  const out: any[] = Array.isArray(data?.words) ? data.words : [];
-  if (out.length !== words.length) throw new Error(`align worker returned ${out.length} words for ${words.length}`);
-  return words.map((w, i) => {
-    const s = Number(out[i]?.startMs);
-    const e = Number(out[i]?.endMs);
-    // Text always stays the provider's; a malformed time keeps the provider's time for that word.
-    if (!Number.isFinite(s) || !Number.isFinite(e) || s < 0 || e < s) return w;
-    return { ...w, startMs: Math.round(s), endMs: Math.round(e) };
-  });
-}
-
-/**
- * Transcript plus speakers: STT and diarization run at the same time; a diarization failure never fails the transcript.
- * When ALIGN_WORKER_URL is set the word times are then refined by forced alignment (before speakers are assigned, so
- * labels follow the refined times); an alignment failure keeps the provider's times.
- */
-export async function transcribeWithSpeakers(
-  audio: Buffer,
-  filename: string,
-  mimeType: string,
-  language = AUTO_LANGUAGE,
-  fetchImpl: typeof fetch = fetch,
-  credentialsOverride?: SttCredentials,
-  env: Record<string, string | undefined> = process.env,
-  prompt?: string
-): Promise<TranscriptionResponse> {
-  const diar = diarizeAudio(audio, filename, mimeType, fetchImpl, env).then(
-    (turns) => ({ turns, error: undefined as unknown }),
-    (error) => ({ turns: undefined, error })
-  );
-  const provided = await transcribeAudioBuffer(audio, filename, mimeType, language, fetchImpl, credentialsOverride, prompt);
-  let transcript: TranscriptionResponse;
-  try {
-    const refined = await alignWordTimes(audio, filename, mimeType, provided.words, provided.language, fetchImpl, env);
-    transcript = refined ? { ...provided, words: refined, alignment: "aligned" } : { ...provided, alignment: "off" };
-  } catch (err: any) {
-    console.warn("[Transcribe] alignment skipped:", err?.message || err);
-    const why = err instanceof AlignmentUnsupportedError ? "unsupported" : err instanceof AlignmentUnavailableError ? "unavailable" : "failed";
-    transcript = { ...provided, alignment: why };
-  }
-  const d = await diar;
-  if (d.error !== undefined) {
-    console.warn("[Transcribe] diarization skipped:", (d.error as any)?.message || d.error);
-    return { ...transcript, diarization: d.error instanceof DiarizationUnavailableError ? "unavailable" : "failed" };
-  }
-  if (d.turns === null || d.turns === undefined) return { ...transcript, diarization: "off" };
-  const words = labelWordsWithSpeakers(transcript.words, d.turns);
-  const speakers = new Set(words.map((w) => w.speaker).filter(Boolean)).size;
-  return { ...transcript, words, speakers, diarization: "labelled" };
 }
 
 export interface SttCredentials {
@@ -674,14 +507,13 @@ export async function transcribeHandler(req: Request, res: Response) {
   }
 
   try {
-    const rawData = await transcribeWithSpeakers(
+    const rawData = await transcribeAudioBuffer(
       audioBuffer,
       audioFilename,
       audioMime,
       language,
       fetch,
       { openaiKey: resolvedOpenaiKey, groqKey: resolvedGroqKey, geminiKey: resolvedGeminiKey },
-      process.env,
       prompt
     );
     const words = formatTranscriptionWords(rawData.words, { punctuation, titleCase, showCurseWords });

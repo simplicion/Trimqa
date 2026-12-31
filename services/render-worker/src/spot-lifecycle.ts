@@ -9,10 +9,6 @@ export function workerDrainingKey(hostOrId: string): string {
     return `${WORKER_DRAIN_KEY_PREFIX}${String(hostOrId || os.hostname()).trim()}`;
 }
 
-export function workerMediaKey(hostOrId: string): string {
-    return `${WORKER_MEDIA_KEY_PREFIX}${String(hostOrId || os.hostname()).trim()}`;
-}
-
 export interface SpotTerminationNotice {
     reason: 'spot-itn' | 'asg-terminating' | 'external-drain';
     action?: string;

@@ -103,7 +103,7 @@ export function classifyVideoArchetype(input: VideoToolDeciderInput): VideoArche
         }
         if (
             input.stylePreset === '3d_studio' ||
-            /\b(3d|three\.?js|webgl|rapier|physics|domino|collision|blender|\.glb|gltf|jungle|cabin|desert|waterfall|ocean|n8ao|caustics|pbr|hdri|volumetric|ambient occlusion|motion blur|color grad|normal map|roughness|roblox|blocky|rbx|rule world|warning world|cutaway|cross[- ]?section|turbine|sailor\.glb|gl-html|window\.frame)\b/i.test(prompt)
+            /\b(3d|three\.?js|webgl|rapier|physics|domino|collision|blender|\.glb|gltf|custom 3d model|3d product|jet engine|rocket|drone|smartphone|mechanical watch|robot arm|human heart|anatomy|architecture|jungle|cabin|desert|waterfall|ocean|n8ao|caustics|pbr|hdri|volumetric|ambient occlusion|motion blur|color grad|normal map|roughness|roblox|blocky|rbx|rule world|warning world|cutaway|cross[- ]?section|turbine|sailor\.glb|gl-html|window\.frame)\b/i.test(prompt)
         ) {
             return 'cinematic_3d_physics';
         }
@@ -160,6 +160,10 @@ export function buildDeterministicToolPlan(input: VideoToolDeciderInput): VideoT
         }
         if (/\b(gl-html|window\.frame|standalone three\.?js|static html three)\b/i.test(prompt)) {
             toolSet.add('gl_html_renderer');
+        }
+        if (/\b(blender|cycles|eevee|\.glb|gltf|custom 3d model|3d product|jet engine|rocket|drone|smartphone|mechanical watch|robot arm|human heart|anatomy|architecture)\b/i.test(prompt)) {
+            toolSet.add('blender');
+            toolSet.add('threejs_r3f_postprocessing');
         }
     }
     if (allowSfx || /\b(tighten pauses|align[- ]?words|mix[- ]?audio|qa[- ]?score|verify[- ]?final|urdu)\b/i.test(prompt)) {

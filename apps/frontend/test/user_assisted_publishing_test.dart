@@ -3,7 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'package:social_studio_mobile/core/services/platform_capability_registry.dart';
-import 'package:social_studio_mobile/core/services/user_assisted_publishers.dart';
+import 'package:social_studio_mobile/core/services/centralized_manual_publisher.dart';
 import 'package:social_studio_mobile/data/models/platform.dart';
 import 'package:social_studio_mobile/data/models/user_assisted_publish_package.dart';
 import 'package:social_studio_mobile/features/posts/finish_publishing_sheet.dart';

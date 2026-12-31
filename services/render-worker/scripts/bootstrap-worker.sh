@@ -40,12 +40,16 @@ else
   echo "Skipping git sync (SKIP_GIT_SYNC=1, synced at $(git rev-parse --short HEAD))."
 fi
 
-echo "=== [3/5] Installing workspace dependencies, generating Prisma clients & building contracts ==="
+echo "=== [3/5] Installing workspace dependencies, generating Prisma clients & building contracts/bundles ==="
 pnpm install --frozen-lockfile || pnpm install
-pnpm --filter @workspace/db exec prisma generate || true
 pnpm db:generate
 pnpm --filter @workspace/video-contracts build
+pnpm build:prod
 (cd services/render-worker && npm install --no-audit --no-fund)
+
+if [ -f "${APP_DIR}/apps/backend/.env" ]; then
+  node -e 'const fs=require("fs"),env=fs.readFileSync(process.argv[1],"utf8").split("\n").find(l=>l.startsWith("REDIS_URL="))?.slice(10).trim().replace(/^["\x27]|["\x27]$/g,""); if(!env) process.exit(0); const Redis=require("ioredis"),r=new Redis(env); r.config("SET","maxmemory-policy","noeviction").then(()=>r.config("REWRITE").catch(()=>{})).catch(()=>{}).finally(()=>r.disconnect());' "${APP_DIR}/apps/backend/.env" >/dev/null 2>&1 || true
+fi
 
 echo "=== [4/5] Preserving Docker layer cache, checking disk & resolving sandbox image (ECR or local build) ==="
 SANDBOX_IMAGE="${RENDER_SANDBOX_IMAGE:-trimqa/render-sandbox:latest}"
@@ -127,18 +131,20 @@ else
 fi
 df -h /
 
-echo "=== [5/5] Starting render-worker (and offloaded media-worker if enabled) via PM2 ==="
+echo "=== [5/5] Preparing Webpack cache dir & starting render-worker (and media-worker if enabled) via PM2 ==="
+mkdir -p "${RENDER_WEBPACK_CACHE_DIR:-/var/cache/trimqa-webpack}"
+chmod 0777 "${RENDER_WEBPACK_CACHE_DIR:-/var/cache/trimqa-webpack}" 2>/dev/null || true
 if [ ! -f "${APP_DIR}/apps/backend/.env" ]; then
   echo "WARNING: ${APP_DIR}/apps/backend/.env not found. Populate DATABASE_URL, VIDEO_AGENT_VAULT_KEY, RENDER_WORKER_SECRET, and R2_* before starting PM2."
   exit 0
 fi
 
 pm2 startOrReload ecosystem.config.cjs --only 180socialstudio-render-worker --update-env || \
-  pm2 start ecosystem.config.cjs --only 180socialstudio-render-worker
+  { pm2 delete 180socialstudio-render-worker 2>/dev/null || true; pm2 start ecosystem.config.cjs --only 180socialstudio-render-worker; }
 
 if grep -qE '^ENABLE_MEDIA_WORKER="?true"?' "${APP_DIR}/apps/backend/.env" 2>/dev/null; then
   pm2 startOrReload ecosystem.config.cjs --only 180socialstudio-media-worker --update-env || \
-    pm2 start ecosystem.config.cjs --only 180socialstudio-media-worker
+    { pm2 delete 180socialstudio-media-worker 2>/dev/null || true; pm2 start ecosystem.config.cjs --only 180socialstudio-media-worker; }
 fi
 PM2_BIN=$(command -v pm2 || echo /usr/bin/pm2)
 sudo env PATH="$PATH:/usr/local/bin:/usr/bin" "${PM2_BIN}" startup systemd -u "${USER}" --hp "${HOME}" >/dev/null 2>&1 || true

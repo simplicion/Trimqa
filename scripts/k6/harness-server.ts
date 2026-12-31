@@ -15,7 +15,7 @@ import crypto from 'node:crypto';
 import express from 'express';
 import compression from 'compression';
 import jwt from 'jsonwebtoken';
-import { prisma, registerSharedCacheAdapter, clearL1CachePrefix } from '../../packages/db-social-studio/src';
+import { prisma, registerSharedCacheAdapter, clearL1CachePrefix } from '../../packages/db/src';
 
 // Ensure test JWT secret is deterministic across the harness
 process.env.JWT_SECRET = process.env.JWT_SECRET || 'k6_harness_jwt_secret_trimqa_2026';

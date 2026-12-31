@@ -31,10 +31,8 @@ ENV CHROME_PATH=/usr/bin/chromium
 ENV PUPPETEER_EXECUTABLE_PATH=/usr/bin/chromium
 ENV PUPPETEER_SKIP_CHROMIUM_DOWNLOAD=true
 
-# Install local CPU neural TTS (Piper + 4 studio voices: Ryan, Amy, Lessac, Rohan Hindi)
-RUN mkdir -p /opt/piper /opt/piper-voices \
-    && curl -fsSL https://github.com/rhasspy/piper/releases/download/2023.11.14-2/piper_linux_x86_64.tar.gz \
-       | tar -xz -C /opt/piper --strip-components=1 \
+# Download offline Piper ONNX studio voice models (invoked via /opt/whisper-venv piper-tts Python module)
+RUN mkdir -p /opt/piper-voices \
     && curl -fsSL https://huggingface.co/rhasspy/piper-voices/resolve/main/en/en_US/ryan/medium/en_US-ryan-medium.onnx -o /opt/piper-voices/en_US-ryan-medium.onnx \
     && curl -fsSL https://huggingface.co/rhasspy/piper-voices/resolve/main/en/en_US/ryan/medium/en_US-ryan-medium.onnx.json -o /opt/piper-voices/en_US-ryan-medium.onnx.json \
     && curl -fsSL https://huggingface.co/rhasspy/piper-voices/resolve/main/en/en_US/amy/medium/en_US-amy-medium.onnx -o /opt/piper-voices/en_US-amy-medium.onnx \
@@ -47,7 +45,7 @@ RUN mkdir -p /opt/piper /opt/piper-voices \
     && curl -fsSL https://huggingface.co/rhasspy/piper-voices/resolve/main/hi/hi_IN/pratham/medium/hi_IN-pratham-medium.onnx.json -o /opt/piper-voices/hi_IN-pratham-medium.onnx.json \
     && curl -fsSL https://huggingface.co/rhasspy/piper-voices/resolve/main/hi/hi_IN/priyamvada/medium/hi_IN-priyamvada-medium.onnx -o /opt/piper-voices/hi_IN-priyamvada-medium.onnx \
     && curl -fsSL https://huggingface.co/rhasspy/piper-voices/resolve/main/hi/hi_IN/priyamvada/medium/hi_IN-priyamvada-medium.onnx.json -o /opt/piper-voices/hi_IN-priyamvada-medium.onnx.json \
-    && chmod -R a+rX /opt/piper /opt/piper-voices
+    && chmod -R a+rX /opt/piper-voices
 
 # Install faster-whisper + piper-tts + edge-tts in isolated venv & bake offline CTranslate2 base INT8 model
 ENV WHISPER_MODELS_DIR=/opt/whisper-models

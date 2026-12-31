@@ -96,6 +96,7 @@ model Project {
   @@index([userId, id])
   @@index([userId, createdAt])
   @@index([userId, deletedAt, createdAt])
+  @@index([userId, projectType, deletedAt, updatedAt(sort: Desc)])
 }
 
 model Milestone {
@@ -137,6 +138,7 @@ model Notification {
   @@index([userId, isRead])
   @@index([userId, createdAt(sort: Desc)])
   @@index([userId, projectId, createdAt(sort: Desc)])
+  @@index([userId, projectId, isRead, createdAt(sort: Desc)])
 }
 
 model CalendarContentPiece {
@@ -175,6 +177,8 @@ model CalendarContentPiece {
 
   @@index([status])
   @@index([userId])
+  @@index([calendarId, dateScheduled])
+  @@index([userId, calendarId, dateScheduled])
 }
 
 model ContentCalendar {
@@ -209,6 +213,7 @@ model ContentCalendar {
   @@index([userId, status])
   @@index([userId, id])
   @@index([userId, createdAt])
+  @@index([userId, projectId, createdAt])
 }
 
 model Lead {
@@ -354,6 +359,9 @@ model SocialPost {
   @@index([userId, scheduledFor])
   @@index([status, scheduledFor])
   @@index([status, nextPublishAttemptAt])
+  @@index([userId, projectId, status, publishedAt])
+  @@index([userId, projectId, status, scheduledFor])
+  @@index([userId, projectId, updatedAt(sort: Desc)])
 }
 
 model SocialPostVariant {
@@ -497,6 +505,7 @@ model SocialConversation {
   @@unique([userId, platform, platformThreadId])
   @@index([userId, projectId])
   @@index([userId, leadStage])
+  @@index([userId, projectId, isRead])
 }
 
 model SocialMessage {
@@ -597,6 +606,7 @@ model SocialInteractionLog {
   @@index([platform, recipientId, platformCommentId])
   @@index([userId, ruleId, recipientId, platformMediaId])
   @@index([status, nextAttemptAt])
+  @@index([userId, platform, createdAt(sort: Desc)])
 }
 
 model AgentRunEvent {
@@ -732,9 +742,8 @@ model StudioMediaFolder {
   updatedAt     DateTime  @updatedAt
 
   @@index([userId, projectId])
+  @@index([userId, projectId, updatedAt])
 }
-
-/// Studio library item: clip/photo/audio/document/note metadata & R2 compressed cloud storage (incl. dual-tier HLS).
 model StudioMediaAsset {
   id                  String    @id
   userId              String
@@ -773,6 +782,10 @@ model StudioMediaAsset {
   @@index([userId, pieceId])
   @@index([userId, deletedAt])
   @@index([compressionStatus])
+  @@index([compressionStatus, deletedAt, updatedAt])
+  @@index([userId, projectId, updatedAt])
+  @@index([userId, folderId, deletedAt])
+  @@index([rawR2Key])
 }
 
 /// Trend Lab research report: one topic researched by the 4 research agents.
@@ -988,6 +1001,9 @@ model VideoRenderJob {
   computeDurationMs  Int?
   fileSizeBytes      Int?
 
+  workerId           String?
+  workerHeartbeatAt  DateTime?
+
   queuedAt           DateTime             @default(now())
   startedAt          DateTime?
   completedAt        DateTime?
@@ -1000,6 +1016,11 @@ model VideoRenderJob {
   @@index([userId, queuedAt(sort: Desc)])
   @@index([userId, projectId, queuedAt(sort: Desc)])
   @@index([status, queuedAt])
+  @@index([userId, status])
+  @@index([userId, projectId, status])
+  @@index([userId, calendarPieceId, status])
+  @@index([userId, parentJobId, status])
+  @@index([workerId, status, workerHeartbeatAt])
   @@map("video_render_jobs")
 }
 
@@ -1047,37 +1068,98 @@ model VideoAgentStyle {
   @@map("video_agent_styles")
 }
 
-/// Autonomous Content Calendar AI 2D Video schedule + auto-publishing pipeline.
+/// Custom AI-created speaking characters scoped strictly per user + project.
+model VideoAgentCharacter {
+  id                  String   @id @default(uuid())
+  userId              String
+  projectId           String   @default("")
+  name                String
+  descriptionPrompt   String   @db.Text
+  visualSpecJson      Json     @default("{}")
+  characterCode       String?  @db.Text
+  generatedByProvider String?
+  previewImageKey     String?
+  previewImageUrl     String?  @db.Text
+  createdAt           DateTime @default(now())
+  updatedAt           DateTime @updatedAt
+
+  @@index([userId, projectId])
+  @@map("video_agent_characters")
+}
+
+/// Asynchronous CLI-driven speaking character generation/editing session.
+model VideoAgentCharacterSession {
+  id                  String             @id @default(uuid())
+  userId              String
+  projectId           String             @default("")
+  agentAccountId      String?
+  provider            VideoAgentProvider
+  existingCharacterId String?
+  descriptionPrompt   String             @db.Text
+  status              String             @default("queued")
+  progressMessage     String?
+  suggestedName       String?
+  visualSpecJson      Json               @default("{}")
+  characterCode       String?            @db.Text
+  previewImageKey     String?
+  previewImageUrl     String?            @db.Text
+  errorMessage        String?            @db.Text
+  expiresAt           DateTime
+  createdAt           DateTime           @default(now())
+  updatedAt           DateTime           @updatedAt
+
+  @@index([status, createdAt])
+  @@index([status, expiresAt, createdAt])
+  @@index([userId, projectId, createdAt])
+  @@map("video_agent_character_sessions")
+}
+
+/// Autonomous Content Calendar AI Auto Post schedule + decoupled production & publishing pipeline.
 model VideoCalendarAutomation {
-  id               String              @id @default(uuid())
-  userId           String
-  calendarId       String
-  calendarPieceId  String              @unique
-  projectId        String?
-  enabled          Boolean             @default(true)
-  provider         VideoAgentProvider?
-  styleId          String?
-  skillIds         String[]            @default([])
-  voiceMode        String              @default("ai_voice")
-  voiceId          String              @default("ryan")
-  aspectRatio      String              @default("9:16")
-  durationSec      Int                 @default(60)
-  postingTime      String
-  timezone         String              @default("UTC")
-  leadMinutes      Int                 @default(30)
-  targetPlatforms  String[]            @default([])
-  socialAccountIds Json                @default("{}")
-  scheduledPostAt  DateTime
-  triggerAt        DateTime
-  status           String              @default("SCHEDULED")
-  renderJobId      String?
-  socialPostId     String?
-  lastError        String?             @db.Text
-  createdAt        DateTime            @default(now())
-  updatedAt        DateTime            @updatedAt
+  id                  String              @id @default(uuid())
+  userId              String
+  calendarId          String
+  calendarPieceId     String              @unique
+  projectId           String?
+  enabled             Boolean             @default(true)
+  contentType         String              @default("video")
+  priorityOrder       Int                 @default(3)
+  provider            VideoAgentProvider?
+  styleId             String?
+  skillIds            String[]            @default([])
+  voiceMode           String              @default("ai_voice")
+  voiceId             String              @default("ryan")
+  aspectRatio         String              @default("9:16")
+  durationSec         Int                 @default(60)
+  postingTime         String
+  timezone            String              @default("UTC")
+  leadMinutes         Int                 @default(0)
+  targetPlatforms     String[]            @default([])
+  socialAccountIds    Json                @default("{}")
+  productionConfig    Json                @default("{}")
+  assetsPayload       Json                @default("{}")
+  scheduledPostAt      DateTime
+  intendedPostAt       DateTime?
+  actualPublishedAt    DateTime?
+  triggerAt            DateTime
+  status               String              @default("SCHEDULED")
+  generationStatus     String              @default("Pending")
+  publishingStatus     String              @default("Not Scheduled")
+  generationRetryCount Int                 @default(0)
+  delayedPolicy        String              @default("notify_hold")
+  delayedNotifiedAt    DateTime?
+  publishAttemptCount  Int                 @default(0)
+  idempotencyKey       String?             @unique
+  pieceUpdatedAt       DateTime?
+  renderJobId          String?
+  socialPostId         String?
+  lastError            String?             @db.Text
+  createdAt           DateTime            @default(now())
+  updatedAt           DateTime            @updatedAt
 
   calendarPiece CalendarContentPiece @relation(fields: [calendarPieceId], references: [id], onDelete: Cascade)
 
+  @@index([status, scheduledPostAt])
   @@index([status, triggerAt])
   @@index([userId, calendarId])
   @@index([userId])
@@ -1116,10 +1198,10 @@ model CarouselTemplate {
   userId                String
   projectId             String   @default("")
   name                  String
-  category              String   @default("Educational")
+  category              String   @default("Educational") // Educational | Storyteller | Comparison | Data | Quote | Scrapbook | Product | Custom
   archetypeKey          String   @default("custom_html")
   description           String?  @db.Text
-  aspectRatio           String   @default("4:5")
+  aspectRatio           String   @default("4:5") // 4:5 (1080x1350) | 1:1 (1080x1080)
   slideCountDefault     Int      @default(6)
   isSystem              Boolean  @default(false)
   isFavorite            Boolean  @default(false)
@@ -1149,15 +1231,15 @@ model CarouselRenderSession {
   pieceId              String?
   postId               String?
   templateId           String?
-  kind                 String    @default("render_carousel")
-  mode                 String    @default("topic")
-  status               String    @default("queued")
+  kind                 String    @default("render_carousel") // render_carousel | build_template | regenerate_slide
+  mode                 String    @default("topic") // topic | script | calendar | custom_template
+  status               String    @default("queued") // queued | researching | sourcing_assets | building | rendering_slides | qa_checking | uploading | completed | failed
   progressPercent      Int       @default(0)
   progressMessage      String?
   provider             String    @default("ANTIGRAVITY")
   agentAccountId       String?
   topicOrPrompt        String    @db.Text
-  format               String    @default("portrait")
+  format               String    @default("portrait") // portrait (1080x1350) | square (1080x1080)
   slideCount           Int       @default(6)
   useStockPhotos       Boolean   @default(true)
   useCutouts           Boolean   @default(true)
@@ -1200,7 +1282,7 @@ model CarouselPerformanceRecord {
   shares          Int      @default(0)
   saves           Int      @default(0)
   weightedScore   Float    @default(0)
-  diagnosis       String?
+  diagnosis       String?  // strong | weak_hook | weak_cta | balanced
   publishedAt     DateTime @default(now())
   createdAt       DateTime @default(now())
   updatedAt       DateTime @updatedAt
@@ -1210,12 +1292,14 @@ model CarouselPerformanceRecord {
   @@map("carousel_performance_records")
 }
 
+/// Public opt-in smart share links (`https://api.180workspace.com/s/<code>`) powering
+/// verified Android App Links + Play Store deferred-install attribution across Trimqa.
 model SharedLink {
   id              String    @id @default(uuid())
   code            String    @unique
   userId          String
   projectId       String?
-  targetType      String
+  targetType      String    // "video_render" | "shared_content" | "trend_report" | "post_preview" | "creator_invite"
   targetId        String
   title           String
   subtitle        String?   @db.Text
@@ -1232,3 +1316,18 @@ model SharedLink {
   @@index([userId, targetType, targetId])
   @@map("shared_links")
 }
+
+/// Durable unbounded checkout settlement ledger (prevents replay attacks across restarts/cache eviction).
+model BillingSettledSession {
+  id            String   @id @default(uuid())
+  sessionId     String   @unique
+  userId        String
+  checkoutKind  String   // "monthly" | "recharge" | "extra_projects" | "new_extra_slot"
+  amountInr     Int      @default(0)
+  metadata      Json?    @default("{}")
+  settledAt     DateTime @default(now())
+
+  @@index([userId, settledAt(sort: Desc)])
+  @@map("billing_settled_sessions")
+}
+

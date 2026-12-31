@@ -47,7 +47,6 @@ export interface DeviceRecord {
 
 export type PushProvider = 'fcm' | 'apns';
 
-export const DESKTOP_PLATFORMS = ['windows', 'macos', 'linux'] as const;
 export const MOBILE_PLATFORMS = ['ios', 'android'] as const;
 
 export function normalizePlatform(platform?: string): string | undefined {

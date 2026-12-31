@@ -134,21 +134,3 @@ export async function protect(req: AuthenticatedRequest, res: Response, next: Ne
         return res.status(401).json({ success: false, error: 'Invalid or expired token.' });
     }
 }
-
-export function requireRole(...roles: string[]) {
-    return (req: any, res: Response, next: NextFunction) => {
-        if (!req.user) {
-            return res.status(401).json({ error: 'Authentication required' });
-        }
-        if (roles.length === 0 || roles.includes('user')) {
-            return next();
-        }
-        const userRole = String(req.user.role || 'user');
-        if (!roles.includes(userRole)) {
-            return res.status(403).json({
-                error: `Access denied. Required role(s): ${roles.join(', ')}. Your role: ${userRole}`,
-            });
-        }
-        next();
-    };
-}

@@ -24,7 +24,7 @@ import {
 import { downloadArtifactFromR2, materializeHlsToMp4, uploadArtifactToR2 } from './r2-uploader';
 import { acquireHostContainerSlot } from './host-container-semaphore';
 import { decryptCredentialBundle, encryptCredentialBundle } from './vault';
-import { PrismaClient } from '../../../packages/db-social-studio/generated/client';
+import { PrismaClient } from '../../../packages/db/generated/client';
 
 let sharedWorkerPrisma: any = null;
 export function setWorkerPrismaClient(client: any): void {
@@ -105,17 +105,123 @@ export async function resolveLibraryKeyForRender(
 }
 
 export const SANDBOX_IMAGE = process.env.RENDER_SANDBOX_IMAGE || 'trimqa/render-sandbox:latest';
-const SANDBOX_CPUS = process.env.RENDER_SANDBOX_CPUS || '4';
-const AUTO_SANDBOX_MEM =
-    Number(process.env.MAX_CONCURRENT_RENDERS || 0) === 1
-        ? '6g'
-        : os.cpus().length >= 4 && os.totalmem() >= 6_500_000_000
-          ? '3500m'
-          : '6g';
-const SANDBOX_MEMORY = process.env.RENDER_SANDBOX_MEMORY || AUTO_SANDBOX_MEM;
 const SANDBOX_PIDS_LIMIT = process.env.RENDER_SANDBOX_PIDS_LIMIT || '2048';
 const SANDBOX_TIMEOUT_MS = Number(process.env.RENDER_SANDBOX_TIMEOUT_MS || 30 * 60 * 1000);
 const STALL_TIMEOUT_MS = Number(process.env.RENDER_STALL_TIMEOUT_MS || 10 * 60 * 1000);
+const DEFAULT_WEBPACK_CACHE_DIR =
+    process.env.RENDER_WEBPACK_CACHE_DIR || path.join(os.tmpdir(), 'trimqa-remotion-webpack-cache');
+const MAX_WEBPACK_CACHE_BYTES = Math.max(
+    256 * 1024 * 1024,
+    Number(process.env.RENDER_WEBPACK_CACHE_MAX_MB || 1536) * 1024 * 1024,
+);
+
+const HEAVY_3D_TOOL_IDS = new Set([
+    'threejs_r3f_postprocessing',
+    'rapier3d',
+    'blender',
+    'rbx_story_engine',
+    'gl_html_renderer',
+    'engineering_cutaway_3d',
+]);
+
+export interface SandboxResourceProfile {
+    workloadClass: '2d' | '3d';
+    memory: string;
+    cpus: string;
+}
+
+/**
+ * Classifies render jobs into 2D (`2800m` / `2 CPU` on multi-slot hosts) vs heavy 3D (`3800m`–`4200m` / `3 CPU`)
+ * so concurrent 2D renders fit cleanly without starving co-located Postgres/Redis/API services.
+ */
+export function resolveSandboxResourceProfile(params: {
+    prompt?: string;
+    instructions?: Record<string, unknown> | null;
+    cpuCount?: number;
+    totalMemBytes?: number;
+    env?: Record<string, string | undefined>;
+}): SandboxResourceProfile {
+    const env = params.env || process.env;
+    const cpuCount = Math.max(1, params.cpuCount ?? os.cpus().length);
+    const totalMemBytes = Math.max(1, params.totalMemBytes ?? os.totalmem());
+    const instructions = params.instructions || {};
+    const prompt = String(params.prompt || '');
+    const simplicityOnly = /\b(simple 2d|minimalist flat|no 3d|skip 3d|plain text only)\b/i.test(prompt);
+    const toolPlan = (instructions.toolPlan && typeof instructions.toolPlan === 'object'
+        ? (instructions.toolPlan as Record<string, any>)
+        : null);
+    const selectedTools = Array.isArray(toolPlan?.selectedTools) ? toolPlan.selectedTools.map(String) : [];
+
+    const is3d =
+        !simplicityOnly &&
+        (String(instructions.stylePreset || '') === '3d_studio' ||
+            toolPlan?.archetype === 'cinematic_3d_physics' ||
+            selectedTools.some((t) => HEAVY_3D_TOOL_IDS.has(t)) ||
+            /\b(3d|three\.?js|blender|roblox|rbx|webgl|rapier|n8ao|cutaway|jet engine|mechanical watch|human heart|robot arm|custom 3d model)\b/i.test(prompt));
+
+    const maxConcurrent = Number(env.MAX_CONCURRENT_RENDERS || 0);
+    const singleSlotHost = maxConcurrent === 1 || cpuCount < 4 || totalMemBytes < 6_500_000_000;
+    const defaultCpus = is3d
+        ? String(Math.max(1, Math.min(4, cpuCount >= 4 ? cpuCount - 1 : cpuCount)))
+        : String(Math.max(1, Math.min(2, cpuCount)));
+    const defaultMemory = is3d ? (singleSlotHost ? '4200m' : '3800m') : '2800m';
+
+    return {
+        workloadClass: is3d ? '3d' : '2d',
+        memory: env.RENDER_SANDBOX_MEMORY?.trim() || defaultMemory,
+        cpus: env.RENDER_SANDBOX_CPUS?.trim() || defaultCpus,
+    };
+}
+
+/**
+ * Prepares a host-persisted Webpack cache directory so ephemeral `--rm` containers reuse compiled
+ * Remotion/Three.js modules instead of rebuilding from cold `/tmp` on every job.
+ */
+export function ensurePersistentWebpackCacheDir(
+    cacheDir: string = DEFAULT_WEBPACK_CACHE_DIR,
+    maxBytes: number = MAX_WEBPACK_CACHE_BYTES,
+): string | null {
+    try {
+        fs.mkdirSync(cacheDir, { recursive: true, mode: 0o777 });
+        fs.chmodSync(cacheDir, 0o777);
+
+        // Opportunistic size cap check on top-level subdirs/files (prunes oldest entries if > 1.5 GB)
+        const entries: Array<{ full: string; mtimeMs: number; size: number }> = [];
+        let total = 0;
+        const walkSize = (dir: string, depth = 0): number => {
+            if (depth > 3) return 0;
+            let bytes = 0;
+            for (const ent of fs.readdirSync(dir, { withFileTypes: true })) {
+                const full = path.join(dir, ent.name);
+                try {
+                    if (ent.isDirectory()) bytes += walkSize(full, depth + 1);
+                    else if (ent.isFile()) bytes += fs.statSync(full).size;
+                } catch {}
+            }
+            return bytes;
+        };
+        for (const ent of fs.readdirSync(cacheDir, { withFileTypes: true })) {
+            const full = path.join(cacheDir, ent.name);
+            try {
+                const st = fs.statSync(full);
+                const size = ent.isDirectory() ? walkSize(full) : st.size;
+                total += size;
+                entries.push({ full, mtimeMs: st.mtimeMs, size });
+            } catch {}
+        }
+        if (total > maxBytes) {
+            entries.sort((a, b) => a.mtimeMs - b.mtimeMs);
+            for (const item of entries) {
+                if (total <= maxBytes * 0.7) break;
+                fs.rmSync(item.full, { recursive: true, force: true });
+                total -= item.size;
+            }
+        }
+        return cacheDir;
+    } catch {
+        return null;
+    }
+}
 
 const PROVIDER_ADAPTERS: Record<AgentProviderId, AgentProviderAdapter> = {
     CLAUDE_CODE: claudeCodeAdapter,
@@ -1135,7 +1241,16 @@ export async function runIsolatedRenderJob(input: RunRenderJobInput): Promise<Ru
             'utf8'
         );
 
-        await input.onProgress('GENERATING_SCENES', 35, 'Creating your 2D scenes...');
+        const resourceProfile = resolveSandboxResourceProfile({
+            prompt: job.prompt,
+            instructions: instructionsObj,
+        });
+        const webpackCacheDir = ensurePersistentWebpackCacheDir();
+        await input.onProgress(
+            'GENERATING_SCENES',
+            35,
+            resourceProfile.workloadClass === '3d' ? 'Creating your 3D scenes...' : 'Creating your 2D scenes...'
+        );
 
         const uid = typeof process.getuid === 'function' ? process.getuid() : 1000;
         const gid = typeof process.getgid === 'function' ? process.getgid() : 1000;
@@ -1146,8 +1261,8 @@ export async function runIsolatedRenderJob(input: RunRenderJobInput): Promise<Ru
             '--user', `${uid}:${gid}`,
             '--name', containerName,
             '--label', `trimqa.jobId=${job.id}`,
-            '--cpus', SANDBOX_CPUS,
-            '--memory', SANDBOX_MEMORY,
+            '--cpus', resourceProfile.cpus,
+            '--memory', resourceProfile.memory,
             '--shm-size=1g',
             '--pids-limit', SANDBOX_PIDS_LIMIT,
             '--read-only',
@@ -1156,6 +1271,7 @@ export async function runIsolatedRenderJob(input: RunRenderJobInput): Promise<Ru
             '--security-opt', 'no-new-privileges',
             '-v', `${workspaceDir}:/workspace`,
             '-v', `${homeDir}:/home/renderuser`,
+            ...(webpackCacheDir ? ['-v', `${webpackCacheDir}:/tmp/remotion-webpack-cache:rw`] : []),
             '-e', `JOB_ID=${job.id}`,
             '-e', 'REQUEST_JSON=/workspace/REQUEST.json',
             '-e', 'OUT_DIR=/workspace/out',

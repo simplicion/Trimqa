@@ -17,12 +17,7 @@ export interface DirectorAgentOs {
   memoryContext(projectId: string, userId: string): Promise<string[]>;
   rememberPreferences(projectId: string, userId: string, prompt: string): Promise<unknown>;
 }
-let agentOsOverride: DirectorAgentOs | null = null;
-export function setDirectorAgentOs(v: DirectorAgentOs | null) {
-  agentOsOverride = v;
-}
 function directorAgentOs(): DirectorAgentOs {
-  if (agentOsOverride) return agentOsOverride;
   const runs = require("@workspace/ai/agent-runs");
   const { AgentMemoryService } = require("@workspace/social-media");
   const memory = new AgentMemoryService();

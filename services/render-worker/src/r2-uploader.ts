@@ -158,26 +158,6 @@ export async function listArtifactsByPrefix(
     return results;
 }
 
-export async function deletePrefixFromR2(prefix: string): Promise<number> {
-    const cfg = readR2Config();
-    const client = getClient(cfg);
-    const objects = await listArtifactsByPrefix(prefix);
-    if (!objects.length) return 0;
-
-    let deleted = 0;
-    for (let i = 0; i < objects.length; i += 1000) {
-        const batch = objects.slice(i, i + 1000).map((o) => ({ Key: o.key }));
-        await client.send(
-            new DeleteObjectsCommand({
-                Bucket: cfg.bucket,
-                Delete: { Objects: batch, Quiet: true },
-            })
-        );
-        deleted += batch.length;
-    }
-    return deleted;
-}
-
 async function walkFilesRecursively(dir: string): Promise<string[]> {
     const entries = await fs.promises.readdir(dir, { withFileTypes: true });
     const files: string[] = [];

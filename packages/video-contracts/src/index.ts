@@ -8,7 +8,6 @@ export * from "./otio-adapter";
 export * from "./plugin-sdk";
 export * from "./cache-hasher";
 export * from "./critic";
-export * from "./vproj-bundle";
 export * from "./media-intelligence.schema";
 export * from "./creative-plan.schema";
 export * from "./plan-validator";
