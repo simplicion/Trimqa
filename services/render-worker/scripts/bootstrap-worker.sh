@@ -86,18 +86,14 @@ if [ -n "${RENDER_SANDBOX_ECR_URI:-}" ] && [ "${SKIP_SANDBOX_BUILD}" != "1" ]; t
   ECR_REGISTRY="${RENDER_SANDBOX_ECR_URI%%/*}"
   if command -v aws >/dev/null 2>&1 && aws ecr get-login-password --region "${AWS_REGION_EFFECTIVE}" | sudo docker login --username AWS --password-stdin "${ECR_REGISTRY}" >/dev/null 2>&1; then
     if sudo docker pull "${RENDER_SANDBOX_ECR_URI}"; then
-      sudo docker run --rm --entrypoint /bin/sh "${RENDER_SANDBOX_ECR_URI}" -c \
-        "node --version && ffmpeg -version >/dev/null && test -x /usr/local/bin/run-job.sh && test -x /usr/local/bin/tts-generate && test -x /usr/local/bin/render-final && test -f /opt/video-tools/CAPABILITIES.json"
       sudo docker tag "${RENDER_SANDBOX_ECR_URI}" "${SANDBOX_IMAGE}"
       ECR_PULLED=1
-      echo "Successfully pulled & verified sandbox image from ECR."
+      echo "Successfully pulled base sandbox cache image from ECR."
     fi
   fi
 fi
 
-if [ "${ECR_PULLED}" = "1" ]; then
-  sudo docker image prune -f || true
-elif [ "${SKIP_SANDBOX_BUILD}" = "1" ] && [ "${IMAGE_EXISTS}" = "1" ]; then
+if [ "${SKIP_SANDBOX_BUILD}" = "1" ] && { [ "${IMAGE_EXISTS}" = "1" ] || [ "${ECR_PULLED}" = "1" ]; }; then
   echo "Skipping Docker build (SKIP_SANDBOX_BUILD=1 and ${SANDBOX_IMAGE} already present)."
   sudo docker image prune -f || true
 else
@@ -115,16 +111,23 @@ else
   fi
   df -h /
 
-  # Build into :staging with classic builder cache, verify core tools, then promote atomically to :latest.
-  # Live :latest remains intact if a build is interrupted.
-  sudo env DOCKER_BUILDKIT=0 docker build -t "${STAGING_IMAGE}" \
+  # Build into :staging using pulled ECR cache when available, verify core tools + newly added CLIs, then promote atomically to :latest.
+  CACHE_FLAG=""
+  if [ "${ECR_PULLED}" = "1" ] && [ -n "${RENDER_SANDBOX_ECR_URI:-}" ]; then
+    CACHE_FLAG="--cache-from ${RENDER_SANDBOX_ECR_URI}"
+  fi
+  sudo env DOCKER_BUILDKIT=0 docker build ${CACHE_FLAG} -t "${STAGING_IMAGE}" \
     -f services/render-worker/sandbox/Dockerfile.sandbox \
     services/render-worker/sandbox
 
   sudo docker run --rm --entrypoint /bin/sh "${STAGING_IMAGE}" -c \
-    "node --version && ffmpeg -version >/dev/null && test -x /usr/local/bin/run-job.sh && test -x /usr/local/bin/tts-generate && test -x /usr/local/bin/render-final && test -f /opt/video-tools/CAPABILITIES.json"
+    "node --version && ffmpeg -version >/dev/null && test -x /usr/local/bin/run-job.sh && test -x /usr/local/bin/tts-generate && test -x /usr/local/bin/render-final && test -x /usr/local/bin/cut-retakes && test -f /opt/video-tools/CAPABILITIES.json"
 
   sudo docker tag "${STAGING_IMAGE}" "${SANDBOX_IMAGE}"
+  if [ -n "${RENDER_SANDBOX_ECR_URI:-}" ] && command -v aws >/dev/null 2>&1; then
+    sudo docker tag "${SANDBOX_IMAGE}" "${RENDER_SANDBOX_ECR_URI}" || true
+    sudo docker push "${RENDER_SANDBOX_ECR_URI}" || echo "Warning: ECR push skipped (non-fatal)"
+  fi
   sudo docker rmi "${STAGING_IMAGE}" || true
   sudo docker container prune -f || true
   sudo docker image prune -f || true
@@ -132,8 +135,8 @@ fi
 df -h /
 
 echo "=== [5/5] Preparing Webpack cache dir & starting render-worker (and media-worker if enabled) via PM2 ==="
-mkdir -p "${RENDER_WEBPACK_CACHE_DIR:-/var/cache/trimqa-webpack}"
-chmod 0777 "${RENDER_WEBPACK_CACHE_DIR:-/var/cache/trimqa-webpack}" 2>/dev/null || true
+sudo mkdir -p "${RENDER_WEBPACK_CACHE_DIR:-/var/cache/trimqa-webpack}"
+sudo chmod 0777 "${RENDER_WEBPACK_CACHE_DIR:-/var/cache/trimqa-webpack}" 2>/dev/null || true
 if [ ! -f "${APP_DIR}/apps/backend/.env" ]; then
   echo "WARNING: ${APP_DIR}/apps/backend/.env not found. Populate DATABASE_URL, VIDEO_AGENT_VAULT_KEY, RENDER_WORKER_SECRET, and R2_* before starting PM2."
   exit 0
