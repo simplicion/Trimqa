@@ -812,3 +812,18 @@ test('ensureDefaultStarterAgents promotes KILO_CODE as primary when both Free CL
         else process.env.VIDEO_AGENT_VAULT_KEY = origKey;
     }
 });
+
+test('validateJobInstructionsAndAssets defaults useBrandIdentity to true and honors explicit false opt-out', async () => {
+    const { validateJobInstructionsAndAssets } = await import('./video-agent-guard');
+    const defaultEnabled = validateJobInstructionsAndAssets({
+        userId: 'u_brand',
+        instructions: { inputMode: 'script', aspectRatio: '9:16' },
+    });
+    assert.equal(defaultEnabled.instructions.useBrandIdentity, true);
+
+    const optOut = validateJobInstructionsAndAssets({
+        userId: 'u_brand',
+        instructions: { inputMode: 'script', aspectRatio: '9:16', useBrandIdentity: false },
+    });
+    assert.equal(optOut.instructions.useBrandIdentity, false);
+});

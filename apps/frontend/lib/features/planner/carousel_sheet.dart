@@ -57,6 +57,7 @@ class _CarouselSheetState extends ConsumerState<CarouselSheet> {
   bool _useStockPhotos = true;
   bool _useCutouts = true;
   bool _usePanoramic = true;
+  bool _useBrandIdentity = true;
   CarouselTemplateV2? _selectedTemplate;
 
   // V2 session or legacy CreativeJob
@@ -124,6 +125,7 @@ class _CarouselSheetState extends ConsumerState<CarouselSheet> {
         useStockPhotos: stockPhotos && _useStockPhotos,
         useCutouts: _useCutouts,
         usePanoramic: _usePanoramic,
+        useBrandIdentity: _useBrandIdentity,
         pieceId: widget.pieceId,
         postId: widget.postId,
       );
@@ -366,6 +368,25 @@ class _CarouselSheetState extends ConsumerState<CarouselSheet> {
           title: const Text('Panoramic Seamless Bridge Slides', style: TextStyle(fontSize: 13.5)),
           value: _usePanoramic,
           onChanged: (v) => setState(() => _usePanoramic = v),
+        ),
+        CheckboxListTile(
+          key: const Key('carouselSheet.useBrandIdentityCheckbox'),
+          dense: true,
+          contentPadding: EdgeInsets.zero,
+          visualDensity: VisualDensity.compact,
+          activeColor: AppTheme.primary,
+          controlAffinity: ListTileControlAffinity.trailing,
+          title: const Text('Brand Identity', style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w600)),
+          subtitle: Text(
+            _selectedTemplate != null
+                ? 'Template selected — uses template colors instead of brand colors'
+                : _useBrandIdentity
+                    ? 'Uses brand colors & language unless prompt specifies colors'
+                    : 'Off — using prompt / default styling only',
+            style: TextStyle(fontSize: 11.5, color: AppTheme.textSecondary),
+          ),
+          value: _useBrandIdentity,
+          onChanged: (v) => setState(() => _useBrandIdentity = v ?? true),
         ),
         Container(
           padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),

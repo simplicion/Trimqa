@@ -120,6 +120,7 @@ class _Create2dVideoSheetState extends ConsumerState<Create2dVideoSheet> {
   bool _useBackgroundMusic = false;
   bool _useSoundEffects = false;
   bool _useVideoEffects = false;
+  bool _useBrandIdentity = true;
   final _voiceStyleController = TextEditingController();
   Set<String> _selectedSkillIds = {
     'builtin:reel-caption-sync-engine',
@@ -1169,6 +1170,7 @@ class _Create2dVideoSheetState extends ConsumerState<Create2dVideoSheet> {
         'useBackgroundMusic': _useBackgroundMusic,
         'useSoundEffects': _useSoundEffects,
         'useVideoEffects': _useVideoEffects,
+        'useBrandIdentity': _useBrandIdentity,
         if (_inputMode != Create2dInputMode.video && _speakingCharacter != null)
           'speakingCharacterId': _speakingCharacter!.id,
         if (_voiceMode == 'ai_voice' &&
@@ -1518,6 +1520,47 @@ class _Create2dVideoSheetState extends ConsumerState<Create2dVideoSheet> {
                       ),
                       const SizedBox(height: 12),
                     ],
+
+                    // Brand Identity toggle (checked by default)
+                    Padding(
+                      padding: const EdgeInsets.only(bottom: 10),
+                      child: Material(
+                        color: surface,
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(12),
+                          side: BorderSide(
+                            color: _useBrandIdentity
+                                ? AppTheme.primary.withValues(alpha: 0.4)
+                                : border,
+                          ),
+                        ),
+                        clipBehavior: Clip.antiAlias,
+                        child: CheckboxListTile(
+                          key: const Key('videoAgent.brandIdentityCheckbox'),
+                          dense: true,
+                          contentPadding: const EdgeInsets.symmetric(horizontal: 10, vertical: 2),
+                          visualDensity: VisualDensity.compact,
+                          activeColor: AppTheme.primary,
+                          controlAffinity: ListTileControlAffinity.trailing,
+                          value: _useBrandIdentity,
+                          onChanged: (v) => setState(() => _useBrandIdentity = v ?? true),
+                          title: Text(
+                            'Brand Identity',
+                            style: TextStyle(
+                              color: textPrimary,
+                              fontSize: 13.5,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                          subtitle: Text(
+                            _useBrandIdentity
+                                ? 'Uses project brand colors & content language (uncheck for custom)'
+                                : 'Off — using colors & language from your prompt or script',
+                            style: TextStyle(color: textSecondary, fontSize: 11.5),
+                          ),
+                        ),
+                      ),
+                    ),
 
                     // Advanced Settings Trigger Row
                     InkWell(

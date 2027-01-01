@@ -252,50 +252,52 @@ class _BrandVoiceFormState extends State<BrandVoiceForm> {
     return Expanded(
       child: InkWell(
         onTap: () => _openColorPicker(isPrimary: isPrimary),
-        borderRadius: BorderRadius.circular(12),
+        borderRadius: BorderRadius.circular(10),
         child: Container(
-          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
           decoration: BoxDecoration(
             color: AppTheme.surfaceElevated,
-            borderRadius: BorderRadius.circular(12),
+            borderRadius: BorderRadius.circular(10),
             border: Border.all(
-              color: hasColor ? parsed.withValues(alpha: 0.5) : AppTheme.border,
-              width: hasColor ? 1.5 : 1,
+              color: hasColor ? parsed.withValues(alpha: 0.45) : AppTheme.borderSubtle,
+              width: hasColor ? 1.2 : 1,
             ),
           ),
           child: Row(
             children: [
               Container(
-                width: 30,
-                height: 30,
+                width: 22,
+                height: 22,
                 decoration: BoxDecoration(
                   color: parsed ??
                       (isPrimary
-                          ? AppTheme.primary.withValues(alpha: 0.2)
-                          : AppTheme.accent.withValues(alpha: 0.2)),
+                          ? AppTheme.primary.withValues(alpha: 0.18)
+                          : AppTheme.accent.withValues(alpha: 0.18)),
                   shape: BoxShape.circle,
                 ),
                 child: !hasColor
-                    ? Icon(Icons.palette_outlined, size: 15, color: AppTheme.textSecondary)
+                    ? Icon(Icons.palette_outlined, size: 12, color: AppTheme.textSecondary)
                     : null,
               ),
-              const SizedBox(width: 10),
+              const SizedBox(width: 8),
               Expanded(
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Text(title, style: const TextStyle(fontSize: 12, fontWeight: FontWeight.bold)),
+                    Text(title, style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700)),
                     Text(
-                      hasColor ? hex! : 'Tap to select',
+                      hasColor ? hex! : 'Tap to pick',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
                       style: TextStyle(
-                        fontSize: 11,
+                        fontSize: 10.5,
                         color: hasColor ? AppTheme.textPrimary : AppTheme.textMuted,
                       ),
                     ),
                   ],
                 ),
               ),
-              Icon(Icons.keyboard_arrow_down_rounded, color: AppTheme.textMuted, size: 18),
+              Icon(Icons.keyboard_arrow_down_rounded, color: AppTheme.textMuted, size: 16),
             ],
           ),
         ),
@@ -320,36 +322,54 @@ class _BrandVoiceFormState extends State<BrandVoiceForm> {
         TextField(
           key: key,
           controller: controller,
-          minLines: 4,
-          maxLines: 6,
+          minLines: 2,
+          maxLines: 4,
           maxLength: 1000,
+          style: const TextStyle(fontSize: 13),
           onChanged: (_) {
             setState(() {});
             _emit();
           },
-          decoration: fieldDecoration(label, hint: hint).copyWith(counterText: ''),
+          decoration: fieldDecoration(label, hint: hint).copyWith(
+            isDense: true,
+            counterText: '',
+            contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+          ),
         ),
-        const SizedBox(height: 4),
+        const SizedBox(height: 3),
         Row(
           mainAxisAlignment: MainAxisAlignment.spaceBetween,
           children: [
             Expanded(
               child: Text(
-                metMin ? 'Minimum 100 characters met' : 'Min 100 characters required',
-                style: TextStyle(fontSize: 11, color: counterColor),
+                metMin ? 'Min 100 chars met' : 'Min 100 chars',
+                style: TextStyle(fontSize: 10.5, color: counterColor),
                 overflow: TextOverflow.ellipsis,
               ),
             ),
             const SizedBox(width: 8),
             Text(
               '$len / 1000',
-              style: TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: counterColor),
+              style: TextStyle(fontSize: 10.5, fontWeight: FontWeight.w600, color: counterColor),
             ),
           ],
         ),
       ],
     );
   }
+
+  Widget _compactCard({required List<Widget> children}) => Container(
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+        decoration: BoxDecoration(
+          color: AppTheme.surface,
+          borderRadius: BorderRadius.circular(12),
+          border: Border.all(color: AppTheme.borderSubtle),
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: children,
+        ),
+      );
 
   @override
   Widget build(BuildContext context) {
@@ -360,301 +380,317 @@ class _BrandVoiceFormState extends State<BrandVoiceForm> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        // Directly tappable Profile Picture (unified across all creators & teams)
-        SectionCard(
-          child: Row(
-            children: [
-              InkWell(
-                key: const Key('brand.avatarUpload'),
-                onTap: _pickImage,
-                borderRadius: BorderRadius.circular(16),
-                child: Stack(
-                  clipBehavior: Clip.none,
-                  children: [
-                    Container(
-                      width: 64,
-                      height: 64,
-                      decoration: BoxDecoration(
-                        color: AppTheme.surfaceElevated,
-                        borderRadius: BorderRadius.circular(16),
-                        border: Border.all(color: AppTheme.primary.withValues(alpha: 0.45)),
-                      ),
-                      clipBehavior: Clip.antiAlias,
-                      child: hasLocalLogo
-                          ? (kIsWeb
-                              ? Image.network(_localLogoPath!, fit: BoxFit.cover)
-                              : Image.file(File(_localLogoPath!), fit: BoxFit.cover))
-                          : hasRemoteLogo
-                              ? Image.network(widget.initial.logoUrl!, fit: BoxFit.cover)
-                              : Icon(
-                                  Icons.account_circle_outlined,
-                                  color: AppTheme.textSecondary,
-                                  size: 32,
-                                ),
-                    ),
-                    Positioned(
-                      right: -4,
-                      bottom: -4,
-                      child: Container(
-                        padding: const EdgeInsets.all(4),
-                        decoration: BoxDecoration(
-                          color: AppTheme.primary,
-                          shape: BoxShape.circle,
-                          border: Border.all(color: AppTheme.surface, width: 1.5),
-                        ),
-                        child: const Icon(
-                          Icons.camera_alt_rounded,
-                          size: 12,
-                          color: Colors.white,
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-              const SizedBox(width: 14),
-              Expanded(
-                child: InkWell(
+        // 1. Compact Profile + Brand Colors Card (matching Comment Funnel card density)
+        _compactCard(
+          children: [
+            Row(
+              children: [
+                InkWell(
+                  key: const Key('brand.avatarUpload'),
                   onTap: _pickImage,
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
+                  borderRadius: BorderRadius.circular(12),
+                  child: Stack(
+                    clipBehavior: Clip.none,
                     children: [
-                      const Text(
-                        'Profile Picture',
-                        style: TextStyle(fontWeight: FontWeight.bold, fontSize: 14),
+                      Container(
+                        width: 46,
+                        height: 46,
+                        decoration: BoxDecoration(
+                          color: AppTheme.surfaceElevated,
+                          borderRadius: BorderRadius.circular(12),
+                          border: Border.all(color: AppTheme.primary.withValues(alpha: 0.4)),
+                        ),
+                        clipBehavior: Clip.antiAlias,
+                        child: hasLocalLogo
+                            ? (kIsWeb
+                                ? Image.network(_localLogoPath!, fit: BoxFit.cover)
+                                : Image.file(File(_localLogoPath!), fit: BoxFit.cover))
+                            : hasRemoteLogo
+                                ? Image.network(widget.initial.logoUrl!, fit: BoxFit.cover)
+                                : Icon(
+                                    Icons.account_circle_outlined,
+                                    color: AppTheme.textSecondary,
+                                    size: 24,
+                                  ),
                       ),
-                      const SizedBox(height: 2),
-                      Text(
-                        hasImage ? 'Tap photo to replace' : 'Tap photo icon to upload',
-                        style: TextStyle(fontSize: 12, color: AppTheme.textMuted),
+                      Positioned(
+                        right: -3,
+                        bottom: -3,
+                        child: Container(
+                          padding: const EdgeInsets.all(3),
+                          decoration: BoxDecoration(
+                            color: AppTheme.primary,
+                            shape: BoxShape.circle,
+                            border: Border.all(color: AppTheme.surface, width: 1.5),
+                          ),
+                          child: const Icon(
+                            Icons.camera_alt_rounded,
+                            size: 10,
+                            color: Colors.white,
+                          ),
+                        ),
                       ),
                     ],
                   ),
                 ),
-              ),
-              if (hasImage)
-                IconButton(
-                  onPressed: _clearImage,
-                  icon: Icon(Icons.close_rounded, size: 18, color: AppTheme.textMuted),
-                  tooltip: 'Remove',
+                const SizedBox(width: 10),
+                Expanded(
+                  child: InkWell(
+                    onTap: _pickImage,
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        const Text(
+                          'Profile Picture',
+                          style: TextStyle(fontWeight: FontWeight.w700, fontSize: 13.5),
+                        ),
+                        Text(
+                          hasImage ? 'Tap to replace · Brand colors below' : 'Tap to upload · Pick brand colors below',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(fontSize: 11, color: AppTheme.textSecondary),
+                        ),
+                      ],
+                    ),
+                  ),
                 ),
-            ],
-          ),
-        ),
-        const SizedBox(height: 16),
-
-        // 2 Brand Colors (with palette swatches & custom HSV/Hex color picker)
-        const SectionHeader('Brand Colors'),
-        Row(
-          children: [
-            _buildColorSelectorCard(
-              title: 'Primary Color',
-              hex: _primaryColorHex,
-              isPrimary: true,
+                if (hasImage)
+                  IconButton(
+                    visualDensity: VisualDensity.compact,
+                    onPressed: _clearImage,
+                    icon: Icon(Icons.close_rounded, size: 16, color: AppTheme.textMuted),
+                    tooltip: 'Remove',
+                  ),
+              ],
             ),
-            const SizedBox(width: 10),
-            _buildColorSelectorCard(
-              title: 'Secondary Color',
-              hex: _secondaryColorHex,
-              isPrimary: false,
+            const SizedBox(height: 10),
+            Row(
+              children: [
+                _buildColorSelectorCard(
+                  title: 'Primary Color',
+                  hex: _primaryColorHex,
+                  isPrimary: true,
+                ),
+                const SizedBox(width: 8),
+                _buildColorSelectorCard(
+                  title: 'Secondary Color',
+                  hex: _secondaryColorHex,
+                  isPrimary: false,
+                ),
+              ],
             ),
           ],
         ),
-        const SizedBox(height: 18),
+        const SizedBox(height: 8),
 
-        // Per-Format Content Languages (app UI stays English; scripts/copy follow these defaults)
-        const SectionHeader('Content Languages'),
-        Material(
-          color: AppTheme.surfaceElevated,
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(14),
-            side: BorderSide(color: AppTheme.border),
-          ),
-          clipBehavior: Clip.antiAlias,
-          child: Column(
-            children: [
-              for (final entry in [
-                ('video', 'Videos & Reels', Icons.videocam_rounded, _contentLanguages.video),
-                ('carousel', 'Carousels', Icons.view_carousel_rounded, _contentLanguages.carousel),
-                ('textPost', 'Text Posts', Icons.notes_rounded, _contentLanguages.textPost),
-              ])
-                ListTile(
-                  key: Key('brand.lang.${entry.$1}'),
-                  dense: true,
-                  leading: Icon(entry.$3, size: 19, color: AppTheme.primary),
-                  title: Text(entry.$2, style: const TextStyle(fontSize: 13.5, fontWeight: FontWeight.w600)),
-                  trailing: Row(
-                    mainAxisSize: MainAxisSize.min,
+        // 2. Compact Content Languages Card
+        _compactCard(
+          children: [
+            Row(
+              children: [
+                const Expanded(
+                  child: Text(
+                    'Content Languages',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Flexible(
+                  child: Text(
+                    'Scripts · Carousels · Posts',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(fontSize: 10.5, color: AppTheme.textSecondary),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 6),
+            for (final entry in [
+              ('video', 'Videos & Reels', Icons.videocam_rounded, _contentLanguages.video),
+              ('carousel', 'Carousels', Icons.view_carousel_rounded, _contentLanguages.carousel),
+              ('textPost', 'Text Posts', Icons.notes_rounded, _contentLanguages.textPost),
+            ]) ...[
+              if (entry.$1 != 'video') Divider(height: 1, thickness: 1, color: AppTheme.borderSubtle),
+              InkWell(
+                key: Key('brand.lang.${entry.$1}'),
+                borderRadius: BorderRadius.circular(8),
+                onTap: () async {
+                  final picked = await showContentLanguagePickerSheet(
+                    context,
+                    title: '${entry.$2} Language',
+                    initial: entry.$4,
+                  );
+                  if (picked == null || !mounted) return;
+                  setState(() {
+                    _contentLanguages = switch (entry.$1) {
+                      'video' => _contentLanguages.copyWith(video: picked),
+                      'carousel' => _contentLanguages.copyWith(carousel: picked),
+                      _ => _contentLanguages.copyWith(textPost: picked),
+                    };
+                  });
+                  _emit();
+                },
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 7, horizontal: 2),
+                  child: Row(
                     children: [
+                      Icon(entry.$3, size: 16, color: AppTheme.primary),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Text(
+                          entry.$2,
+                          style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600),
+                        ),
+                      ),
                       Flexible(
                         child: Text(
                           entry.$4.displayLabel,
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
-                          style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600, color: AppTheme.primary),
+                          style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: AppTheme.primary),
                         ),
                       ),
-                      const SizedBox(width: 4),
-                      Icon(Icons.chevron_right_rounded, size: 18, color: AppTheme.textMuted),
+                      const SizedBox(width: 2),
+                      Icon(Icons.chevron_right_rounded, size: 16, color: AppTheme.textMuted),
                     ],
                   ),
-                  onTap: () async {
-                    final picked = await showContentLanguagePickerSheet(
-                      context,
-                      title: '${entry.$2} Language',
-                      initial: entry.$4,
-                    );
-                    if (picked == null || !mounted) return;
-                    setState(() {
-                      _contentLanguages = switch (entry.$1) {
-                        'video' => _contentLanguages.copyWith(video: picked),
-                        'carousel' => _contentLanguages.copyWith(carousel: picked),
-                        _ => _contentLanguages.copyWith(textPost: picked),
-                      };
-                    });
-                    _emit();
-                  },
                 ),
+              ),
             ],
-          ),
+          ],
         ),
-        const SizedBox(height: 18),
+        const SizedBox(height: 8),
 
-        // Industry Searchable Multi-Select Bottom Sheet (unlimited)
-        const SectionHeader('Industry *'),
-        MultiSelectIndustryDropdown(
-          options: _catalog.industries,
-          selected: _industries,
-          onChanged: (next) {
-            setState(() => _industries = next);
-            _emit();
-          },
-        ),
-        const SizedBox(height: 18),
-
-        // Core Positioning (100-1000 chars mandatory)
-        const SectionHeader('What You Do & Who You Help *'),
-        _longFormField(
-          key: const Key('brand.positioningField'),
-          controller: _mission,
-          label: 'Positioning & proposition (100–1000 chars) *',
-          hint: 'e.g. We help founders and creators turn raw expertise into short-form authority videos that drive inbound leads consistently.',
-        ),
-        const SizedBox(height: 18),
-
-        // Primary Social Goal (unified searchable bottom sheet)
-        const SectionHeader('Primary Social Goal *'),
-        SearchableMultiSelectField(
-          fieldKey: const Key('brand.goalField'),
-          label: 'Primary social goal *',
-          sheetTitle: 'Select Primary Goal',
-          hint: 'Tap to search & select goal',
-          customHint: 'Search or add primary goal...',
-          sheetIcon: Icons.flag_outlined,
-          options: _catalog.goals,
-          selected: _goalTags,
-          onChanged: (next) {
-            setState(() => _goalTags = next);
-            _emit();
-          },
-        ),
-        const SizedBox(height: 18),
-
-        // Tone of Voice (unified searchable bottom sheet)
-        const SectionHeader('Tone of Voice *'),
-        SearchableMultiSelectField(
-          fieldKey: const Key('brand.toneField'),
-          label: 'Tone of voice *',
-          sheetTitle: 'Select Tone of Voice',
-          hint: 'Tap to search & select tones',
-          customHint: 'Search or add tone...',
-          sheetIcon: Icons.record_voice_over_outlined,
-          options: _catalog.tones,
-          selected: _toneTags,
-          onChanged: (next) {
-            setState(() => _toneTags = next);
-            _emit();
-          },
-        ),
-        const SizedBox(height: 18),
-
-        // Target Audience (text field)
-        const SectionHeader('Target Audience *'),
-        _longFormField(
-          key: const Key('brand.audienceField'),
-          controller: _audience,
-          label: 'Target audience (100–1000 chars) *',
-          hint: 'Describe your ideal viewer or buyer persona: role, daily frustrations, goals, and key objections.',
-        ),
-        const SizedBox(height: 18),
-
-        // Content Pillars (unified searchable bottom sheet)
-        const SectionHeader('Content Pillars *'),
-        SearchableMultiSelectField(
-          fieldKey: const Key('brand.pillarsField'),
-          label: 'Content pillars & core topics *',
-          sheetTitle: 'Select Content Pillars',
-          hint: 'Tap to search & select pillars',
-          customHint: 'Search or add content pillar...',
-          sheetIcon: Icons.view_column_outlined,
-          options: _catalog.pillarsForIndustries(_industries),
-          selected: _pillarTags,
-          onChanged: (next) {
-            setState(() => _pillarTags = next);
-            _emit();
-          },
-        ),
-        const SizedBox(height: 18),
-
-        // Words / Vibes to Avoid (single crisp 10–100 char field)
-        const SectionHeader('Words & Vibes to Avoid *'),
-        Builder(
-          builder: (context) {
-            final len = _restrictedCtl.text.trim().length;
-            final met = len >= 10 && len <= 100;
-            final color = len == 0
-                ? AppTheme.textMuted
-                : (met ? AppTheme.success : AppTheme.warning);
-            return Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                TextField(
-                  key: const Key('brand.restrictedField'),
-                  controller: _restrictedCtl,
-                  minLines: 2,
-                  maxLines: 3,
-                  maxLength: 100,
-                  onChanged: (_) {
-                    setState(() {});
-                    _emit();
-                  },
-                  decoration: fieldDecoration(
-                    'Words / vibes to avoid (10–100 chars) *',
-                    hint: 'e.g. No clickbait, fake urgency, guaranteed income claims, or politics.',
-                  ).copyWith(counterText: ''),
-                ),
-                const SizedBox(height: 4),
-                Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+        // 3. Compact Strategy & Voice Card
+        _compactCard(
+          children: [
+            const Text('Strategy & Voice', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700)),
+            const SizedBox(height: 8),
+            MultiSelectIndustryDropdown(
+              options: _catalog.industries,
+              selected: _industries,
+              onChanged: (next) {
+                setState(() => _industries = next);
+                _emit();
+              },
+            ),
+            const SizedBox(height: 8),
+            _longFormField(
+              key: const Key('brand.positioningField'),
+              controller: _mission,
+              label: 'What you do & who you help (100–1000 chars) *',
+              hint: 'e.g. We help founders turn expertise into short-form authority videos.',
+            ),
+            const SizedBox(height: 8),
+            SearchableMultiSelectField(
+              fieldKey: const Key('brand.goalField'),
+              label: 'Primary social goal *',
+              sheetTitle: 'Select Primary Goal',
+              hint: 'Tap to search & select goal',
+              customHint: 'Search or add primary goal...',
+              sheetIcon: Icons.flag_outlined,
+              options: _catalog.goals,
+              selected: _goalTags,
+              onChanged: (next) {
+                setState(() => _goalTags = next);
+                _emit();
+              },
+            ),
+            const SizedBox(height: 8),
+            SearchableMultiSelectField(
+              fieldKey: const Key('brand.toneField'),
+              label: 'Tone of voice *',
+              sheetTitle: 'Select Tone of Voice',
+              hint: 'Tap to search & select tones',
+              customHint: 'Search or add tone...',
+              sheetIcon: Icons.record_voice_over_outlined,
+              options: _catalog.tones,
+              selected: _toneTags,
+              onChanged: (next) {
+                setState(() => _toneTags = next);
+                _emit();
+              },
+            ),
+            const SizedBox(height: 8),
+            _longFormField(
+              key: const Key('brand.audienceField'),
+              controller: _audience,
+              label: 'Target audience (100–1000 chars) *',
+              hint: 'Ideal viewer or buyer persona: role, pain points, goals, objections.',
+            ),
+            const SizedBox(height: 8),
+            SearchableMultiSelectField(
+              fieldKey: const Key('brand.pillarsField'),
+              label: 'Content pillars & core topics *',
+              sheetTitle: 'Select Content Pillars',
+              hint: 'Tap to search & select pillars',
+              customHint: 'Search or add content pillar...',
+              sheetIcon: Icons.view_column_outlined,
+              options: _catalog.pillarsForIndustries(_industries),
+              selected: _pillarTags,
+              onChanged: (next) {
+                setState(() => _pillarTags = next);
+                _emit();
+              },
+            ),
+            const SizedBox(height: 8),
+            Builder(
+              builder: (context) {
+                final len = _restrictedCtl.text.trim().length;
+                final met = len >= 10 && len <= 100;
+                final color = len == 0
+                    ? AppTheme.textMuted
+                    : (met ? AppTheme.success : AppTheme.warning);
+                return Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
-                    Expanded(
-                      child: Text(
-                        met ? '10–100 chars met' : 'Min 10 characters required',
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(fontSize: 11, color: color),
+                    TextField(
+                      key: const Key('brand.restrictedField'),
+                      controller: _restrictedCtl,
+                      minLines: 1,
+                      maxLines: 2,
+                      maxLength: 100,
+                      style: const TextStyle(fontSize: 13),
+                      onChanged: (_) {
+                        setState(() {});
+                        _emit();
+                      },
+                      decoration: fieldDecoration(
+                        'Words / vibes to avoid (10–100 chars) *',
+                        hint: 'e.g. No clickbait, fake urgency, or politics.',
+                      ).copyWith(
+                        isDense: true,
+                        counterText: '',
+                        contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
                       ),
                     ),
-                    const SizedBox(width: 8),
-                    Text(
-                      '$len / 100',
-                      style: TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: color),
+                    const SizedBox(height: 3),
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        Expanded(
+                          child: Text(
+                            met ? '10–100 chars met' : 'Min 10 chars',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(fontSize: 10.5, color: color),
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        Text(
+                          '$len / 100',
+                          style: TextStyle(fontSize: 10.5, fontWeight: FontWeight.w600, color: color),
+                        ),
+                      ],
                     ),
                   ],
-                ),
-              ],
-            );
-          },
+                );
+              },
+            ),
+          ],
         ),
       ],
     );

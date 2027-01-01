@@ -795,6 +795,82 @@ export function resolveBrandRendering(b: BrandConsciousness) {
     };
 }
 
+/**
+ * Extracts explicit primary/secondary/accent hex colors and a concise visual style summary
+ * from either a canonical BrandConsciousness object OR a raw Prisma BrandVoiceProfile row.
+ */
+export function extractBrandVisualColors(profileOrRow: any): {
+    primaryColor: string | null;
+    secondaryColor: string | null;
+    accentColor: string | null;
+    font: string | null;
+    captionStylePreset: string | null;
+    visualSummary: string | null;
+} {
+    if (!profileOrRow || typeof profileOrRow !== 'object') {
+        return {
+            primaryColor: null,
+            secondaryColor: null,
+            accentColor: null,
+            font: null,
+            captionStylePreset: null,
+            visualSummary: null,
+        };
+    }
+    const meta =
+        profileOrRow.metadata && typeof profileOrRow.metadata === 'object'
+            ? (profileOrRow.metadata as Record<string, any>)
+            : {};
+    const metaBrand = meta.brand && typeof meta.brand === 'object' ? (meta.brand as Record<string, any>) : {};
+    const nestedColors =
+        profileOrRow.colors && typeof profileOrRow.colors === 'object'
+            ? profileOrRow.colors
+            : metaBrand.colors && typeof metaBrand.colors === 'object'
+            ? metaBrand.colors
+            : meta.colors && typeof meta.colors === 'object'
+            ? meta.colors
+            : {};
+
+    const cleanHex = (v: unknown): string | null => {
+        const s = String(v || '').trim().toUpperCase();
+        return /^#[0-9A-F]{6}$/.test(s) ? s : null;
+    };
+
+    const primaryColor =
+        cleanHex(nestedColors.primary) ||
+        cleanHex(profileOrRow.primaryColor) ||
+        cleanHex(meta.primaryColor);
+    const secondaryColor =
+        cleanHex(nestedColors.secondary) ||
+        cleanHex(profileOrRow.secondaryColor) ||
+        cleanHex(meta.secondaryColor);
+    const accentColor =
+        cleanHex(nestedColors.accent) ||
+        cleanHex(profileOrRow.accentColor) ||
+        cleanHex(meta.accentColor) ||
+        secondaryColor;
+    const font = str(profileOrRow.font) || str(metaBrand.font) || str(meta.brandFont);
+    const captionStylePreset =
+        str(profileOrRow.captionStylePreset) || str(metaBrand.captionStylePreset) || str(meta.captionStylePreset);
+
+    const parts = [
+        primaryColor ? `Primary Color: ${primaryColor}` : '',
+        secondaryColor ? `Secondary Color: ${secondaryColor}` : '',
+        accentColor && accentColor !== secondaryColor ? `Accent Color: ${accentColor}` : '',
+        font ? `Brand Font: ${font}` : '',
+        captionStylePreset ? `Preferred Caption Style: ${captionStylePreset}` : '',
+    ].filter(Boolean);
+
+    return {
+        primaryColor,
+        secondaryColor,
+        accentColor,
+        font,
+        captionStylePreset,
+        visualSummary: parts.length > 0 ? parts.join(' | ') : null,
+    };
+}
+
 const LEGACY_GETTERS: Record<keyof LegacyBrandAliases, keyof BrandConsciousness> = {
     brandPositioning: 'positioning', brandTagline: 'tagline', brandIdeation: 'ideation', brandIdeology: 'ideology',
     brandColors: 'colors', brandLogo: 'logoUrl', brandFont: 'font', targetAudience: 'audience', standardCtas: 'ctas',

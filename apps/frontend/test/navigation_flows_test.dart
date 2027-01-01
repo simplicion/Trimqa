@@ -299,6 +299,12 @@ void main() {
             },
             child: const Text('Open Done Carousel'),
           ),
+          ElevatedButton(
+            onPressed: () {
+              showCarouselSheet(ctx, projectId: 'proj_1', pieceId: 'piece_fresh', title: 'Fresh Deck');
+            },
+            child: const Text('Open Fresh Carousel'),
+          ),
         ],
       ),
     );
@@ -356,6 +362,19 @@ void main() {
     await tester.tap(createPostBtn);
     await tester.pumpAndSettle();
     expect(find.text('NEW_POST:/posts/new?projectId=proj_1'), findsOneWidget);
+
+    router.go('/home');
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Open Fresh Carousel'));
+    await tester.pumpAndSettle();
+    final cbFinder = find.byKey(const Key('carouselSheet.useBrandIdentityCheckbox'));
+    await tester.scrollUntilVisible(
+      cbFinder,
+      150,
+      scrollable: find.descendant(of: find.byType(CarouselSheet), matching: find.byType(Scrollable)).first,
+    );
+    expect(cbFinder, findsOneWidget);
+    expect(tester.widget<CheckboxListTile>(cbFinder).value, isTrue);
 
     await tester.pumpWidget(const SizedBox.shrink());
     container.dispose();

@@ -176,6 +176,63 @@ void main() {
       expect(find.byKey(const Key('cliAgents.skipBtn')), findsOneWidget);
     });
 
+    testWidgets('Create2dVideoSheet Brand Identity checkbox defaults to checked and sends useBrandIdentity=false when unchecked',
+        (tester) async {
+      final fakeApi = _CapturingVideoAgentApi();
+      final snap = VideoAgentAccountsSnapshot(
+        accounts: [
+          VideoAgentAccount(provider: VideoAgentProvider.kiloCode, connected: true, status: 'CONNECTED', authMode: 'free_tier', isDefault: true),
+        ],
+        hasConnectedAgent: true,
+        defaultProvider: VideoAgentProvider.kiloCode,
+      );
+
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            videoAgentApiProvider.overrideWithValue(fakeApi),
+            videoAgentAccountsProvider.overrideWith((ref) async => snap),
+            videoAgentSkillsProvider.overrideWith((ref) async => const VideoSkillsCatalog(categories: [], skills: [])),
+            videoAgentStylesProvider.overrideWith((ref) async => const <VideoAgentEditingStyle>[]),
+            activeVideoAgentProjectIdProvider.overrideWithValue('proj_brand_test'),
+          ],
+          child: MaterialApp(
+            home: Builder(
+              builder: (ctx) => Scaffold(
+                body: Center(
+                  child: ElevatedButton(
+                    onPressed: () => Create2dVideoSheet.show(ctx, snapshot: snap, projectId: 'proj_brand_test'),
+                    child: const Text('Open Sheet'),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.tap(find.text('Open Sheet'));
+      await tester.pumpAndSettle();
+
+      final cbFinder = find.byKey(const Key('videoAgent.brandIdentityCheckbox'));
+      await tester.ensureVisible(cbFinder);
+      await tester.pumpAndSettle();
+      expect(cbFinder, findsOneWidget);
+      expect(tester.widget<CheckboxListTile>(cbFinder).value, isTrue);
+
+      await tester.tap(cbFinder);
+      await tester.pumpAndSettle();
+      expect(tester.widget<CheckboxListTile>(cbFinder).value, isFalse);
+
+      await tester.enterText(find.byKey(const Key('videoAgent.promptField')), 'Explain dark obsidian neon glow with English voice');
+      final createBtn = find.text('Create Video');
+      await tester.ensureVisible(createBtn);
+      await tester.pumpAndSettle();
+      await tester.tap(createBtn);
+      await tester.pumpAndSettle();
+
+      expect(fakeApi.lastInstructions?['useBrandIdentity'], isFalse);
+    });
+
     testWidgets('Direct OAuth CLIs (Codex, Antigravity, Claude, Devin, Copilot) omit API key/email fields and show device code ABOVE Open Device Sign-In button',
         (tester) async {
       final fakeApi = _CapturingVideoAgentApi();

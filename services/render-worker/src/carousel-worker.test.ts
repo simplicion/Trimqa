@@ -6,9 +6,11 @@ import test from 'node:test';
 import {
     buildCarouselResearchPlan,
     buildDeterministicFallbackDeck,
+    extractCarouselBrandIdentity,
     fetchHostStockAssets,
     pickCarouselAccount,
     processCarouselSession,
+    resolveCarouselBrandPolicyWorker,
 } from './carousel-worker';
 
 test('pickCarouselAccount respects quota exclusion, isDefault, and providerPriorityRank', () => {
@@ -145,4 +147,73 @@ test('buildCarouselResearchPlan builds distinct per-slide queries, roles, icons,
     assert.ok(plan.queries.length >= 4);
     assert.equal(plan.slides[0].needsCutout, true);
     assert.ok(plan.slides[1].bullets.length >= 3);
+});
+
+test('extractCarouselBrandIdentity and resolveCarouselBrandPolicyWorker extract metadata colors/Hinglish and enforce template > prompt > brand', () => {
+    const profileRow = {
+        tone: 'Bold & Direct',
+        targetAudience: 'Indian SaaS founders',
+        metadata: {
+            brand: {
+                brandName: 'Trimqa Studio',
+                colors: { primary: '#4F46E5', secondary: '#06B6D4' },
+            },
+            contentLanguages: {
+                carousel: { code: 'hi', scriptMode: 'roman_mix', englishMixLevel: 'balanced' },
+            },
+        },
+    };
+    const extracted = extractCarouselBrandIdentity(profileRow);
+    assert.equal(extracted.primaryColor, '#4F46E5');
+    assert.equal(extracted.secondaryColor, '#06B6D4');
+    assert.equal(extracted.languageLabel, 'Hinglish');
+    assert.match(extracted.languageDirective, /Hinglish/);
+
+    const brandApplied = resolveCarouselBrandPolicyWorker({
+        hasTemplate: false,
+        useBrandIdentity: true,
+        topicOrPrompt: '5 mistakes that kill SaaS demos',
+        brandPrimary: extracted.primaryColor,
+        brandSecondary: extracted.secondaryColor,
+    });
+    assert.equal(brandApplied.colorSource, 'brand');
+    assert.equal(brandApplied.applyBrandColors, true);
+    assert.equal(brandApplied.accentColor, '#4F46E5');
+    assert.equal(brandApplied.secondaryColor, '#06B6D4');
+    assert.equal(brandApplied.applyBrandLanguage, true);
+
+    const promptOverridesBrand = resolveCarouselBrandPolicyWorker({
+        hasTemplate: false,
+        useBrandIdentity: true,
+        topicOrPrompt: 'SaaS onboarding teardowns with orange gradient cards',
+        brandPrimary: extracted.primaryColor,
+        brandSecondary: extracted.secondaryColor,
+    });
+    assert.equal(promptOverridesBrand.colorSource, 'prompt');
+    assert.equal(promptOverridesBrand.applyBrandColors, false);
+    assert.equal(promptOverridesBrand.accentColor, '#F97316');
+
+    const templateIgnoresBrand = resolveCarouselBrandPolicyWorker({
+        hasTemplate: true,
+        useBrandIdentity: true,
+        topicOrPrompt: '5 mistakes that kill SaaS demos',
+        brandPrimary: extracted.primaryColor,
+        brandSecondary: extracted.secondaryColor,
+        templateTokens: { accent: '#059669', secondary: '#0F172A' },
+    });
+    assert.equal(templateIgnoresBrand.colorSource, 'template');
+    assert.equal(templateIgnoresBrand.applyBrandColors, false);
+    assert.equal(templateIgnoresBrand.accentColor, '#059669');
+    assert.equal(templateIgnoresBrand.secondaryColor, '#0F172A');
+
+    const brandDisabled = resolveCarouselBrandPolicyWorker({
+        hasTemplate: false,
+        useBrandIdentity: false,
+        topicOrPrompt: '5 mistakes that kill SaaS demos',
+        brandPrimary: extracted.primaryColor,
+        brandSecondary: extracted.secondaryColor,
+    });
+    assert.equal(brandDisabled.colorSource, 'neutral');
+    assert.equal(brandDisabled.applyBrandColors, false);
+    assert.equal(brandDisabled.applyBrandLanguage, false);
 });

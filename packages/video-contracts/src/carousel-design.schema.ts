@@ -455,6 +455,132 @@ export const CarouselDesignRequestSchema = z.object({
   creatorName: z.string().max(60).optional(),
   creatorHandle: z.string().max(48).optional(),
   brandAccentHex: HexColorSchema.optional(),
+  brandSecondaryHex: HexColorSchema.optional(),
+  useBrandIdentity: z.boolean().optional(),
+  templateSelected: z.boolean().optional(),
   rtl: z.boolean().optional(),
 });
 export type CarouselDesignRequest = z.infer<typeof CarouselDesignRequestSchema>;
+
+const NAMED_PROMPT_COLOR_PATTERNS: Array<{ pattern: RegExp; hex: string }> = [
+  { pattern: /\b(crimson|rose|ruby)\b|\bred\b/i, hex: "#E11D48" },
+  { pattern: /\b(purple|violet|lavender|lilac)\b/i, hex: "#7C3AED" },
+  { pattern: /\b(pink|magenta|fuchsia)\b/i, hex: "#EC4899" },
+  { pattern: /\b(gold|amber|yellow|mustard)\b/i, hex: "#D97706" },
+  { pattern: /\b(cyan|teal|aqua|turquoise)\b/i, hex: "#0891B2" },
+  { pattern: /\b(blue|cobalt|indigo|navy|sapphire)\b/i, hex: "#2563EB" },
+  { pattern: /\b(orange|coral|terracotta|tangerine)\b/i, hex: "#F97316" },
+  { pattern: /\b(green|emerald|mint|sage|lime)\b/i, hex: "#10B981" },
+];
+
+const NON_BRAND_THEME_KEYWORDS =
+  /\b(cream|beige|ivory|monochrome|black\s+and\s+white|b&w|noir|obsidian|charcoal|pastel|neon|sunset|midnight|studio\s+orange)\b/i;
+
+export interface PromptColorDetection {
+  hasExplicitColors: boolean;
+  hexes: string[];
+  accentHex: string | null;
+  secondaryHex: string | null;
+}
+
+/**
+ * Extracts explicit hex codes or color keywords requested inside a user's prompt.
+ * Used across both AI Carousel Designer and Carousel Worker to decide when prompt colors override Brand Identity.
+ */
+export function detectCarouselPromptColors(prompt: string | null | undefined): PromptColorDetection {
+  const raw = String(prompt || "");
+  const hexes: string[] = [];
+  for (const m of raw.matchAll(/#[0-9A-Fa-f]{6}\b/g)) {
+    const up = m[0].toUpperCase();
+    if (!hexes.includes(up)) hexes.push(up);
+  }
+  const namedHits: string[] = [];
+  for (const entry of NAMED_PROMPT_COLOR_PATTERNS) {
+    if (entry.pattern.test(raw) && !namedHits.includes(entry.hex)) {
+      namedHits.push(entry.hex);
+    }
+  }
+  const merged = [...hexes, ...namedHits.filter((h) => !hexes.includes(h))];
+  const hasThemeOverride = NON_BRAND_THEME_KEYWORDS.test(raw);
+  return {
+    hasExplicitColors: merged.length > 0 || hasThemeOverride,
+    hexes: merged,
+    accentHex: merged[0] ?? null,
+    secondaryHex: merged[1] ?? null,
+  };
+}
+
+export interface CarouselBrandPolicy {
+  colorSource: "template" | "prompt" | "brand" | "neutral";
+  applyBrandColors: boolean;
+  applyBrandLanguage: boolean;
+  accentHex: string | null;
+  secondaryHex: string | null;
+  explicitPromptColors: string[];
+}
+
+/**
+ * Canonical precedence rule for Carousel generation:
+ * 1) Explicit template selected -> use template colors (ignore Brand Identity colors).
+ * 2) Prompt explicitly names colors -> prioritize prompt colors.
+ * 3) Brand Identity enabled (default ON) -> use Brand Identity colors & language.
+ * 4) Disabled / neutral -> let defaults apply without forcing Brand Identity.
+ */
+export function resolveCarouselBrandPolicy(params: {
+  templateSelected?: boolean;
+  useBrandIdentity?: boolean;
+  prompt?: string | null;
+  brandPrimaryHex?: string | null;
+  brandSecondaryHex?: string | null;
+}): CarouselBrandPolicy {
+  const useBrand = params.useBrandIdentity !== false;
+  const promptColors = detectCarouselPromptColors(params.prompt);
+  const normHex = (v: string | null | undefined) => {
+    const s = String(v || "").trim().toUpperCase();
+    return /^#[0-9A-F]{6}$/.test(s) ? s : null;
+  };
+  const brandPrimary = normHex(params.brandPrimaryHex);
+  const brandSecondary = normHex(params.brandSecondaryHex);
+
+  if (params.templateSelected) {
+    return {
+      colorSource: "template",
+      applyBrandColors: false,
+      applyBrandLanguage: useBrand,
+      accentHex: null,
+      secondaryHex: null,
+      explicitPromptColors: promptColors.hexes,
+    };
+  }
+
+  if (promptColors.hasExplicitColors) {
+    return {
+      colorSource: "prompt",
+      applyBrandColors: false,
+      applyBrandLanguage: useBrand,
+      accentHex: promptColors.accentHex,
+      secondaryHex: promptColors.secondaryHex,
+      explicitPromptColors: promptColors.hexes,
+    };
+  }
+
+  if (useBrand && (brandPrimary || brandSecondary)) {
+    return {
+      colorSource: "brand",
+      applyBrandColors: true,
+      applyBrandLanguage: true,
+      accentHex: brandPrimary ?? brandSecondary,
+      secondaryHex: brandSecondary && brandSecondary !== brandPrimary ? brandSecondary : null,
+      explicitPromptColors: [],
+    };
+  }
+
+  return {
+    colorSource: "neutral",
+    applyBrandColors: false,
+    applyBrandLanguage: useBrand,
+    accentHex: null,
+    secondaryHex: null,
+    explicitPromptColors: [],
+  };
+}

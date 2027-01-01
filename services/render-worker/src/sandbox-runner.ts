@@ -1267,32 +1267,44 @@ export async function runIsolatedRenderJob(input: RunRenderJobInput): Promise<Ru
         }
 
         let projectContextPath: string | null = null;
+        const useBrandIdentity = instructionsObj.useBrandIdentity !== false;
         const projCtx =
             instructionsObj.projectContext && typeof instructionsObj.projectContext === 'object'
                 ? (instructionsObj.projectContext as Record<string, any>)
                 : null;
-        if (projCtx) {
-            const ctxLines: string[] = [
-                `# Strict Project Identity & Learned Preferences (${String(projCtx.projectName || 'Workspace')})`,
-                `- Project ID: ${String(projCtx.projectId || job.projectId || 'default')}`,
-                projCtx.tone ? `- Brand Tone: ${String(projCtx.tone)}` : '',
-                projCtx.targetAudience ? `- Target Audience: ${String(projCtx.targetAudience)}` : '',
-                projCtx.spokenLanguage?.label
-                    ? `- Spoken Voiceover Language: ${String(projCtx.spokenLanguage.label)} (${String(projCtx.spokenLanguage.script || '')})`
-                    : '',
-                projCtx.textLanguage?.label
-                    ? `- On-Screen Captions & Titles Language: ${String(projCtx.textLanguage.label)} (${String(projCtx.textLanguage.script || '')})`
-                    : '',
-                Array.isArray(projCtx.forbiddenWords) && projCtx.forbiddenWords.length > 0
-                    ? `- Forbidden Words (NEVER use): ${projCtx.forbiddenWords.join(', ')}`
-                    : '',
-                projCtx.visualStyleSummary ? `\n## Visual Brand Identity\n${String(projCtx.visualStyleSummary)}` : '',
-                projCtx.promptContext ? `\n## Brand Positioning Context\n${String(projCtx.promptContext)}` : '',
-                typeof projCtx.learnedPreferencesMd === 'string' && projCtx.learnedPreferencesMd.trim()
-                    ? `\n## Learned User Editing Preferences (Strictly for This Project)\n${projCtx.learnedPreferencesMd.trim()}`
-                    : '',
-            ].filter(Boolean);
-            if (ctxLines.length > 1) {
+        if (projCtx || !useBrandIdentity) {
+            const ctxLines: string[] = useBrandIdentity && projCtx
+                ? [
+                      `# Strict Project Brand Identity & Preferences (${String(projCtx.projectName || 'Workspace')})`,
+                      `- Project ID: ${String(projCtx.projectId || job.projectId || 'default')}`,
+                      `- Brand Identity Mode: ENABLED (MANDATORY: apply these Brand Colors and Content Language unless the user's own prompt/script/audio explicitly specifies different ones)`,
+                      projCtx.primaryColor ? `- Primary Brand Color: ${String(projCtx.primaryColor)}` : '',
+                      projCtx.secondaryColor ? `- Secondary Brand Color: ${String(projCtx.secondaryColor)}` : '',
+                      projCtx.brandFont ? `- Brand Display Font: ${String(projCtx.brandFont)}` : '',
+                      projCtx.tone ? `- Brand Tone: ${String(projCtx.tone)}` : '',
+                      projCtx.targetAudience ? `- Target Audience: ${String(projCtx.targetAudience)}` : '',
+                      projCtx.spokenLanguage?.label
+                          ? `- Spoken Voiceover Language: ${String(projCtx.spokenLanguage.label)} (code=${String(projCtx.spokenLanguage.code || '')}, scriptMode=${String(projCtx.spokenLanguage.scriptMode || projCtx.spokenLanguage.script || 'native')})`
+                          : '',
+                      projCtx.spokenLanguage?.directive ? `\n### Spoken Script & Voiceover Language Rule\n${String(projCtx.spokenLanguage.directive)}` : '',
+                      projCtx.textLanguage?.label
+                          ? `- On-Screen Captions & Titles Language: ${String(projCtx.textLanguage.label)} (code=${String(projCtx.textLanguage.code || '')})`
+                          : '',
+                      Array.isArray(projCtx.forbiddenWords) && projCtx.forbiddenWords.length > 0
+                          ? `- Forbidden Words (NEVER use): ${projCtx.forbiddenWords.join(', ')}`
+                          : '',
+                      projCtx.visualStyleSummary ? `\n## Visual Brand Identity\n${String(projCtx.visualStyleSummary)}` : '',
+                      projCtx.promptContext ? `\n## Brand Positioning Context\n${String(projCtx.promptContext)}` : '',
+                      typeof projCtx.learnedPreferencesMd === 'string' && projCtx.learnedPreferencesMd.trim()
+                          ? `\n## Learned User Editing Preferences (Strictly for This Project)\n${projCtx.learnedPreferencesMd.trim()}`
+                          : '',
+                  ].filter(Boolean)
+                : [
+                      `# Workspace Context (${String(projCtx?.projectName || 'Workspace')})`,
+                      `- Project ID: ${String(projCtx?.projectId || job.projectId || 'default')}`,
+                      `- Brand Identity Mode: DISABLED (User unchecked Brand Identity — follow ONLY the user prompt, script, uploaded voice/audio, and style settings for colors and language; do NOT force workspace brand colors or language.)`,
+                  ];
+            if (ctxLines.length > 0) {
                 await fs.promises.writeFile(
                     path.join(workspaceDir, 'PROJECT_CONTEXT.md'),
                     ctxLines.join('\n') + '\n',
@@ -1376,6 +1388,12 @@ export async function runIsolatedRenderJob(input: RunRenderJobInput): Promise<Ru
             '-e', `JOB_ID=${job.id}`,
             '-e', 'REQUEST_JSON=/workspace/REQUEST.json',
             '-e', 'OUT_DIR=/workspace/out',
+            '-e', `TRIMQA_USE_BRAND_IDENTITY=${useBrandIdentity ? '1' : '0'}`,
+            ...(useBrandIdentity && projCtx?.primaryColor ? ['-e', `TRIMQA_BRAND_PRIMARY_COLOR=${String(projCtx.primaryColor)}`] : []),
+            ...(useBrandIdentity && projCtx?.secondaryColor ? ['-e', `TRIMQA_BRAND_SECONDARY_COLOR=${String(projCtx.secondaryColor)}`] : []),
+            ...(useBrandIdentity && projCtx?.spokenLanguage?.code
+                ? ['-e', `TRIMQA_SPOKEN_LANG=${String(projCtx.spokenLanguage.code)}:${String(projCtx.spokenLanguage.scriptMode || 'native')}`]
+                : []),
         ];
 
         if (credMaterial && bundle && aad) {

@@ -291,6 +291,8 @@ export function validateJobInstructionsAndAssets(params: {
     raw.useBackgroundMusic = raw.useBackgroundMusic === true;
     raw.useSoundEffects = raw.useSoundEffects === true;
     raw.useVideoEffects = raw.useVideoEffects === true;
+    // Brand Identity enforcement defaults to ON unless user explicitly unchecks it in Video Studio
+    raw.useBrandIdentity = raw.useBrandIdentity !== false;
 
     // Speaking Character is permitted ONLY for script & voice modes (never video mode)
     if (raw.inputMode === 'video') {

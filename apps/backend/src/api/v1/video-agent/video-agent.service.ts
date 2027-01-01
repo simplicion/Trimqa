@@ -1787,18 +1787,27 @@ export async function createRenderJob(params: {
         );
     }
 
+    const useBrandIdentity = (validatedInstructions as any).useBrandIdentity !== false;
     if (preloadedLearning) {
-        if (preloadedLearning.brandContext || preloadedLearning.learnedPreferencesMd) {
+        if (useBrandIdentity && (preloadedLearning.brandContext || preloadedLearning.learnedPreferencesMd)) {
             (validatedInstructions as any).projectContext = {
                 ...(preloadedLearning.brandContext || { projectId: scopedProjectId }),
+                useBrandIdentity: true,
                 learnedPreferencesMd: preloadedLearning.learnedPreferencesMd,
                 preferenceBullets: preloadedLearning.preferenceBullets,
                 preferredVoiceId: preloadedLearning.preferredVoiceId,
                 preferredAspectRatio: preloadedLearning.preferredAspectRatio,
                 preferredStyleName: preloadedLearning.preferredStyleName,
             };
+        } else if (!useBrandIdentity) {
+            (validatedInstructions as any).projectContext = {
+                projectId: scopedProjectId,
+                ...(preloadedLearning.brandContext?.projectName ? { projectName: preloadedLearning.brandContext.projectName } : {}),
+                useBrandIdentity: false,
+            };
         }
         if (
+            useBrandIdentity &&
             !params.styleId &&
             !(validatedInstructions as any).editingStyle &&
             preloadedLearning.learnedPreferencesMd &&
@@ -1806,6 +1815,11 @@ export async function createRenderJob(params: {
         ) {
             (validatedInstructions as any).personalStyleMemory = preloadedLearning.learnedPreferencesMd;
         }
+    } else if (!useBrandIdentity) {
+        (validatedInstructions as any).projectContext = {
+            projectId: scopedProjectId,
+            useBrandIdentity: false,
+        };
     }
 
     let reusableFailedJob: any = null;

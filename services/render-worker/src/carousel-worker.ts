@@ -795,6 +795,161 @@ export function buildDeterministicFallbackDeck(params: {
     return { globalCss, slides, panoramicSpreads };
 }
 
+const CAROUSEL_PROMPT_COLOR_PATTERNS: Array<{ pattern: RegExp; hex: string }> = [
+    { pattern: /\b(crimson|rose|ruby)\b|\bred\b/i, hex: '#E11D48' },
+    { pattern: /\b(purple|violet|lavender|lilac)\b/i, hex: '#7C3AED' },
+    { pattern: /\b(pink|magenta|fuchsia)\b/i, hex: '#EC4899' },
+    { pattern: /\b(gold|amber|yellow|mustard)\b/i, hex: '#D97706' },
+    { pattern: /\b(cyan|teal|aqua|turquoise)\b/i, hex: '#0891B2' },
+    { pattern: /\b(blue|cobalt|indigo|navy|sapphire)\b/i, hex: '#2563EB' },
+    { pattern: /\b(orange|coral|terracotta|tangerine)\b/i, hex: '#F97316' },
+    { pattern: /\b(green|emerald|mint|sage|lime)\b/i, hex: '#10B981' },
+];
+
+export function extractCarouselBrandIdentity(brandProfile: any): {
+    brandName: string | null;
+    primaryColor: string | null;
+    secondaryColor: string | null;
+    colors: string[];
+    languageCode: string;
+    scriptMode: string;
+    languageLabel: string;
+    languageDirective: string;
+} {
+    const meta = brandProfile?.metadata && typeof brandProfile.metadata === 'object' ? brandProfile.metadata : {};
+    const metaBrand = meta?.brand && typeof meta.brand === 'object' ? meta.brand : {};
+    const nestedColors = metaBrand?.colors || meta?.colors || {};
+    const legacyColors = Array.isArray(brandProfile?.colors) ? brandProfile.colors : [];
+    const normHex = (v: unknown): string | null => {
+        const s = String(v || '').trim().toUpperCase();
+        return /^#[0-9A-F]{6}$/.test(s) ? s : null;
+    };
+
+    const primaryColor =
+        normHex(nestedColors?.primary) ||
+        normHex(meta?.primaryColor) ||
+        normHex(brandProfile?.primaryColor) ||
+        normHex(legacyColors[0]);
+    const secondaryColor =
+        normHex(nestedColors?.secondary) ||
+        normHex(meta?.secondaryColor) ||
+        normHex(brandProfile?.secondaryColor) ||
+        normHex(nestedColors?.accent) ||
+        normHex(legacyColors[1]);
+
+    const colors = [primaryColor, secondaryColor].filter((c): c is string => Boolean(c));
+    const carLang = meta?.contentLanguages?.carousel && typeof meta.contentLanguages.carousel === 'object'
+        ? meta.contentLanguages.carousel
+        : { code: 'en', scriptMode: 'native', englishMixLevel: 'balanced' };
+    const code = String(carLang.code || 'en').trim().toLowerCase();
+    const scriptMode = String(carLang.scriptMode || 'native').trim().toLowerCase();
+    const customName = String(carLang.customName || '').trim();
+    const customStyle = String(carLang.customStyle || '').trim();
+
+    let languageLabel = 'English';
+    if (code === 'custom' && customName) {
+        languageLabel = scriptMode === 'roman_mix' ? `${customName} (Roman Mix)` : customName;
+    } else if (code === 'hi' || code === 'hi-latn' || code === 'hinglish') {
+        languageLabel = scriptMode === 'roman_mix' || code === 'hi-latn' || code === 'hinglish' ? 'Hinglish' : 'Hindi';
+    } else if (code !== 'en') {
+        languageLabel = scriptMode === 'roman_mix' ? `${code.toUpperCase()} + English Mix` : code.toUpperCase();
+    }
+
+    const languageDirective =
+        code === 'en' && !customName
+            ? 'Write all slide copy, hooks, CTAs, and captions in crisp natural English.'
+            : scriptMode === 'roman_mix' || code.endsWith('-latn') || code === 'hinglish'
+            ? `Write ALL slide copy, hooks, and CTAs in ${languageLabel} (natural conversational mix using Roman/English script letters ONLY, never Devanagari/Indic Unicode). Keep @handles and hashtags crisp.`
+            : `Write ALL slide copy, hooks, and CTAs strictly in ${languageLabel} (authentic native script; keep @handles and URLs intact).${customStyle ? ` Note: ${customStyle}` : ''}`;
+
+    return {
+        brandName: metaBrand?.brandName ? String(metaBrand.brandName) : null,
+        primaryColor,
+        secondaryColor,
+        colors,
+        languageCode: code,
+        scriptMode,
+        languageLabel,
+        languageDirective,
+    };
+}
+
+export function resolveCarouselBrandPolicyWorker(params: {
+    hasTemplate: boolean;
+    useBrandIdentity: boolean;
+    topicOrPrompt: string;
+    brandPrimary?: string | null;
+    brandSecondary?: string | null;
+    templateTokens?: any;
+}): {
+    colorSource: 'template' | 'prompt' | 'brand' | 'neutral';
+    applyBrandColors: boolean;
+    applyBrandLanguage: boolean;
+    accentColor: string;
+    secondaryColor: string;
+} {
+    const raw = String(params.topicOrPrompt || '');
+    const hexes: string[] = [];
+    for (const m of raw.matchAll(/#[0-9A-Fa-f]{6}\b/g)) {
+        const up = m[0].toUpperCase();
+        if (!hexes.includes(up)) hexes.push(up);
+    }
+    const namedHits: string[] = [];
+    for (const entry of CAROUSEL_PROMPT_COLOR_PATTERNS) {
+        if (entry.pattern.test(raw) && !namedHits.includes(entry.hex)) {
+            namedHits.push(entry.hex);
+        }
+    }
+    const promptColors = [...hexes, ...namedHits.filter((h) => !hexes.includes(h))];
+    const hasThemeOverride = /\b(cream|beige|ivory|monochrome|black\s+and\s+white|b&w|noir|obsidian|charcoal|pastel|neon|sunset|midnight|studio\s+orange)\b/i.test(raw);
+    const tokAccent =
+        typeof params.templateTokens?.accent === 'string' && /^#[0-9A-Fa-f]{6}$/.test(params.templateTokens.accent)
+            ? params.templateTokens.accent.toUpperCase()
+            : '#311B92';
+    const tokSecondary =
+        typeof params.templateTokens?.secondary === 'string' && /^#[0-9A-Fa-f]{6}$/.test(params.templateTokens.secondary)
+            ? params.templateTokens.secondary.toUpperCase()
+            : '#B8EB48';
+
+    if (params.hasTemplate) {
+        return {
+            colorSource: 'template',
+            applyBrandColors: false,
+            applyBrandLanguage: params.useBrandIdentity,
+            accentColor: tokAccent,
+            secondaryColor: tokSecondary,
+        };
+    }
+
+    if (promptColors.length > 0 || hasThemeOverride) {
+        return {
+            colorSource: 'prompt',
+            applyBrandColors: false,
+            applyBrandLanguage: params.useBrandIdentity,
+            accentColor: promptColors[0] || '#311B92',
+            secondaryColor: promptColors[1] || promptColors[0] || '#B8EB48',
+        };
+    }
+
+    if (params.useBrandIdentity && (params.brandPrimary || params.brandSecondary)) {
+        return {
+            colorSource: 'brand',
+            applyBrandColors: true,
+            applyBrandLanguage: true,
+            accentColor: params.brandPrimary || params.brandSecondary || '#311B92',
+            secondaryColor: params.brandSecondary || params.brandPrimary || '#B8EB48',
+        };
+    }
+
+    return {
+        colorSource: 'neutral',
+        applyBrandColors: false,
+        applyBrandLanguage: params.useBrandIdentity,
+        accentColor: '#311B92',
+        secondaryColor: '#B8EB48',
+    };
+}
+
 function buildCarouselShellScript(): string {
     return `#!/usr/bin/env bash
 set -euo pipefail
@@ -814,7 +969,12 @@ Inspect /workspace/assets/manifest.json for pre-fetched stock photos, Project Li
 
 STRICT ENGINEERING & DESIGN RULES:
 1. NEVER use AI image generators (no DALL-E, no FLUX). ONLY use files listed in /workspace/assets/manifest.json plus transparent PNG cutouts (/usr/local/bin/carousel-cutout --input <src> --output <dest> [--sticker-border]) and smart aspect crops (/usr/local/bin/carousel-crop --input <src> --output <dest> --width W --height H --focus upper_third --radius 28).
-2. TEMPLATE AS GRAMMAR, NOT STATIC COPY: Any chosen template or attached reference screenshot in /workspace/references/ ONLY defines visual grammar (palette, typography scale, border radius, pill geometry, card structure). Adapt 100% of copy, inline SVG icons, stock photography, and cutouts to the user's target topic.
+2. TEMPLATE & BRAND IDENTITY PRECEDENCE (STRICT):
+   - Read \`stylePolicy\` and \`brand\` inside /workspace/CAROUSEL_REQUEST.json carefully:
+     * If \`stylePolicy.colorSource === "template"\`: a template or reference style was explicitly chosen — STRICTLY preserve the template's colors, typography, pill geometry, and layout grammar, IGNORING \`brand.colors\`. Adapt 100% of copy and visuals to the user's topic.
+     * If \`stylePolicy.colorSource === "prompt"\`: the user explicitly specified colors in \`topicOrPrompt\` — PRIORITIZE the prompt's requested colors over Brand Identity colors.
+     * If \`stylePolicy.colorSource === "brand"\`: NO template and NO explicit prompt colors were given while \`useBrandIdentity\` is ON — you MUST use \`brand.primaryColor\`, \`brand.secondaryColor\`, \`brand.name\`, \`brand.handle\`, and \`brand.tone\` as the primary slide palette and styling across the entire deck.
+     * If \`stylePolicy.applyBrandLanguage === true\` and \`brand.languageDirective\` exists: write ALL headlines, slide body text, badges, and CTA in \`brand.languageLabel\` following \`brand.languageDirective\` strictly. If \`useBrandIdentity === false\`, follow ONLY the prompt's language and colors.
 3. Safe typography margins: >=64px side padding, >=58px Slide 1 H1, >=26px body copy, <=45 words/slide, WCAG contrast >=4.5:1, zero repeated adjacent slide layouts, ZERO broken <img> URLs (verify file:///workspace/assets/... filenames exist!).
 4. For \`kind = "build_template"\`:
    - Visually inspect every attached reference image inside /workspace/references/ (if present) or creatively expand the prompt.
@@ -1079,17 +1239,28 @@ export async function processCarouselSession(prisma: any, session: any): Promise
             'utf8'
         );
 
-        const brandColors = Array.isArray(brandProfile?.colors) ? brandProfile.colors : [];
+        const brandIdentity = extractCarouselBrandIdentity(brandProfile);
+        const useBrandIdentity = session.useBrandIdentity !== false;
+        const hasTemplate = Boolean(templateRow) || refUrls.length > 0;
+        const colorPolicy = resolveCarouselBrandPolicyWorker({
+            hasTemplate,
+            useBrandIdentity,
+            topicOrPrompt: String(session.topicOrPrompt || ''),
+            brandPrimary: brandIdentity.primaryColor,
+            brandSecondary: brandIdentity.secondaryColor,
+            templateTokens: templateRow?.designTokensJson,
+        });
         const archetypeKey = templateRow?.archetypeKey || 'editorial_bold';
+        const effectiveBrandName = brandIdentity.brandName || String(project?.name || 'Trimqa');
         const fallbackDeck = buildDeterministicFallbackDeck({
             topicOrPrompt: String(session.topicOrPrompt || ''),
             archetypeKey,
             slideCount: effectiveSlideCount,
             format: isSquare ? 'square' : 'portrait',
-            brandName: String(project?.name || 'Trimqa'),
-            handle: socialAcc?.username ? `@${String(socialAcc.username).replace(/^@/, '')}` : `@${String(project?.name || 'creator').toLowerCase().replace(/\s+/g, '')}`,
-            accentColor: String(brandColors[0] || '#311B92'),
-            secondaryColor: String(brandColors[1] || '#B8EB48'),
+            brandName: effectiveBrandName,
+            handle: socialAcc?.username ? `@${String(socialAcc.username).replace(/^@/, '')}` : `@${effectiveBrandName.toLowerCase().replace(/\s+/g, '')}`,
+            accentColor: colorPolicy.accentColor,
+            secondaryColor: colorPolicy.secondaryColor,
             stockAssets,
             usePanoramic: Boolean(session.usePanoramic),
             planSlides: plan.slides,
@@ -1115,6 +1286,15 @@ export async function processCarouselSession(prisma: any, session: any): Promise
                     useStockPhotos: session.useStockPhotos !== false,
                     useCutouts: session.useCutouts !== false,
                     usePanoramic: Boolean(session.usePanoramic),
+                    useBrandIdentity,
+                    stylePolicy: {
+                        useBrandIdentity,
+                        colorSource: colorPolicy.colorSource,
+                        applyBrandColors: colorPolicy.applyBrandColors,
+                        applyBrandLanguage: colorPolicy.applyBrandLanguage,
+                        resolvedPrimaryColor: colorPolicy.accentColor,
+                        resolvedSecondaryColor: colorPolicy.secondaryColor,
+                    },
                     template: templateRow
                         ? {
                               id: templateRow.id,
@@ -1127,11 +1307,16 @@ export async function processCarouselSession(prisma: any, session: any): Promise
                           }
                         : null,
                     brand: {
-                        name: project?.name || 'Creator',
-                        handle: socialAcc?.username || '',
-                        tone: brandProfile?.tone || 'clear, confident, crisp',
-                        audience: brandProfile?.targetAudience || '',
-                        colors: brandColors,
+                        name: useBrandIdentity ? effectiveBrandName : 'Creator',
+                        handle: useBrandIdentity ? (socialAcc?.username || '') : '',
+                        tone: useBrandIdentity ? (brandProfile?.tone || 'clear, confident, crisp') : 'clear, confident, crisp',
+                        audience: useBrandIdentity ? (brandProfile?.targetAudience || '') : '',
+                        primaryColor: colorPolicy.applyBrandColors ? brandIdentity.primaryColor : null,
+                        secondaryColor: colorPolicy.applyBrandColors ? brandIdentity.secondaryColor : null,
+                        colors: colorPolicy.applyBrandColors ? brandIdentity.colors : [],
+                        languageCode: colorPolicy.applyBrandLanguage ? brandIdentity.languageCode : 'prompt',
+                        languageLabel: colorPolicy.applyBrandLanguage ? brandIdentity.languageLabel : 'Prompt Language',
+                        languageDirective: colorPolicy.applyBrandLanguage ? brandIdentity.languageDirective : null,
                     },
                     creativeMemory: (memoryRows || []).map((m: any) => String(m.text || '')).filter(Boolean).slice(0, 10),
                     existingSlides: Array.isArray(session.slidesSpecJson) ? session.slidesSpecJson : [],

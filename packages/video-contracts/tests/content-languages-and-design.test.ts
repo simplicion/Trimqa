@@ -15,7 +15,9 @@ import {
   CAROUSEL_DESIGN_PRESETS,
   CAROUSEL_ICON_KEYS,
   contrastRatioHex,
+  detectCarouselPromptColors,
   ensureReadableCarouselPalette,
+  resolveCarouselBrandPolicy,
 } from "../src/carousel-design.schema";
 import { RepurposeRequestSchema } from "../src/shared-content.schema";
 import {
@@ -118,4 +120,52 @@ test("Dart content_languages_data.dart matches TS source exactly", () => {
   for (const l of CONTENT_LANGUAGES) {
     assert.ok(onDisk.includes(`code: '${l.code}'`), l.code);
   }
+});
+
+test("resolveCarouselBrandPolicy enforces template > prompt color > brand identity precedence", () => {
+  const tplWins = resolveCarouselBrandPolicy({
+    templateSelected: true,
+    useBrandIdentity: true,
+    prompt: "Startup hiring lessons",
+    brandPrimaryHex: "#4F46E5",
+    brandSecondaryHex: "#06B6D4",
+  });
+  assert.equal(tplWins.colorSource, "template");
+  assert.equal(tplWins.applyBrandColors, false);
+
+  const promptWins = resolveCarouselBrandPolicy({
+    templateSelected: false,
+    useBrandIdentity: true,
+    prompt: "Editorial cards with emerald green accent",
+    brandPrimaryHex: "#4F46E5",
+    brandSecondaryHex: "#06B6D4",
+  });
+  assert.equal(promptWins.colorSource, "prompt");
+  assert.equal(promptWins.applyBrandColors, false);
+  assert.equal(promptWins.accentHex, "#10B981");
+
+  const brandWins = resolveCarouselBrandPolicy({
+    templateSelected: false,
+    useBrandIdentity: true,
+    prompt: "5 founder mistakes to avoid this quarter",
+    brandPrimaryHex: "#4F46E5",
+    brandSecondaryHex: "#06B6D4",
+  });
+  assert.equal(brandWins.colorSource, "brand");
+  assert.equal(brandWins.applyBrandColors, true);
+  assert.equal(brandWins.accentHex, "#4F46E5");
+  assert.equal(brandWins.secondaryHex, "#06B6D4");
+  assert.equal(brandWins.applyBrandLanguage, true);
+
+  const optOut = resolveCarouselBrandPolicy({
+    templateSelected: false,
+    useBrandIdentity: false,
+    prompt: "5 founder mistakes",
+    brandPrimaryHex: "#4F46E5",
+    brandSecondaryHex: "#06B6D4",
+  });
+  assert.equal(optOut.colorSource, "neutral");
+  assert.equal(optOut.applyBrandColors, false);
+  assert.equal(optOut.applyBrandLanguage, false);
+  assert.equal(detectCarouselPromptColors("Use #FF5500 accent").accentHex, "#FF5500");
 });

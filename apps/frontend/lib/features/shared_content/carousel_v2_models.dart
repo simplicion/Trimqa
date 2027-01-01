@@ -786,6 +786,7 @@ class CarouselV2Api {
     bool useStockPhotos = true,
     bool useCutouts = true,
     bool usePanoramic = false,
+    bool useBrandIdentity = true,
     String? pieceId,
     String? postId,
   }) async {
@@ -800,6 +801,7 @@ class CarouselV2Api {
         'useStockPhotos': useStockPhotos,
         'useCutouts': useCutouts,
         'usePanoramic': usePanoramic,
+        'useBrandIdentity': useBrandIdentity,
         'pieceId': ?pieceId,
         'postId': ?postId,
       },

@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/providers.dart';
+import '../../core/theme/app_theme.dart';
 import '../../core/util/audit_timestamps.dart';
 import '../../core/widgets/common.dart';
 import '../../data/models/autopilot.dart';
@@ -98,13 +99,18 @@ class _IdentityEditorState extends ConsumerState<_IdentityEditor> {
   }
 
   Widget _field(TextEditingController c, String label, {String? hint, int maxLines = 1, int? maxLength}) => Padding(
-        padding: const EdgeInsets.only(bottom: 12),
+        padding: const EdgeInsets.only(bottom: 8),
         child: TextField(
           controller: c,
           minLines: 1,
           maxLines: maxLines,
           maxLength: maxLength,
-          decoration: fieldDecoration(label, hint: hint),
+          style: const TextStyle(fontSize: 13),
+          decoration: fieldDecoration(label, hint: hint).copyWith(
+            isDense: true,
+            counterText: '',
+            contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+          ),
         ),
       );
 
@@ -113,25 +119,44 @@ class _IdentityEditorState extends ConsumerState<_IdentityEditor> {
     final isCreator = _type == 'creator';
     final isAgency = _type == 'agency';
 
-    return SectionCard(
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+      decoration: BoxDecoration(
+        color: AppTheme.surface,
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: AppTheme.borderSubtle),
+      ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           Row(
             children: [
-              Expanded(
+              const Expanded(
                 child: Text(
-                  'Brand consciousness (Optional)',
-                  style: Theme.of(context).textTheme.titleMedium,
+                  'Brand consciousness',
+                  style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w700),
                 ),
               ),
-              Text('${b.percent}%', style: Theme.of(context).textTheme.labelLarge),
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+                decoration: BoxDecoration(
+                  color: AppTheme.primary.withValues(alpha: 0.12),
+                  borderRadius: BorderRadius.circular(999),
+                ),
+                child: Text(
+                  '${b.percent}%',
+                  style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: AppTheme.primary),
+                ),
+              ),
             ],
           ),
-          const SizedBox(height: 8),
-          LinearProgressIndicator(value: b.percent / 100, minHeight: 4),
+          const SizedBox(height: 6),
+          ClipRRect(
+            borderRadius: BorderRadius.circular(999),
+            child: LinearProgressIndicator(value: b.percent / 100, minHeight: 3),
+          ),
           AuditMicroLine(
-            padding: const EdgeInsets.only(top: 6),
+            padding: const EdgeInsets.only(top: 5),
             fontSize: 10,
             text: buildAuditSummary(
               createdAt: b.createdAt,
@@ -140,15 +165,16 @@ class _IdentityEditorState extends ConsumerState<_IdentityEditor> {
               updatedVerb: 'Edited',
             ),
           ),
-          const SizedBox(height: 16),
-          const Text('Brand type'),
-          const SizedBox(height: 6),
+          const SizedBox(height: 10),
           Wrap(
-            spacing: 8,
+            spacing: 6,
+            runSpacing: 4,
             children: [
               for (final e in BrandConsciousness.brandTypes.entries)
                 ChoiceChip(
-                  label: Text(e.value),
+                  visualDensity: VisualDensity.compact,
+                  materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                  label: Text(e.value, style: const TextStyle(fontSize: 11.5)),
                   selected: _type == e.key,
                   onSelected: (on) => setState(() {
                     _type = on ? e.key : null;
@@ -157,49 +183,53 @@ class _IdentityEditorState extends ConsumerState<_IdentityEditor> {
                 ),
             ],
           ),
-          const SizedBox(height: 14),
+          const SizedBox(height: 10),
           _field(
             _name,
             isCreator
-                ? 'Creator / Brand name (optional)'
+                ? 'Creator / Brand name'
                 : isAgency
-                    ? 'Agency / Brand name (optional)'
-                    : 'Brand name (optional)',
+                    ? 'Agency / Brand name'
+                    : 'Brand name',
             maxLength: 120,
           ),
           _field(
             _website,
-            isCreator ? 'Portfolio / Website URL (optional)' : 'Website (optional)',
+            isCreator ? 'Portfolio / Website URL' : 'Website URL',
             hint: 'https://example.com',
           ),
-          _field(_tagline, 'Tagline (optional)', maxLength: 160),
+          _field(_tagline, 'Tagline', maxLength: 160),
           _field(
             _description,
             isCreator
-                ? 'What you create & share (optional)'
+                ? 'What you create & share'
                 : isAgency
-                    ? 'What your agency delivers (optional)'
-                    : 'What the brand does (optional)',
-            maxLines: 5,
+                    ? 'What your agency delivers'
+                    : 'What the brand does',
+            maxLines: 3,
             maxLength: 2000,
           ),
           _field(
             _ideology,
-            isCreator ? 'Creator beliefs & values (optional)' : 'Beliefs and values (optional)',
-            maxLines: 5,
+            isCreator ? 'Beliefs & values' : 'Beliefs and values',
+            maxLines: 3,
             maxLength: 2000,
           ),
           _field(
             _guidelines,
-            'Other guidelines for AI (optional)',
-            maxLines: 5,
+            'Additional guidelines for AI',
+            maxLines: 3,
             maxLength: 4000,
           ),
-          ElevatedButton(
-            onPressed: _saving || !_dirty ? null : _save,
-            child: _saving
-                ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2))
-                : const Text('Save brand consciousness'),
+          const SizedBox(height: 2),
+          SizedBox(
+            height: 40,
+            child: ElevatedButton(
+              onPressed: _saving || !_dirty ? null : _save,
+              child: _saving
+                  ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2))
+                  : const Text('Save brand consciousness', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700)),
+            ),
           ),
         ],
       ),

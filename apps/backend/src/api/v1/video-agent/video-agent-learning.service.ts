@@ -9,8 +9,11 @@ export interface ProjectVideoBrandContext {
     projectName: string;
     tone: string;
     targetAudience: string;
-    spokenLanguage?: { code: string; label: string; script: string };
-    textLanguage?: { code: string; label: string; script: string };
+    primaryColor?: string;
+    secondaryColor?: string;
+    brandFont?: string;
+    spokenLanguage?: { code: string; label: string; script: string; scriptMode?: string; directive?: string };
+    textLanguage?: { code: string; label: string; script: string; scriptMode?: string; directive?: string };
     forbiddenWords: string[];
     visualStyleSummary?: string;
     promptContext?: string;
@@ -166,27 +169,45 @@ async function loadProjectVideoContextAndMemoryUncached(
             try {
                 // Reuse canonical @workspace/social-media & @workspace/ai brand consciousness helpers when loaded
                 // eslint-disable-next-line @typescript-eslint/no-var-requires
-                const { getProjectBrandConsciousness } = require('@workspace/social-media');
+                const { getProjectBrandConsciousness, extractBrandVisualColors } = require('@workspace/social-media');
                 // eslint-disable-next-line @typescript-eslint/no-var-requires
                 const { getProjectContentLanguages } = require('@workspace/ai/content/multilingual');
+                // eslint-disable-next-line @typescript-eslint/no-var-requires
+                const { formatContentLanguageLabel, buildLanguageDirectiveText } = require('@workspace/video-contracts');
                 const profile = await getProjectBrandConsciousness(scopedProjectId, params.userId).catch(() => null);
                 if (profile) {
                     const langs = getProjectContentLanguages(profile);
                     const videoLang = langs?.video;
                     const textLang = langs?.textPost || langs?.carousel;
+                    const visual = extractBrandVisualColors(profile);
                     return {
                         projectId: scopedProjectId,
-                        projectName: String(profile.projectName || profile.name || 'Project'),
+                        projectName: String(profile.brandName || profile.projectName || 'Project'),
                         tone: String(profile.tone || 'Clear & Engaging'),
-                        targetAudience: String(profile.targetAudience || ''),
+                        targetAudience: String(profile.audience || profile.targetAudience || ''),
+                        ...(visual.primaryColor ? { primaryColor: visual.primaryColor } : {}),
+                        ...(visual.secondaryColor ? { secondaryColor: visual.secondaryColor } : {}),
+                        ...(visual.font ? { brandFont: visual.font } : {}),
                         spokenLanguage: videoLang
-                            ? { code: String(videoLang.code), label: String(videoLang.label), script: String(videoLang.script) }
+                            ? {
+                                  code: String(videoLang.code),
+                                  label: formatContentLanguageLabel(videoLang),
+                                  script: String(videoLang.scriptMode || 'native'),
+                                  scriptMode: String(videoLang.scriptMode || 'native'),
+                                  directive: buildLanguageDirectiveText(videoLang, { format: 'video' }),
+                              }
                             : undefined,
                         textLanguage: textLang
-                            ? { code: String(textLang.code), label: String(textLang.label), script: String(textLang.script) }
+                            ? {
+                                  code: String(textLang.code),
+                                  label: formatContentLanguageLabel(textLang),
+                                  script: String(textLang.scriptMode || 'native'),
+                                  scriptMode: String(textLang.scriptMode || 'native'),
+                                  directive: buildLanguageDirectiveText(textLang, { format: 'textPost' }),
+                              }
                             : undefined,
                         forbiddenWords: Array.isArray(profile.forbiddenWords) ? profile.forbiddenWords.map(String) : [],
-                        visualStyleSummary: typeof profile.visualSummary === 'string' ? profile.visualSummary : undefined,
+                        visualStyleSummary: visual.visualSummary || undefined,
                         promptContext:
                             typeof profile.toPromptContext === 'function'
                                 ? String(profile.toPromptContext({ includeVisual: true, includeMissing: false })).slice(0, 1400)

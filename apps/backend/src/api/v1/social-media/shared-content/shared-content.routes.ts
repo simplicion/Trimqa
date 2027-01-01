@@ -91,7 +91,14 @@ async function assertProjectOwned(userId: string, projectId: string): Promise<bo
 async function loadBrandContext(
   userId: string,
   projectId: string
-): Promise<{ text: string; accent?: string; brandName?: string; contentLanguages: ProjectContentLanguages }> {
+): Promise<{
+  text: string;
+  primaryColor?: string;
+  secondaryColor?: string;
+  accent?: string;
+  brandName?: string;
+  contentLanguages: ProjectContentLanguages;
+}> {
   try {
     const profile = await db().brandVoiceProfile.findFirst({
       where: { userId, projectId },
@@ -103,30 +110,40 @@ async function loadBrandContext(
     });
     const contentLanguages = getProjectContentLanguages(profile);
     if (!profile) return { text: "", brandName: project?.name || undefined, contentLanguages };
+    const metaBrand = profile.metadata?.brand && typeof profile.metadata.brand === "object" ? profile.metadata.brand : {};
     const lines = [
-      profile.brandName || project?.name ? `Brand: ${profile.brandName || project?.name}` : "",
-      profile.industry ? `Industry: ${profile.industry}` : "",
-      profile.brandPositioning ? `Positioning: ${profile.brandPositioning}` : "",
+      metaBrand.brandName || profile.brandName || project?.name
+        ? `Brand: ${metaBrand.brandName || profile.brandName || project?.name}`
+        : "",
+      metaBrand.industry || profile.industry ? `Industry: ${metaBrand.industry || profile.industry}` : "",
+      metaBrand.positioning || profile.brandPositioning
+        ? `Positioning: ${metaBrand.positioning || profile.brandPositioning}`
+        : "",
       profile.tone ? `Tone: ${profile.tone}` : "",
       profile.targetAudience ? `Audience: ${profile.targetAudience}` : "",
       Array.isArray(profile.forbiddenWords) && profile.forbiddenWords.length
         ? `Avoid words: ${profile.forbiddenWords.join(", ")}`
         : "",
     ].filter(Boolean);
-    const metaColors = profile.metadata?.colors;
+    const metaColors = metaBrand.colors || profile.metadata?.colors;
+    const normHex = (v: unknown): string | undefined => {
+      const s = String(v || "").trim().toUpperCase();
+      return /^#[0-9A-F]{6}$/.test(s) ? s : undefined;
+    };
+    const primaryColor =
+      normHex(metaColors?.primary) || normHex(profile.primaryColor) || normHex(profile.metadata?.primaryColor);
+    const secondaryColor =
+      normHex(metaColors?.secondary) ||
+      normHex(profile.secondaryColor) ||
+      normHex(profile.metadata?.secondaryColor) ||
+      normHex(metaColors?.accent);
+    const accent = primaryColor || secondaryColor;
     return {
       text: lines.join("\n"),
-      brandName: profile.brandName || project?.name || undefined,
-      accent:
-        typeof profile.secondaryColor === "string"
-          ? profile.secondaryColor
-          : typeof profile.primaryColor === "string"
-          ? profile.primaryColor
-          : typeof metaColors?.accent === "string"
-          ? metaColors.accent
-          : typeof metaColors?.primary === "string"
-          ? metaColors.primary
-          : undefined,
+      brandName: metaBrand.brandName || profile.brandName || project?.name || undefined,
+      primaryColor,
+      secondaryColor,
+      accent,
       contentLanguages,
     };
   } catch {
@@ -716,6 +733,8 @@ router.post("/:id/outputs/:outputId/design-carousel", async (req: Request, res: 
     const brand = await loadBrandContext(userId, item.projectId);
     const prevPayload = existing.payloadJson && typeof existing.payloadJson === "object" ? existing.payloadJson : {};
     const slides = Array.isArray(prevPayload.slides) ? prevPayload.slides : [];
+    const useBrandIdentity = req.body?.useBrandIdentity !== false;
+    const templateSelected = req.body?.templateSelected === true;
     const parsed = CarouselDesignRequestSchema.safeParse({
       prompt: typeof req.body?.prompt === "string" ? req.body.prompt : "",
       slides: slides.map((s: any, i: number) => ({
@@ -724,9 +743,12 @@ router.post("/:id/outputs/:outputId/design-carousel", async (req: Request, res: 
         headline: String(s?.headline || ""),
         body: String(s?.body || ""),
       })),
-      creatorName: typeof req.body?.creatorName === "string" ? req.body.creatorName : brand.brandName,
+      creatorName: typeof req.body?.creatorName === "string" ? req.body.creatorName : (useBrandIdentity ? brand.brandName : undefined),
       creatorHandle: typeof req.body?.creatorHandle === "string" ? req.body.creatorHandle : undefined,
-      brandAccentHex: brand.accent,
+      brandAccentHex: useBrandIdentity && !templateSelected ? brand.accent : undefined,
+      brandSecondaryHex: useBrandIdentity && !templateSelected ? brand.secondaryColor : undefined,
+      useBrandIdentity,
+      templateSelected,
       rtl: Boolean(req.body?.rtl),
     });
     if (!parsed.success) {

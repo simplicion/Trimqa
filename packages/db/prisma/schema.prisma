@@ -1244,6 +1244,7 @@ model CarouselRenderSession {
   useStockPhotos       Boolean   @default(true)
   useCutouts           Boolean   @default(true)
   usePanoramic         Boolean   @default(false)
+  useBrandIdentity     Boolean   @default(true)
   referenceAssetUrlsJson Json    @default("[]")
   stockAssetsJson      Json      @default("[]")
   slidesSpecJson       Json      @default("[]")

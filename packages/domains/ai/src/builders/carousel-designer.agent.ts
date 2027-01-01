@@ -7,6 +7,7 @@ import {
   CarouselDesignSpecSchema,
   UNTRUSTED_DATA_POLICY,
   ensureReadableCarouselPalette,
+  resolveCarouselBrandPolicy,
   sanitizeInlineUntrusted,
   type CarouselDesignRequest,
   type CarouselDesignSpec,
@@ -54,20 +55,28 @@ export function buildDeterministicCarouselDesign(req: CarouselDesignRequest): Ca
   else if (/slate|magazine|quote|center|sky|blue\s+gray/.test(p)) preset = byPreset("slate_magazine");
   else if (/emerald|green|mint/.test(p)) preset = byPreset("emerald_minimal");
 
+  const policy = resolveCarouselBrandPolicy({
+    templateSelected: req.templateSelected === true,
+    useBrandIdentity: req.useBrandIdentity !== false,
+    prompt: req.prompt,
+    brandPrimaryHex: req.brandAccentHex,
+    brandSecondaryHex: req.brandSecondaryHex,
+  });
+
   let accent = preset.palette.accent;
-  if (/\bred\b|crimson|rose/.test(p)) accent = "#E11D48";
-  else if (/\bpurple\b|violet|lavender/.test(p)) accent = "#7C3AED";
-  else if (/\bpink\b|magenta|fuchsia/.test(p)) accent = "#EC4899";
-  else if (/\bgold\b|yellow|amber/.test(p)) accent = "#D97706";
-  else if (/\bcyan\b|teal|aqua/.test(p)) accent = "#0891B2";
-  else if (/\bblue\b|cobalt|indigo/.test(p)) accent = "#2563EB";
-  else if (/\borange\b|coral/.test(p)) accent = "#F97316";
-  else if (/\bgreen\b|emerald|mint/.test(p)) accent = "#10B981";
-  else if (req.brandAccentHex && !/no\s+brand/.test(p)) accent = req.brandAccentHex;
+  let secondaryAccent = preset.palette.secondaryAccent;
+  if (policy.colorSource === "prompt") {
+    if (policy.accentHex) accent = policy.accentHex;
+    if (policy.secondaryHex) secondaryAccent = policy.secondaryHex;
+  } else if (policy.colorSource === "brand" && !/no\s+brand/.test(p)) {
+    if (policy.accentHex) accent = policy.accentHex;
+    if (policy.secondaryHex) secondaryAccent = policy.secondaryHex;
+  }
 
   const palette = ensureReadableCarouselPalette({
     ...preset.palette,
     accent,
+    ...(secondaryAccent ? { secondaryAccent } : {}),
   });
 
   const inputSlides = Array.isArray(req.slides) && req.slides.length
@@ -150,14 +159,31 @@ export async function designCarouselFromPrompt(params: {
 
   try {
     const { settings } = await AICompanyConfigService.getCompanyAISettings(params.companyId, { purpose: "general" });
+    const policy = resolveCarouselBrandPolicy({
+      templateSelected: request.templateSelected === true,
+      useBrandIdentity: request.useBrandIdentity !== false,
+      prompt: request.prompt,
+      brandPrimaryHex: request.brandAccentHex,
+      brandSecondaryHex: request.brandSecondaryHex,
+    });
     const slidesPreview = (Array.isArray(request.slides) ? request.slides : [])
       .slice(0, 10)
       .map((s) => `Slide ${s.index} (${s.role}): ${sanitizeInlineUntrusted(s.headline, 100)}`)
       .join("\n");
 
+    const colorDirective =
+      policy.colorSource === "brand" && policy.accentHex
+        ? `BRAND COLORS (mandatory because Brand Identity is enabled and prompt did not request other colors): primary accent=${policy.accentHex}${policy.secondaryHex ? `, secondary=${policy.secondaryHex}` : ""}.`
+        : policy.colorSource === "prompt"
+        ? `PROMPT COLORS PRIORITY: The user explicitly requested colors in the prompt — prioritize those prompt colors over brand defaults.`
+        : policy.colorSource === "template"
+        ? `TEMPLATE MODE: Preserve template colors and ignore Brand Identity color overrides.`
+        : "";
+
     const prompt = [
       UNTRUSTED_DATA_POLICY,
       `USER DESIGN PROMPT: "${sanitizeInlineUntrusted(request.prompt, 560)}"`,
+      colorDirective,
       request.creatorName ? `CREATOR NAME: ${sanitizeInlineUntrusted(request.creatorName, 60)}` : "",
       request.creatorHandle ? `CREATOR HANDLE: ${sanitizeInlineUntrusted(request.creatorHandle, 48)}` : "",
       slidesPreview ? `CAROUSEL SLIDES:\n${slidesPreview}` : "",

@@ -975,17 +975,31 @@ class _SharedContentDetailSheetState extends ConsumerState<SharedContentDetailSh
     String titleText = out.title ?? 'Generated Carousel';
     List<Map>? prevSlidesBackup;
     final activeProj = ref.read(activeProjectProvider).valueOrNull;
-    final carouselLang = ref.read(brandVoiceProvider(_item.projectId)).valueOrNull?.contentLanguages.carousel;
+    final brandVoice = ref.read(brandVoiceProvider(_item.projectId)).valueOrNull;
+    final carouselLang = brandVoice?.contentLanguages.carousel;
     final isRtlCarousel = carouselLang?.isRtl ?? false;
+    final brandPrimaryHex = brandVoice?.primaryColor?.trim();
+    Color? parseBrandHex(String? hex) {
+      if (hex == null || hex.isEmpty) return null;
+      final clean = hex.replaceAll('#', '').trim();
+      if (clean.length == 6) {
+        final v = int.tryParse('FF$clean', radix: 16);
+        if (v != null) return Color(v);
+      }
+      return null;
+    }
+    final brandAccentColor = parseBrandHex(brandPrimaryHex) ?? AppTheme.primary;
     final initialDesignMap = out.payload['designSpec'];
     CarouselDesignSpec activeDesign = initialDesignMap is Map
         ? CarouselDesignSpec.fromJson(Map<String, dynamic>.from(initialDesignMap)).copyWith(rtl: isRtlCarousel)
         : CarouselDesignSpec.presets.first.copyWith(
             creatorName: (activeProj?.name ?? '').trim().isNotEmpty ? activeProj!.name.trim() : null,
-            accent: AppTheme.primary,
+            accent: brandAccentColor,
             rtl: isRtlCarousel,
           );
     final designPromptCtl = TextEditingController(text: activeDesign.userPrompt ?? '');
+    bool useBrandIdentity = true;
+    bool selectedTemplate = false;
     List<String> slidePaths = [];
     List<RenderedCarouselSlide> persistedSlides = List<RenderedCarouselSlide>.of(out.renderedSlides);
     bool rendering = false;
@@ -1236,6 +1250,7 @@ class _SharedContentDetailSheetState extends ConsumerState<SharedContentDetailSh
                                     );
                                     if (picked != null && ctx.mounted) {
                                       setSheetState(() {
+                                        selectedTemplate = true;
                                         activeDesign = picked.copyWith(rtl: isRtlCarousel);
                                       });
                                     }
@@ -1249,7 +1264,35 @@ class _SharedContentDetailSheetState extends ConsumerState<SharedContentDetailSh
                           ),
                         ],
                       ),
-                      const SizedBox(height: 10),
+                      const SizedBox(height: 8),
+                      Material(
+                        type: MaterialType.transparency,
+                        child: CheckboxListTile(
+                          key: const Key('shared.carouselBrandIdentityCheckbox'),
+                          dense: true,
+                          contentPadding: EdgeInsets.zero,
+                          visualDensity: VisualDensity.compact,
+                          activeColor: AppTheme.primary,
+                          controlAffinity: ListTileControlAffinity.trailing,
+                          value: useBrandIdentity,
+                          onChanged: rendering
+                              ? null
+                              : (v) => setSheetState(() => useBrandIdentity = v ?? true),
+                          title: const Text(
+                            'Brand Identity',
+                            style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
+                          ),
+                          subtitle: Text(
+                            selectedTemplate
+                                ? 'Template selected — template colors override brand colors'
+                                : useBrandIdentity
+                                    ? 'Uses brand colors & language unless prompt mentions colors'
+                                    : 'Off — customize palette & style in prompt',
+                            style: TextStyle(fontSize: 11, color: AppTheme.textSecondary),
+                          ),
+                        ),
+                      ),
+                      const SizedBox(height: 6),
                       TextField(
                         key: const Key('shared.carouselDesignPrompt'),
                         controller: designPromptCtl,
@@ -1268,12 +1311,15 @@ class _SharedContentDetailSheetState extends ConsumerState<SharedContentDetailSh
                             : () async {
                                 setSheetState(() => rendering = true);
                                 CarouselDesignSpec specToUse = activeDesign;
-                                if (designPromptCtl.text.trim().isNotEmpty) {
+                                final hasPrompt = designPromptCtl.text.trim().isNotEmpty;
+                                if (hasPrompt || (!selectedTemplate && useBrandIdentity)) {
                                   try {
                                     final res = await ref.read(apiClientProvider).post(
                                       '/api/v1/social-media/shared-content/${_item.id}/outputs/${out.id}/design-carousel',
                                       body: {
                                         'prompt': designPromptCtl.text.trim(),
+                                        'useBrandIdentity': useBrandIdentity,
+                                        'templateSelected': selectedTemplate && !hasPrompt,
                                         'rtl': isRtlCarousel,
                                       },
                                     );

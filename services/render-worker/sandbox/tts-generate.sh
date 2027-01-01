@@ -3,6 +3,7 @@ set -euo pipefail
 
 VOICE="auto"
 STYLE=""
+LANG_HINT="${TRIMQA_SPOKEN_LANG:-}"
 TEXT=""
 TEXT_FILE=""
 OUT="/workspace/out/voice.wav"
@@ -11,6 +12,7 @@ while [[ $# -gt 0 ]]; do
   case "$1" in
     --voice) VOICE="$2"; shift 2 ;;
     --style) STYLE="$2"; shift 2 ;;
+    --lang) LANG_HINT="$2"; shift 2 ;;
     --text) TEXT="$2"; shift 2 ;;
     --text-file) TEXT_FILE="$2"; shift 2 ;;
     --out) OUT="$2"; shift 2 ;;
@@ -31,8 +33,9 @@ fi
 
 REQUESTED_VOICE="${VOICE}"
 REQUESTED_STYLE="${STYLE}"
+REQUESTED_LANG="${LANG_HINT}"
 OUT_WAV="${OUT}"
-export REQUESTED_VOICE REQUESTED_STYLE INPUT_TEXT OUT_WAV
+export REQUESTED_VOICE REQUESTED_STYLE REQUESTED_LANG INPUT_TEXT OUT_WAV
 
 /opt/whisper-venv/bin/python3 - <<'PY'
 import base64
@@ -49,6 +52,7 @@ import urllib.request
 
 req_voice = (os.environ.get("REQUESTED_VOICE") or "auto").strip().lower()
 req_style = (os.environ.get("REQUESTED_STYLE") or "").strip()
+req_lang = (os.environ.get("REQUESTED_LANG") or "").strip().lower()
 raw_text = (os.environ.get("INPUT_TEXT") or "").strip()
 out_wav = os.environ["OUT_WAV"]
 
@@ -109,6 +113,13 @@ def detect_language(sample: str):
     return ("english", None)
 
 lang_kind, regional_info = detect_language(text)
+if lang_kind == "english" and req_lang:
+    lang_code = req_lang.split(":")[0]
+    script_mode = req_lang.split(":")[1] if ":" in req_lang else "native"
+    if lang_code.startswith("hi"):
+        lang_kind = "hinglish" if script_mode in ("roman_mix", "roman_only") else "devanagari"
+    elif lang_code.endswith("-in"):
+        lang_kind = "indian_en"
 
 FEMALE_VOICES = {
     "amy", "priyamvada", "edge_in_neerja", "edge_in_swara", "edge_ur_uzma",

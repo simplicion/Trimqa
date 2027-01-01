@@ -76,19 +76,19 @@ class _BrandEditorState extends ConsumerState<_BrandEditor> {
 
   @override
   Widget build(BuildContext context) {
-    return ListView(padding: const EdgeInsets.fromLTRB(16, 12, 16, 120), children: [
+    return ListView(padding: const EdgeInsets.fromLTRB(12, 10, 12, 110), children: [
       if (_voice.isUnsaved)
         Padding(
-          padding: const EdgeInsets.only(bottom: 12),
+          padding: const EdgeInsets.only(bottom: 8),
           child: StatusChip(
-            label: 'Not saved yet: these are the server defaults',
+            label: 'Not saved yet: using defaults',
             color: AppTheme.warning,
             icon: Icons.info_rounded,
           ),
         ),
       if (!_voice.isUnsaved)
         AuditMicroLine(
-          padding: const EdgeInsets.only(bottom: 10),
+          padding: const EdgeInsets.only(bottom: 6),
           fontSize: 10,
           text: buildAuditSummary(
             createdAt: _voice.createdAt,
@@ -105,13 +105,17 @@ class _BrandEditorState extends ConsumerState<_BrandEditor> {
           _dirty = true;
         }),
       ),
-      ElevatedButton(
-        onPressed: _saving || !_dirty ? null : _save,
-        child: _saving
-            ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2))
-            : const Text('Save brand identity'),
+      const SizedBox(height: 8),
+      SizedBox(
+        height: 42,
+        child: ElevatedButton(
+          onPressed: _saving || !_dirty ? null : _save,
+          child: _saving
+              ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2))
+              : const Text('Save brand identity', style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w700)),
+        ),
       ),
-      const SizedBox(height: 16),
+      const SizedBox(height: 10),
       BrandIdentityCard(projectId: widget.project.id),
     ]);
   }
