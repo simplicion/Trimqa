@@ -2,8 +2,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/theme/app_theme.dart';
+import '../../../core/widgets/common.dart';
 import '../../../data/models/vault_item.dart';
-import '../../caption_editor/caption_editor_sheet.dart';
 import '../providers/video_agent_providers.dart';
 import 'create_2d_video_sheet.dart' show Create2dInputMode;
 
@@ -79,13 +79,14 @@ Future<void> showEditDestinationSheet(
           const SizedBox(height: 16),
           _EditorChoiceCard(
             icon: Icons.closed_caption_rounded,
-            accent: const Color(0xFF0EA5E9),
+            accent: textSecondary,
             surfaceColor: cardBg,
             borderColor: border,
-            textPrimary: textPrimary,
+            textPrimary: textSecondary,
             textSecondary: textSecondary,
             title: 'Shorts Caption & Template Editor',
             subtitle: '52 templates, 1-click Whisper captions, noise clean & green-screen export',
+            comingSoon: true,
             onTap: () => Navigator.of(ctx).pop('shorts_caption'),
           ),
           const SizedBox(height: 10),
@@ -121,13 +122,7 @@ Future<void> showEditDestinationSheet(
   if (!context.mounted || choice == null) return;
 
   if (choice == 'shorts_caption') {
-    await CaptionEditorSheet.show(
-      context,
-      ref: ref,
-      initialLibraryItems: initialLibraryItems,
-      localVideoPath: localVideoPath,
-      projectId: projectId,
-    );
+    showInfo(context, 'Shorts Captions is coming soon.');
     return;
   }
 
@@ -185,6 +180,7 @@ class _EditorChoiceCard extends StatelessWidget {
     required this.title,
     required this.subtitle,
     required this.onTap,
+    this.comingSoon = false,
   });
 
   final IconData icon;
@@ -196,6 +192,7 @@ class _EditorChoiceCard extends StatelessWidget {
   final String title;
   final String subtitle;
   final VoidCallback onTap;
+  final bool comingSoon;
 
   @override
   Widget build(BuildContext context) {
@@ -226,11 +223,35 @@ class _EditorChoiceCard extends StatelessWidget {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Text(
-                      title,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(fontSize: 14.5, fontWeight: FontWeight.bold, color: textPrimary),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: Text(
+                            title,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(fontSize: 14.5, fontWeight: FontWeight.bold, color: textPrimary),
+                          ),
+                        ),
+                        if (comingSoon) ...[
+                          const SizedBox(width: 6),
+                          Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+                            decoration: BoxDecoration(
+                              color: AppTheme.warning.withValues(alpha: 0.16),
+                              borderRadius: BorderRadius.circular(999),
+                            ),
+                            child: Text(
+                              'Coming Soon',
+                              style: TextStyle(
+                                fontSize: 10,
+                                fontWeight: FontWeight.w700,
+                                color: AppTheme.warning,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ],
                     ),
                     const SizedBox(height: 3),
                     Text(subtitle, style: TextStyle(fontSize: 12, color: textSecondary)),

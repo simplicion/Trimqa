@@ -205,7 +205,7 @@ class _RadialArcFabState extends State<RadialArcFab>
       return const [Offset(0, -76), Offset(-54, -54), Offset(-76, 0)];
     }
     // 4 circular icons hugging the `+` FAB along a compact 98° radial arc.
-    final radius = widget.showLabels ? 114.0 : 82.0;
+    final radius = widget.showLabels ? 124.0 : 82.0;
     final startDeg = widget.showLabels ? 92.0 : 95.0;
     final endDeg = widget.showLabels ? -2.0 : -3.0;
     return List.generate(count, (i) {
@@ -410,7 +410,7 @@ class _RadialBubble extends StatelessWidget {
         GestureDetector(
           onTap: onTap,
           child: Container(
-            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1.5),
+            padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1.5),
             decoration: BoxDecoration(
               color: labelBg,
               borderRadius: BorderRadius.circular(999),
@@ -422,7 +422,7 @@ class _RadialBubble extends StatelessWidget {
               softWrap: false,
               style: TextStyle(
                 color: item.muted ? AppTheme.textSecondary : labelText,
-                fontSize: 9.5,
+                fontSize: 8.5,
                 fontWeight: FontWeight.w700,
               ),
             ),

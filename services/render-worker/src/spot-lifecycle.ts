@@ -266,8 +266,10 @@ export class SpotLifecycleWatcher {
     private async trigger(notice: SpotTerminationNotice): Promise<void> {
         if (this.triggered) return;
         this.triggered = true;
-        const host = this.opts.hostname || os.hostname();
-        await markHostDraining(this.opts.redis ?? null, host, this.opts.instanceId ?? null).catch(() => {});
+        if (notice.reason === 'spot-itn' || notice.reason === 'asg-terminating') {
+            const host = this.opts.hostname || os.hostname();
+            await markHostDraining(this.opts.redis ?? null, host, this.opts.instanceId ?? null).catch(() => {});
+        }
         await this.opts.onDrainTriggered(notice);
     }
 

@@ -180,7 +180,9 @@ class _AgentConnectFlowSheetState extends ConsumerState<AgentConnectFlowSheet>
       }
       final uri = Uri.tryParse(session.authUrl);
       if (uri != null) {
-        await launchUrl(uri, mode: LaunchMode.externalApplication);
+        try {
+          await launchUrl(uri, mode: LaunchMode.externalApplication);
+        } catch (_) {}
       }
     } catch (e) {
       setState(() => _error = errorText(e));
@@ -366,7 +368,124 @@ class _AgentConnectFlowSheetState extends ConsumerState<AgentConnectFlowSheet>
                 ),
               ],
             ),
-            const SizedBox(height: 14),
+            const SizedBox(height: 16),
+            if (provider.isDirectBrowserApp) ...[
+              if (_session?.deviceCode != null) ...[
+                InkWell(
+                  key: const Key('agentConnect.deviceCodeCard'),
+                  onTap: () {
+                    Clipboard.setData(ClipboardData(text: _session!.deviceCode!));
+                    ScaffoldMessenger.of(context).showSnackBar(
+                      SnackBar(content: Text('Copied code ${_session!.deviceCode!}')),
+                    );
+                  },
+                  borderRadius: BorderRadius.circular(12),
+                  child: Container(
+                    width: double.infinity,
+                    padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+                    decoration: BoxDecoration(
+                      color: surface,
+                      borderRadius: BorderRadius.circular(12),
+                      border: Border.all(color: accent.withValues(alpha: 0.6)),
+                    ),
+                    child: Row(
+                      children: [
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                'CODE (TAP TO COPY)',
+                                style: TextStyle(fontSize: 10, fontWeight: FontWeight.w700, color: textSecondary),
+                              ),
+                              const SizedBox(height: 4),
+                              Text(
+                                _session!.deviceCode!,
+                                style: TextStyle(
+                                  fontSize: 22,
+                                  letterSpacing: 3,
+                                  fontWeight: FontWeight.w800,
+                                  color: textPrimary,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                        Icon(Icons.copy_rounded, color: accent),
+                      ],
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 12),
+              ],
+              SizedBox(
+                width: double.infinity,
+                height: 48,
+                child: ElevatedButton.icon(
+                  key: const Key('agentConnect.openSignInBtn'),
+                  onPressed: _busy ? null : _startOAuth,
+                  icon: const Icon(Icons.open_in_new_rounded, size: 18),
+                  label: Text(
+                    _session == null
+                        ? (provider.supportsDeviceCode ? 'Open Device Sign-In' : 'Open Sign-In')
+                        : 'Reopen Sign-In Page',
+                    style: const TextStyle(fontWeight: FontWeight.bold),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: accent,
+                    foregroundColor: Colors.white,
+                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                  ),
+                ),
+              ),
+              if (_session != null && _session!.isDeviceCode) ...[
+                const SizedBox(height: 12),
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    SizedBox(
+                      width: 14,
+                      height: 14,
+                      child: CircularProgressIndicator(strokeWidth: 2, color: accent),
+                    ),
+                    const SizedBox(width: 8),
+                    Text(
+                      'Waiting for sign-in...',
+                      style: TextStyle(fontSize: 12, color: textSecondary),
+                    ),
+                  ],
+                ),
+              ] else if (_session != null) ...[
+                const SizedBox(height: 14),
+                TextField(
+                  controller: _codeController,
+                  style: TextStyle(color: textPrimary, fontSize: 14),
+                  decoration: fieldDeco(codeHint),
+                ),
+                const SizedBox(height: 12),
+                SizedBox(
+                  width: double.infinity,
+                  height: 46,
+                  child: ElevatedButton(
+                    onPressed: _busy ? null : _completeOAuth,
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: accent,
+                      foregroundColor: Colors.white,
+                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                    ),
+                    child: _busy
+                        ? const SizedBox(
+                            width: 20,
+                            height: 20,
+                            child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
+                          )
+                        : const Text('Verify & Link', style: TextStyle(fontWeight: FontWeight.bold)),
+                  ),
+                ),
+              ],
+            ] else ...[
             if (provider.supportsOAuth || provider.supportsFreeInstant) ...[
               Container(
                 padding: const EdgeInsets.all(4),
@@ -802,6 +921,7 @@ class _AgentConnectFlowSheetState extends ConsumerState<AgentConnectFlowSheet>
                       : const Text('Save Encrypted API Key', style: TextStyle(fontWeight: FontWeight.bold)),
                 ),
               ),
+            ],
             ],
             if (_error != null) ...[
               const SizedBox(height: 12),

@@ -113,10 +113,16 @@ test('IMDSv2 ASG Terminating:Wait signal triggers asg-terminating drain cleanly'
     }
 });
 
-test('External Redis draining flag triggers SpotLifecycleWatcher without needing IMDSv2', async () => {
+test('External Redis draining flag triggers SpotLifecycleWatcher without re-extending TTL loop', async () => {
     const mockRedis = makeMockRedis({
         [workerDrainingKey('ip-172-31-99-2')]: '1',
     });
+    let setCalls = 0;
+    const origSet = mockRedis.set;
+    mockRedis.set = async (k: string, v: string) => {
+        setCalls++;
+        return origSet.call(mockRedis, k, v);
+    };
     const reasons: string[] = [];
     const watcher = new SpotLifecycleWatcher({
         hostname: 'ip-172-31-99-2',
@@ -129,6 +135,7 @@ test('External Redis draining flag triggers SpotLifecycleWatcher without needing
     });
     await watcher.pollOnce();
     assert.deepEqual(reasons, ['external-drain']);
+    assert.equal(setCalls, 0);
 });
 
 test('requeueInterruptedJobsForDrain transitions active jobs back to QUEUED without marking FAILED', async () => {

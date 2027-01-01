@@ -947,7 +947,12 @@ async function main() {
         if (shuttingDown) return;
         shuttingDown = true;
         console.log(`[render-worker:${WORKER_ID}] Graceful drain started (${reason}, activeJobs=${activeJobs})...`);
-        await markHostDraining(redisPubClient, os.hostname(), resolvedInstanceId).catch(() => {});
+        const isInterruption = reason === 'spot-itn' || reason === 'asg-terminating';
+        // Only AWS interruption signals mean the EC2 node itself is terminating; never mark host
+        // draining on PM2 reloads (SIGTERM/SIGINT) or external-drain, or restarts loop forever.
+        if (isInterruption) {
+            await markHostDraining(redisPubClient, os.hostname(), resolvedInstanceId).catch(() => {});
+        }
         await publishPresence().catch(() => {});
         spotWatcher.stop();
         clearInterval(interval);
@@ -959,7 +964,6 @@ async function main() {
         clearInterval(healthInterval);
         clearInterval(presenceInterval);
 
-        const isInterruption = reason === 'spot-itn' || reason === 'asg-terminating';
         const drainMaxMs = Math.max(
             5000,
             Number(process.env.RENDER_SHUTDOWN_DRAIN_MS || (isInterruption ? 75_000 : 45_000)),

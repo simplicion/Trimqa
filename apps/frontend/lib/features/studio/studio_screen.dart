@@ -1,14 +1,11 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-import '../../core/billing/plan_access_guard.dart';
 import '../../core/theme/app_theme.dart';
-import '../auto_clipper/auto_clipper_sheet.dart';
 import '../../core/theme/theme_provider.dart';
 import '../../core/widgets/common.dart';
 import '../../core/widgets/radial_arc_fab.dart';
 import '../../data/models/social_post.dart';
-import '../caption_editor/caption_editor_sheet.dart';
 import '../dashboard/studio_dashboard_screen.dart';
 import '../posts/post_providers.dart';
 import '../projects/project_provider.dart';
@@ -54,44 +51,28 @@ class _StudioScreenState extends ConsumerState<StudioScreen> {
                 items: [
                   RadialArcFabItem(
                     key: const Key('studio.fab.autoClipper'),
-                    icon: hasPlanFeature(ref, 'auto_clipper')
-                        ? Icons.movie_filter_rounded
-                        : Icons.lock_outline_rounded,
-                    color: hasPlanFeature(ref, 'auto_clipper')
-                        ? AppTheme.accentBlue
-                        : mutedBubble,
-                    iconColor: hasPlanFeature(ref, 'auto_clipper')
-                        ? Colors.white
-                        : mutedIcon,
-                    tooltip: 'Auto-Clipper',
-                    muted: !hasPlanFeature(ref, 'auto_clipper'),
-                    onTap: () async {
+                    icon: Icons.movie_filter_rounded,
+                    color: mutedBubble,
+                    iconColor: mutedIcon,
+                    label: 'Coming Soon',
+                    tooltip: 'Auto-Clipper (Coming Soon)',
+                    muted: true,
+                    onTap: () {
                       setState(() => _fabOpen = false);
-                      final ok = await guardPlanFeature(
-                        context,
-                        ref,
-                        featureKey: 'auto_clipper',
-                        title: 'Auto-Clipper Locked',
-                        message: 'Auto-Clipper unlocks on Creator (₹1,000/mo) and Pro (₹1,500/mo).',
-                      );
-                      if (!ok || !context.mounted) return;
-                      showAutoClipperStudioSheet(context, projectId: projectId);
+                      showInfo(context, 'Auto-Clipper is coming soon.');
                     },
                   ),
                   RadialArcFabItem(
                     key: const Key('studio.fab.shortsCaptions'),
                     icon: Icons.closed_caption_rounded,
-                    color: hasPlanFeature(ref, 'shorts_caption_editing')
-                        ? const Color(0xFF0EA5E9)
-                        : mutedBubble,
-                    iconColor: hasPlanFeature(ref, 'shorts_caption_editing')
-                        ? Colors.white
-                        : mutedIcon,
-                    tooltip: 'Captions',
-                    muted: !hasPlanFeature(ref, 'shorts_caption_editing'),
+                    color: mutedBubble,
+                    iconColor: mutedIcon,
+                    label: 'Coming Soon',
+                    tooltip: 'Captions (Coming Soon)',
+                    muted: true,
                     onTap: () {
                       setState(() => _fabOpen = false);
-                      CaptionEditorSheet.show(context, ref: ref, projectId: projectId);
+                      showInfo(context, 'Shorts Captions is coming soon.');
                     },
                   ),
                   RadialArcFabItem(

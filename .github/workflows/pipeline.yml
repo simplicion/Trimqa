@@ -425,20 +425,40 @@ jobs:
             fi
 
             pm2 delete 180socialstudio-diarize-worker 180socialstudio-align-worker 2>/dev/null || true
+            sync_pm2_app() {
+              local APP_NAME="$1"
+              local EXPECTED_SUFFIX="$2"
+              local ACTION="reload"
+              ACTION=$(pm2 jlist 2>/dev/null | node -e 'const s=require("fs").readFileSync(0,"utf8"); const name=process.argv[1], suffix=process.argv[2]; try{const p=JSON.parse(s).find(x=>x.name===name); if(!p){console.log("start"); process.exit(0);} if(p.pm2_env?.status==="errored" || (suffix && !String(p.pm2_env?.pm_exec_path||"").endsWith(suffix))){console.log("recreate");}else{console.log("reload");}}catch{console.log("start");}' "$APP_NAME" "$EXPECTED_SUFFIX" || echo "start")
+              if [ "$ACTION" = "recreate" ]; then
+                pm2 delete "$APP_NAME" 2>/dev/null || true
+                pm2 start ecosystem.config.cjs --only "$APP_NAME"
+              elif [ "$ACTION" = "start" ]; then
+                pm2 start ecosystem.config.cjs --only "$APP_NAME"
+              else
+                pm2 startOrReload ecosystem.config.cjs --only "$APP_NAME" --update-env || { pm2 delete "$APP_NAME" 2>/dev/null || true; pm2 start ecosystem.config.cjs --only "$APP_NAME"; }
+              fi
+            }
             # Cleanly recreate backend if switching cluster <-> fork or tsx -> dist/server.cjs
             CURRENT_BE_MODE=$(pm2 jlist 2>/dev/null | node -e 'const s=require("fs").readFileSync(0,"utf8"); try{const a=JSON.parse(s).find(p=>p.name==="180socialstudio-backend"); console.log(a?.pm2_env?.exec_mode||"")}catch{}' || true)
             if [ -n "$CURRENT_BE_MODE" ] && [ "$CURRENT_BE_MODE" != "fork_mode" ] && [ -z "${API_INSTANCES:-}" ]; then
               pm2 delete 180socialstudio-backend 2>/dev/null || true
             fi
-            pm2 startOrReload ecosystem.config.cjs --only 180socialstudio-backend --update-env || { pm2 delete 180socialstudio-backend 2>/dev/null || true; pm2 start ecosystem.config.cjs --only 180socialstudio-backend; }
+            BACKEND_ENTRY="apps/backend/src/server.ts"
+            [ -f "apps/backend/dist/server.cjs" ] && BACKEND_ENTRY="apps/backend/dist/server.cjs"
+            sync_pm2_app "180socialstudio-backend" "$BACKEND_ENTRY"
             if grep -q '^ENABLE_MEDIA_WORKER=false' apps/backend/.env 2>/dev/null || grep -q '^ENABLE_MEDIA_WORKER="false"' apps/backend/.env 2>/dev/null; then
               pm2 delete 180socialstudio-media-worker 2>/dev/null || true
             elif [ -f "apps/backend/dist/media-worker.cjs" ] || [ -f "apps/backend/src/workers/media-worker.ts" ]; then
-              pm2 startOrReload ecosystem.config.cjs --only 180socialstudio-media-worker --update-env || { pm2 delete 180socialstudio-media-worker 2>/dev/null || true; pm2 start ecosystem.config.cjs --only 180socialstudio-media-worker; }
+              MEDIA_ENTRY="apps/backend/src/workers/media-worker.ts"
+              [ -f "apps/backend/dist/media-worker.cjs" ] && MEDIA_ENTRY="apps/backend/dist/media-worker.cjs"
+              sync_pm2_app "180socialstudio-media-worker" "$MEDIA_ENTRY"
             fi
             [ -f "services/trend-worker/.venv/bin/uvicorn" ] && (pm2 startOrReload ecosystem.config.cjs --only 180socialstudio-trend-worker || echo "::warning::trend-worker reload failed")
             if command -v docker >/dev/null 2>&1 && docker info >/dev/null 2>&1 && { [ -f "services/render-worker/dist/index.cjs" ] || [ -f "services/render-worker/src/index.ts" ]; }; then
-              pm2 startOrReload ecosystem.config.cjs --only 180socialstudio-render-worker --update-env || { pm2 delete 180socialstudio-render-worker 2>/dev/null || true; pm2 start ecosystem.config.cjs --only 180socialstudio-render-worker; }
+              RENDER_ENTRY="services/render-worker/src/index.ts"
+              [ -f "services/render-worker/dist/index.cjs" ] && RENDER_ENTRY="services/render-worker/dist/index.cjs"
+              sync_pm2_app "180socialstudio-render-worker" "$RENDER_ENTRY"
             fi
             pm2 save
 

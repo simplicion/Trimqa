@@ -400,7 +400,7 @@ export class SocialBillingService {
                         where: {
                             userId: String(user.id),
                             parentJobId: null,
-                            createdAt: { gte: new Date(startsIso) },
+                            queuedAt: { gte: new Date(startsIso) },
                             status: { not: 'FAILED' },
                         },
                     });

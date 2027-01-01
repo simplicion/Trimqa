@@ -117,7 +117,7 @@ export async function loadCycleUsageCounts(
                 where: {
                     userId,
                     parentJobId: null,
-                    createdAt: { gte: startDate },
+                    queuedAt: { gte: startDate },
                     status: { not: 'FAILED' },
                 },
             });

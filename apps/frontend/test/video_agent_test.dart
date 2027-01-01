@@ -173,6 +173,53 @@ void main() {
       expect(find.byKey(const Key('cliAgents.item.GEMINI_CLI')), findsNothing);
       expect(find.byKey(const Key('cliAgents.item.MISTRAL_VIBE')), findsNothing);
       expect(find.byKey(const Key('cliAgents.customBtn')), findsOneWidget);
+      expect(find.byKey(const Key('cliAgents.skipBtn')), findsOneWidget);
+    });
+
+    testWidgets('Direct OAuth CLIs (Codex, Antigravity, Claude, Devin, Copilot) omit API key/email fields and show device code ABOVE Open Device Sign-In button',
+        (tester) async {
+      final fakeApi = _CapturingVideoAgentApi();
+      for (final p in [
+        VideoAgentProvider.codexCli,
+        VideoAgentProvider.githubCopilot,
+        VideoAgentProvider.claudeCode,
+        VideoAgentProvider.antigravity,
+        VideoAgentProvider.devin,
+      ]) {
+        await tester.pumpWidget(
+          ProviderScope(
+            overrides: [videoAgentApiProvider.overrideWithValue(fakeApi)],
+            child: MaterialApp(
+              home: Scaffold(body: AgentConnectFlowSheet(provider: p)),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        expect(find.text('API Key'), findsNothing);
+        expect(find.text('Account Email or Label (optional)'), findsNothing);
+        expect(find.byKey(const Key('agentConnect.openSignInBtn')), findsOneWidget);
+      }
+
+      // Verify Codex device code box renders directly ABOVE the button once started
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [videoAgentApiProvider.overrideWithValue(fakeApi)],
+          child: const MaterialApp(
+            home: Scaffold(body: AgentConnectFlowSheet(provider: VideoAgentProvider.codexCli)),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('agentConnect.openSignInBtn')));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 50));
+
+      final codeFinder = find.byKey(const Key('agentConnect.deviceCodeCard'));
+      final btnFinder = find.byKey(const Key('agentConnect.openSignInBtn'));
+      expect(codeFinder, findsOneWidget);
+      expect(btnFinder, findsOneWidget);
+      expect(tester.getTopLeft(codeFinder).dy, lessThan(tester.getTopLeft(btnFinder).dy));
     });
 
     testWidgets('SkillsPickerSheet searches, filters categories, and selects checkboxes', (tester) async {
@@ -2353,6 +2400,37 @@ class _CapturingVideoAgentApi extends _FakeVideoAgentApi {
   bool throwCreditErrorNextConnect = false;
   VideoAgentProvider? lastConnectedProvider;
   bool lastConnectedVerified = false;
+
+  @override
+  Future<VideoAgentAuthSession> startAuth(
+    VideoAgentProvider provider, {
+    String? projectId,
+  }) async {
+    return VideoAgentAuthSession(
+      sessionId: 'sess_${provider.apiValue}',
+      provider: provider,
+      authUrl: 'https://auth.example.com/${provider.apiValue}',
+      instructions: 'Sign in',
+      expiresAt: DateTime.now().add(const Duration(minutes: 10)),
+      deviceCode: provider.supportsDeviceCode ? 'ABCD-9876' : null,
+      authFlowType: provider.supportsDeviceCode ? 'device_code' : 'oauth_code',
+    );
+  }
+
+  @override
+  Future<VideoAgentAuthStatus> getAuthStatus(
+    VideoAgentProvider provider,
+    String sessionId, {
+    String? projectId,
+  }) async {
+    return VideoAgentAuthStatus(
+      sessionId: sessionId,
+      provider: provider,
+      status: 'pending',
+      completed: false,
+      deviceCode: provider.supportsDeviceCode ? 'ABCD-9876' : null,
+    );
+  }
 
   @override
   Future<VideoAgentAccount> connectApiKey({

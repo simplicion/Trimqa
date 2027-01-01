@@ -13,7 +13,6 @@ import '../../../core/state/optimistic_ui.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../../core/widgets/common.dart';
 import '../../../data/models/vault_item.dart';
-import '../../caption_editor/caption_editor_sheet.dart';
 import '../../library/library_asset_picker_sheet.dart';
 import '../../library/vault_provider.dart';
 import '../../../core/media/video_thumbnails.dart';
@@ -106,7 +105,7 @@ class _Create2dVideoSheetState extends ConsumerState<Create2dVideoSheet> {
   String _aspectRatio = '9:16';
   bool _aspectRatioCustomizedByUser = false;
   int? _durationSec;
-  String _studioType = '2d'; // '2d' | '3d' | 'shorts_caption'
+  String _studioType = '2d'; // '2d' | '3d'
   String _stylePreset = 'clean_white_orange';
   VideoAgentEditingStyle? _selectedCustomStyle;
   bool _appliedDefaultStyle = false;
@@ -198,7 +197,7 @@ class _Create2dVideoSheetState extends ConsumerState<Create2dVideoSheet> {
   @override
   void initState() {
     super.initState();
-    _selectedProvider = widget.snapshot.bestAvailableProvider ?? VideoAgentProvider.antigravity;
+    _selectedProvider = widget.snapshot.bestAvailableProvider ?? VideoAgentProvider.kiloCode;
     final normalizedVoice = widget.initialVoiceMode != null ? _normalizeVoiceMode(widget.initialVoiceMode) : null;
     _inputMode = _inferInitialMode(
       explicit: widget.initialInputMode,
@@ -274,18 +273,6 @@ class _Create2dVideoSheetState extends ConsumerState<Create2dVideoSheet> {
           'builtin:3d-pbr-cinematic-engine',
         };
       });
-      return;
-    }
-
-    if (type == 'shorts_caption') {
-      setState(() {
-        _studioType = 'shorts_caption';
-        _error = null;
-        if (_stylePreset == '3d_studio') {
-          _stylePreset = 'clean_white_orange';
-        }
-      });
-      _selectInputMode(Create2dInputMode.video);
       return;
     }
 
@@ -1166,7 +1153,7 @@ class _Create2dVideoSheetState extends ConsumerState<Create2dVideoSheet> {
       skillIds: _selectedSkillIds.toList(),
       instructions: {
         'studioType': _studioType,
-        'inputMode': _studioType == 'shorts_caption' ? 'video' : _inputMode.name,
+        'inputMode': _inputMode.name,
         'aspectRatio': _aspectRatio,
         'durationMode': _inputMode == Create2dInputMode.script && _durationSec != null ? 'flexible' : 'auto',
         if (_inputMode == Create2dInputMode.script && _durationSec != null) 'durationSec': _durationSec,
@@ -1292,9 +1279,7 @@ class _Create2dVideoSheetState extends ConsumerState<Create2dVideoSheet> {
               const SizedBox(width: 10),
               Expanded(
                 child: Text(
-                  _studioType == '3d'
-                      ? 'AI 3D Studio'
-                      : (_studioType == 'shorts_caption' ? 'Shorts Caption Editing' : 'AI 2D Studio'),
+                  _studioType == '3d' ? 'AI 3D Studio' : 'AI 2D Studio',
                   style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold, color: textPrimary),
                 ),
               ),
@@ -1348,7 +1333,7 @@ class _Create2dVideoSheetState extends ConsumerState<Create2dVideoSheet> {
                       },
                     ),
                   ] else ...[
-                    // 3 Studio Output Types (2D Videos | 3D Videos | Shorts Captions)
+                    // 2 Studio Output Types (2D Videos | 3D Videos)
                     Container(
                       key: const Key('videoAgent.studioTypeSelector'),
                       padding: const EdgeInsets.all(4),
@@ -1383,62 +1368,12 @@ class _Create2dVideoSheetState extends ConsumerState<Create2dVideoSheet> {
                               onTap: () => _selectStudioType('3d'),
                             ),
                           ),
-                          Expanded(
-                            child: _ModePillButton(
-                              key: const Key('videoAgent.studioType.shortsCaption'),
-                              icon: Icons.closed_caption_rounded,
-                              label: 'Shorts Captions',
-                              selected: _studioType == 'shorts_caption',
-                              textPrimary: textPrimary,
-                              textSecondary: textSecondary,
-                              onTap: () => _selectStudioType('shorts_caption'),
-                            ),
-                          ),
                         ],
                       ),
                     ),
                     const SizedBox(height: 8),
 
-                    // 3-Way Creation Mode Switcher (hidden in Shorts Captions mode which is video-upload-only)
-                    if (_studioType == 'shorts_caption')
-                      Container(
-                        key: const Key('videoAgent.shortsCaptionNotice'),
-                        width: double.infinity,
-                        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
-                        decoration: BoxDecoration(
-                          color: AppTheme.primary.withValues(alpha: 0.10),
-                          borderRadius: BorderRadius.circular(12),
-                          border: Border.all(color: AppTheme.primary.withValues(alpha: 0.28)),
-                        ),
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(
-                              'Shorts Caption Editing accepts uploaded video clips only — AI adds synced word-level captions automatically.',
-                              style: TextStyle(fontSize: 11.5, color: textPrimary, fontWeight: FontWeight.w500),
-                            ),
-                            const SizedBox(height: 6),
-                            Align(
-                              alignment: Alignment.centerLeft,
-                              child: FilledButton.tonalIcon(
-                                key: const Key('videoAgent.openCaptionEditorButton'),
-                                onPressed: () {
-                                  final rootCtx = Navigator.of(context, rootNavigator: true).context;
-                                  Navigator.of(context).pop();
-                                  CaptionEditorSheet.show(
-                                    rootCtx,
-                                    ref: ref,
-                                    projectId: widget.projectId,
-                                  );
-                                },
-                                icon: const Icon(Icons.closed_caption_rounded, size: 16),
-                                label: const Text('Open 40/60 Caption Editor'),
-                              ),
-                            ),
-                          ],
-                        ),
-                      )
-                    else
+                    // 3-Way Creation Mode Switcher
                     Container(
                       key: const Key('videoAgent.modeSelector'),
                       padding: const EdgeInsets.all(4),
@@ -1584,8 +1519,7 @@ class _Create2dVideoSheetState extends ConsumerState<Create2dVideoSheet> {
                       const SizedBox(height: 12),
                     ],
 
-                    // Advanced Settings Trigger Row (hidden when routed to dedicated Shorts Caption Editor)
-                    if (_studioType != 'shorts_caption')
+                    // Advanced Settings Trigger Row
                     InkWell(
                       key: const Key('videoAgent.advancedSettingsButton'),
                       onTap: _openAdvancedSettings,
@@ -1648,7 +1582,7 @@ class _Create2dVideoSheetState extends ConsumerState<Create2dVideoSheet> {
               ),
             ),
           ),
-          if (_activeJob == null && _studioType != 'shorts_caption') ...[
+          if (_activeJob == null) ...[
             const SizedBox(height: 12),
             SizedBox(
               width: double.infinity,

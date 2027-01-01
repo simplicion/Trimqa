@@ -101,7 +101,19 @@ void main() {
     expect(find.text('Captions'), findsNothing);
     expect(find.text('Editor'), findsNothing);
     expect(find.text('Clipper'), findsNothing);
-    expect(find.text('COMING SOON'), findsNothing);
+    expect(find.text('Coming Soon'), findsNWidgets(2));
+
+    await tester.tap(find.byKey(const Key('studio.fab.autoClipper')));
+    await settle(tester);
+    expect(find.text('Auto-Clipper is coming soon.'), findsOneWidget);
+
+    ScaffoldMessenger.of(tester.element(find.byType(StudioScreen))).hideCurrentSnackBar();
+    await settle(tester);
+    await tester.tap(find.byKey(const Key('studio.fabPlus')));
+    await settle(tester);
+    await tester.tap(find.byKey(const Key('studio.fab.shortsCaptions')));
+    await settle(tester);
+    expect(find.text('Shorts Captions is coming soon.'), findsOneWidget);
 
     // Switching away to Library and back to Studio automatically collapses Studio radial FAB
     await tester.tap(find.descendant(of: find.byKey(const Key('appShell.floatingNavBar')), matching: find.byTooltip('Library')));

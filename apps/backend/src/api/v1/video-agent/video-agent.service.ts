@@ -364,45 +364,65 @@ export async function ensureDefaultStarterAgents(
         { provider: 'OPENCODE', label: 'OpenCode Shared Starter ($0)' },
     ];
     const missing = starters.filter((s) => !existingByProvider.has(s.provider));
-    if (missing.length === 0) return false;
+    let mutated = false;
 
-    const results = await Promise.all(
-        missing.map(async (starter) => {
-            const shouldBeDefault = starter.provider === 'KILO_CODE' && !hasDefaultConnected;
-            const { encrypted, keyId } = encryptCredentialBundle(
-                { mode: 'free_tier', autoProvisioned: true, linkedAt: new Date().toISOString() },
-                { userId, provider: starter.provider },
-            );
-            try {
-                await db.userVideoAgentAccount.upsert({
-                    where: {
-                        userId_projectId_provider: {
+    if (missing.length > 0) {
+        const results = await Promise.all(
+            missing.map(async (starter) => {
+                const shouldBeDefault = starter.provider === 'KILO_CODE' && !hasDefaultConnected;
+                const { encrypted, keyId } = encryptCredentialBundle(
+                    { mode: 'free_tier', autoProvisioned: true, linkedAt: new Date().toISOString() },
+                    { userId, provider: starter.provider },
+                );
+                try {
+                    await db.userVideoAgentAccount.upsert({
+                        where: {
+                            userId_projectId_provider: {
+                                userId,
+                                projectId: scopedProjectId,
+                                provider: starter.provider,
+                            },
+                        },
+                        update: {},
+                        create: {
                             userId,
                             projectId: scopedProjectId,
                             provider: starter.provider,
+                            authMode: 'free_tier',
+                            accountLabel: starter.label,
+                            status: 'CONNECTED',
+                            credentialBundleEnc: encrypted,
+                            credentialKeyId: keyId,
+                            isDefault: shouldBeDefault,
                         },
-                    },
-                    update: {},
-                    create: {
-                        userId,
-                        projectId: scopedProjectId,
-                        provider: starter.provider,
-                        authMode: 'free_tier',
-                        accountLabel: starter.label,
-                        status: 'CONNECTED',
-                        credentialBundleEnc: encrypted,
-                        credentialKeyId: keyId,
-                        isDefault: shouldBeDefault,
-                    },
-                });
-                return true;
-            } catch {
-                return false;
-            }
-        }),
-    );
+                    });
+                    return true;
+                } catch {
+                    return false;
+                }
+            }),
+        );
+        mutated = results.some(Boolean);
+    }
 
-    return results.some(Boolean);
+    // If neither Free AI starter was marked default (e.g. legacy rows or partial setup) and no other
+    // connected engine is marked primary, auto-promote Kilo Code (or OpenCode fallback) as primary.
+    if (!hasDefaultConnected && typeof db?.userVideoAgentAccount?.update === 'function') {
+        const connectedKilo = existingRows.find((r) => String(r.provider) === 'KILO_CODE' && r.status === 'CONNECTED');
+        const connectedOpen = existingRows.find((r) => String(r.provider) === 'OPENCODE' && r.status === 'CONNECTED');
+        const promoteTarget = connectedKilo || connectedOpen;
+        if (promoteTarget?.id && !promoteTarget.isDefault) {
+            try {
+                await db.userVideoAgentAccount.update({
+                    where: { id: promoteTarget.id },
+                    data: { isDefault: true },
+                });
+                mutated = true;
+            } catch {}
+        }
+    }
+
+    return mutated;
 }
 
 export async function listUserAgentAccounts(userId: string, projectId?: string | null): Promise<{
@@ -549,7 +569,12 @@ export async function listUserAgentAccounts(userId: string, projectId?: string |
         toPublicAccount(p, byProvider.get(p), usageByProvider.get(p) || EMPTY_USAGE)
     );
     const connected = accounts.filter((a) => a.connected);
-    const defaultAcc = connected.find((a) => a.isDefault) || connected[0] || null;
+    const defaultAcc =
+        connected.find((a) => a.isDefault) ||
+        connected.find((a) => a.provider === 'KILO_CODE') ||
+        connected.find((a) => a.provider === 'OPENCODE') ||
+        connected[0] ||
+        null;
     return {
         accounts,
         gateways: FREE_BYOK_GATEWAY_PRESETS,

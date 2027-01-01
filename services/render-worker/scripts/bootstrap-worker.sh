@@ -249,12 +249,74 @@ if [ ! -f "${APP_DIR}/apps/backend/.env" ]; then
   exit 0
 fi
 
-pm2 startOrReload ecosystem.config.cjs --only 180socialstudio-render-worker --update-env || \
-  { pm2 delete 180socialstudio-render-worker 2>/dev/null || true; pm2 start ecosystem.config.cjs --only 180socialstudio-render-worker; }
+# Clear any stale Redis draining flags for this live host (only if EC2 IMDS reports no active termination)
+if [ -f "${APP_DIR}/apps/backend/.env" ]; then
+  NODE_PATH="${APP_DIR}/services/render-worker/node_modules:${APP_DIR}/apps/backend/node_modules:${APP_DIR}/node_modules" node -e '
+    const fs = require("fs"), os = require("os"), Redis = require("ioredis");
+    const envLine = fs.readFileSync(process.argv[1], "utf8").split("\n").find((l) => l.startsWith("REDIS_URL="));
+    const url = envLine ? envLine.slice(10).trim().replace(/^["\x27]|["\x27]$/g, "") : "";
+    if (!url) process.exit(0);
+    (async () => {
+      let imdsHost = null;
+      try {
+        const t = await fetch("http://169.254.169.254/latest/api/token", { method: "PUT", headers: { "X-aws-ec2-metadata-token-ttl-seconds": "15" } });
+        if (t.ok) {
+          const tok = await t.text();
+          const iid = await fetch("http://169.254.169.254/latest/meta-data/instance-id", { headers: { "X-aws-ec2-metadata-token": tok } });
+          if (iid.ok) imdsHost = (await iid.text()).trim();
+          const spot = await fetch("http://169.254.169.254/latest/meta-data/spot/instance-action", { headers: { "X-aws-ec2-metadata-token": tok } });
+          if (spot.ok) return;
+        }
+      } catch {}
+      const r = new Redis(url);
+      const keys = ["trimqa:worker:draining:" + os.hostname()];
+      if (imdsHost) keys.push("trimqa:worker:draining:" + imdsHost);
+      await r.del(...keys).catch(() => {});
+      await r.quit().catch(() => {});
+    })();
+  ' "${APP_DIR}/apps/backend/.env" >/dev/null 2>&1 || true
+fi
+
+# pm2 startOrReload preserves old pm_exec_path (e.g. src/*.ts) even after ecosystem.config.cjs switches to dist/*.cjs.
+# Recreate any PM2 app whose live script path differs from its built dist entrypoint or whose status is errored.
+sync_pm2_worker_app() {
+  local APP_NAME="$1"
+  local EXPECTED_SUFFIX="$2"
+  local ACTION="reload"
+  ACTION=$(pm2 jlist 2>/dev/null | node -e '
+    const s = require("fs").readFileSync(0, "utf8");
+    const name = process.argv[1], suffix = process.argv[2];
+    try {
+      const proc = JSON.parse(s).find((p) => p.name === name);
+      if (!proc) { console.log("start"); process.exit(0); }
+      const exec = String(proc.pm2_env?.pm_exec_path || "");
+      const status = String(proc.pm2_env?.status || "");
+      if (status === "errored" || (suffix && !exec.endsWith(suffix))) {
+        console.log("recreate");
+      } else {
+        console.log("reload");
+      }
+    } catch { console.log("start"); }
+  ' "${APP_NAME}" "${EXPECTED_SUFFIX}" || echo "start")
+  if [ "${ACTION}" = "recreate" ]; then
+    pm2 delete "${APP_NAME}" 2>/dev/null || true
+    pm2 start ecosystem.config.cjs --only "${APP_NAME}"
+  elif [ "${ACTION}" = "start" ]; then
+    pm2 start ecosystem.config.cjs --only "${APP_NAME}"
+  else
+    pm2 startOrReload ecosystem.config.cjs --only "${APP_NAME}" --update-env || \
+      { pm2 delete "${APP_NAME}" 2>/dev/null || true; pm2 start ecosystem.config.cjs --only "${APP_NAME}"; }
+  fi
+}
+
+EXPECTED_RENDER_ENTRY="services/render-worker/src/index.ts"
+[ -f "${APP_DIR}/services/render-worker/dist/index.cjs" ] && EXPECTED_RENDER_ENTRY="services/render-worker/dist/index.cjs"
+sync_pm2_worker_app "180socialstudio-render-worker" "${EXPECTED_RENDER_ENTRY}"
 
 if grep -qE '^ENABLE_MEDIA_WORKER="?true"?' "${APP_DIR}/apps/backend/.env" 2>/dev/null; then
-  pm2 startOrReload ecosystem.config.cjs --only 180socialstudio-media-worker --update-env || \
-    { pm2 delete 180socialstudio-media-worker 2>/dev/null || true; pm2 start ecosystem.config.cjs --only 180socialstudio-media-worker; }
+  EXPECTED_MEDIA_ENTRY="apps/backend/src/workers/media-worker.ts"
+  [ -f "${APP_DIR}/apps/backend/dist/media-worker.cjs" ] && EXPECTED_MEDIA_ENTRY="apps/backend/dist/media-worker.cjs"
+  sync_pm2_worker_app "180socialstudio-media-worker" "${EXPECTED_MEDIA_ENTRY}"
   if pm2 jlist 2>/dev/null | grep -q '"name":"180socialstudio-media-worker"' && pm2 jlist 2>/dev/null | node -e 'const s=JSON.parse(require("fs").readFileSync(0,"utf8")); const p=s.find(x=>x.name==="180socialstudio-media-worker"); process.exit(p&&p.pm2_env&&p.pm2_env.status==="errored"?0:1)' 2>/dev/null; then
     echo "NOTE: 180socialstudio-media-worker is errored; last stderr lines:"
     pm2 logs 180socialstudio-media-worker --err --lines 15 --nostream || true

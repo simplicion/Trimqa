@@ -318,6 +318,7 @@ class _CliAgentsManagerSheetState extends ConsumerState<CliAgentsManagerSheet> {
         .toList();
 
     final connectedCount = snap?.accounts.where((a) => a.connected).length ?? 0;
+    final hasExplicitDefault = snap?.accounts.any((a) => a.connected && a.isDefault) ?? false;
     final onlyFreeExhausted = snap?.areOnlyFreeModelsExhausted == true;
 
     return Container(
@@ -361,12 +362,31 @@ class _CliAgentsManagerSheetState extends ConsumerState<CliAgentsManagerSheet> {
                               style: TextStyle(fontSize: 17.5, fontWeight: FontWeight.bold, color: textPrimary),
                             ),
                             Text(
-                              'Hold any connected icon for options · Auto-switch ready ($connectedCount)',
+                              widget.selectionMode
+                                  ? 'Tap an engine to run ($connectedCount active)'
+                                  : 'Free AI active · Connect more or Skip ($connectedCount)',
                               style: TextStyle(fontSize: 11.5, color: textSecondary),
                             ),
                           ],
                         ),
                       ),
+                      if (!widget.selectionMode)
+                        TextButton(
+                          key: const Key('cliAgents.skipBtn'),
+                          onPressed: _busy ? null : () => Navigator.of(context).pop(false),
+                          style: TextButton.styleFrom(
+                            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                            minimumSize: const Size(0, 32),
+                          ),
+                          child: Text(
+                            'Skip',
+                            style: TextStyle(
+                              fontSize: 13,
+                              fontWeight: FontWeight.w700,
+                              color: textSecondary,
+                            ),
+                          ),
+                        ),
                     ],
                   ),
                   const SizedBox(height: 14),
@@ -413,8 +433,10 @@ class _CliAgentsManagerSheetState extends ConsumerState<CliAgentsManagerSheet> {
                                       connected: true,
                                       status: 'CONNECTED',
                                       authMode: 'free_tier',
-                                      isDefault: false,
+                                      isDefault: p == VideoAgentProvider.kiloCode,
                                     );
+                                final showPrimary = acc.isDefault ||
+                                    (!hasExplicitDefault && acc.connected && p == VideoAgentProvider.kiloCode);
                                 final isExhausted = acc.isQuotaActivelyExhausted;
                                 final isSelected = widget.selectionMode && widget.selectedProvider == p;
                                 return Padding(
@@ -467,7 +489,7 @@ class _CliAgentsManagerSheetState extends ConsumerState<CliAgentsManagerSheet> {
                                             top: -4,
                                             child: _buildStatusDot(
                                               connected: acc.connected,
-                                              isDefault: acc.isDefault,
+                                              isDefault: showPrimary,
                                               isExhausted: isExhausted,
                                               bg: surface,
                                             ),

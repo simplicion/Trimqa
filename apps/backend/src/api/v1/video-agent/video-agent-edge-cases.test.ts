@@ -11,6 +11,7 @@ import {
     connectAgentApiKey,
     connectFreeTierAgent,
     createRenderJob,
+    ensureDefaultStarterAgents,
     getAgentAuthSessionStatus,
     normalizeProvider,
     selectBestProjectAgentAccount,
@@ -773,5 +774,41 @@ test('createRenderJob auto-switches to another healthy connected provider in SAM
         db.videoAgentStyle = origStyle;
         db.user = origUser;
         db.project = origProject;
+    }
+});
+
+test('ensureDefaultStarterAgents promotes KILO_CODE as primary when both Free CLIs exist without a default', async () => {
+    const db = prisma as any;
+    const origAcc = db.userVideoAgentAccount;
+    const origKey = process.env.VIDEO_AGENT_VAULT_KEY;
+    process.env.VIDEO_AGENT_VAULT_KEY = '0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef';
+
+    const rows: any[] = [
+        { id: 'acc_kilo_1', userId: 'u_free', projectId: 'proj_free', provider: 'KILO_CODE', status: 'CONNECTED', isDefault: false },
+        { id: 'acc_open_1', userId: 'u_free', projectId: 'proj_free', provider: 'OPENCODE', status: 'CONNECTED', isDefault: false },
+    ];
+    db.userVideoAgentAccount = {
+        async findMany() {
+            return rows;
+        },
+        async upsert() {
+            throw new Error('should not upsert when both starters exist');
+        },
+        async update({ where, data }: any) {
+            const target = rows.find((r) => r.id === where.id);
+            if (target) Object.assign(target, data);
+            return target;
+        },
+    };
+
+    try {
+        const mutated = await ensureDefaultStarterAgents(db, 'u_free', 'proj_free', rows);
+        assert.equal(mutated, true);
+        assert.equal(rows[0].isDefault, true);
+        assert.equal(rows[1].isDefault, false);
+    } finally {
+        db.userVideoAgentAccount = origAcc;
+        if (origKey === undefined) delete process.env.VIDEO_AGENT_VAULT_KEY;
+        else process.env.VIDEO_AGENT_VAULT_KEY = origKey;
     }
 });

@@ -112,12 +112,9 @@ void main() {
     await tester.tap(find.byIcon(Icons.close_rounded).last);
     await tester.pumpAndSettle();
 
-    // Tapping Shorts Captions switches to video-upload-only and hides Script/Voice pills
-    await tester.tap(find.byKey(const Key('videoAgent.studioType.shortsCaption')));
-    await tester.pumpAndSettle();
-    expect(find.byKey(const Key('videoAgent.shortsCaptionNotice')), findsOneWidget);
-    expect(find.byKey(const Key('videoAgent.mode.script')), findsNothing);
-    expect(find.byKey(const Key('videoAgent.mode.voice')), findsNothing);
+    // Shorts Captions tab was removed from AI 2D/3D sheet (dedicated icon on Studio is Coming Soon)
+    expect(find.byKey(const Key('videoAgent.studioType.shortsCaption')), findsNothing);
+    expect(find.byKey(const Key('videoAgent.shortsCaptionNotice')), findsNothing);
   });
 
   testWidgets('guardPlanFeature opens horizontal Upgrade Bottom Sheet on Starter and passes on Creator', (tester) async {
