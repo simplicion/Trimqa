@@ -5,8 +5,20 @@ import path from 'path';
 import Redis from 'ioredis';
 import { Worker } from 'bullmq';
 import { PrismaClient } from '../../../packages/db/generated/client';
-import { SandboxRenderError, flushActiveJobCheckpoints, runIsolatedRenderJob, setWorkerPrismaClient } from './sandbox-runner';
-import { ContainerLane, computeAutoHostContainerLimit, getHostContainerStatus, hasHostContainerHeadroom } from './host-container-semaphore';
+import {
+    SandboxRenderError,
+    estimateJobContainerRequirement,
+    flushActiveJobCheckpoints,
+    runIsolatedRenderJob,
+    setWorkerPrismaClient,
+} from './sandbox-runner';
+import {
+    ContainerLane,
+    HOST_MAX_CONTAINERS,
+    computeAutoHostContainerLimit,
+    getHostContainerStatus,
+    hasHostContainerHeadroom,
+} from './host-container-semaphore';
 import {
     SpotLifecycleWatcher,
     isHostMarkedDraining,
@@ -42,7 +54,11 @@ const WORKER_ID = process.env.RENDER_WORKER_ID || `${os.hostname()}-${process.pi
 const RENDER_QUEUE_KEY = 'trimqa:video_agent:render_queue';
 const RENDER_BULLMQ_NAME = 'trimqa-video-agent-render';
 const DEFAULT_CONCURRENCY = computeAutoHostContainerLimit();
-const MAX_CONCURRENCY = Math.max(1, Number(process.env.MAX_CONCURRENT_RENDERS || DEFAULT_CONCURRENCY));
+// Never claim more concurrent renders out of QUEUED than the host's Docker container ceiling.
+const MAX_CONCURRENCY = Math.max(
+    1,
+    Math.min(HOST_MAX_CONTAINERS, Number(process.env.MAX_CONCURRENT_RENDERS || DEFAULT_CONCURRENCY)),
+);
 const MAX_ACTIVE_PER_USER = Math.max(1, Number(process.env.MAX_ACTIVE_RENDERS_PER_USER || 2));
 const MAX_ACTIVE_PER_PROJECT = 1;
 const POLL_INTERVAL_MS = Math.max(1000, Number(process.env.RENDER_POLL_INTERVAL_MS || 3000));
@@ -302,7 +318,13 @@ export async function tryFailoverProjectJobOnQuota(
 
 export async function claimNextEligibleJob(
     db: any,
-    opts: { maxActivePerUser?: number; now?: Date; workerId?: string; allowHeavy?: boolean } = {}
+    opts: {
+        maxActivePerUser?: number;
+        now?: Date;
+        workerId?: string;
+        allowHeavy?: boolean;
+        hasSlotForJob?: (lane: ContainerLane, memoryMb: number) => boolean;
+    } = {}
 ): Promise<any | null> {
     const now = opts.now ?? new Date();
     const maxPerUser = opts.maxActivePerUser ?? MAX_ACTIVE_PER_USER;
@@ -390,6 +412,14 @@ export async function claimNextEligibleJob(
         if (!allowHeavy && !isFastLaneJob) {
             continue;
         }
+        const req = estimateJobContainerRequirement({
+            prompt: candidate.prompt,
+            instructions: insObj,
+        });
+        const slotCheck = opts.hasSlotForJob ?? ((l: ContainerLane, memMb: number) => hasHostContainerHeadroom(l, memMb));
+        if (!slotCheck(req.lane, req.memoryMb)) {
+            continue;
+        }
         // Before spinning up Docker, check if target account is connected and non-exhausted;
         // if exhausted, auto-switch inside the SAME project before starting.
         // Deterministic caption_editor jobs do not depend on external CLI OAuth/quota.
@@ -458,7 +488,10 @@ async function claimNextJob(): Promise<any | null> {
         }
         return null;
     }
-    return claimNextEligibleJob(prisma, { allowHeavy: hasHostContainerHeadroom('heavy') });
+    return claimNextEligibleJob(prisma, {
+        allowHeavy: hasHostContainerHeadroom('heavy'),
+        hasSlotForJob: (lane, memMb) => hasHostContainerHeadroom(lane, memMb),
+    });
 }
 
 async function processJob(job: any): Promise<void> {
@@ -910,7 +943,7 @@ async function main() {
             return;
         }
         while (activeJobs < MAX_CONCURRENCY && !shuttingDown) {
-            if (!hasMemoryHeadroomForSlot(activeJobs) || !hasHostContainerHeadroom('fast')) {
+            if (!hasMemoryHeadroomForSlot(activeJobs) || !hasHostContainerHeadroom('fast', 1500)) {
                 console.warn(
                     `[render-worker] Deferring extra concurrent slot (activeJobs=${activeJobs}, freeMem=${Math.round(os.freemem() / (1024 * 1024))}MB < ${MIN_FREE_MB_FOR_EXTRA_SLOT}MB)`
                 );

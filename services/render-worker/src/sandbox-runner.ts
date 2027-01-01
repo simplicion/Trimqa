@@ -22,7 +22,7 @@ import {
     rovoDevAdapter,
 } from './adapters/extra-cli-adapters';
 import { downloadArtifactFromR2, materializeHlsToMp4, uploadArtifactToR2 } from './r2-uploader';
-import { ContainerLane, acquireHostContainerSlot } from './host-container-semaphore';
+import { ContainerLane, acquireHostContainerSlot, parseMemoryLimitMb } from './host-container-semaphore';
 import { decryptCredentialBundle, encryptCredentialBundle } from './vault';
 import { PrismaClient } from '../../../packages/db/generated/client';
 
@@ -136,6 +136,26 @@ export interface SandboxResourceProfile {
  */
 export function isCaptionEditorInstructions(instructions: unknown): boolean {
     return Boolean(instructions && typeof instructions === 'object' && (instructions as Record<string, unknown>).jobType === 'caption_editor');
+}
+
+export function estimateJobContainerRequirement(job: {
+    prompt?: string;
+    instructions?: Record<string, unknown> | null;
+}): { lane: ContainerLane; memoryMb: number; workloadClass: '2d' | '3d' } {
+    const ins = job?.instructions && typeof job.instructions === 'object' ? (job.instructions as Record<string, unknown>) : null;
+    const isCaption = isCaptionEditorInstructions(ins);
+    const durSec = Number(ins?.durationSec || 60);
+    const lane: ContainerLane =
+        (isCaption && (durSec === 0 || durSec <= 90)) || ins?.lane === 'fast' ? 'fast' : 'heavy';
+    const profile = resolveSandboxResourceProfile({
+        prompt: job?.prompt,
+        instructions: ins,
+    });
+    return {
+        lane,
+        memoryMb: parseMemoryLimitMb(profile.memory, lane === 'fast' ? 2500 : 2800),
+        workloadClass: profile.workloadClass,
+    };
 }
 
 export function resolveSandboxResourceProfile(params: {
@@ -440,8 +460,9 @@ export async function runDockerContainer(
     isCancelled?: () => Promise<boolean>,
     onLiveProgress?: (status: string, percent: number, message: string) => Promise<void>,
     lane: ContainerLane = 'heavy',
+    memoryMb?: number,
 ): Promise<{ code: number; logs: string; cancelled: boolean }> {
-    const slot = await acquireHostContainerSlot(containerName, isCancelled, lane);
+    const slot = await acquireHostContainerSlot(containerName, isCancelled, lane, memoryMb);
     if (slot.cancelled) {
         return { code: 130, logs: 'Cancelled while waiting for host container slot.', cancelled: true };
     }
@@ -1482,6 +1503,8 @@ export async function runIsolatedRenderJob(input: RunRenderJobInput): Promise<Ru
             }
         };
 
+        const requiredMemMb = parseMemoryLimitMb(resourceProfile.memory, containerLane === 'fast' ? 2500 : 2800);
+
         let result: { code: number; logs: string; cancelled: boolean };
         try {
             result = await runDockerContainer(
@@ -1492,6 +1515,7 @@ export async function runIsolatedRenderJob(input: RunRenderJobInput): Promise<Ru
                 input.isCancelled,
                 wrappedProgress,
                 containerLane,
+                requiredMemMb,
             );
         } finally {
             activeCheckpointFlushes.delete(String(job.id));

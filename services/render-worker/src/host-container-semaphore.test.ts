@@ -99,3 +99,21 @@ test('acquireHostContainerSlot serializes past HOST_MAX_CONTAINERS and respects 
     }
     assert.equal(getHostContainerStatus().active, 0);
 });
+
+test('RAM budget prevents 2nd heavy 3D container (3800m) from colliding on an 8GB host while allowing overflow to queue cleanly', async () => {
+    const simulated8GbBytes = 7941 * 1024 * 1024;
+    // Budget on 7941 MB host with 1400 MB reserve is 6541 MB
+    assert.equal(hasHostContainerHeadroom('heavy', 3800, simulated8GbBytes), true);
+    const first3d = await acquireHostContainerSlot('3d-job-1', undefined, 'heavy', 3800);
+    try {
+        // 3800 + 3800 = 7600 MB > 6541 MB -> 2nd 3D job MUST wait in queue instead of OOMing!
+        assert.equal(hasHostContainerHeadroom('heavy', 3800, simulated8GbBytes), false);
+        // If capacity >= 2, a lightweight fast job (2500m) only uses 3800 + 2500 = 6300 <= 6541 MB
+        if (getHostContainerStatus().max >= 2) {
+            assert.equal(hasHostContainerHeadroom('fast', 2500, simulated8GbBytes), true);
+        }
+    } finally {
+        first3d.release();
+        assert.equal(getHostContainerStatus().reservedMemoryMb, 0);
+    }
+});

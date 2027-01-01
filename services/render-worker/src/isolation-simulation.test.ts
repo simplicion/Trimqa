@@ -835,3 +835,64 @@ test('deterministic caption_editor jobs bypass CLI quota/connection checks and u
     assert.equal(claimed?.status, 'PREPARING_SANDBOX');
     assert.ok(String(claimed?.progressMessage || '').includes('Shorts Caption'));
 });
+
+test('claimNextEligibleJob keeps heavy 3D job cleanly in QUEUED when host RAM budget cannot fit another 3800MB container', async () => {
+    const now = new Date();
+    const accounts = [{ id: 'acc_ok', userId: 'u_1', projectId: 'p_1', provider: 'OPENCODE', status: 'CONNECTED' }];
+    const jobs = [
+        {
+            id: 'job_3d_overflow',
+            userId: 'u_1',
+            projectId: 'p_1',
+            agentAccountId: 'acc_ok',
+            provider: 'OPENCODE',
+            status: 'QUEUED',
+            queuedAt: new Date(now.getTime() - 10_000),
+            prompt: 'Render a complex 3D Blender turbine cutaway animation',
+            instructions: { stylePreset: '3d_studio' },
+        },
+        {
+            id: 'job_fast_fit',
+            userId: 'u_2',
+            projectId: 'p_2',
+            agentAccountId: 'acc_ok',
+            provider: 'OPENCODE',
+            status: 'QUEUED',
+            queuedAt: now,
+            prompt: 'Short captions',
+            instructions: { jobType: 'caption_editor', durationSec: 45 },
+        },
+    ];
+    const match = (r: any, w: any = {}) =>
+        Object.entries(w).every(([k, v]: [string, any]) =>
+            v && typeof v === 'object' && Array.isArray(v.in) ? v.in.includes(r[k]) : r[k] === v
+        );
+    const db: any = {
+        userVideoAgentAccount: {
+            findUnique: async ({ where }: any) => accounts.find((a) => a.id === where.id) || null,
+        },
+        videoRenderJob: {
+            findMany: async ({ where }: any) => jobs.filter((j) => match(j, where)),
+            findUnique: async ({ where }: any) => jobs.find((j) => j.id === where.id) || null,
+            updateMany: async ({ where, data }: any) => {
+                let count = 0;
+                for (const j of jobs) {
+                    if (!match(j, where)) continue;
+                    Object.assign(j, data);
+                    count++;
+                }
+                return { count };
+            },
+        },
+    };
+
+    // Simulate 8GB host currently running one 3800MB 3D job (remaining safe headroom = 2741MB):
+    // 3800MB 3D job stays safely in QUEUED; 2500MB fast job fits!
+    const claimed = await claimNextEligibleJob(db, {
+        now,
+        hasSlotForJob: (_lane, memoryMb) => memoryMb <= 2741,
+    });
+    assert.equal(jobs[0].status, 'QUEUED');
+    assert.equal(claimed?.id, 'job_fast_fit');
+    assert.equal(claimed?.status, 'PREPARING_SANDBOX');
+});

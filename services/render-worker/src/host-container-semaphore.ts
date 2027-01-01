@@ -17,6 +17,19 @@ export function computeAutoHostContainerLimit(
     return 1;
 }
 
+export function parseMemoryLimitMb(memSpec: string | number | undefined, fallbackMb = 2800): number {
+    if (typeof memSpec === 'number' && Number.isFinite(memSpec) && memSpec > 0) {
+        return Math.round(memSpec);
+    }
+    const raw = String(memSpec || '').trim().toLowerCase();
+    const match = raw.match(/^(\d+(?:\.\d+)?)\s*(g|gb|m|mb)?$/);
+    if (!match) return fallbackMb;
+    const val = Number(match[1]);
+    if (!Number.isFinite(val) || val <= 0) return fallbackMb;
+    const unit = match[2] || 'm';
+    return unit.startsWith('g') ? Math.round(val * 1024) : Math.round(val);
+}
+
 export type ContainerLane = 'heavy' | 'fast';
 
 export const HOST_MAX_CONTAINERS = computeAutoHostContainerLimit();
@@ -31,11 +44,21 @@ const MIN_FREE_MB_FOR_CONCURRENT_CONTAINER = Math.max(
     512,
     Number(process.env.HOST_MIN_FREE_MB_PER_SLOT || 950),
 );
+const HOST_SYSTEM_RESERVE_MB = Math.max(
+    800,
+    Number(process.env.HOST_SYSTEM_RESERVE_MB || 1400),
+);
+
+export function getHostSafeMemoryBudgetMb(totalMemBytes: number = os.totalmem()): number {
+    const totalMb = Math.floor(totalMemBytes / (1024 * 1024));
+    return Math.max(2500, totalMb - HOST_SYSTEM_RESERVE_MB);
+}
 
 let activeContainers = 0;
 let activeFastContainers = 0;
+let reservedMemoryMb = 0;
 const fastDemandSources = new Set<string>();
-const waiters: Array<{ lane: ContainerLane; wake: () => void }> = [];
+const waiters: Array<{ lane: ContainerLane; memoryMb: number; wake: () => void }> = [];
 
 export function setFastLaneDemand(hasDemand: boolean, source = 'default'): void {
     const prev = fastDemandSources.size > 0;
@@ -55,6 +78,8 @@ export function getHostContainerStatus(): {
     activeFast: number;
     max: number;
     fastReserve: number;
+    reservedMemoryMb: number;
+    budgetMemoryMb: number;
     queued: number;
     freeMemMb: number;
 } {
@@ -63,12 +88,18 @@ export function getHostContainerStatus(): {
         activeFast: activeFastContainers,
         max: HOST_MAX_CONTAINERS,
         fastReserve: HOST_FAST_LANE_SLOTS,
+        reservedMemoryMb,
+        budgetMemoryMb: getHostSafeMemoryBudgetMb(),
         queued: waiters.length,
         freeMemMb: Math.round(os.freemem() / (1024 * 1024)),
     };
 }
 
-export function hasHostContainerHeadroom(lane: ContainerLane = 'heavy'): boolean {
+export function hasHostContainerHeadroom(
+    lane: ContainerLane = 'heavy',
+    requestedMemoryMb?: number,
+    totalMemBytes?: number,
+): boolean {
     if (activeContainers >= HOST_MAX_CONTAINERS) return false;
     if (lane === 'heavy' && HOST_FAST_LANE_SLOTS > 0) {
         const fastWaiting = waiters.some((w) => w.lane === 'fast');
@@ -79,7 +110,11 @@ export function hasHostContainerHeadroom(lane: ContainerLane = 'heavy'): boolean
             }
         }
     }
+    const reqMb = Math.max(256, Math.round(requestedMemoryMb ?? (lane === 'fast' ? 2500 : 2800)));
     if (activeContainers > 0) {
+        if (reservedMemoryMb + reqMb > getHostSafeMemoryBudgetMb(totalMemBytes)) {
+            return false;
+        }
         const freeMb = os.freemem() / (1024 * 1024);
         if (freeMb < MIN_FREE_MB_FOR_CONCURRENT_CONTAINER) return false;
     }
@@ -89,13 +124,13 @@ export function hasHostContainerHeadroom(lane: ContainerLane = 'heavy'): boolean
 function drainWaiters() {
     // Fast-lane tasks wake ahead of heavy tasks when slots open.
     while (waiters.length > 0) {
-        const fastIdx = waiters.findIndex((w) => w.lane === 'fast');
-        if (fastIdx >= 0 && hasHostContainerHeadroom('fast')) {
+        const fastIdx = waiters.findIndex((w) => w.lane === 'fast' && hasHostContainerHeadroom('fast', w.memoryMb));
+        if (fastIdx >= 0) {
             const [item] = waiters.splice(fastIdx, 1);
             item.wake();
             continue;
         }
-        const idx = waiters.findIndex((w) => hasHostContainerHeadroom(w.lane));
+        const idx = waiters.findIndex((w) => hasHostContainerHeadroom(w.lane, w.memoryMb));
         if (idx < 0) break;
         const [item] = waiters.splice(idx, 1);
         item.wake();
@@ -109,14 +144,17 @@ export async function acquireHostContainerSlot(
     label: string,
     isCancelled?: () => Promise<boolean>,
     lane: ContainerLane = 'heavy',
+    requestedMemoryMb?: number,
 ): Promise<{ release: () => void; cancelled: boolean }> {
-    while (!hasHostContainerHeadroom(lane)) {
+    const slotMemMb = Math.max(256, Math.round(requestedMemoryMb ?? (lane === 'fast' ? 2500 : 2800)));
+    while (!hasHostContainerHeadroom(lane, slotMemMb)) {
         if (isCancelled && (await isCancelled().catch(() => false))) {
             return { release: () => {}, cancelled: true };
         }
         await new Promise<void>((resolve) => {
             const entry = {
                 lane,
+                memoryMb: slotMemMb,
                 wake: () => {
                     clearTimeout(timer);
                     resolve();
@@ -132,12 +170,14 @@ export async function acquireHostContainerSlot(
     }
 
     activeContainers += 1;
+    reservedMemoryMb += slotMemMb;
     if (lane === 'fast') activeFastContainers += 1;
     let released = false;
     const release = () => {
         if (released) return;
         released = true;
         activeContainers = Math.max(0, activeContainers - 1);
+        reservedMemoryMb = Math.max(0, reservedMemoryMb - slotMemMb);
         if (lane === 'fast') activeFastContainers = Math.max(0, activeFastContainers - 1);
         drainWaiters();
     };

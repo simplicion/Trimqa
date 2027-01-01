@@ -25,6 +25,19 @@ if command -v docker >/dev/null 2>&1 && sudo docker info >/dev/null 2>&1; then
 fi
 df -h /
 
+if [ "$(swapon --show --noheadings | wc -l)" -eq 0 ] && [ ! -f /swapfile ]; then
+  AVAIL_SWAP_GB=$(df -BG --output=avail / | tail -1 | tr -dc '0-9' || echo 0)
+  if [ "${AVAIL_SWAP_GB:-0}" -ge 12 ]; then
+    echo "=== Provisioning 4 GB safety swapfile (/swapfile) to prevent Linux OOM kills on burst ==="
+    sudo fallocate -l 4G /swapfile || sudo dd if=/dev/zero of=/swapfile bs=1M count=4096 status=none
+    sudo chmod 600 /swapfile
+    sudo mkswap /swapfile >/dev/null
+    sudo swapon /swapfile
+    grep -q '^/swapfile ' /etc/fstab || echo '/swapfile none swap sw 0 0' | sudo tee -a /etc/fstab >/dev/null
+    sudo sysctl -w vm.swappiness=10 >/dev/null || true
+  fi
+fi
+
 echo "=== [1/5] Ensuring Docker, Host FFmpeg, Node 20, pnpm, pm2, and tsx ==="
 MISSING_APT=""
 command -v curl >/dev/null 2>&1 || MISSING_APT="${MISSING_APT} curl"
