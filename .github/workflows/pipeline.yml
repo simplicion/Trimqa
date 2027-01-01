@@ -486,9 +486,12 @@ jobs:
     timeout-minutes: 40
 
     steps:
-      - name: Deploy & Build Sandbox via SSH
+      - name: Deploy & Build Sandbox via SSH (Static Hosts or Dynamic VPC Worker Discovery)
         env:
           SSH_PRIVATE_KEY: ${{ secrets.RENDER_WORKER_SSH_KEY || secrets.EC2_SSH_KEY }}
+          EC2_SSH_KEY: ${{ secrets.EC2_SSH_KEY || secrets.RENDER_WORKER_SSH_KEY }}
+          EC2_HOST: ${{ secrets.EC2_HOST }}
+          EC2_USER: ${{ secrets.EC2_USERNAME || 'ubuntu' }}
           HOST: ${{ secrets.RENDER_WORKER_HOST }}
           EXTRA_HOSTS: ${{ secrets.RENDER_WORKER_HOSTS }}
           USER: ${{ secrets.RENDER_WORKER_USER || 'ubuntu' }}
@@ -497,15 +500,59 @@ jobs:
           RENDER_WORKER_SECRET: ${{ secrets.RENDER_WORKER_SECRET }}
           SKIP_SANDBOX_BUILD: ${{ needs.changes.outputs.render_worker_sandbox != 'true' && '1' || '0' }}
         run: |
-          TARGETS="${HOST} ${EXTRA_HOSTS:-}"
-          TARGETS=$(echo "$TARGETS" | tr ',' ' ' | xargs)
-          if [ -z "$TARGETS" ] || [ -z "$SSH_PRIVATE_KEY" ]; then
-            echo "::error::Missing RENDER_WORKER_HOST(S) or RENDER_WORKER_SSH_KEY/EC2_SSH_KEY repository secret."
-            exit 1
-          fi
           mkdir -p ~/.ssh
           printf "%s\n" "$SSH_PRIVATE_KEY" | tr -d '\r' > ~/.ssh/worker_key
           chmod 600 ~/.ssh/worker_key
+          printf "%s\n" "${EC2_SSH_KEY:-$SSH_PRIVATE_KEY}" | tr -d '\r' > ~/.ssh/ec2_key
+          chmod 600 ~/.ssh/ec2_key
+
+          USE_JUMP=0
+          TARGETS=""
+          if [ -n "$EC2_HOST" ]; then
+            echo ">>> Discovering render worker pool dynamically via EC2 controller ($EC2_HOST)..."
+            DISC_JSON=$(ssh -o StrictHostKeyChecking=no -o ConnectTimeout=20 -i ~/.ssh/ec2_key "${EC2_USER}@${EC2_HOST}" 'node -e '\''
+              const fs = require("fs");
+              const { EC2Client, DescribeInstancesCommand, StartInstancesCommand } = require("/home/ubuntu/180socialstudio/node_modules/@aws-sdk/client-ec2");
+              (async () => {
+                const envTxt = fs.existsSync("/home/ubuntu/180socialstudio/apps/backend/.env") ? fs.readFileSync("/home/ubuntu/180socialstudio/apps/backend/.env", "utf8") : "";
+                const idMatch = envTxt.match(/^AUTOSCALER_RENDER_WORKER_IDS="?([^"\n]+)"?/m) || envTxt.match(/^AUTOSCALER_STANDBY_INSTANCE_ID="?([^"\n]+)"?/m);
+                const envIds = idMatch ? idMatch[1].split(",").map(s => s.trim()).filter(Boolean) : [];
+                const ec2 = new EC2Client({ region: "us-east-1" });
+                const byTag = await ec2.send(new DescribeInstancesCommand({ Filters: [{ Name: "tag:Role", Values: ["trimqa-render-worker"] }, { Name: "instance-state-name", Values: ["pending","running","stopping","stopped"] }] }));
+                const tagIds = (byTag.Reservations || []).flatMap(r => r.Instances || []).map(i => i.InstanceId).filter(Boolean);
+                const ids = Array.from(new Set([...envIds, ...tagIds]));
+                if (ids.length === 0) { console.log("[]"); return; }
+                const desc = await ec2.send(new DescribeInstancesCommand({ InstanceIds: ids }));
+                const insts = (desc.Reservations || []).flatMap(r => r.Instances || []);
+                const toWake = insts.filter(i => i.State && i.State.Name === "stopped").map(i => i.InstanceId);
+                if (toWake.length > 0) await ec2.send(new StartInstancesCommand({ InstanceIds: toWake }));
+                console.log(JSON.stringify(insts.map(i => ({ id: i.InstanceId, priv: i.PrivateIpAddress, pub: i.PublicIpAddress }))));
+              })().catch(e => { console.error(e.message); process.exit(1); });
+            '\''' || echo "[]")
+            TARGETS=$(echo "$DISC_JSON" | node -e 'const s=require("fs").readFileSync(0,"utf8"); try{const a=JSON.parse(s); console.log(a.map(x=>x.priv||x.pub).filter(Boolean).join(" "));}catch{}')
+            if [ -n "$TARGETS" ]; then
+              USE_JUMP=1
+            fi
+          fi
+          if [ -z "$TARGETS" ]; then
+            TARGETS="${HOST} ${EXTRA_HOSTS:-}"
+            TARGETS=$(echo "$TARGETS" | tr ',' ' ' | xargs)
+          fi
+          if [ -z "$TARGETS" ] || [ -z "$SSH_PRIVATE_KEY" ]; then
+            echo "::error::No render worker targets discovered and no RENDER_WORKER_HOST(S) fallback set."
+            exit 1
+          fi
+          if [ "$USE_JUMP" = "1" ]; then
+            echo ">>> Waiting for VPC render workers ($TARGETS) via ProxyJump ${EC2_USER}@${EC2_HOST}..."
+            for TARGET_HOST in $TARGETS; do
+              for attempt in $(seq 1 25); do
+                if ssh -o StrictHostKeyChecking=no -o ConnectTimeout=5 -J "${EC2_USER}@${EC2_HOST}" -i ~/.ssh/worker_key "$USER@$TARGET_HOST" "echo READY" >/dev/null 2>&1; then
+                  break
+                fi
+                sleep 3
+              done
+            done
+          fi
 
           VAULT_B64=$(printf "%s" "$VIDEO_AGENT_VAULT_KEY" | tr -d '\r\n' | base64 -w 0)
           WORKER_SEC_B64=$(printf "%s" "$RENDER_WORKER_SECRET" | tr -d '\r\n' | base64 -w 0)
@@ -519,6 +566,10 @@ jobs:
             LOG_FILE="${LOG_DIR}/worker-${IDX}.log"
             echo ">>> Launching parallel deploy #${IDX} on $TARGET_HOST ..."
             (
+              SSH_OPTS="-o StrictHostKeyChecking=no -o ConnectTimeout=20 -o ServerAliveInterval=30 -o ServerAliveCountMax=20 -i ~/.ssh/worker_key"
+              if [ "$USE_JUMP" = "1" ]; then
+                SSH_OPTS="$SSH_OPTS -o ProxyCommand=\"ssh -o StrictHostKeyChecking=no -i ~/.ssh/ec2_key -W %h:%p ${EC2_USER}@${EC2_HOST}\""
+              fi
               {
                 printf "export VAULT_B64=%q\n" "$VAULT_B64"
                 printf "export WORKER_SEC_B64=%q\n" "$WORKER_SEC_B64"
@@ -551,7 +602,7 @@ jobs:
 
           SKIP_GIT_SYNC=1 SKIP_SANDBOX_BUILD="${SKIP_SANDBOX_BUILD:-0}" bash services/render-worker/scripts/bootstrap-worker.sh
           EOF
-              } | ssh -o StrictHostKeyChecking=no -o ConnectTimeout=20 -o ServerAliveInterval=30 -o ServerAliveCountMax=20 -i ~/.ssh/worker_key "$USER@$TARGET_HOST" "bash -l -s"
+              } | eval ssh $SSH_OPTS "$USER@$TARGET_HOST" "bash -l -s"
             ) > "$LOG_FILE" 2>&1 &
             PIDS="${PIDS} $!:${IDX}"
           done

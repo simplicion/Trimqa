@@ -1,7 +1,7 @@
 /**
  * Generates the phone's caption template data from the one catalog (packages/video-contracts/src/caption-templates.ts).
  *
- *   npx tsx scripts/gen-caption-catalog.ts          write apps/frontend/lib/features/studio/caption_catalog.g.dart
+ *   npx tsx scripts/gen-caption-catalog.ts          write apps/frontend/lib/features/captions/caption_catalog.g.dart
  *   npx tsx scripts/gen-caption-catalog.ts --check  exit 1 when the file is stale
  *
  * packages/video-contracts/tests/caption-catalog-dart.test.ts fails when the generated file is out of date.
@@ -10,7 +10,7 @@ import { readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { CAPTION_TEMPLATES, LEGACY_CAPTION_TEMPLATE_IDS, mobileCaptionStyleFromV2 } from "../packages/video-contracts/src/caption-templates";
 
-export const CAPTION_CATALOG_DART_PATH = resolve(__dirname, "../apps/frontend/lib/features/studio/caption_catalog.g.dart");
+export const CAPTION_CATALOG_DART_PATH = resolve(__dirname, "../apps/frontend/lib/features/captions/caption_catalog.g.dart");
 
 const str = (s: string) => `'${s.replace(/\\/g, "\\\\").replace(/'/g, "\\'").replace(/\$/g, "\\$").replace(/\n/g, "\\n")}'`;
 const num = (n: number) => (Number.isInteger(n) ? String(n) : String(n));

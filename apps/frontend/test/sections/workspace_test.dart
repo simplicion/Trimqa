@@ -229,7 +229,7 @@ void main() {
       ..json('PUT', '$sm/projects/:id/brand-consciousness', {'success': true, 'brand': brandConsciousnessJson()});
     await pumpApp(tester, b, location: '/projects/p1/brand');
     final list = find.byType(Scrollable).first;
-    await tester.scrollUntilVisible(find.text('Brand consciousness (Optional)'), 300, scrollable: list);
+    await tester.scrollUntilVisible(find.text('Brand consciousness'), 300, scrollable: list);
     expect(find.text('Country code'), findsNothing);
     expect(find.text('Background colour'), findsNothing);
     expect(find.text('Target platforms'), findsNothing);
@@ -237,7 +237,7 @@ void main() {
     expect(find.text('Content ideas'), findsNothing);
 
     await tapVisible(tester, find.widgetWithText(ChoiceChip, 'Creator'));
-    final tagline = find.widgetWithText(TextField, 'Tagline (optional)');
+    final tagline = find.widgetWithText(TextField, 'Tagline');
     await tester.scrollUntilVisible(tagline, 200, scrollable: list);
     await tester.enterText(tagline, 'Cafe quality at home');
     await tester.pump();

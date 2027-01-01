@@ -778,21 +778,6 @@ class _VideoRenderPlayerScreenState extends ConsumerState<VideoRenderPlayerScree
                                     ),
                                   ),
                                   const SizedBox(width: 6),
-                                  OutlinedButton.icon(
-                                    key: const Key('player.saveLibraryBtn'),
-                                    onPressed: _busy ? null : _saveToLibrary,
-                                    icon: const Icon(Icons.create_new_folder_outlined, size: 17),
-                                    label: const Text('Library', maxLines: 1, softWrap: false),
-                                    style: OutlinedButton.styleFrom(
-                                      foregroundColor: Colors.white,
-                                      side: const BorderSide(color: Colors.white30),
-                                      backgroundColor: Colors.white.withValues(alpha: 0.08),
-                                      minimumSize: const Size(0, 42),
-                                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-                                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-                                    ),
-                                  ),
-                                  const SizedBox(width: 6),
                                   Expanded(
                                     child: ElevatedButton.icon(
                                       onPressed: _busy ? null : _revise,

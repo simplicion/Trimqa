@@ -440,12 +440,18 @@ test('Phase 2 HTTP routes: GET /project/:projectId/slots & POST /project/:projec
         assert.equal((await httpJson('GET', `${base}/project/proj_doc/slots`, {})).status, 401);
         assert.equal((await httpJson('GET', `${base}/project/proj_other/slots`, auth)).status, 404);
 
-        // 2. Slot discovery sees occupied Dec 29 & Dec 31 and suggests Jan 1
+        // 2. Slot discovery sees occupied Dec 29 & Dec 31 and suggests next unoccupied day >= UTC tomorrow
+        const now = new Date();
+        const utcTomorrow = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() + 1));
+        const expectedSuggestedStart =
+            utcTomorrow.getTime() > Date.parse('2027-01-01T00:00:00Z')
+                ? utcTomorrow.toISOString().slice(0, 10)
+                : '2027-01-01';
         const slots = await httpJson('GET', `${base}/project/proj_doc/slots`, auth);
         assert.equal(slots.status, 200);
         assert.equal(slots.json.occupiedDates['2026-12-29'], 1);
         assert.equal(slots.json.occupiedDates['2026-12-31'], 1);
-        assert.equal(slots.json.suggestedNextEmptyStart, '2027-01-01');
+        assert.equal(slots.json.suggestedNextEmptyStart, expectedSuggestedStart);
 
         // 3. Single piece assignment onto explicit empty date (e.g. from Check My Content / Draft / Trend Lab)
         const singleRes = await httpJson('POST', `${base}/project/proj_doc/assign`, auth, {

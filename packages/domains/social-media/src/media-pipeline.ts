@@ -15,8 +15,8 @@ import os from 'os';
 import path from 'path';
 
 export const MAX_LIBRARY_FILE_BYTES = 300 * 1024 * 1024; // 300 MB strict upload ceiling
-export const MAX_LIBRARY_MEDIA_DURATION_SEC = 300; // 5 minutes
-export const MAX_LIBRARY_MEDIA_DURATION_TOLERANCE_SEC = 305; // +5s container rounding grace
+export const MAX_LIBRARY_MEDIA_DURATION_SEC = 600; // 10 minutes (supports AI Video <=3m and Caption Editor <=10m)
+export const MAX_LIBRARY_MEDIA_DURATION_TOLERANCE_SEC = 605; // +5s container rounding grace
 export const LIBRARY_PROCESS_QUEUE_KEY = 'trimqa:library:process_queue';
 export const LIBRARY_URL_IMPORT_QUEUE_KEY = 'trimqa:library:url_import_queue';
 
@@ -401,7 +401,7 @@ async function processVideoToDualTierHls(params: {
     if (probe.durationSec > MAX_LIBRARY_MEDIA_DURATION_TOLERANCE_SEC) {
         throw new MediaLimitError(
             'MEDIA_TOO_LONG',
-            `Video is ${Math.round(probe.durationSec)}s long — maximum supported duration is 5 minutes (300 seconds).`
+            `Video is ${Math.round(probe.durationSec)}s long — maximum supported duration is 10 minutes (600 seconds).`
         );
     }
 
@@ -569,7 +569,7 @@ export async function processMediaForLibrary(params: {
         if (probe.durationSec > MAX_LIBRARY_MEDIA_DURATION_TOLERANCE_SEC) {
             throw new MediaLimitError(
                 'MEDIA_TOO_LONG',
-                `Audio is ${Math.round(probe.durationSec)}s long — maximum supported duration is 5 minutes (300 seconds).`
+                `Audio is ${Math.round(probe.durationSec)}s long — maximum supported duration is 10 minutes (600 seconds).`
             );
         }
         const bitrate = probe.audioChannels === 1 ? '64k' : '96k';

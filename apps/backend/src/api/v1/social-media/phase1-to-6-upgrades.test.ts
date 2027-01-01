@@ -583,8 +583,8 @@ test('V3: PlatformVideosService aggregates Home platform summaries & video hub c
                 thumbnailUrl: 'https://img.test/thumb.jpg',
                 finalVideoUrl: 'https://cdn.test/v.mp4',
                 mediaUrls: ['https://cdn.test/v.mp4'],
-                publishedAt: new Date('2026-12-18T10:00:00Z'),
-                createdAt: new Date('2026-12-18T09:00:00Z'),
+                publishedAt: new Date(Date.now() - 3600_000),
+                createdAt: new Date(Date.now() - 7200_000),
                 variants: [
                     {
                         id: 'v1',
