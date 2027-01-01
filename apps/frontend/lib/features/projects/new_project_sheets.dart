@@ -740,7 +740,11 @@ class _ProjectSetupCompletionSheetState
       primaryGoal: _goals.isEmpty ? null : _goals.join(', '),
       targetAudience: _audienceCtl.text.trim(),
       contentPillars: _pillars,
-      forbiddenWords: restricted.isEmpty ? const [] : [restricted],
+      forbiddenWords: restricted.isEmpty
+          ? const []
+          : (restricted.contains(',') || restricted.contains('\n')
+              ? restricted.split(RegExp(r'[,\n]+')).map((e) => e.trim()).where((e) => e.isNotEmpty).toList()
+              : [restricted]),
       contentLanguages: _languages,
       metadata: {
         ..._voice.metadata,

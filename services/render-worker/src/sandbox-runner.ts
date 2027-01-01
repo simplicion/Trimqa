@@ -1365,8 +1365,11 @@ export async function runIsolatedRenderJob(input: RunRenderJobInput): Promise<Ru
             rawTargetDur > 0;
         const targetDurationSec = hasExplicitDuration ? rawTargetDur : 0;
         const promptLen = String(job.prompt || '').length;
+        const hasAttachedVideo =
+            instructionsObj.inputMode === 'video' ||
+            downloadedAssets.some((a) => String(a.category || '').toLowerCase() === 'video');
         const adaptiveTimeoutMs =
-            targetDurationSec > 90 || (!hasExplicitDuration && promptLen > 450)
+            targetDurationSec > 90 || hasAttachedVideo || (!hasExplicitDuration && promptLen > 450)
                 ? 45 * 60 * 1000
                 : SANDBOX_TIMEOUT_MS;
         await fs.promises.writeFile(
@@ -1535,9 +1538,57 @@ export async function runIsolatedRenderJob(input: RunRenderJobInput): Promise<Ru
         }
 
         const videoPath = path.join(outDir, 'final.mp4');
+        const rawFallbackPath = path.join(outDir, 'final_raw.mp4');
         const thumbPath = path.join(outDir, 'thumb.jpg');
         const sourcePath = path.join(outDir, 'source.tar.gz');
         const probePath = path.join(outDir, 'probe.json');
+
+        let rescuedTimedOutVideo = false;
+        if (result.code === 124) {
+            if (!fs.existsSync(videoPath) && fs.existsSync(rawFallbackPath)) {
+                const rawStat = await fs.promises.stat(rawFallbackPath).catch(() => null);
+                if (rawStat && rawStat.size >= 256 * 1024) {
+                    await new Promise<void>((resolve) => {
+                        const remux = spawn(
+                            'ffmpeg',
+                            ['-y', '-i', rawFallbackPath, '-c', 'copy', '-movflags', '+faststart', videoPath],
+                            { stdio: 'ignore' }
+                        );
+                        remux.on('close', () => resolve());
+                        remux.on('error', () => resolve());
+                    });
+                }
+            }
+            const finStat = await fs.promises.stat(videoPath).catch(() => null);
+            if (finStat && finStat.size >= 256 * 1024) {
+                const probeOk = await new Promise<boolean>((resolve) => {
+                    const p = spawn(
+                        'ffprobe',
+                        ['-v', 'error', '-select_streams', 'v:0', '-show_entries', 'stream=width,height:format=duration', '-of', 'json', videoPath],
+                        { stdio: ['ignore', 'pipe', 'ignore'] }
+                    );
+                    let out = '';
+                    p.stdout.on('data', (d) => { out += d.toString(); });
+                    p.on('close', (code) => {
+                        if (code !== 0) return resolve(false);
+                        try {
+                            const parsed = JSON.parse(out);
+                            const dur = Number(parsed?.format?.duration || 0);
+                            const hasV = Array.isArray(parsed?.streams) && parsed.streams.length > 0;
+                            if (hasV && dur > 1.0) {
+                                fs.writeFileSync(probePath, out, 'utf8');
+                                return resolve(true);
+                            }
+                        } catch {}
+                        resolve(false);
+                    });
+                    p.on('error', () => resolve(false));
+                });
+                if (probeOk) {
+                    rescuedTimedOutVideo = true;
+                }
+            }
+        }
 
         let sourceBundleKey: string | null = midCheckpointUploadedKey;
         if (!fs.existsSync(sourcePath) && fs.existsSync(projectDir)) {
@@ -1562,7 +1613,7 @@ export async function runIsolatedRenderJob(input: RunRenderJobInput): Promise<Ru
             }
         }
 
-        if (result.code !== 0) {
+        if (result.code !== 0 && !rescuedTimedOutVideo) {
             throw new SandboxRenderError(
                 `Sandbox render failed (exit ${result.code}): ${result.logs.slice(-1500)}`,
                 sourceBundleKey,

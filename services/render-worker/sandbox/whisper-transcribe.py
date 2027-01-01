@@ -1,8 +1,10 @@
 #!/opt/whisper-venv/bin/python3
 """Offline word-level speech transcription CLI powered by faster-whisper (CTranslate2 INT8)."""
 import argparse
+import hashlib
 import json
 import os
+import shutil
 import subprocess
 import tempfile
 from pathlib import Path
@@ -41,6 +43,27 @@ def main() -> None:
     src = Path(args.audio)
     if not src.exists():
         raise FileNotFoundError(f"Audio/video input not found: {src}")
+
+    h = hashlib.sha256()
+    with open(src, "rb") as rf:
+        while chunk := rf.read(1024 * 1024):
+            h.update(chunk)
+    cache_dir = Path("/tmp/whisper-cache")
+    cache_dir.mkdir(parents=True, exist_ok=True)
+    lang_tag = args.language.strip() or "auto"
+    cache_file = cache_dir / f"{h.hexdigest()[:24]}_{args.model}_{lang_tag}.json"
+    if cache_file.exists() and cache_file.stat().st_size > 32:
+        try:
+            cached = json.loads(cache_file.read_text(encoding="utf-8"))
+            out_path = Path(args.out)
+            out_path.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(cache_file, out_path)
+            if args.srt and isinstance(cached.get("segments"), list):
+                write_srt(cached["segments"], args.srt)
+            print(f"[whisper-transcribe] cache-hit words={len(cached.get('words', []))} lang={cached.get('language')} duration={cached.get('durationSec')}s -> {out_path}")
+            return
+        except Exception:
+            pass
 
     with tempfile.NamedTemporaryFile(suffix=".wav", delete=False) as tf:
         wav_path = tf.name
@@ -100,7 +123,12 @@ def main() -> None:
         }
         out_path = Path(args.out)
         out_path.parent.mkdir(parents=True, exist_ok=True)
-        out_path.write_text(json.dumps(payload, indent=2, ensure_ascii=False), encoding="utf-8")
+        serialized = json.dumps(payload, indent=2, ensure_ascii=False)
+        out_path.write_text(serialized, encoding="utf-8")
+        try:
+            cache_file.write_text(serialized, encoding="utf-8")
+        except OSError:
+            pass
 
         if args.srt:
             write_srt(segments_out, args.srt)

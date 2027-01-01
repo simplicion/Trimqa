@@ -312,7 +312,7 @@ export const brandPatchSchema = z
         font: fontField,
         tone: optText(200),
         audience: optText(1000),
-        forbiddenWords: textList(100, 60),
+        forbiddenWords: textList(100, 200),
         ctas: textList(20, 200),
         hashtags: hashtagList,
         contentPillars: textList(12, 80),

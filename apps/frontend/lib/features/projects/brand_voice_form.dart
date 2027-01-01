@@ -162,7 +162,11 @@ class _BrandVoiceFormState extends State<BrandVoiceForm> {
       tone: _toneTags.join(', '),
       targetAudience: _audience.text.trim(),
       contentPillars: _pillarTags,
-      forbiddenWords: restrictedText.isEmpty ? const [] : [restrictedText],
+      forbiddenWords: restrictedText.isEmpty
+          ? const []
+          : (restrictedText.contains(',') || restrictedText.contains('\n')
+              ? restrictedText.split(RegExp(r'[,\n]+')).map((e) => e.trim()).where((e) => e.isNotEmpty).toList()
+              : [restrictedText]),
       primaryColor: _primaryColorHex,
       secondaryColor: _secondaryColorHex,
       accentColor: _secondaryColorHex,

@@ -359,18 +359,17 @@ def build_video_filter_chain(
     tw, th, did_upscale = compute_upscale_dims(w, h, target_short_side)
     filters: List[str] = []
 
-    # 1. Temporal/spatial denoise (stronger on compressed/sub-1080p clips, lighter on HD studio sources)
-    if did_upscale or (bitrate > 0 and bitrate < 8_000_000):
-        filters.append("hqdn3d=1.5:1.2:4.5:3.5")
-    else:
-        filters.append("hqdn3d=0.9:0.7:2.5:2.0")
+    # 1. Temporal/spatial denoise only for noisy/low-res/sub-2.5Mbps uploads (clean HD stays super fast)
+    if did_upscale or (bitrate > 0 and bitrate < 2_500_000):
+        filters.append("hqdn3d=1.2:0.9:3.0:2.2")
 
     # 2. High-precision Lanczos zscale upscale when source is below target resolution
     if did_upscale or tw != w or th != h:
         filters.append(f"zscale=w={tw}:h={th}:filter=lanczos:dither=error_diffusion")
 
-    # 3. 8-bit gradient banding cleanup
-    filters.append("deband=1thr=0.02:2thr=0.02:3thr=0.02:blur=1")
+    # 3. Gradient deband only when upscaling compressed sub-HD clips
+    if did_upscale:
+        filters.append("deband=1thr=0.018:2thr=0.018:3thr=0.018:blur=1")
 
     # 4. Adaptive exposure, skin-safe contrast & vibrancy ("beauty" balance)
     if beauty:
@@ -389,12 +388,13 @@ def build_video_filter_chain(
 
 
 def sync_pre_cache_to_project(assets_dir: Path, project_dir: Path) -> None:
-    cache_dir = project_dir / ".trimqa_cache"
-    cache_dir.mkdir(parents=True, exist_ok=True)
-    for name in ("MANIFEST.json", "ENHANCEMENT_REPORT.json", "CLIPS_ANALYSIS.json", "merged_transcript.json", "VIDEO_ANALYSIS.md", "ASSET_ANALYSIS.md"):
-        src = assets_dir / name
-        if src.exists():
-            shutil.copyfile(src, cache_dir / name)
+    for folder_name in (".trimqa_cache", ".trimqa"):
+        cache_dir = project_dir / folder_name
+        cache_dir.mkdir(parents=True, exist_ok=True)
+        for name in ("MANIFEST.json", "ENHANCEMENT_REPORT.json", "CLIPS_ANALYSIS.json", "merged_transcript.json", "VIDEO_ANALYSIS.md", "ASSET_ANALYSIS.md", "clip_01_transcript.json"):
+            src = assets_dir / name
+            if src.exists():
+                shutil.copyfile(src, cache_dir / name)
 
 
 def call_host_vision_analyzer(prompt_text: str, image_paths: List[Path]) -> Optional[str]:
@@ -597,13 +597,13 @@ def enhance_pre_assets(assets_dir: Path, public_dir: Path, flags: Dict[str, Any]
                     "-c:v",
                     "libx264",
                     "-preset",
-                    "fast",
+                    "veryfast",
+                    "-threads",
+                    "0",
                     "-profile:v",
                     "high",
                     "-crf",
-                    "20",
-                    "-x264-params",
-                    "aq-mode=3",
+                    "19",
                     "-pix_fmt",
                     "yuv420p",
                     "-movflags",
@@ -939,10 +939,9 @@ def enhance_post_render(input_mp4: Path, output_mp4: Path, flags: Dict[str, Any]
     vf_parts: List[str] = []
     if did_upscale:
         vf_parts.append(f"zscale=w={tw}:h={th}:filter=lanczos:dither=error_diffusion")
-    vf_parts.append("deband=1thr=0.015:2thr=0.015:3thr=0.015:blur=1")
     if flags["enhanceBeauty"]:
         vf_parts.append("eq=contrast=1.02:saturation=1.03")
-    vf_parts.append(f"cas=strength={'0.38' if did_upscale else '0.30'}")
+    vf_parts.append(f"cas=strength={'0.36' if did_upscale else '0.24'}")
     vf_parts.append("format=yuv420p")
 
     cmd = [
@@ -955,19 +954,19 @@ def enhance_post_render(input_mp4: Path, output_mp4: Path, flags: Dict[str, Any]
         "-c:v",
         "libx264",
         "-preset",
-        "medium",
+        "veryfast",
+        "-threads",
+        "0",
         "-profile:v",
         "high",
         "-level",
         "4.2",
         "-crf",
-        "21",
-        "-x264-params",
-        "aq-mode=3:psy-rd=1.0,0.15",
+        "20",
         "-maxrate",
-        "6500k",
+        "7000k",
         "-bufsize",
-        "13000k",
+        "14000k",
         "-pix_fmt",
         "yuv420p",
         "-movflags",

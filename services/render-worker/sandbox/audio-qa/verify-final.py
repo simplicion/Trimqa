@@ -1,5 +1,5 @@
 """Verifies rendered video frames, cuts, audio end/silence hold, and builds contact sheet.
-usage: verify-final <video.mp4> <project_dir> <contact_sheet_out.jpg>
+usage: verify-final <video.mp4> [project_dir] [contact_sheet_out.jpg]
 """
 import json
 import os
@@ -9,9 +9,17 @@ import cv2
 import imageio_ffmpeg
 import numpy as np
 
-video, proj, sheet = sys.argv[1:4]
-fin = json.load(open(os.path.join(proj, "final.json"), encoding="utf-8"))
-words = json.load(open(os.path.join(proj, "words.json"), encoding="utf-8"))
+if len(sys.argv) < 2:
+    raise SystemExit("usage: verify-final <video.mp4> [project_dir] [contact_sheet_out.jpg]")
+
+video = sys.argv[1]
+proj = sys.argv[2] if len(sys.argv) > 2 else "/workspace/project"
+sheet = sys.argv[3] if len(sys.argv) > 3 else "/workspace/out/verify_sheet.jpg"
+
+fin_path = os.path.join(proj, "final.json")
+words_path = os.path.join(proj, "words.json")
+fin = json.load(open(fin_path, encoding="utf-8")) if os.path.exists(fin_path) else {}
+words = json.load(open(words_path, encoding="utf-8")) if os.path.exists(words_path) else {}
 
 cap = cv2.VideoCapture(video)
 fps = cap.get(cv2.CAP_PROP_FPS) or 30.0
@@ -39,7 +47,8 @@ if captions:
         off = [min(change, key=lambda x: abs(x - e)) - e for e in exp]
         print(f"[verify-final] captions={len(exp)} detected={len(change)} offsets=[{min(off)}, {max(off)}] blank_after_first={len(blank)}")
 
-starts = np.cumsum([0] + [s["frames"] for s in fin["shots"]["shots"]])[1:-1]
+shots_list = (fin.get("shots") or {}).get("shots") or []
+starts = np.cumsum([0] + [s["frames"] for s in shots_list])[1:-1] if shots_list else np.array([], dtype=int)
 diff = [float(np.abs(frames[i].astype(int) - frames[i - 1].astype(int)).mean()) for i in range(1, n)]
 for s in starts:
     if 1 <= s < n:
@@ -61,7 +70,8 @@ if len(a) >= 1600:
     rms = np.sqrt((a[: m * win].reshape(m, win) ** 2).mean(axis=1) + 1e-12)
     loud = np.nonzero(20 * np.log10(rms) > -50)[0]
     end = (loud[-1] + 1) * win / 16000 if len(loud) else 0
-    print(f"[verify-final] audio={len(a)/16000:.2f}s last_sound={end:.2f}s speech_end={words['speech_end']:.2f}s hold={n/fps - end:.2f}s")
+    speech_end = float(words.get("speech_end") or 0.0)
+    print(f"[verify-final] audio={len(a)/16000:.2f}s last_sound={end:.2f}s speech_end={speech_end:.2f}s hold={n/fps - end:.2f}s")
 
 tiles = []
 for s in [0] + list(starts):
