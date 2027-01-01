@@ -961,6 +961,18 @@ export class WorkerAutoscalerService {
 
             // Execute planned AWS mutations safely (drain flags BEFORE stopping/scaling-in!)
             try {
+                if (
+                    rReady &&
+                    config.standbyInstanceId &&
+                    standbyState?.state === 'running' &&
+                    !decision.actions.stopStandby
+                ) {
+                    await r.del(`${WORKER_DRAIN_KEY_PREFIX}${config.standbyInstanceId}`).catch(() => {});
+                    if (standbyState.hostname) {
+                        await r.del(`${WORKER_DRAIN_KEY_PREFIX}${standbyState.hostname}`).catch(() => {});
+                    }
+                }
+
                 if (decision.actions.startStandby && config.standbyInstanceId) {
                     if (rReady) {
                         await r.del(`${WORKER_DRAIN_KEY_PREFIX}${config.standbyInstanceId}`).catch(() => {});
