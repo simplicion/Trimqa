@@ -156,7 +156,7 @@ class SessionController extends AsyncNotifier<Session?> {
         : (billing.hasActivePlan ? billing.subscriptionEndDate : null);
     if (target == null) return;
     final remaining = target.difference(billing.effectiveNow);
-    if (remaining > Duration.zero && remaining <= const Duration(hours: 24)) {
+    if (remaining > Duration.zero && remaining <= const Duration(hours: 49)) {
       _expiryTimer = Timer(remaining + const Duration(seconds: 1), () {
         unawaited(refreshEntitlement());
       });
