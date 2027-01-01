@@ -49,7 +49,7 @@ export const createCalendar = async (req: Request, res: Response) => {
                     feature: 'autopilot',
                     currentPlanId: ent.planId,
                     requiredPlanId: 'creator_1000',
-                    message: `Your ${ent.planName} plan includes ${ent.maxCalendarsPerMonth} Content Calendar per month. Upgrade to Creator (₹1,000/mo) for unlimited calendars.`,
+                    message: `Your ${ent.planName} plan includes ${ent.maxCalendarsPerMonth} Content Calendar per month. Upgrade to Creator (₹999/mo) for unlimited calendars.`,
                 });
             }
             await incrementCycleCounter(userId, ent.cycleKey, ent.planId, 'calendarsCreated', ent.maxCalendarsPerMonth);

@@ -414,7 +414,7 @@ export class SocialProjectService {
                             feature: 'extra_projects',
                             currentPlanId: baseAccess.planId,
                             requiredPlanId: 'pro_1500',
-                            message: 'Starter includes 1 active project. Upgrade to Pro (₹1,500/mo) for 2 projects + 80 AI videos/month.',
+                            message: 'Starter includes 1 active project. Upgrade to Pro (₹1,499/mo) for 2 projects + 80 AI videos/month.',
                         });
                     }
                     const activeSlots = userRecord

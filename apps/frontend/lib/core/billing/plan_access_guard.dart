@@ -56,7 +56,7 @@ const List<TrimqaPlanSpec> kTrimqaPlans = [
   TrimqaPlanSpec(
     id: 'starter_500',
     name: 'Starter',
-    priceInr: 500,
+    priceInr: 499,
     badge: 'SOLO CREATOR',
     accentColor: Color(0xFF38BDF8),
     projectsLabel: '1 Project',
@@ -65,21 +65,18 @@ const List<TrimqaPlanSpec> kTrimqaPlans = [
     revisionsLabel: '1 Revision / video',
     platformsLabel: 'Any 1 Platform',
     highlights: [
-      '2D Videos & Shorts Caption Editing',
-      '1 Content Calendar (35 Carousels & Texts)',
+      '35 Short Videos / mo (2D & Captions, max 90s each)',
+      '35 Carousels & 35 Text Posts / mo',
+      '1 Project · Any 1 Connected Platform',
+      '1 Content Calendar · 1 Revision per video',
       'AI Command Center, URL Import & Teleprompter',
-      'Auto-DM Comment Funnel + Check My Content & Trends',
-      'Manual Download & Share',
-    ],
-    lockedHighlights: [
-      'No 3D Videos, Auto-Clipper or Shared Content',
-      'No Direct Auto-Post, Autopilot or Existing Post DM',
+      'Comment Funnel Auto-DM, Trend Lab & Manual Share',
     ],
   ),
   TrimqaPlanSpec(
     id: 'creator_1000',
     name: 'Creator',
-    priceInr: 1000,
+    priceInr: 999,
     badge: 'ALL FEATURES',
     accentColor: Color(0xFFEA580C),
     projectsLabel: '1 Project',
@@ -88,17 +85,18 @@ const List<TrimqaPlanSpec> kTrimqaPlans = [
     revisionsLabel: '3 Revisions / video',
     platformsLabel: 'All Platforms',
     highlights: [
-      '2D + 3D Videos & Shorts Caption Editing',
-      'Shared Content, Auto-Clipper & Direct Auto-Post',
-      'Unlimited Content Calendars, Carousels & Autopilot',
-      'Existing Post Auto-DM + Full Trend Lab',
-      'Extra Projects at ₹650/mo (+35 videos/slot)',
+      'Everything in Starter, plus:',
+      '45 AI Videos / mo (2D, 3D & Captions, max 3 min)',
+      'Unlimited Content Calendars · 3 Revisions per video',
+      'All Social Platforms Connected on 1 Brand Project',
+      'Shared Content, Auto-Clipper, Direct Auto-Post & Autopilot',
+      'Existing Post Auto-DM, Full Trend Lab · Extra projects ₹650',
     ],
   ),
   TrimqaPlanSpec(
     id: 'pro_1500',
     name: 'Pro',
-    priceInr: 1500,
+    priceInr: 1499,
     badge: '2 PROJECTS · SAVE ₹150',
     accentColor: Color(0xFF22C55E),
     projectsLabel: '2 Projects',
@@ -107,11 +105,12 @@ const List<TrimqaPlanSpec> kTrimqaPlans = [
     revisionsLabel: '3 Revisions / video',
     platformsLabel: 'All Platforms',
     highlights: [
-      '2 Isolated Projects Included (45 + 35 videos)',
-      'All Creator Features Unlocked Everywhere',
-      'Shared Content, Auto-Clipper & 3D Studio',
-      'Direct Auto-Posting, Autopilot & Full Trend Lab',
-      'Extra Projects at ₹650/mo (+35 videos/slot)',
+      'Everything in Starter & Creator, plus:',
+      '2 Isolated Projects Included (Save ₹150 / mo)',
+      '80 AI Videos / mo (45 + 35 bundled, max 3 min)',
+      '3 Revisions per video · Unlimited Carousels & Calendars',
+      'Every Extra ₹650 Project adds +35 AI Videos / mo',
+      'Full 2D + 3D Studio, Autopilot & Priority Render Queue',
     ],
   ),
 ];
@@ -151,7 +150,7 @@ Future<bool> guardPlanFeature(
     ref,
     title: title,
     message: message ??
-        'This feature unlocks on Creator (₹1,000/mo) and Pro (₹1,500/mo with 2 projects).',
+        'This feature unlocks on Creator (₹999/mo) and Pro (₹1,499/mo with 2 projects).',
     requiredPlanId: targetPlan,
     featureKey: featureKey,
   );
@@ -242,7 +241,11 @@ Future<bool> startPlanCheckout(
     ref.invalidate(allProjectsProvider);
     ref.invalidate(projectListProvider);
     if (verified && context.mounted) {
-      showSuccess(context, 'Plan upgraded! New features and limits are now active.');
+      final refreshedBilling = ref.read(sessionProvider).valueOrNull?.entitlement.creatorBilling;
+      final successMsg = (refreshedBilling?.isTrial == true || checkout.trialDays > 0)
+          ? '1-Day Free Trial Active! Your Trimqa access is now unlocked.'
+          : 'Plan activated! New features and limits are now active.';
+      showSuccess(context, successMsg);
     }
     return verified;
   } catch (e) {

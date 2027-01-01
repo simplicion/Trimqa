@@ -323,6 +323,10 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
   }
 
   Future<void> _showFolderActionsSheet(BuildContext context, WidgetRef ref, VaultFolder folder) async {
+    final allItems = ref.read(vaultItemsProvider).valueOrNull ?? const <VaultItem>[];
+    final localUploadableCount = allItems
+        .where((it) => it.folderId == folder.id && it.needsCloudUpload)
+        .length;
     await AppBottomSheet.show<void>(
       context: context,
       title: folder.name,
@@ -332,6 +336,24 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
+          if (localUploadableCount > 0)
+            ListTile(
+              key: const Key('library.folderSheet.uploadCloud'),
+              shape: RoundedRectangleBorder(borderRadius: AppRadius.mdAll),
+              leading: Icon(Icons.cloud_upload_rounded, color: AppTheme.primary),
+              title: Text(
+                'Upload $localUploadableCount Clip${localUploadableCount == 1 ? '' : 's'} to Cloud',
+                style: TextStyle(fontWeight: FontWeight.w600, color: AppTheme.primary),
+              ),
+              subtitle: const Text(
+                'Save to R2, compress & delete raw file',
+                style: TextStyle(fontSize: 11.5),
+              ),
+              onTap: () {
+                Navigator.pop(ctx);
+                _uploadFolderItemsToCloud(context, ref, folder);
+              },
+            ),
           ListTile(
             key: const Key('library.folderSheet.select'),
             shape: RoundedRectangleBorder(borderRadius: AppRadius.mdAll),
@@ -448,6 +470,24 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
             _LibraryProcessedSizeSummaryCard(item: item),
             const SizedBox(height: 8),
           ],
+          if (!isNote && item.needsCloudUpload)
+            ListTile(
+              key: const Key('library.sheet.uploadCloud'),
+              shape: RoundedRectangleBorder(borderRadius: AppRadius.mdAll),
+              leading: Icon(Icons.cloud_upload_rounded, color: AppTheme.primary),
+              title: Text(
+                item.isFailed ? 'Retry Cloud Upload' : 'Upload to Cloud',
+                style: TextStyle(fontWeight: FontWeight.w600, color: AppTheme.primary),
+              ),
+              subtitle: const Text(
+                'Upload to R2, compress via Media Worker & delete raw file',
+                style: TextStyle(fontSize: 11.5),
+              ),
+              onTap: () {
+                Navigator.pop(ctx);
+                _uploadSingleItemToCloud(context, ref, item);
+              },
+            ),
           if (isNote && (item.noteContent?.isNotEmpty ?? false))
             ListTile(
               shape: RoundedRectangleBorder(borderRadius: AppRadius.mdAll),
@@ -859,6 +899,7 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
     final search = ref.watch(vaultSearchQueryProvider);
     final activeFilter = ref.watch(vaultTypeFilterProvider);
     final online = ref.watch(outboxProvider.select((o) => o.online));
+    final uploadProgressMap = ref.watch(libraryUploadProgressProvider);
 
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) _syncCompressionPolling(allItems, online);
@@ -1121,8 +1162,12 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
                         padding: const EdgeInsets.only(bottom: 8),
                         child: _VaultItemTile(
                           item: item,
+                          uploadProgress: uploadProgressMap[item.id],
                           selecting: _selectingItems,
                           selected: isSelected,
+                          onUploadCloud: item.needsCloudUpload
+                              ? () => _uploadSingleItemToCloud(context, ref, item)
+                              : null,
                           onTap: () {
                             if (_selectingItems) {
                               setState(() {
@@ -1280,6 +1325,7 @@ class _FullScreenFolderViewState extends ConsumerState<_FullScreenFolderView> {
   bool _selecting = false;
   final Set<String> _selectedIds = <String>{};
   bool _fabOpen = false;
+  bool _uploadingAll = false;
 
   Future<void> _deleteSelected(List<VaultItem> items) async {
     final ids = _selectedIds.intersection({for (final it in items) it.id});
@@ -1301,12 +1347,24 @@ class _FullScreenFolderViewState extends ConsumerState<_FullScreenFolderView> {
     showSuccess(context, 'Deleted ${ids.length} item${ids.length == 1 ? '' : 's'}');
   }
 
+  Future<void> _triggerFolderCloudUpload(VaultFolder? folder) async {
+    if (folder == null || _uploadingAll) return;
+    setState(() => _uploadingAll = true);
+    try {
+      await _uploadFolderItemsToCloud(context, ref, folder);
+    } finally {
+      if (mounted) setState(() => _uploadingAll = false);
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final allFolders = ref.watch(vaultFoldersProvider).valueOrNull ?? [];
     final folder = allFolders.where((f) => f.id == widget.folderId).firstOrNull;
     final allItems = ref.watch(vaultItemsProvider).valueOrNull ?? [];
     final items = allItems.where((i) => i.folderId == widget.folderId).toList();
+    final uploadProgressMap = ref.watch(libraryUploadProgressProvider);
+    final localUploadableCount = items.where((i) => i.needsCloudUpload).length;
     final selectedVisibleCount = _selectedIds.intersection({for (final it in items) it.id}).length;
 
     return Scaffold(
@@ -1337,6 +1395,17 @@ class _FullScreenFolderViewState extends ConsumerState<_FullScreenFolderView> {
               ),
           ],
         ),
+        actions: [
+          if (localUploadableCount > 0 && folder != null)
+            IconButton(
+              key: const Key('library.folder.uploadAllCloud'),
+              tooltip: 'Upload $localUploadableCount clip${localUploadableCount == 1 ? '' : 's'} to Cloud (R2)',
+              onPressed: _uploadingAll ? null : () => _triggerFolderCloudUpload(folder),
+              icon: _uploadingAll
+                  ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2))
+                  : Icon(Icons.cloud_upload_rounded, color: AppTheme.primary),
+            ),
+        ],
       ),
       body: Stack(
         children: [
@@ -1346,6 +1415,69 @@ class _FullScreenFolderViewState extends ConsumerState<_FullScreenFolderView> {
                 padding: EdgeInsets.symmetric(horizontal: AppSpacing.md),
                 child: _LibraryBackgroundActivityBanner(),
               ),
+              if (localUploadableCount > 0 && folder != null)
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(AppSpacing.md, 6, AppSpacing.md, 2),
+                  child: Container(
+                    key: const Key('library.folder.localCloudBanner'),
+                    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
+                    decoration: BoxDecoration(
+                      color: AppTheme.primary.withValues(alpha: 0.08),
+                      borderRadius: BorderRadius.circular(12),
+                      border: Border.all(color: AppTheme.primary.withValues(alpha: 0.30)),
+                    ),
+                    child: Row(
+                      children: [
+                        Icon(Icons.devices_rounded, size: 18, color: AppTheme.primary),
+                        const SizedBox(width: 10),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                '$localUploadableCount clip${localUploadableCount == 1 ? '' : 's'} saved locally on device',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.w700,
+                                  color: AppTheme.textPrimary,
+                                ),
+                              ),
+                              const SizedBox(height: 1),
+                              Text(
+                                'Tap Cloud Upload to save on R2, compress & delete raw file',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(fontSize: 11, color: AppTheme.textSecondary),
+                              ),
+                            ],
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        FilledButton.icon(
+                          key: const Key('library.folder.uploadBannerBtn'),
+                          style: FilledButton.styleFrom(
+                            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                            minimumSize: const Size(0, 34),
+                          ),
+                          onPressed: _uploadingAll ? null : () => _triggerFolderCloudUpload(folder),
+                          icon: _uploadingAll
+                              ? const SizedBox(
+                                  width: 14,
+                                  height: 14,
+                                  child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
+                                )
+                              : const Icon(Icons.cloud_upload_rounded, size: 16),
+                          label: Text(
+                            _uploadingAll ? 'Uploading…' : 'Upload',
+                            style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
           Expanded(
             child: items.isEmpty
                 ? Center(
@@ -1400,8 +1532,12 @@ class _FullScreenFolderViewState extends ConsumerState<_FullScreenFolderView> {
                                 });
                             return _VaultItemTile(
                               item: item,
+                              uploadProgress: uploadProgressMap[item.id],
                               selecting: _selecting,
                               selected: isSelected || item.id == widget.highlightItemId,
+                              onUploadCloud: item.needsCloudUpload
+                                  ? () => _uploadSingleItemToCloud(context, ref, item)
+                                  : null,
                               onTap: () {
                                 if (_selecting) {
                                   setState(() {
@@ -2107,6 +2243,8 @@ class _VaultItemTile extends StatelessWidget {
     required this.item,
     required this.onTap,
     this.onLongPress,
+    this.onUploadCloud,
+    this.uploadProgress,
     this.selecting = false,
     this.selected = false,
   });
@@ -2114,6 +2252,8 @@ class _VaultItemTile extends StatelessWidget {
   final VaultItem item;
   final VoidCallback onTap;
   final VoidCallback? onLongPress;
+  final VoidCallback? onUploadCloud;
+  final double? uploadProgress;
   final bool selecting;
   final bool selected;
 
@@ -2140,6 +2280,17 @@ class _VaultItemTile extends StatelessWidget {
     final sizeLabel = formattedSavings.isNotEmpty
         ? formattedSavings
         : (isNote ? '${(item.noteContent?.length ?? 0)} chars' : '0 B');
+    final statusSuffix = item.isUploading
+        ? ' · Uploading${uploadProgress != null ? " ${(uploadProgress! * 100).round()}%" : "…"}'
+        : item.isCompressing
+            ? ' · Compressing…'
+            : item.isFailed
+                ? ' · Failed'
+                : item.isCloudReady
+                    ? ' · ${item.formatBadgeLabel}'
+                    : item.needsCloudUpload
+                        ? ' · On device'
+                        : '';
 
     return Material(
       color: selected ? AppTheme.primary.withValues(alpha: 0.08) : AppTheme.surface,
@@ -2197,7 +2348,7 @@ class _VaultItemTile extends StatelessWidget {
                         ),
                         const SizedBox(height: 3),
                         Text(
-                          '$sizeLabel · $fileTypeLabel${item.isUploading ? " · Uploading…" : item.isCompressing ? " · Processing…" : item.isFailed ? " · Failed" : item.isCloudReady ? " · ${item.formatBadgeLabel}" : ""}',
+                          '$sizeLabel · $fileTypeLabel$statusSuffix',
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
                           style: TextStyle(
@@ -2218,8 +2369,41 @@ class _VaultItemTile extends StatelessWidget {
                       ],
                     ),
                   ),
+                  if (!selecting && item.needsCloudUpload && onUploadCloud != null) ...[
+                    const SizedBox(width: 6),
+                    IconButton(
+                      key: Key('library.item.uploadCloud.${item.id}'),
+                      tooltip: 'Upload to Cloud (R2)',
+                      onPressed: onUploadCloud,
+                      style: IconButton.styleFrom(
+                        backgroundColor: AppTheme.primary.withValues(alpha: 0.12),
+                        minimumSize: const Size(36, 36),
+                        padding: const EdgeInsets.all(8),
+                      ),
+                      icon: Icon(Icons.cloud_upload_outlined, size: 18, color: AppTheme.primary),
+                    ),
+                  ] else if (!selecting && (item.isUploading || item.isCompressing)) ...[
+                    const SizedBox(width: 8),
+                    const SizedBox(
+                      width: 18,
+                      height: 18,
+                      child: CircularProgressIndicator(strokeWidth: 2),
+                    ),
+                  ],
                 ],
               ),
+              if (item.isUploading && uploadProgress != null) ...[
+                const SizedBox(height: 8),
+                ClipRRect(
+                  borderRadius: BorderRadius.circular(4),
+                  child: LinearProgressIndicator(
+                    value: uploadProgress!.clamp(0.03, 1.0),
+                    minHeight: 4,
+                    backgroundColor: AppTheme.borderSubtle,
+                    color: AppTheme.primary,
+                  ),
+                ),
+              ],
               if (isNote && item.noteContent != null && item.noteContent!.isNotEmpty) ...[
                 const SizedBox(height: 8),
                 Container(
@@ -2377,11 +2561,16 @@ class _LibraryProcessedSizeSummaryCard extends StatelessWidget {
     final isLight = AppTheme.isLightOf(context);
     final bg = isLight ? const Color(0xFFF4F4F5) : const Color(0xFF18181B);
     final border = isLight ? const Color(0xFFE4E4E7) : const Color(0xFF27272A);
-    final rawText = item.rawSizeBytes > 0 ? VaultItem.formatBytes(item.rawSizeBytes) : '—';
+    final isLocalOnly = item.needsCloudUpload && !item.isFailed;
+    final rawText = isLocalOnly
+        ? (item.fileSizeBytes > 0 ? VaultItem.formatBytes(item.fileSizeBytes) : '—')
+        : (item.rawSizeBytes > 0 ? VaultItem.formatBytes(item.rawSizeBytes) : '—');
     final processedBytes = item.effectiveFinalSizeBytes;
-    final processedText = item.isProcessedReady && processedBytes > 0
-        ? VaultItem.formatBytes(processedBytes)
-        : (item.isCompressing || item.isUploading ? 'Processing…' : '—');
+    final processedText = isLocalOnly
+        ? 'On device only'
+        : (item.isProcessedReady && processedBytes > 0
+            ? VaultItem.formatBytes(processedBytes)
+            : (item.isCompressing || item.isUploading ? 'Processing…' : '—'));
     final pct = item.savingsPercent;
 
     return Container(
@@ -2402,7 +2591,10 @@ class _LibraryProcessedSizeSummaryCard extends StatelessWidget {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Text('Original Raw', style: TextStyle(fontSize: 10.5, color: AppTheme.textMuted)),
+                    Text(
+                      isLocalOnly ? 'Device File Size' : 'Original Raw',
+                      style: TextStyle(fontSize: 10.5, color: AppTheme.textMuted),
+                    ),
                     const SizedBox(height: 2),
                     Text(
                       rawText,
@@ -2417,17 +2609,21 @@ class _LibraryProcessedSizeSummaryCard extends StatelessWidget {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Text('Processed (${item.formatBadgeLabel})',
-                        style: TextStyle(fontSize: 10.5, color: AppTheme.textMuted)),
+                    Text(
+                      isLocalOnly ? 'Cloud Status' : 'Processed (${item.formatBadgeLabel})',
+                      style: TextStyle(fontSize: 10.5, color: AppTheme.textMuted),
+                    ),
                     const SizedBox(height: 2),
                     Text(
                       pct > 0 ? '$processedText (-$pct%)' : processedText,
                       style: TextStyle(
                         fontSize: 13,
                         fontWeight: FontWeight.w700,
-                        color: item.isProcessedReady
-                            ? AppTheme.success
-                            : (item.isFailed ? AppTheme.error : AppTheme.warning),
+                        color: isLocalOnly
+                            ? AppTheme.primary
+                            : (item.isProcessedReady
+                                ? AppTheme.success
+                                : (item.isFailed ? AppTheme.error : AppTheme.warning)),
                       ),
                     ),
                   ],
@@ -2445,7 +2641,21 @@ class _LibraryProcessedSizeSummaryCard extends StatelessWidget {
               updatedVerb: 'Edited',
             ),
           ),
-          if (!item.isProcessedReady) ...[
+          if (isLocalOnly) ...[
+            const SizedBox(height: 8),
+            Row(
+              children: [
+                Icon(Icons.cloud_upload_outlined, size: 14, color: AppTheme.primary),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    'Saved locally on device only. Tap Upload to Cloud to store on R2, compress & delete the raw file.',
+                    style: TextStyle(fontSize: 11, color: AppTheme.textSecondary),
+                  ),
+                ),
+              ],
+            ),
+          ] else if (!item.isProcessedReady) ...[
             const SizedBox(height: 8),
             Row(
               children: [
@@ -2479,6 +2689,55 @@ class _LibraryProcessedSizeSummaryCard extends StatelessWidget {
 }
 
 
+
+Future<void> _uploadSingleItemToCloud(
+  BuildContext context,
+  WidgetRef ref,
+  VaultItem item,
+) async {
+  if (!ref.read(outboxProvider).online) {
+    showError(context, 'Connect to the internet to upload "${item.name}" to Cloud (R2).');
+    return;
+  }
+  try {
+    showInfo(context, 'Uploading "${item.name}" to Cloud (R2)…');
+    await ref.read(vaultItemsProvider.notifier).uploadLocalItemToCloud(item.id);
+    if (context.mounted) {
+      showSuccess(context, '"${item.name}" uploaded to R2 · Compressing & removing raw file…');
+    }
+  } catch (e) {
+    if (context.mounted) showError(context, errorText(e));
+  }
+}
+
+Future<void> _uploadFolderItemsToCloud(
+  BuildContext context,
+  WidgetRef ref,
+  VaultFolder folder,
+) async {
+  if (!ref.read(outboxProvider).online) {
+    showError(context, 'Connect to the internet to upload clips in "${folder.name}" to Cloud (R2).');
+    return;
+  }
+  showInfo(context, 'Uploading local clips in "${folder.name}" to Cloud (R2)…');
+  final res = await ref.read(vaultItemsProvider.notifier).uploadFolderLocalItemsToCloud(folder.id);
+  if (!context.mounted) return;
+  if (res.uploaded > 0 && res.failed == 0) {
+    showSuccess(
+      context,
+      'Uploaded ${res.uploaded} clip${res.uploaded == 1 ? '' : 's'} to R2 · Compressing & deleting raw files…',
+    );
+  } else if (res.uploaded > 0 && res.failed > 0) {
+    showError(
+      context,
+      'Uploaded ${res.uploaded}, failed ${res.failed}: ${res.firstError ?? "Upload error"}',
+    );
+  } else if (res.failed > 0) {
+    showError(context, res.firstError ?? 'Could not upload clips to Cloud.');
+  } else {
+    showInfo(context, 'No local-only clips waiting to upload in "${folder.name}".');
+  }
+}
 
 class _RenameFileDialog extends StatefulWidget {
   const _RenameFileDialog({required this.initialName});

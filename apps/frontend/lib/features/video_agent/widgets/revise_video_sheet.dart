@@ -238,7 +238,7 @@ class _ReviseVideoSheetState extends ConsumerState<ReviseVideoSheet> {
         ref,
         title: 'Revision Limit Reached',
         message:
-            'Your plan allows $maxRev revision${maxRev == 1 ? '' : 's'} per video. Upgrade to Creator (₹1,000/mo) or Pro (₹1,500/mo) for up to 3 revisions.',
+            'Your plan allows $maxRev revision${maxRev == 1 ? '' : 's'} per video. Upgrade to Creator (₹999/mo) or Pro (₹1,499/mo) for up to 3 revisions.',
         requiredPlanId: 'creator_1000',
       );
       return;
@@ -249,7 +249,7 @@ class _ReviseVideoSheetState extends ConsumerState<ReviseVideoSheet> {
         ref,
         featureKey: 'video_3d',
         title: '3D AI Videos Locked',
-        message: '3D Studio videos unlock on Creator (₹1,000/mo) and Pro (₹1,500/mo).',
+        message: '3D Studio videos unlock on Creator (₹999/mo) and Pro (₹1,499/mo).',
       );
       if (!ok3d || !mounted) return;
     }
@@ -260,7 +260,7 @@ class _ReviseVideoSheetState extends ConsumerState<ReviseVideoSheet> {
         ref,
         title: 'Video Duration Limit',
         message:
-            'Your current plan supports up to ${maxDur ~/ 60}m ${maxDur % 60}s per video. Upgrade to Creator (₹1,000/mo) for up to 3-minute videos.',
+            'Your current plan supports up to ${maxDur ~/ 60}m ${maxDur % 60}s per video. Upgrade to Creator (₹999/mo) for up to 3-minute videos.',
         requiredPlanId: 'creator_1000',
       );
       return;

@@ -504,7 +504,7 @@ class _PostBodyState extends ConsumerState<_PostBody> {
       featureKey: 'auto_post',
       title: 'Direct Auto-Posting Locked',
       message:
-          'Starter includes Manual Download & Share. Upgrade to Creator (₹1,000/mo) or Pro (₹1,500/mo) for Direct Auto-Posting & Scheduling.',
+          'Starter includes Manual Download & Share. Upgrade to Creator (₹999/mo) or Pro (₹1,499/mo) for Direct Auto-Posting & Scheduling.',
     );
     if (!allowed || !mounted) return;
     await _run('publish', () async {
@@ -922,7 +922,7 @@ class _PostBodyState extends ConsumerState<_PostBody> {
       featureKey: 'auto_post',
       title: 'Direct Auto-Posting Locked',
       message:
-          'Starter includes Manual Download & Share. Upgrade to Creator (₹1,000/mo) or Pro (₹1,500/mo) for Direct Auto-Posting.',
+          'Starter includes Manual Download & Share. Upgrade to Creator (₹999/mo) or Pro (₹1,499/mo) for Direct Auto-Posting.',
     );
     if (!allowed || !mounted) return;
     await _run('retry', () async {

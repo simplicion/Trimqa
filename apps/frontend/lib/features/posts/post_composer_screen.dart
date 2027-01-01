@@ -433,7 +433,7 @@ class _ComposerFormState extends ConsumerState<_ComposerForm> {
       featureKey: 'auto_post',
       title: 'Direct Auto-Posting & Scheduling Locked',
       message:
-          'Direct scheduling and auto-publishing unlock on Creator (₹1,000/mo) and Pro (₹1,500/mo). You can still save drafts and share manually.',
+          'Direct scheduling and auto-publishing unlock on Creator (₹999/mo) and Pro (₹1,499/mo). You can still save drafts and share manually.',
     );
     if (!ok || !mounted) return null;
     final now = DateTime.now();
@@ -831,7 +831,7 @@ class _ComposerFormState extends ConsumerState<_ComposerForm> {
         featureKey: 'auto_post',
         title: 'Direct Auto-Posting & Scheduling Locked',
         message:
-            'Direct scheduling and auto-publishing unlock on Creator (₹1,000/mo) and Pro (₹1,500/mo). Clear the schedule to save as a draft instead.',
+            'Direct scheduling and auto-publishing unlock on Creator (₹999/mo) and Pro (₹1,499/mo). Clear the schedule to save as a draft instead.',
       );
       if (!ok || !mounted) return;
     }

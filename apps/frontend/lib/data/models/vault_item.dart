@@ -222,6 +222,24 @@ class VaultItem {
       compressionStatus == 'processing' ||
       compressionStatus == 'compressing';
   bool get isFailed => compressionStatus == 'failed';
+  bool get hasCloudCopy =>
+      (r2Key != null && r2Key!.isNotEmpty) ||
+      (hlsMasterKey != null && hlsMasterKey!.isNotEmpty) ||
+      (r2Url != null && r2Url!.isNotEmpty) ||
+      (hlsMasterUrl != null && hlsMasterUrl!.isNotEmpty);
+
+  /// True for a device-recorded / local media item that has not been uploaded to R2 yet.
+  bool get isExplicitLocalOnlyDraft =>
+      tags.contains('local-only') && !hasCloudCopy && !isUploading && !isCompressing;
+
+  /// True when a local media file exists and is eligible to be uploaded & compressed to R2.
+  bool get needsCloudUpload =>
+      type != VaultItemType.note &&
+      !hasCloudCopy &&
+      !isUploading &&
+      !isCompressing &&
+      (localPath != null && localPath!.trim().isNotEmpty);
+
   bool get isCloudReady =>
       compressionStatus == 'ready' &&
       ((hlsMasterUrl != null && hlsMasterUrl!.isNotEmpty) ||
@@ -393,6 +411,7 @@ class VaultItem {
     String? mimeType,
     String? compressionStatus,
     String? compressionError,
+    bool clearCloudFields = false,
     int? fileSizeBytes,
     int? rawSizeBytes,
     int? compressedSizeBytes,
@@ -411,16 +430,16 @@ class VaultItem {
         name: name ?? this.name,
         type: type ?? this.type,
         localPath: localPath ?? this.localPath,
-        r2Key: r2Key ?? this.r2Key,
-        r2Url: r2Url ?? this.r2Url,
-        hlsMasterKey: hlsMasterKey ?? this.hlsMasterKey,
-        hlsMasterUrl: hlsMasterUrl ?? this.hlsMasterUrl,
-        thumbnailKey: thumbnailKey ?? this.thumbnailKey,
-        thumbnailUrl: thumbnailUrl ?? this.thumbnailUrl,
-        mediaMetadata: mediaMetadata ?? this.mediaMetadata,
+        r2Key: clearCloudFields ? null : (r2Key ?? this.r2Key),
+        r2Url: clearCloudFields ? null : (r2Url ?? this.r2Url),
+        hlsMasterKey: clearCloudFields ? null : (hlsMasterKey ?? this.hlsMasterKey),
+        hlsMasterUrl: clearCloudFields ? null : (hlsMasterUrl ?? this.hlsMasterUrl),
+        thumbnailKey: clearCloudFields ? null : (thumbnailKey ?? this.thumbnailKey),
+        thumbnailUrl: clearCloudFields ? null : (thumbnailUrl ?? this.thumbnailUrl),
+        mediaMetadata: clearCloudFields ? null : (mediaMetadata ?? this.mediaMetadata),
         mimeType: mimeType ?? this.mimeType,
         compressionStatus: compressionStatus ?? this.compressionStatus,
-        compressionError: compressionError ?? this.compressionError,
+        compressionError: clearCloudFields ? null : (compressionError ?? this.compressionError),
         fileSizeBytes: fileSizeBytes ?? this.fileSizeBytes,
         rawSizeBytes: rawSizeBytes ?? this.rawSizeBytes,
         compressedSizeBytes: compressedSizeBytes ?? this.compressedSizeBytes,

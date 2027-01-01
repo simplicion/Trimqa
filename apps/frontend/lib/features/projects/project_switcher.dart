@@ -177,7 +177,7 @@ Future<void> showProjectSwitcherSheet(BuildContext context, WidgetRef ref) {
                         featureKey: 'extra_projects',
                         title: '1 Project Included on Starter',
                         message:
-                            'Starter includes 1 project. Upgrade to Pro (₹1,500/mo) for 2 isolated projects + 80 AI videos/mo.',
+                            'Starter includes 1 project. Upgrade to Pro (₹1,499/mo) for 2 isolated projects + 80 AI videos/mo.',
                         recommendedPlanId: 'pro_1500',
                       );
                       return;

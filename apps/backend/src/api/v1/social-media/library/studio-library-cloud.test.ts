@@ -673,3 +673,31 @@ test('HTTP /library/sync enforces required projectId, strict multi-project isola
         setPublishingDb(null);
     }
 });
+
+test('reserveCloudUpload preserves pieceId, takeIndex, and strips local-only tag when uploading a teleprompter clip', async () => {
+    const { db, folders, assets } = createFakeLibraryDb();
+    folders.push({ id: 'f_shoot', userId: 'u_alice', projectId: null, name: 'Teleprompter Takes', deletedAt: null });
+    setPublishingDb(db);
+    try {
+        const res = await StudioLibraryService.reserveCloudUpload('u_alice', {
+            assetId: 'clip-uuid-1234',
+            folderId: 'f_shoot',
+            name: 'Clip 1 (00:14)',
+            filename: 'Clip 1 (00:14).mp4',
+            mimeType: 'video/mp4',
+            sizeBytes: 12 * 1024 * 1024,
+            durationMs: 14000,
+            pieceId: 'piece_99',
+            takeIndex: 2,
+            tags: ['take-2', 'teleprompter', 'local-only'],
+        });
+        assert.equal(res.asset.id, 'clip-uuid-1234');
+        assert.equal(res.asset.name, 'Clip 1 (00:14)');
+        assert.equal(res.asset.pieceId, 'piece_99');
+        assert.equal(res.asset.takeIndex, 2);
+        assert.deepEqual(res.asset.tags, ['take-2', 'teleprompter', 'cloud-library']);
+        assert.equal(assets[0].rawR2Key, 'library-raw/u_alice/clip-uuid-1234/Clip_1__00_14_.mp4');
+    } finally {
+        setPublishingDb(null);
+    }
+});

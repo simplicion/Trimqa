@@ -1299,18 +1299,18 @@ class SocialApi {
 
   // ── Creator Billing & Recharge ─────────────────────────────────────────────
 
-  /// Retrieves the creator billing status: 3-day free trial, active monthly subscription, or daily pass.
+  /// Retrieves the creator billing status: 1-day AutoPay trial, active monthly subscription, or pending plan.
   Future<CreatorBillingStatus> getBillingStatus() async {
     final r = await _api.get('$base/billing/status');
     return CreatorBillingStatus.fromJson(r);
   }
 
-  /// Retrieves the available creator plans and daily recharge rate details.
+  /// Retrieves the available creator plans and trial setup details.
   Future<Json> getBillingPlans() async {
     return await _api.get('$base/billing/plans');
   }
 
-  /// Creates a checkout session via 180 Pay for base plan, extra project reactivation, or a new extra slot.
+  /// Creates a checkout session via 180 Pay for base plan AutoPay trial, extra project reactivation, or a new extra slot.
   Future<CreatorCheckoutResult> createBillingCheckout({
     String type = 'monthly',
     String? planId,
@@ -1340,6 +1340,21 @@ class SocialApi {
   /// Verifies a 180 Pay checkout session with the backend after checkout completion.
   Future<Map<String, dynamic>> verifyBillingSession(String sessionId) async {
     return await _api.get('$base/billing/sessions/${Uri.encodeComponent(sessionId)}/status');
+  }
+
+  /// Fetches live AutoPay subscription details.
+  Future<Map<String, dynamic>> getBillingSubscription() async {
+    return await _api.get('$base/billing/subscription');
+  }
+
+  /// Pauses AutoPay subscription billing.
+  Future<Map<String, dynamic>> pauseBillingSubscription() async {
+    return await _api.post('$base/billing/subscription/pause', body: const {});
+  }
+
+  /// Resumes a paused AutoPay subscription.
+  Future<Map<String, dynamic>> resumeBillingSubscription() async {
+    return await _api.post('$base/billing/subscription/resume', body: const {});
   }
 
   /// Cancels the active subscription/pass (strictly non-refundable).

@@ -86,7 +86,7 @@ void main() {
     expect(FakeResponse.error(403, 'Forbidden').status, 403);
   });
 
-  appTest('paywall renders horizontal Starter ₹500, Creator ₹1,000, and Pro ₹1,500 cards without slider clutter', (tester) async {
+  appTest('paywall renders clean Trimqa header + equal-height Starter ₹499, Creator ₹999, Pro ₹1,499 cards with 1-Day Trial CTA', (tester) async {
     final b = seededBackend()
       ..json('GET', '$sm/billing/status', {
         'canAccess': false,
@@ -95,22 +95,37 @@ void main() {
         'hasActiveSubscription': false,
         'hasActivePass': false,
         'passDaysRemaining': 0,
-        'lockReason': 'subscriptionExpired',
-        'message': 'Trial expired',
+        'hasUsedTrial': false,
+        'lockReason': 'planSelectionRequired',
+        'message': 'Choose Starter (₹499), Creator (₹999), or Pro (₹1,499) to start your 1-day trial for ₹1.',
       });
     final h = await pumpApp(tester, b);
     await settle(tester);
 
     expect(find.byType(FeatureLockView), findsOneWidget);
+    expect(find.byKey(const Key('lock.brandName')), findsOneWidget);
+    expect(find.text('Trimqa'), findsOneWidget);
     expect(find.byKey(const Key('lock.daysSlider')), findsNothing);
+    expect(find.textContaining('Monthly Plans (Swipe to Compare)'), findsNothing);
+    expect(find.textContaining('Extra Project ₹650/mo'), findsNothing);
+    expect(find.textContaining('automatically deducted'), findsNothing);
+    expect(find.textContaining('No 3D Videos'), findsNothing);
     expect(find.byKey(const Key('lock.plansRow')), findsOneWidget);
     expect(find.byKey(const Key('lock.planCard.starter_500')), findsOneWidget);
     expect(find.byKey(const Key('lock.planCard.creator_1000')), findsOneWidget);
     expect(find.byKey(const Key('lock.planCard.pro_1500')), findsOneWidget);
-    expect(find.text('₹500'), findsOneWidget);
-    expect(find.text('₹1,000'), findsOneWidget);
-    expect(find.text('₹1,500'), findsOneWidget);
+    expect(find.text('₹499'), findsOneWidget);
+    expect(find.text('₹999'), findsOneWidget);
+    expect(find.text('₹1,499'), findsOneWidget);
+    expect(find.text('1-Day Trial · ₹1'), findsNWidgets(3));
     expect(find.textContaining('👉'), findsNothing);
+
+    // Equal card heights across all 3 horizontal plan cards
+    final hStarter = tester.getSize(find.byKey(const Key('lock.planCard.starter_500'))).height;
+    final hCreator = tester.getSize(find.byKey(const Key('lock.planCard.creator_1000'))).height;
+    final hPro = tester.getSize(find.byKey(const Key('lock.planCard.pro_1500'))).height;
+    expect(hStarter, hCreator);
+    expect(hCreator, hPro);
     expect(h.container.read(sessionProvider).value!.entitlement.hasSocial, isFalse);
   });
 
@@ -140,7 +155,7 @@ void main() {
     expect(find.byKey(const ValueKey('active_plan_card')), findsOneWidget);
     expect(find.byKey(const Key('lock.plansRow')), findsOneWidget);
     expect(find.byKey(const Key('lock.daysSlider')), findsNothing);
-    expect(find.textContaining('NOT receive any refund'), findsOneWidget);
+    expect(find.textContaining('Next billing:'), findsWidgets);
 
     await tester.tap(find.byKey(const Key('billing.cancel.openSheetButton')));
     await settle(tester);
@@ -208,17 +223,21 @@ void main() {
     expect(b.calls('POST', '/api/auth/refresh'), hasLength(1));
   });
 
-  appTest('Active 3-day trial unlocks all features, shows notification, and locks to billing on expiry', (tester) async {
+  appTest('Active 1-day AutoPay trial unlocks features, shows notification, and locks to billing on expiry', (tester) async {
     final b = seededBackend()
       ..json('GET', '$sm/billing/status', {
         'success': true,
         'canAccess': true,
         'isTrial': true,
-        'trialDaysRemaining': 3,
+        'trialDaysRemaining': 1,
         'hasActiveSubscription': false,
         'hasActivePass': false,
-        'passDaysRemaining': 0,
-        'message': 'You are currently on the 3-day free trial plan with full access to all features.',
+        'passDaysRemaining': 1,
+        'planId': 'creator_1000',
+        'autoPayEnabled': true,
+        'subscriptionStatus': 'TRIALING',
+        'nextBillingAmountInr': 999,
+        'message': '1-Day Free Trial Active on Creator (₹999/mo).',
       })
       ..json('GET', '$sm/notifications', {
         'success': true,
@@ -226,8 +245,8 @@ void main() {
           {
             'id': 'n_trial_1',
             'type': 'trial_active',
-            'title': '3-Day Free Trial Active',
-            'message': 'You are currently on the 3-day free trial plan with full access to all Trimqa features.',
+            'title': '1-Day Free Trial Active',
+            'message': '1-Day Free Trial Active on Creator (₹999/mo).',
             'isRead': false,
             'link': '/billing',
             'createdAt': DateTime.now().toIso8601String(),
@@ -238,10 +257,10 @@ void main() {
     final h = await pumpApp(tester, b);
     await settle(tester);
 
-    // Unlocked on Home during 3-day trial and trial notification appears in Notification Center
+    // Unlocked on Home during 1-day AutoPay trial and trial notification appears in Notification Center
     expect(find.byType(StudioDashboardScreen), findsOneWidget);
     expect(find.byType(FeatureLockView), findsNothing);
-    expect(h.container.read(serverNotificationsProvider).any((n) => n.title.contains('3-Day Free Trial Active')), isTrue);
+    expect(h.container.read(serverNotificationsProvider).any((n) => n.title.contains('1-Day Free Trial Active')), isTrue);
 
     // Server expires trial -> refreshEntitlement locks immediately into Billing screen
     b.json('GET', '$sm/billing/status', {
@@ -252,8 +271,9 @@ void main() {
       'hasActiveSubscription': false,
       'hasActivePass': false,
       'passDaysRemaining': 0,
+      'hasUsedTrial': true,
       'lockReason': 'subscriptionExpired',
-      'message': 'Your 3-day free trial has expired.',
+      'message': 'Your trial has ended.',
     });
     await drive(tester, h.container.read(sessionProvider.notifier).refreshEntitlement());
     await settle(tester);
@@ -329,7 +349,7 @@ void main() {
     expect(find.textContaining('Upgrade for More Projects'), findsOneWidget);
   });
 
-  appTest('Trial screen displays live exact remaining countdown and locks out back navigation on expiry', (tester) async {
+  appTest('Trial screen displays 1-Day Free Trial Active + Next billing and locks out back navigation on expiry', (tester) async {
     final now = DateTime.now().toUtc();
     final trialEnd = now.add(const Duration(hours: 18, minutes: 30, seconds: 15));
     final b = seededBackend()
@@ -342,24 +362,31 @@ void main() {
         'remainingLabel': '18h 30m left',
         'serverNow': now.toIso8601String(),
         'trialEndDate': trialEnd.toIso8601String(),
+        'nextBillingDate': trialEnd.toIso8601String(),
+        'nextBillingAmountInr': 999,
+        'autoPayEnabled': true,
+        'subscriptionStatus': 'TRIALING',
+        'planId': 'creator_1000',
         'hasActiveSubscription': false,
         'hasActivePass': false,
-        'passDaysRemaining': 0,
+        'passDaysRemaining': 1,
         'welcomeTourSeen': true,
       });
     final h = await pumpApp(tester, b);
     await settle(tester);
 
-    // Open Subscription screen from active Profile drawer -> shows exact remaining time + back button
+    // Open Subscription screen from active Profile drawer -> shows 1-Day Free Trial Active + Next billing + back button
     await tester.tap(find.byTooltip('Profile & Accounts'));
     await settle(tester);
     await tester.tap(find.byKey(const Key('profile.planTile')));
     await settle(tester);
 
     expect(find.byType(FeatureLockView), findsOneWidget);
-    expect(find.text('3-Day Free Trial'), findsNothing);
-    expect(find.textContaining('18h 30m'), findsWidgets);
-    expect(find.text('FREE TRIAL · ENDS SOON'), findsOneWidget);
+    expect(find.text('1-Day Free Trial Active'), findsOneWidget);
+    expect(find.byKey(const Key('lock.nextBillingText')), findsOneWidget);
+    expect(find.textContaining('Next billing:'), findsWidgets);
+    expect(find.textContaining('₹999'), findsWidgets);
+    expect(find.textContaining('automatically deducted'), findsNothing);
     expect(find.byKey(const Key('lock.backButton')), findsOneWidget);
 
     // Mid-session server expiry via 403 SUBSCRIPTION_EXPIRED -> redirects to /locked, hides back button, blocks back & all routes
@@ -370,15 +397,16 @@ void main() {
       'trialDaysRemaining': 0,
       'trialSecondsRemaining': 0,
       'remainingLabel': '0s left',
+      'hasUsedTrial': true,
       'lockReason': 'subscriptionExpired',
-      'message': 'Your 3-day free trial has expired.',
+      'message': 'Choose a plan to continue.',
     });
     b.json('GET', '$sm/projects', {
       'success': false,
       'code': 'SUBSCRIPTION_EXPIRED',
       'subscriptionExpired': true,
       'lockReason': 'subscriptionExpired',
-      'message': 'Your 3-day free trial has expired.',
+      'message': 'Choose a plan to continue.',
     }, status: 403);
 
     expect(await driveError(tester, h.container.read(socialApiProvider).listProjects()), isA<ApiException>());
@@ -387,7 +415,8 @@ void main() {
     expect(find.byType(FeatureLockView), findsOneWidget);
     expect(find.byKey(const Key('lock.backButton')), findsNothing);
     expect(find.byKey(const Key('lock.signOutButton')), findsOneWidget);
-    expect(find.text('3-Day Free Trial Expired'), findsOneWidget);
+    expect(find.text('Trimqa'), findsOneWidget);
+    expect(find.byKey(const Key('lock.planCard.starter_500')), findsOneWidget);
 
     // Hardware/system back press & attempts to open other screens stay stuck on FeatureLockView
     await tester.binding.handlePopRoute();

@@ -86,7 +86,7 @@ class TrendLabSheet extends ConsumerWidget {
                 ref,
                 featureKey: 'trend_draft_from_idea',
                 title: 'Draft from Idea Locked',
-                message: 'Draft from Idea & AI Repurpose unlock on Creator (₹1,000/mo) and Pro (₹1,500/mo).',
+                message: 'Draft from Idea & AI Repurpose unlock on Creator (₹999/mo) and Pro (₹1,499/mo).',
               );
               if (!ok || !context.mounted) return;
               Navigator.of(context).pop();
@@ -107,7 +107,7 @@ class TrendLabSheet extends ConsumerWidget {
                 ref,
                 featureKey: 'trend_generate_identity',
                 title: 'Generate from Identity Locked',
-                message: 'Brand Identity AI generation unlocks on Creator (₹1,000/mo) and Pro (₹1,500/mo).',
+                message: 'Brand Identity AI generation unlocks on Creator (₹999/mo) and Pro (₹1,499/mo).',
               );
               if (!ok || !context.mounted) return;
               Navigator.of(context).pop();

@@ -14,17 +14,13 @@ import '../auth/auth_provider.dart';
 import '../auth/auth_repository.dart';
 import '../projects/project_provider.dart';
 
-/// Shown when the creator manages their subscription, views plan limits, or upgrades plans.
-/// Displays Trimqa's 3 monthly tiers horizontally (Starter ₹500, Creator ₹1,000, Pro ₹1,500)
-/// and opens 180 Pay directly in-app via [startPlanCheckout].
+/// Shown when the user selects a subscription plan or manages their active AutoPay subscription.
+/// Displays Trimqa's 3 monthly tiers horizontally (Starter ₹499, Creator ₹999, Pro ₹1,499)
+/// with equal-height cards and opens 180 Pay directly in-app via [startPlanCheckout].
 class FeatureLockView extends ConsumerStatefulWidget {
   const FeatureLockView({super.key});
 
   static (String, String) copyFor(LockReason? reason) => switch (reason) {
-        LockReason.subscriptionExpired => (
-            '3-Day Free Trial Expired',
-            'Pick a monthly plan below to continue creating, editing, and scheduling with Trimqa.'
-          ),
         LockReason.accountSuspended => (
             'Account Suspended',
             'This account has been suspended. Contact Trimqa support to restore access.'
@@ -34,8 +30,8 @@ class FeatureLockView extends ConsumerStatefulWidget {
             'Trimqa has been disabled by the platform administrator. Please check back later.'
           ),
         _ => (
-            'Choose Your Trimqa Plan',
-            'Compare Starter (₹500), Creator (₹1,000), and Pro (₹1,500) side by side.'
+            'Trimqa',
+            ''
           ),
       };
 
@@ -132,15 +128,6 @@ class _FeatureLockViewState extends ConsumerState<FeatureLockView> with WidgetsB
     const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
     final local = dt.toLocal();
     return '${months[local.month - 1]} ${local.day}, ${local.year}';
-  }
-
-  String _formatDateTimeLocal(DateTime dt) {
-    const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
-    final local = dt.toLocal();
-    final hour12 = local.hour == 0 ? 12 : (local.hour > 12 ? local.hour - 12 : local.hour);
-    final minute = local.minute.toString().padLeft(2, '0');
-    final period = local.hour >= 12 ? 'PM' : 'AM';
-    return '${months[local.month - 1]} ${local.day}, $hour12:$minute $period';
   }
 
   Future<void> _showCancelConfirmation(String planLabel, DateTime? expiresAt) async {
@@ -369,57 +356,32 @@ class _FeatureLockViewState extends ConsumerState<FeatureLockView> with WidgetsB
         !isLocked &&
         ((trialRemaining != null && trialRemaining > Duration.zero) ||
             (billing?.trialDaysRemaining ?? 0) > 0);
+    final isPaused = billing?.subscriptionStatus?.toUpperCase() == 'PAUSED';
+    final isPastDue = billing?.subscriptionStatus?.toUpperCase() == 'PAST_DUE' || billing?.lockReason == 'paymentFailed';
+    final recurringAmount = billing?.resolvedRecurringAmountInr ?? 499;
+    final DateTime? nextBillDt = billing?.nextBillingDate ?? billing?.trialEndDate ?? billing?.subscriptionEndDate;
+    final bool hasAccountIssue = ent?.lockReason == LockReason.accountSuspended || ent?.lockReason == LockReason.adminDisabled;
 
-    String activeTrialTitle() {
-      if (billing?.trialEndDate != null && trialRemaining != null) {
-        return '${CreatorBillingStatus.formatExactRemaining(trialRemaining)} Left';
-      }
-      if (billing?.trialSecondsRemaining != null && trialRemaining != null) {
-        return '${CreatorBillingStatus.formatExactRemaining(trialRemaining)} Left';
-      }
-      if (billing?.remainingLabel != null && billing!.remainingLabel!.trim().isNotEmpty) {
-        final raw = billing.remainingLabel!.trim();
-        return raw.toLowerCase().endsWith('left')
-            ? '${raw.substring(0, raw.length - 4).trim()} Left'
-            : raw;
-      }
-      final days = billing?.trialDaysRemaining ?? 0;
-      return '$days Day${days == 1 ? '' : 's'} Left';
-    }
+    final String statusHeadline = isTrialActive
+        ? '1-Day Free Trial Active'
+        : hasActivePlan
+            ? (billing?.cancelAtPeriodEnd == true
+                ? 'Plan Cancelled'
+                : (isPaused ? 'AutoPay Paused' : 'Subscription Active'))
+            : (isPastDue
+                ? 'AutoPay Renewal Failed'
+                : (hasAccountIssue ? defaultTitle : ''));
 
-    String activeTrialBody() {
-      final remainingText = (billing?.trialEndDate != null && trialRemaining != null)
-          ? CreatorBillingStatus.formatExactRemaining(trialRemaining)
-          : (billing?.remainingLabel?.replaceAll(RegExp(r'\s*left$', caseSensitive: false), '').trim() ??
-              '${billing?.trialDaysRemaining ?? 0}d');
-      final endsAt = billing?.trialEndDate != null
-          ? ' (ends ${_formatDateTimeLocal(billing!.trialEndDate!)})'
-          : '';
-      return 'Free trial time remaining: $remainingText$endsAt. All features are unlocked until your timer ends.';
-    }
-
-    final title = hasActivePlan
-        ? (billing?.hasActiveSubscription == true ? 'Monthly Creator Plan' : 'Active Daily Pass')
-        : (isTrialActive ? activeTrialTitle() : defaultTitle);
-    final body = hasActivePlan
-        ? (billing?.cancelAtPeriodEnd == true
-            ? 'Cancellation is scheduled with no refund.'
-            : 'You are currently on an active plan.')
-        : (isTrialActive ? activeTrialBody() : (ent?.message ?? defaultBody));
-
-    final String headerBadgeText;
-    final Color headerBadgeColor;
-    if (hasActivePlan) {
-      headerBadgeText = 'TRIMQA CREATOR';
-      headerBadgeColor = AppTheme.primary;
-    } else if (isTrialActive) {
-      final urgent = trialRemaining != null && trialRemaining.inHours < 24;
-      headerBadgeText = urgent ? 'FREE TRIAL · ENDS SOON' : '3-DAY FREE TRIAL · ACTIVE';
-      headerBadgeColor = urgent ? AppTheme.warning : AppTheme.primary;
-    } else {
-      headerBadgeText = 'SUBSCRIPTION REQUIRED';
-      headerBadgeColor = AppTheme.error;
-    }
+    final String nextBillingText = (nextBillDt != null &&
+            (isTrialActive || hasActivePlan) &&
+            billing?.cancelAtPeriodEnd != true &&
+            !isPaused)
+        ? 'Next billing: ${_formatDate(nextBillDt)} · ₹${formatInrPrice(recurringAmount)}'
+        : (billing?.cancelAtPeriodEnd == true && billing?.subscriptionEndDate != null
+            ? 'Access ends ${_formatDate(billing!.subscriptionEndDate!)}.'
+            : (isPastDue
+                ? (billing?.message ?? 'Choose a plan below to update AutoPay.')
+                : (hasAccountIssue ? defaultBody : '')));
 
     final canPop = !isLocked && Navigator.of(context).canPop();
 
@@ -512,57 +474,54 @@ class _FeatureLockViewState extends ConsumerState<FeatureLockView> with WidgetsB
                     ),
                   ),
                 ),
-                const SizedBox(height: 16),
-
-                // Creator Header
-                Center(
-                  child: Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
-                    decoration: BoxDecoration(
-                      color: headerBadgeColor.withValues(alpha: 0.12),
-                      borderRadius: BorderRadius.circular(20),
-                      border: Border.all(color: headerBadgeColor.withValues(alpha: 0.35)),
-                    ),
-                    child: Text(
-                      headerBadgeText,
-                      key: const Key('lock.statusBadge'),
-                      style: TextStyle(
-                        color: headerBadgeColor,
-                        fontSize: 11,
-                        fontWeight: FontWeight.w700,
-                        letterSpacing: 1.2,
-                      ),
-                    ),
-                  ),
-                ),
                 const SizedBox(height: 12),
 
-                // Title & Description
+                // Brand Name directly under Logo
                 Text(
-                  title,
-                  key: const Key('lock.title'),
+                  'Trimqa',
+                  key: const Key('lock.brandName'),
                   style: Theme.of(context).textTheme.headlineSmall?.copyWith(
-                        fontWeight: FontWeight.bold,
+                        fontWeight: FontWeight.w900,
+                        letterSpacing: 0.4,
                         color: AppTheme.textPrimary,
                       ),
                   textAlign: TextAlign.center,
                 ),
-                const SizedBox(height: 8),
-                Text(
-                  body,
-                  style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                        color: AppTheme.textSecondary,
-                        height: 1.4,
-                      ),
-                  textAlign: TextAlign.center,
-                ),
 
-                if (session != null) ...[
+                if (statusHeadline.isNotEmpty) ...[
+                  const SizedBox(height: 10),
+                  Center(
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 5),
+                      decoration: BoxDecoration(
+                        color: (isTrialActive ? AppTheme.primary : AppTheme.success).withValues(alpha: 0.14),
+                        borderRadius: BorderRadius.circular(20),
+                        border: Border.all(
+                          color: (isTrialActive ? AppTheme.primary : AppTheme.success).withValues(alpha: 0.4),
+                        ),
+                      ),
+                      child: Text(
+                        statusHeadline,
+                        key: const Key('lock.title'),
+                        style: TextStyle(
+                          color: isTrialActive ? AppTheme.primary : AppTheme.success,
+                          fontSize: 13,
+                          fontWeight: FontWeight.w800,
+                        ),
+                        textAlign: TextAlign.center,
+                      ),
+                    ),
+                  ),
+                ],
+
+                if (nextBillingText.isNotEmpty) ...[
                   const SizedBox(height: 8),
                   Text(
-                    session.user.email,
-                    style: Theme.of(context).textTheme.labelSmall?.copyWith(
-                          color: AppTheme.textMuted,
+                    nextBillingText,
+                    key: const Key('lock.nextBillingText'),
+                    style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                          color: AppTheme.textSecondary,
+                          fontWeight: FontWeight.w600,
                         ),
                     textAlign: TextAlign.center,
                   ),
@@ -570,13 +529,14 @@ class _FeatureLockViewState extends ConsumerState<FeatureLockView> with WidgetsB
 
                 const SizedBox(height: 18),
 
-                // Active plan summary + horizontal 3-plan selector
-                if (hasActivePlan && billing != null) ...[
+                // Active / Trial plan summary + horizontal 3-plan selector
+                if ((hasActivePlan || isTrialActive) && billing != null) ...[
                   _buildActivePlanFullPage(billing),
                   const SizedBox(height: 22),
                 ],
                 _buildHorizontalPlansSection(
-                  currentPlanId: hasActivePlan ? billing?.effectivePlanId : null,
+                  currentPlanId: (hasActivePlan || isTrialActive) ? billing?.effectivePlanId : null,
+                  showTrialCta: !hasActivePlan && !isTrialActive && !(billing?.hasUsedTrial ?? false),
                 ),
                 if (billing != null &&
                     billing.pausedExtraProjectsCount > 0 &&
@@ -745,17 +705,18 @@ class _FeatureLockViewState extends ConsumerState<FeatureLockView> with WidgetsB
   }
 
   Widget _buildActivePlanFullPage(CreatorBillingStatus billing) {
-    final isCancelled = billing.cancelAtPeriodEnd;
-    final accentColor = isCancelled ? AppTheme.warning : AppTheme.success;
+    final isCancelled = billing.cancelAtPeriodEnd || billing.subscriptionStatus?.toUpperCase() == 'CANCELLED';
+    final isTrial = billing.isTrial;
+    final accentColor = isCancelled ? AppTheme.warning : (isTrial ? AppTheme.primary : AppTheme.success);
     final effectiveId = billing.effectivePlanId;
     final activeSpec = kTrimqaPlans.where((p) => p.id == effectiveId).firstOrNull;
     final planLabel = activeSpec != null
-        ? 'Monthly Plan · ${activeSpec.name} (₹${formatInrPrice(activeSpec.priceInr)}/mo)'
-        : (billing.hasActiveSubscription ? 'Monthly Plan' : 'Daily Pass');
+        ? '${isTrial ? '1-Day Trial' : 'Monthly Plan'} · ${activeSpec.name} (₹${formatInrPrice(activeSpec.priceInr)}/mo)'
+        : (billing.hasActiveSubscription ? 'Monthly Plan' : '1-Day Free Trial');
     final priceTag = activeSpec != null
         ? '₹${formatInrPrice(activeSpec.priceInr)} / mo'
         : '${billing.passDaysRemaining} day${billing.passDaysRemaining == 1 ? '' : 's'} left';
-    final DateTime? expiresAt = billing.subscriptionEndDate;
+    final DateTime? expiresAt = billing.nextBillingDate ?? billing.trialEndDate ?? billing.subscriptionEndDate;
     final includedProjects = billing.effectiveIncludedProjects;
     final ent = billing.entitlements;
 
@@ -766,20 +727,25 @@ class _FeatureLockViewState extends ConsumerState<FeatureLockView> with WidgetsB
         Divider(color: AppTheme.borderSubtle, height: 1),
         const SizedBox(height: 18),
         Row(
+          mainAxisAlignment: MainAxisAlignment.spaceBetween,
           children: [
-            Container(
-              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-              decoration: BoxDecoration(
-                color: accentColor.withValues(alpha: 0.16),
-                borderRadius: BorderRadius.circular(12),
-                border: Border.all(color: accentColor.withValues(alpha: 0.45)),
-              ),
-              child: Text(
-                isCancelled ? 'CANCELLED' : 'CURRENT PLAN',
-                style: TextStyle(color: accentColor, fontSize: 10.5, fontWeight: FontWeight.w800, letterSpacing: 0.8),
+            Flexible(
+              child: Container(
+                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                decoration: BoxDecoration(
+                  color: accentColor.withValues(alpha: 0.16),
+                  borderRadius: BorderRadius.circular(12),
+                  border: Border.all(color: accentColor.withValues(alpha: 0.45)),
+                ),
+                child: Text(
+                  isCancelled ? 'CANCELLED' : (isTrial ? '1-DAY TRIAL' : 'CURRENT PLAN'),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(color: accentColor, fontSize: 10.5, fontWeight: FontWeight.w800, letterSpacing: 0.8),
+                ),
               ),
             ),
-            const Spacer(),
+            const SizedBox(width: 8),
             Text(
               priceTag,
               style: TextStyle(color: accentColor, fontWeight: FontWeight.w800, fontSize: 15),
@@ -794,7 +760,9 @@ class _FeatureLockViewState extends ConsumerState<FeatureLockView> with WidgetsB
         const SizedBox(height: 6),
         Text(
           expiresAt != null
-              ? '${isCancelled ? 'Access ends' : 'Current period ends'} on ${_formatDate(expiresAt)}.'
+              ? (isCancelled
+                  ? 'Access ends on ${_formatDate(expiresAt)}.'
+                  : 'Next billing: ${_formatDate(expiresAt)} · ₹${formatInrPrice(billing.resolvedRecurringAmountInr)}')
               : 'Your creator access is active.',
           style: TextStyle(fontSize: 14, color: AppTheme.textSecondary, height: 1.4),
         ),
@@ -816,27 +784,16 @@ class _FeatureLockViewState extends ConsumerState<FeatureLockView> with WidgetsB
                 label: 'Max ${ent.maxVideoDurationSec ~/ 60}m${ent.maxVideoDurationSec % 60 > 0 ? ' ${ent.maxVideoDurationSec % 60}s' : ''} · ${ent.maxRevisionsPerVideo} rev',
                 color: AppTheme.textSecondary,
               ),
+              if (billing.autoPayEnabled && !isCancelled)
+                _PlanStatPill(
+                  label: 'AutoPay Active',
+                  color: AppTheme.success,
+                ),
             ],
           ),
         ],
-        const SizedBox(height: 14),
-        Row(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Icon(Icons.info_outline_rounded, size: 17, color: AppTheme.textMuted),
-            const SizedBox(width: 8),
-            Expanded(
-              child: Text(
-                isCancelled
-                    ? 'Your plan is cancelled and will not renew. No refund is issued.'
-                    : 'Includes $includedProjects active project${includedProjects == 1 ? '' : 's'}. If you cancel this plan, you will NOT receive any refund.',
-                style: TextStyle(fontSize: 12.5, color: AppTheme.textSecondary, height: 1.4),
-              ),
-            ),
-          ],
-        ),
         if (!isCancelled) ...[
-          const SizedBox(height: 20),
+          const SizedBox(height: 18),
           OutlinedButton.icon(
             key: const Key('billing.cancel.openSheetButton'),
             onPressed: _isCancelling ? null : () => _showCancelConfirmation(planLabel, expiresAt),
@@ -856,7 +813,7 @@ class _FeatureLockViewState extends ConsumerState<FeatureLockView> with WidgetsB
     );
   }
 
-  Widget _buildHorizontalPlansSection({String? currentPlanId}) {
+  Widget _buildHorizontalPlansSection({String? currentPlanId, bool showTrialCta = true}) {
     const rank = {'trial': 0, 'starter_500': 1, 'creator_1000': 2, 'pro_1500': 3};
     final currentRank = rank[currentPlanId] ?? 0;
 
@@ -864,70 +821,26 @@ class _FeatureLockViewState extends ConsumerState<FeatureLockView> with WidgetsB
       key: const ValueKey('unified_recharge_card'),
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        Divider(color: AppTheme.borderSubtle, height: 1),
-        const SizedBox(height: 18),
-        Row(
-          children: [
-            Expanded(
-              child: Text(
-                currentPlanId != null ? 'Compare & Upgrade Plans' : 'Monthly Plans (Swipe to Compare)',
-                style: TextStyle(
-                  fontSize: 16,
-                  fontWeight: FontWeight.w800,
-                  color: AppTheme.textPrimary,
-                ),
-              ),
-            ),
-            Text(
-              'Extra Project ₹650/mo',
-              style: TextStyle(
-                fontSize: 11.5,
-                fontWeight: FontWeight.w600,
-                color: AppTheme.primary,
-              ),
-            ),
-          ],
-        ),
-        const SizedBox(height: 4),
-        Text(
-          'Scroll horizontally across Starter (₹500), Creator (₹1,000), and Pro (₹1,500).',
-          style: TextStyle(fontSize: 12, color: AppTheme.textSecondary),
-        ),
-        const SizedBox(height: 14),
         SingleChildScrollView(
           key: const Key('lock.plansRow'),
           scrollDirection: Axis.horizontal,
           clipBehavior: Clip.none,
-          child: Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              for (int i = 0; i < kTrimqaPlans.length; i++) ...[
-                if (i > 0) const SizedBox(width: 12),
-                _buildPlanCard(
-                  kTrimqaPlans[i],
-                  isCurrentPlan: currentPlanId == kTrimqaPlans[i].id,
-                  isHigherUpgrade: currentPlanId != null && (rank[kTrimqaPlans[i].id] ?? 0) > currentRank,
-                  isLowerTier: currentPlanId != null && (rank[kTrimqaPlans[i].id] ?? 0) < currentRank,
-                ),
+          child: IntrinsicHeight(
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                for (int i = 0; i < kTrimqaPlans.length; i++) ...[
+                  if (i > 0) const SizedBox(width: 12),
+                  _buildPlanCard(
+                    kTrimqaPlans[i],
+                    isCurrentPlan: currentPlanId == kTrimqaPlans[i].id,
+                    isHigherUpgrade: currentPlanId != null && (rank[kTrimqaPlans[i].id] ?? 0) > currentRank,
+                    isLowerTier: currentPlanId != null && (rank[kTrimqaPlans[i].id] ?? 0) < currentRank,
+                    showTrialCta: showTrialCta,
+                  ),
+                ],
               ],
-            ],
-          ),
-        ),
-        const SizedBox(height: 14),
-        Center(
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Icon(Icons.shield_outlined, size: 12, color: AppTheme.textMuted),
-              const SizedBox(width: 4),
-              Flexible(
-                child: Text(
-                  'Opens in-app 180 Pay checkout · Instant activation',
-                  style: TextStyle(fontSize: 11, color: AppTheme.textMuted),
-                  overflow: TextOverflow.ellipsis,
-                ),
-              ),
-            ],
+            ),
           ),
         ),
       ],
@@ -939,6 +852,7 @@ class _FeatureLockViewState extends ConsumerState<FeatureLockView> with WidgetsB
     required bool isCurrentPlan,
     required bool isHigherUpgrade,
     required bool isLowerTier,
+    required bool showTrialCta,
   }) {
     final isLoadingThis = _activeCheckoutPlanId == plan.id;
     final buttonDisabled = _activeCheckoutPlanId != null || isCurrentPlan;
@@ -951,7 +865,9 @@ class _FeatureLockViewState extends ConsumerState<FeatureLockView> with WidgetsB
                 ? 'Upgrade · ₹$priceStr/mo'
                 : isLowerTier
                     ? 'Switch · ₹$priceStr/mo'
-                    : 'Choose ${plan.name} · ₹$priceStr';
+                    : showTrialCta
+                        ? '1-Day Trial · ₹1'
+                        : 'Choose ${plan.name} · ₹$priceStr';
 
     return Container(
       key: Key('lock.planCard.${plan.id}'),
@@ -1089,24 +1005,8 @@ class _FeatureLockViewState extends ConsumerState<FeatureLockView> with WidgetsB
                 ],
               ),
             ),
-          for (final l in plan.lockedHighlights)
-            Padding(
-              padding: const EdgeInsets.only(bottom: 6),
-              child: Row(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Icon(Icons.lock_outline_rounded, size: 15, color: AppTheme.textMuted),
-                  const SizedBox(width: 7),
-                  Expanded(
-                    child: Text(
-                      l,
-                      style: TextStyle(fontSize: 11.5, color: AppTheme.textMuted, height: 1.3),
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          const SizedBox(height: 10),
+          const Spacer(),
+          const SizedBox(height: 12),
           FilledButton(
             key: Key('lock.planCta.${plan.id}'),
             onPressed: buttonDisabled ? null : () => _handlePlanCheckout(plan.id),

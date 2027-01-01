@@ -1128,7 +1128,7 @@ router.post('/jobs/:id/revise', async (req: AuthenticatedRequest, res: Response)
                     feature: 'video_3d',
                     currentPlanId: ent.planId,
                     requiredPlanId: 'creator_1000',
-                    message: '3D AI videos (Three.js, Blender & PBR scenes) unlock on Creator (₹1,000/mo) and Pro (₹1,500/mo).',
+                    message: '3D AI videos (Three.js, Blender & PBR scenes) unlock on Creator (₹999/mo) and Pro (₹1,499/mo).',
                 });
             }
             const durSec = revIns.durationSec != null ? Number(revIns.durationSec) : null;
@@ -1139,7 +1139,7 @@ router.post('/jobs/:id/revise', async (req: AuthenticatedRequest, res: Response)
                     feature: 'video_duration',
                     currentPlanId: ent.planId,
                     requiredPlanId: ent.planId === 'starter_500' || ent.planId === 'trial' ? 'creator_1000' : 'pro_1500',
-                    message: `Max video duration on ${ent.planName} is ${maxLabel} (${ent.maxVideoDurationSec}s). Upgrade to Creator (₹1,000/mo) for up to 3 minutes.`,
+                    message: `Max video duration on ${ent.planName} is ${maxLabel} (${ent.maxVideoDurationSec}s). Upgrade to Creator (₹999/mo) for up to 3 minutes.`,
                 });
             }
             const family = await countRenderFamilyRevisions(userId, String(prev.id));
@@ -1150,7 +1150,7 @@ router.post('/jobs/:id/revise', async (req: AuthenticatedRequest, res: Response)
                     feature: 'video_revision',
                     currentPlanId: ent.planId,
                     requiredPlanId: ent.planId === 'starter_500' || ent.planId === 'trial' ? 'creator_1000' : 'pro_1500',
-                    message: `Your ${ent.planName} plan allows ${ent.maxRevisionsPerVideo} revision${ent.maxRevisionsPerVideo === 1 ? '' : 's'} per video. Upgrade to Creator (₹1,000/mo) for 3 revisions.`,
+                    message: `Your ${ent.planName} plan allows ${ent.maxRevisionsPerVideo} revision${ent.maxRevisionsPerVideo === 1 ? '' : 's'} per video. Upgrade to Creator (₹999/mo) for 3 revisions.`,
                 });
             }
         }

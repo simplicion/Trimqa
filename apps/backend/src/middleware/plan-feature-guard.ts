@@ -295,7 +295,7 @@ export async function assertConnectedPlatformAllowed(req: Request, targetPlatfor
             feature: 'multi_platform',
             currentPlanId: ent.planId,
             requiredPlanId: 'creator_1000',
-            message: `Your ${ent.planName} plan supports connecting 1 social platform (${Array.from(connectedPlatforms)[0]}). Upgrade to Creator (₹1,000/mo) to connect ${normTarget} and all platforms.`,
+            message: `Your ${ent.planName} plan supports connecting 1 social platform (${Array.from(connectedPlatforms)[0]}). Upgrade to Creator (₹999/mo) to connect ${normTarget} and all platforms.`,
         });
     }
 }
@@ -344,7 +344,7 @@ export async function reserveVideoRenderQuota(
             feature: 'video_duration',
             currentPlanId: ent.planId,
             requiredPlanId: ent.planId === 'starter_500' || ent.planId === 'trial' ? 'creator_1000' : 'pro_1500',
-            message: `Max video duration on ${ent.planName} is ${maxLabel} (${ent.maxVideoDurationSec}s). Upgrade to Creator (₹1,000/mo) for up to 3 minutes.`,
+            message: `Max video duration on ${ent.planName} is ${maxLabel} (${ent.maxVideoDurationSec}s). Upgrade to Creator (₹999/mo) for up to 3 minutes.`,
         });
     }
 

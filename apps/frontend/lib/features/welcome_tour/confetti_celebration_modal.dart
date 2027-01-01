@@ -106,7 +106,7 @@ class _ConfettiCelebrationModalState extends State<ConfettiCelebrationModal>
                             border: Border.all(color: AppTheme.success.withValues(alpha: 0.35)),
                           ),
                           child: Text(
-                            'WELCOME GIFT · NO CARD NEEDED',
+                            '1-DAY FREE TRIAL ACTIVE',
                             style: TextStyle(
                               fontSize: 10.5,
                               fontWeight: FontWeight.w800,
@@ -117,7 +117,7 @@ class _ConfettiCelebrationModalState extends State<ConfettiCelebrationModal>
                         ),
                         const SizedBox(height: 12),
                         Text(
-                          'You got ${widget.trialDaysRemaining} Days of Free Trial!',
+                          'Your ${widget.trialDaysRemaining}-Day Trial is Active!',
                           textAlign: TextAlign.center,
                           style: const TextStyle(
                             fontSize: 21,
@@ -172,7 +172,7 @@ class _ConfettiCelebrationModalState extends State<ConfettiCelebrationModal>
                             ),
                             onPressed: widget.onClaimAndTour,
                             child: const Text(
-                              'Claim Free Trial',
+                              'Start Quick Tour',
                               style: TextStyle(fontSize: 15, fontWeight: FontWeight.w700),
                             ),
                           ),

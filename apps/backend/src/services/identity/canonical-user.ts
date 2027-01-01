@@ -1,7 +1,7 @@
 import crypto from 'crypto';
 import { prisma, cacheDel, getOrSetCacheJson } from '@workspace/db';
 
-export const FREE_TRIAL_DAYS = 3;
+export const FREE_TRIAL_DAYS = 1;
 export const FREE_TRIAL_DURATION_MS = FREE_TRIAL_DAYS * 24 * 60 * 60 * 1000;
 
 export async function createFreeTrialWelcomeNotification(
@@ -16,8 +16,8 @@ export async function createFreeTrialWelcomeNotification(
                 userId,
                 projectId: null,
                 type: 'trial_active',
-                title: '3-Day Free Trial Active',
-                message: 'You are currently on the 3-day free trial plan with full access to all Trimqa features.',
+                title: '1-Day Free Trial Active',
+                message: 'Your 1-day free trial is now active on Trimqa.',
                 link: '/billing',
                 isRead: false,
             },
@@ -37,6 +37,7 @@ export interface ResolveCanonicalUserInput {
     updateProfile?: boolean;
     createIfMissing?: boolean;
     grantNewAccountTrial?: boolean;
+    skipCache?: boolean;
 }
 
 export interface CanonicalUserRecord {
@@ -93,7 +94,7 @@ export async function resolveCanonicalUser(
     const effectiveEmail = normalizedEmail || emailFromId;
 
     // Fast cached read path for default middleware/billing lookups (no profile write needed)
-    if (isDefaultPrisma && !input.updateProfile && candidateId) {
+    if (isDefaultPrisma && !input.updateProfile && !input.skipCache && candidateId) {
         const cacheKey = `user:canon:v1:id:${candidateId}`;
         const cached = await getOrSetCacheJson<CanonicalUserRecord | null>(
             cacheKey,
@@ -195,11 +196,11 @@ async function resolveCanonicalUserUncached(
                 ...(input.emailVerifiedAt ? { emailVerifiedAt: input.emailVerifiedAt } : {}),
                 onboardingCompleted: false,
                 ...(input.photoUrl ? { photoUrl: input.photoUrl } : {}),
-                subscriptionStatus: grantTrial ? 'trial' : 'expired',
+                subscriptionStatus: grantTrial ? 'trial' : 'pending_plan',
                 trialEndDate: grantTrial ? new Date(now + FREE_TRIAL_DURATION_MS) : null,
                 billingMetadata: grantTrial
                     ? { trialGrantedAt: new Date(now).toISOString(), trialGrantedOnce: true }
-                    : {},
+                    : { signupAt: new Date(now).toISOString(), trialGrantedOnce: false },
             },
         });
     } catch (createErr: any) {

@@ -23,6 +23,7 @@ import {
     buildPlanEntitlementsSummary,
     calculateExtraProjectsAmountInr,
     calculatePlanAmountInr,
+    getExternalPlanMeta,
     isValidPaidPlanId,
     normalizePaidPlanId,
     parseBillingMetadata,
@@ -80,6 +81,13 @@ export interface SocialBillingStatus {
     cancelAtPeriodEnd?: boolean;
     cancelledAt?: string | null;
     refundPolicy?: 'no_refund';
+    autoPayEnabled?: boolean;
+    subscriptionStatus?: string | null;
+    nextBillingDate?: string | null;
+    nextBillingAmountInr?: number | null;
+    remoteSubscriptionId?: string | null;
+    razorpaySubscriptionId?: string | null;
+    hasUsedTrial?: boolean;
     passDetails?: {
         type: 'monthly' | 'recharge';
         planId?: PaidPlanId;
@@ -89,6 +97,10 @@ export interface SocialBillingStatus {
         hoursRemaining: number;
         cancelAtPeriodEnd?: boolean;
         cancelledAt?: string | null;
+        isAutopayTrial?: boolean;
+        autoPayEnabled?: boolean;
+        recurringAmountInr?: number;
+        nextBillingDate?: string | null;
     } | null;
 }
 
@@ -121,14 +133,15 @@ function hasRealSettledLedger(txDb: any): boolean {
     return true;
 }
 
-async function isSessionAlreadySettled(txDb: any, sessionId?: string): Promise<boolean> {
+async function isSessionAlreadySettled(txDb: any, sessionId?: string, userId?: string): Promise<boolean> {
     if (!sessionId) return false;
-    const redisHit = await cacheGetRaw(`bill:settled:v1:${sessionId}`);
+    const scope = userId ? `${userId}:` : '';
+    const redisHit = await cacheGetRaw(`bill:settled:v2:${scope}${sessionId}`);
     if (redisHit === '1') return true;
     if (hasRealSettledLedger(txDb)) {
         const existing = await txDb.billingSettledSession.findUnique({ where: { sessionId }, select: { id: true } }).catch(() => null);
         if (existing) {
-            await cacheSetRaw(`bill:settled:v1:${sessionId}`, '1', 365 * 24 * 3600, 60);
+            await cacheSetRaw(`bill:settled:v2:${scope}${sessionId}`, '1', 365 * 24 * 3600, 60);
             return true;
         }
     }
@@ -140,6 +153,7 @@ async function recordSettledSession(
     params: { sessionId?: string; userId: string; checkoutKind: string; amountInr: number; metadata?: any },
 ): Promise<'recorded' | 'duplicate'> {
     if (!params.sessionId) return 'recorded';
+    const cacheKey = `bill:settled:v2:${params.userId}:${params.sessionId}`;
     if (hasRealSettledLedger(txDb)) {
         try {
             await txDb.billingSettledSession.create({
@@ -153,23 +167,24 @@ async function recordSettledSession(
             });
         } catch (err: any) {
             if (err?.code === 'P2002') {
-                await cacheSetRaw(`bill:settled:v1:${params.sessionId}`, '1', 365 * 24 * 3600, 60);
+                await cacheSetRaw(cacheKey, '1', 365 * 24 * 3600, 60);
                 return 'duplicate';
             }
         }
     }
-    await cacheSetRaw(`bill:settled:v1:${params.sessionId}`, '1', 365 * 24 * 3600, 60);
+    await cacheSetRaw(cacheKey, '1', 365 * 24 * 3600, 60);
     return 'recorded';
 }
 
 export class SocialBillingService {
-    private static async resolveUser(userId?: string, userEmail?: string): Promise<any> {
+    private static async resolveUser(userId?: string, userEmail?: string, opts?: { fresh?: boolean }): Promise<any> {
         const db = prisma as any;
         try {
             const found = await resolveCanonicalUser({
                 userId,
                 email: userEmail,
                 createIfMissing: Boolean(userId || userEmail),
+                skipCache: opts?.fresh !== false,
             }, db);
             if (found) return found;
         } catch (_) {}
@@ -197,9 +212,149 @@ export class SocialBillingService {
         const flat = this.unwrapRemoteSessionPayload(data);
         if (data.isPaid === true || flat.isPaid === true || flat.paid === true) return true;
         const state = String(
-            flat.status || flat.paymentStatus || flat.payment_status || data.status || data.paymentStatus || ''
+            flat.status ||
+                flat.paymentStatus ||
+                flat.payment_status ||
+                flat.subscriptionStatus ||
+                data.status ||
+                data.paymentStatus ||
+                data.subscriptionStatus ||
+                ''
         ).toLowerCase();
-        return ['paid', 'completed', 'succeeded', 'active', 'captured', 'settled', 'verified'].includes(state);
+        return ['paid', 'completed', 'succeeded', 'active', 'captured', 'settled', 'verified', 'trialing', 'authenticated'].includes(state);
+    }
+
+    private static get180PayCredentials() {
+        return {
+            identityServer: (process.env.IDENTITY_SERVER_URL || 'https://api.180core.cloud').replace(/\/+$/, ''),
+            payPortalUrl: (process.env.ONE_EIGHTY_PAY_URL || 'https://pay.vaishora.com').replace(/\/+$/, ''),
+            clientId: process.env['180_CLIENT_ID'] || process.env.ONE_EIGHTY_CLIENT_ID || '',
+            clientSecret: process.env['180_CLIENT_SECRET'] || process.env.ONE_EIGHTY_CLIENT_SECRET || '',
+        };
+    }
+
+    private static async cacheSubscriptionUserLink(
+        userId: string,
+        remoteSubscriptionId?: string | null,
+        razorpaySubscriptionId?: string | null
+    ) {
+        if (!userId) return;
+        const ops: Array<Promise<any>> = [];
+        if (remoteSubscriptionId) {
+            ops.push(cacheSetRaw(`sub:user:remote:${remoteSubscriptionId}`, String(userId), 400 * 86400, 3600));
+        }
+        if (razorpaySubscriptionId) {
+            ops.push(cacheSetRaw(`sub:user:rzp:${razorpaySubscriptionId}`, String(userId), 400 * 86400, 3600));
+        }
+        if (ops.length > 0) await Promise.all(ops).catch(() => {});
+    }
+
+    private static async resolveUserForWebhook(
+        targetUserId?: string,
+        targetEmail?: string,
+        remoteSubscriptionId?: string,
+        razorpaySubscriptionId?: string
+    ): Promise<any | null> {
+        if (targetUserId || targetEmail) {
+            return this.resolveUser(targetUserId || String(targetEmail), targetEmail);
+        }
+        let cachedUid: string | null = null;
+        if (remoteSubscriptionId) {
+            cachedUid = await cacheGetRaw(`sub:user:remote:${remoteSubscriptionId}`);
+        }
+        if (!cachedUid && razorpaySubscriptionId) {
+            cachedUid = await cacheGetRaw(`sub:user:rzp:${razorpaySubscriptionId}`);
+        }
+        if (cachedUid) {
+            return this.resolveUser(cachedUid);
+        }
+        // Fallback DB lookup in case Redis was flushed or in-memory test DB is used without cache warm
+        const db = prisma as any;
+        if (typeof db?.user?.findMany === 'function' && (remoteSubscriptionId || razorpaySubscriptionId)) {
+            const candidates = await db.user.findMany({ take: 250 }).catch(() => []);
+            for (const u of candidates || []) {
+                const m = parseBillingMetadata(u?.billingMetadata);
+                const cp = m?.creatorPass;
+                if (!cp) continue;
+                if (
+                    (remoteSubscriptionId && (cp.remoteSubscriptionId === remoteSubscriptionId || cp.subscriptionId === remoteSubscriptionId)) ||
+                    (razorpaySubscriptionId && cp.razorpaySubscriptionId === razorpaySubscriptionId)
+                ) {
+                    await this.cacheSubscriptionUserLink(String(u.id), cp.remoteSubscriptionId || cp.subscriptionId, cp.razorpaySubscriptionId);
+                    return u;
+                }
+            }
+        }
+        return null;
+    }
+
+    private static async syncRemoteSubscriptionIfExpired(user: any, metadata: any, pass: any, now: number) {
+        const remoteSubId = pass?.remoteSubscriptionId || pass?.subscriptionId;
+        const expiresMs = pass?.expiresAt ? new Date(pass.expiresAt).getTime() : 0;
+        if (!remoteSubId || !expiresMs || expiresMs > now || pass?.cancelAtPeriodEnd || pass?.status === 'CANCELLED' || pass?.status === 'PAUSED') {
+            return { user, metadata, pass };
+        }
+        const { identityServer, clientId, clientSecret } = this.get180PayCredentials();
+        if (!clientId || !clientSecret) {
+            return { user, metadata, pass };
+        }
+        try {
+            const url = `${identityServer}/api/v1/subscriptions/${encodeURIComponent(String(remoteSubId))}?clientId=${encodeURIComponent(clientId)}&clientSecret=${encodeURIComponent(clientSecret)}`;
+            const res = await fetch(url, { method: 'GET', headers: { Accept: 'application/json' } });
+            if (!res.ok) return { user, metadata, pass };
+            const raw: any = await res.json();
+            const sub: any = raw?.subscription || raw?.data || raw || {};
+            const remoteStatus = String(sub.status || '').toUpperCase();
+            const remotePeriodEnd = sub.currentPeriodEnd || sub.nextBillingDate || sub.expiresAt;
+            const remotePeriodMs = remotePeriodEnd ? new Date(remotePeriodEnd).getTime() : 0;
+
+            if (remoteStatus === 'ACTIVE' && (remotePeriodMs > expiresMs || pass.isAutopayTrial)) {
+                const planId = normalizePaidPlanId(pass.planId || sub.planId);
+                const nextPeriodIso = remotePeriodMs > now
+                    ? new Date(remotePeriodMs).toISOString()
+                    : new Date(now + 30 * 86_400_000).toISOString();
+                await this.activatePass(user.id, {
+                    type: 'monthly',
+                    planId,
+                    days: 30,
+                    amount: TRIMQA_PLAN_CATALOG[planId].priceInr,
+                    recurringAmountInr: TRIMQA_PLAN_CATALOG[planId].priceInr,
+                    billingStatus: 'ACTIVE',
+                    isAutopayTrial: false,
+                    autoPayEnabled: true,
+                    remoteSubscriptionId: String(remoteSubId),
+                    razorpaySubscriptionId: sub.razorpaySubscriptionId || pass.razorpaySubscriptionId,
+                    nextBillingDate: nextPeriodIso,
+                    useRemotePeriodAsExpiry: remotePeriodMs > now,
+                    sessionId: `sub_sync:${String(remoteSubId)}:${remotePeriodMs > now ? nextPeriodIso : Math.floor(expiresMs / 1000)}`,
+                    userEmail: user.email,
+                });
+                const refreshed = await this.resolveUser(user.id, user.email);
+                const refreshedMeta = parseBillingMetadata(refreshed?.billingMetadata);
+                return { user: refreshed, metadata: refreshedMeta, pass: refreshedMeta.creatorPass };
+            }
+
+            if (['PAST_DUE', 'CANCELLED', 'CANCELED', 'PAUSED', 'EXPIRED'].includes(remoteStatus) && pass.status !== remoteStatus) {
+                const db = prisma as any;
+                const mappedStatus = remoteStatus === 'CANCELED' ? 'CANCELLED' : remoteStatus;
+                const nextPass = {
+                    ...pass,
+                    status: mappedStatus,
+                    autoPayEnabled: false,
+                    autoRenew: false,
+                    ...(mappedStatus === 'CANCELLED' ? { cancelAtPeriodEnd: true } : {}),
+                };
+                await db.user.update({
+                    where: { id: user.id },
+                    data: {
+                        billingMetadata: { ...metadata, creatorPass: nextPass },
+                        subscriptionStatus: mappedStatus.toLowerCase(),
+                    },
+                }).catch(() => {});
+                return { user: { ...user, subscriptionStatus: mappedStatus.toLowerCase() }, metadata: { ...metadata, creatorPass: nextPass }, pass: nextPass };
+            }
+        } catch (_) {}
+        return { user, metadata, pass };
     }
 
     private static async loadUserProjects(userId: string): Promise<any[]> {
@@ -317,6 +472,13 @@ export class SocialBillingService {
                 let pass = metadata.creatorPass;
                 const now = Date.now();
 
+                if (!skipPending && pass?.remoteSubscriptionId && pass?.expiresAt && new Date(pass.expiresAt).getTime() <= now) {
+                    const synced = await this.syncRemoteSubscriptionIfExpired(user, metadata, pass, now);
+                    user = synced.user;
+                    metadata = synced.metadata;
+                    pass = synced.pass;
+                }
+
                 const hasActiveStoredPass = Boolean(pass?.expiresAt && new Date(pass.expiresAt).getTime() > now);
                 const activatedBaseIds = new Set<string>(
                     Array.isArray(pass?.activatedSessionIds) ? pass.activatedSessionIds : []
@@ -410,6 +572,10 @@ export class SocialBillingService {
             return {};
         };
 
+        const hasUsedTrial = Boolean(
+            metadata.autopayTrialUsed || metadata.trialGrantedOnce || user?.trialEndDate || pass?.isAutopayTrial
+        );
+
         if (pass && pass.expiresAt) {
             const expiresAtMs = new Date(pass.expiresAt).getTime();
 
@@ -420,6 +586,8 @@ export class SocialBillingService {
                 const remainingLabel = formatRemainingDuration(msRemaining);
                 const isMonthly = pass.type === 'monthly';
                 const isCancelled = Boolean(pass.cancelAtPeriodEnd || pass.status === 'CANCELLED');
+                const isPaused = pass.status === 'PAUSED';
+                const isAutopayTrial = Boolean(pass.isAutopayTrial || pass.status === 'TRIALING');
                 const activePlanId: PaidPlanId = normalizePaidPlanId(pass.planId);
                 const planDef = TRIMQA_PLAN_CATALOG[activePlanId];
                 const startsAtIso = pass.startsAt || new Date().toISOString();
@@ -431,20 +599,24 @@ export class SocialBillingService {
                     activeExtraProjectsCount: projectBillingFields.activeExtraProjectsCount,
                     usage,
                 });
+                const recurringAmountInr = Number(pass.recurringAmountInr || planDef.priceInr);
+                const autoPayEnabled = Boolean(pass.autoPayEnabled && !isCancelled && !isPaused);
+                const nextBillingDate = autoPayEnabled ? (pass.nextBillingDate || new Date(expiresAtMs).toISOString()) : null;
+                const expiresIso = new Date(expiresAtMs).toISOString();
 
                 return {
                     canAccess: true,
-                    isTrial: false,
-                    trialDaysRemaining: 0,
-                    trialSecondsRemaining: 0,
+                    isTrial: isAutopayTrial,
+                    trialDaysRemaining: isAutopayTrial ? passDaysRemaining : 0,
+                    trialSecondsRemaining: isAutopayTrial ? Math.max(0, Math.floor(msRemaining / 1000)) : 0,
                     remainingLabel,
                     serverNow: new Date(now).toISOString(),
-                    trialEndDate: null,
-                    hasActiveSubscription: isMonthly,
-                    hasActivePass: !isMonthly,
+                    trialEndDate: isAutopayTrial ? expiresIso : null,
+                    hasActiveSubscription: !isAutopayTrial && isMonthly,
+                    hasActivePass: !isAutopayTrial && !isMonthly,
                     passDaysRemaining,
                     hoursRemaining,
-                    subscriptionEndDate: new Date(expiresAtMs).toISOString(),
+                    subscriptionEndDate: expiresIso,
                     planId: activePlanId,
                     planName: `${planDef.name} Plan (₹${planDef.priceInr}/mo)`,
                     dailyRate: DAILY_RATE_INR,
@@ -455,27 +627,44 @@ export class SocialBillingService {
                     cancelAtPeriodEnd: isCancelled,
                     cancelledAt: pass.cancelledAt || null,
                     refundPolicy: 'no_refund',
+                    autoPayEnabled,
+                    subscriptionStatus: isCancelled ? 'CANCELLED' : (pass.status || (isAutopayTrial ? 'TRIALING' : 'ACTIVE')),
+                    nextBillingDate,
+                    nextBillingAmountInr: autoPayEnabled ? recurringAmountInr : null,
+                    remoteSubscriptionId: pass.remoteSubscriptionId || null,
+                    razorpaySubscriptionId: pass.razorpaySubscriptionId || null,
+                    hasUsedTrial: true,
                     message: isCancelled
-                        ? `Plan cancelled (no refund). Access remains until ${new Date(expiresAtMs).toISOString().slice(0, 10)}.`
-                        : `Active ${planDef.name} Plan (₹${planDef.priceInr}/mo): ${hoursRemaining} hours remaining.`,
+                        ? `Plan cancelled (no refund). Access remains until ${expiresIso.slice(0, 10)}.`
+                        : isAutopayTrial
+                          ? `1-Day Free Trial Active on ${planDef.name} (₹${recurringAmountInr}/mo). Next billing: ${expiresIso.slice(0, 10)}.`
+                          : `Active ${planDef.name} Plan (₹${planDef.priceInr}/mo): ${hoursRemaining} hours remaining.`,
                     passDetails: {
                         type: pass.type,
                         planId: activePlanId,
                         days: pass.days || passDaysRemaining,
                         startsAt: startsAtIso,
-                        expiresAt: new Date(expiresAtMs).toISOString(),
+                        expiresAt: expiresIso,
                         hoursRemaining,
                         cancelAtPeriodEnd: isCancelled,
                         cancelledAt: pass.cancelledAt || null,
+                        isAutopayTrial,
+                        autoPayEnabled,
+                        recurringAmountInr,
+                        nextBillingDate,
                     },
                 };
             }
 
-            // Persist expired status cleanly once when a previously active pass crosses its expiry boundary.
-            if (user?.id && (pass.status !== 'EXPIRED' || user?.subscriptionStatus !== 'expired')) {
+            // Persist expired/past_due status cleanly once when a previously active pass crosses its expiry boundary.
+            const isPastDue = pass.status === 'PAST_DUE' || user?.subscriptionStatus === 'past_due';
+            const targetPassStatus = isPastDue ? 'PAST_DUE' : 'EXPIRED';
+            const targetUserStatus = isPastDue ? 'past_due' : 'expired';
+            if (user?.id && (pass.status !== targetPassStatus || user?.subscriptionStatus !== targetUserStatus)) {
                 const expiredPass = {
                     ...pass,
-                    status: 'EXPIRED',
+                    status: targetPassStatus,
+                    autoPayEnabled: false,
                     expiredAt: pass.expiredAt || new Date(now).toISOString(),
                 };
                 try {
@@ -483,20 +672,58 @@ export class SocialBillingService {
                         where: { id: user.id },
                         data: {
                             billingMetadata: { ...metadata, creatorPass: expiredPass },
-                            subscriptionStatus: 'expired',
+                            subscriptionStatus: targetUserStatus,
                         },
                     });
                     void NotificationService.dispatch({
                         userId: String(user.id),
-                        type: 'subscription_expired',
-                        title: 'Plan expired — renew to resume automation',
-                        message: 'Your Trimqa pass has ended. Renew anytime to reactivate scheduled posts and studio renders.',
+                        type: isPastDue ? 'subscription_payment_failed' : 'subscription_expired',
+                        title: isPastDue ? 'AutoPay renewal failed' : 'Plan expired — renew to resume automation',
+                        message: isPastDue
+                            ? 'Your AutoPay renewal could not be charged. Pick a plan to update your payment method.'
+                            : 'Your Trimqa pass has ended. Renew anytime to reactivate scheduled posts and studio renders.',
                         route: '/billing',
                         link: '/billing',
                         skipPreferenceCheck: true,
                         dedupeKey: `sub_exp:${String(expiredPass.expiredAt).slice(0, 10)}`,
                     }).catch(() => {});
                 } catch (_) {}
+            }
+            if (isPastDue) {
+                return {
+                    canAccess: false,
+                    isTrial: false,
+                    trialDaysRemaining: 0,
+                    trialSecondsRemaining: 0,
+                    remainingLabel: '0s left',
+                    serverNow: new Date(now).toISOString(),
+                    trialEndDate: null,
+                    hasActiveSubscription: false,
+                    hasActivePass: false,
+                    passDaysRemaining: 0,
+                    hoursRemaining: 0,
+                    subscriptionEndDate: new Date(expiresAtMs).toISOString(),
+                    planId: null,
+                    planName: null,
+                    dailyRate: DAILY_RATE_INR,
+                    monthlyRate: TRIMQA_PLAN_CATALOG.starter_500.priceInr,
+                    entitlements: {
+                        ...buildPlanEntitlementsSummary({ planId: 'starter_500', cycleKey: null, activeExtraProjectsCount: 0 }),
+                        videosRemaining: 0,
+                    },
+                    welcomeTourSeen: Boolean(metadata.welcomeTourSeenAt),
+                    ...projectBillingFields,
+                    hasUsedTrial: true,
+                    autoPayEnabled: false,
+                    subscriptionStatus: 'PAST_DUE',
+                    nextBillingDate: null,
+                    nextBillingAmountInr: null,
+                    remoteSubscriptionId: pass?.remoteSubscriptionId || null,
+                    razorpaySubscriptionId: pass?.razorpaySubscriptionId || null,
+                    lockReason: 'paymentFailed',
+                    message: 'AutoPay renewal failed. Choose a plan below to update your AutoPay method and restore access.',
+                    passDetails: null,
+                };
             }
         }
 
@@ -515,8 +742,8 @@ export class SocialBillingService {
                     void NotificationService.dispatch({
                         userId: String(user.id),
                         type: 'trial_expiring',
-                        title: `Free trial ends in ${remainingLabel.replace(/ left$/, '')}`,
-                        message: `Only ${remainingLabel} on your 3-day free trial. Choose Starter (₹500), Creator (₹1,000), or Pro (₹1,500) so your workflow stays uninterrupted.`,
+                        title: `Trial ends in ${remainingLabel.replace(/ left$/, '')}`,
+                        message: `Only ${remainingLabel} remaining in your trial. Starter (₹499), Creator (₹999), or Pro (₹1,499).`,
                         route: '/billing',
                         link: '/billing',
                         skipPreferenceCheck: true,
@@ -546,13 +773,18 @@ export class SocialBillingService {
                     hoursRemaining,
                     subscriptionEndDate: null,
                     planId: 'trial',
-                    planName: '3-Day Free Trial (Starter + Check Content)',
+                    planName: '1-Day Trial (Starter)',
                     dailyRate: DAILY_RATE_INR,
                     monthlyRate: TRIMQA_PLAN_CATALOG.starter_500.priceInr,
                     entitlements: trialEntitlements,
                     welcomeTourSeen: Boolean(metadata.welcomeTourSeenAt),
                     ...projectBillingFields,
-                    message: `You are currently on the 3-day free trial (${remainingLabel}).`,
+                    hasUsedTrial: true,
+                    autoPayEnabled: false,
+                    subscriptionStatus: 'TRIALING',
+                    nextBillingDate: trialExpiresIso,
+                    nextBillingAmountInr: null,
+                    message: `1-Day Free Trial Active (${remainingLabel}).`,
                     passDetails: null,
                 };
             }
@@ -566,8 +798,8 @@ export class SocialBillingService {
                     void NotificationService.dispatch({
                         userId: String(user.id),
                         type: 'trial_expired',
-                        title: 'Your 3-day free trial has ended',
-                        message: 'Choose Starter (₹500), Creator (₹1,000), or Pro (₹1,500/mo). All projects remain safely saved.',
+                        title: 'Your trial has ended',
+                        message: 'Choose Starter (₹499), Creator (₹999), or Pro (₹1,499/mo). All projects remain safely saved.',
                         route: '/billing',
                         link: '/billing',
                         skipPreferenceCheck: true,
@@ -598,12 +830,20 @@ export class SocialBillingService {
                 },
                 welcomeTourSeen: Boolean(metadata.welcomeTourSeenAt),
                 ...projectBillingFields,
+                hasUsedTrial: true,
+                autoPayEnabled: false,
+                subscriptionStatus: 'EXPIRED',
+                nextBillingDate: null,
+                nextBillingAmountInr: null,
+                remoteSubscriptionId: pass?.remoteSubscriptionId || null,
+                razorpaySubscriptionId: pass?.razorpaySubscriptionId || null,
                 lockReason: 'subscriptionExpired',
-                message: 'Your 3-day free trial has expired. Subscribe or recharge to unlock Trimqa.',
+                message: 'Your trial has ended. Choose a plan to continue.',
                 passDetails: null,
             };
         }
 
+        const pendingPlanSelection = !hasUsedTrial && !pass && user?.subscriptionStatus === 'pending_plan';
         return {
             canAccess: false,
             isTrial: false,
@@ -624,8 +864,17 @@ export class SocialBillingService {
             entitlements: buildPlanEntitlementsSummary({ planId: 'starter_500', cycleKey: null, activeExtraProjectsCount: 0 }),
             welcomeTourSeen: Boolean(metadata.welcomeTourSeenAt),
             ...projectBillingFields,
-            lockReason: 'subscriptionExpired',
-            message: 'Your Trimqa subscription has ended. Choose Starter (₹500), Creator (₹1,000), or Pro (₹1,500) to continue.',
+            hasUsedTrial,
+            autoPayEnabled: false,
+            subscriptionStatus: pass?.status || (pendingPlanSelection ? 'PENDING_PLAN' : 'EXPIRED'),
+            nextBillingDate: null,
+            nextBillingAmountInr: null,
+            remoteSubscriptionId: pass?.remoteSubscriptionId || null,
+            razorpaySubscriptionId: pass?.razorpaySubscriptionId || null,
+            lockReason: pendingPlanSelection ? 'planSelectionRequired' : 'subscriptionExpired',
+            message: pendingPlanSelection
+                ? 'Choose Starter (₹499), Creator (₹999), or Pro (₹1,499) to start your 1-day trial for ₹1.'
+                : 'Choose Starter (₹499), Creator (₹999), or Pro (₹1,499) to continue.',
             passDetails: null,
         };
     }
@@ -640,6 +889,15 @@ export class SocialBillingService {
             sessionId?: string;
             transactionId?: string;
             userEmail?: string;
+            billingStatus?: 'TRIALING' | 'ACTIVE';
+            isAutopayTrial?: boolean;
+            autoPayEnabled?: boolean;
+            recurringAmountInr?: number;
+            remoteSubscriptionId?: string;
+            razorpaySubscriptionId?: string;
+            nextBillingDate?: string;
+            forceRenewCycle?: boolean;
+            useRemotePeriodAsExpiry?: boolean;
         }
     ) {
         const initialUser = await this.resolveUser(userId, options.userEmail);
@@ -656,7 +914,7 @@ export class SocialBillingService {
                 ? existingPass.activatedSessionIds
                 : [];
 
-            if (options.sessionId && (activatedSessionIds.includes(options.sessionId) || await isSessionAlreadySettled(txDb, options.sessionId))) {
+            if (options.sessionId && (activatedSessionIds.includes(options.sessionId) || await isSessionAlreadySettled(txDb, options.sessionId, String(user.id)))) {
                 return existingPass || { status: 'ACTIVE', sessionId: options.sessionId };
             }
 
@@ -664,51 +922,82 @@ export class SocialBillingService {
                 ? options.planId
                 : options.planId
                   ? normalizePaidPlanId(options.planId)
-                  : (options.amount === 500 ? 'starter_500' : options.amount === 1000 ? 'creator_1000' : 'pro_1500');
+                  : (options.amount === 499 || options.amount === 500
+                        ? 'starter_500'
+                        : options.amount === 999 || options.amount === 1000
+                          ? 'creator_1000'
+                          : 'pro_1500');
             const planDef = TRIMQA_PLAN_CATALOG[resolvedPlanId];
-            const requestedDays = Math.max(1, options.days || planDef.billingDays);
-            const isMonthly = options.type === 'monthly' || requestedDays >= DAILY_BASE_DAYS;
+            const isAutopayTrial = Boolean(options.isAutopayTrial || options.billingStatus === 'TRIALING');
+            const requestedDays = Math.max(1, options.days || (isAutopayTrial ? 1 : planDef.billingDays));
+            const isMonthly = options.type === 'monthly' || isAutopayTrial || requestedDays >= DAILY_BASE_DAYS;
             const type: 'monthly' | 'recharge' = isMonthly ? 'monthly' : 'recharge';
-            const days = isMonthly ? 30 : requestedDays;
+            const days = isAutopayTrial ? requestedDays : (isMonthly ? 30 : requestedDays);
             const durationMs = days * 24 * 60 * 60 * 1000;
 
             let startsAt = new Date(now);
             let expiresAt: Date;
 
             const existingPlanId = existingPass?.planId ? normalizePaidPlanId(existingPass.planId) : null;
+            const transitioningFromTrial = Boolean(existingPass?.isAutopayTrial || existingPass?.status === 'TRIALING') && !isAutopayTrial;
             const isActiveSamePlan = Boolean(
+                !transitioningFromTrial &&
+                !isAutopayTrial &&
                 existingPass?.expiresAt &&
                 new Date(existingPass.expiresAt).getTime() > now &&
                 (!existingPlanId || existingPlanId === resolvedPlanId)
             );
-            if (isActiveSamePlan) {
+            if (
+                options.nextBillingDate &&
+                Number.isFinite(new Date(options.nextBillingDate).getTime()) &&
+                new Date(options.nextBillingDate).getTime() > now &&
+                (isAutopayTrial || options.useRemotePeriodAsExpiry)
+            ) {
+                expiresAt = new Date(options.nextBillingDate);
+                startsAt = isAutopayTrial ? new Date(now) : new Date(existingPass?.startsAt || now);
+            } else if (isActiveSamePlan || (options.forceRenewCycle && existingPass?.expiresAt && new Date(existingPass.expiresAt).getTime() > now && !transitioningFromTrial)) {
                 const existingExpiryMs = new Date(existingPass.expiresAt).getTime();
                 expiresAt = new Date(existingExpiryMs + durationMs);
                 startsAt = new Date(existingPass.startsAt || now);
             } else {
-                // New subscription OR mid-cycle upgrade starts a fresh 30-day cycle with full plan quota immediately
+                // New trial/subscription OR mid-cycle upgrade OR trial->active renewal starts a fresh cycle immediately
                 expiresAt = new Date(now + durationMs);
                 startsAt = new Date(now);
             }
 
-            const calculatedAmount = options.planId || type === 'monthly'
-                ? planDef.priceInr
-                : calculatePlanAmountInr(type, days);
+            const recurringAmountInr = options.recurringAmountInr || planDef.priceInr;
+            const calculatedAmount = isAutopayTrial
+                ? Math.max(1, Number(options.amount || 1))
+                : (options.planId || type === 'monthly'
+                    ? planDef.priceInr
+                    : calculatePlanAmountInr(type, days));
 
             const recStatus = await recordSettledSession(txDb, {
                 sessionId: options.sessionId,
                 userId: String(user.id),
                 checkoutKind: type,
                 amountInr: options.amount || calculatedAmount,
-                metadata: { planId: resolvedPlanId, days, transactionId: options.transactionId || null },
+                metadata: { planId: resolvedPlanId, days, isAutopayTrial, transactionId: options.transactionId || null },
             });
             if (recStatus === 'duplicate') {
-                return existingPass || { status: 'ACTIVE', sessionId: options.sessionId };
+                return existingPass || { status: isAutopayTrial ? 'TRIALING' : 'ACTIVE', sessionId: options.sessionId };
             }
 
             const nextSessionIds = options.sessionId
                 ? [...activatedSessionIds, options.sessionId].slice(-50)
                 : activatedSessionIds;
+
+            const autoPayEnabled = Boolean(
+                options.autoPayEnabled ||
+                    options.remoteSubscriptionId ||
+                    options.razorpaySubscriptionId ||
+                    isAutopayTrial ||
+                    existingPass?.autoPayEnabled
+            );
+            const nextBillingIso =
+                options.nextBillingDate && Number.isFinite(new Date(options.nextBillingDate).getTime())
+                    ? new Date(options.nextBillingDate).toISOString()
+                    : expiresAt.toISOString();
 
             const newPassData = {
                 type,
@@ -717,8 +1006,17 @@ export class SocialBillingService {
                 startsAt: startsAt.toISOString(),
                 expiresAt: expiresAt.toISOString(),
                 amount: options.amount || calculatedAmount,
+                recurringAmountInr,
                 currency: 'INR',
-                status: 'ACTIVE',
+                status: isAutopayTrial ? 'TRIALING' : (options.billingStatus || 'ACTIVE'),
+                isAutopayTrial,
+                autoPayEnabled,
+                autoRenew: autoPayEnabled,
+                cancelAtPeriodEnd: false,
+                cancelledAt: null,
+                remoteSubscriptionId: options.remoteSubscriptionId || existingPass?.remoteSubscriptionId || null,
+                razorpaySubscriptionId: options.razorpaySubscriptionId || existingPass?.razorpaySubscriptionId || null,
+                nextBillingDate: autoPayEnabled ? nextBillingIso : null,
                 activatedAt: new Date().toISOString(),
                 activatedBy: user.id,
                 transactionId: options.transactionId || existingPass?.transactionId || null,
@@ -732,6 +1030,8 @@ export class SocialBillingService {
             const updatedMetadata = {
                 ...currentMeta,
                 creatorPass: newPassData,
+                autopayTrialUsed: Boolean(currentMeta.autopayTrialUsed || isAutopayTrial),
+                trialGrantedOnce: Boolean(currentMeta.trialGrantedOnce || isAutopayTrial),
                 pendingCheckoutSessions: remainingPending,
                 lastPayment: {
                     sessionId: options.sessionId || null,
@@ -748,14 +1048,16 @@ export class SocialBillingService {
                     where: { id: user.id },
                     data: {
                         billingMetadata: updatedMetadata,
-                        subscriptionStatus: 'active',
+                        subscriptionStatus: isAutopayTrial ? 'trial' : 'active',
                     },
                 });
                 void NotificationService.dispatch({
                     userId: String(user.id),
-                    type: 'billing_activated',
-                    title: `${planDef.name} Plan activated`,
-                    message: `Your Trimqa ${planDef.name} Plan (₹${planDef.priceInr}/mo · ${planDef.includedProjects} project${planDef.includedProjects === 1 ? '' : 's'} included) is now active.`,
+                    type: isAutopayTrial ? 'trial_active' : 'billing_activated',
+                    title: isAutopayTrial ? `1-Day Trial Active (${planDef.name})` : `${planDef.name} Plan activated`,
+                    message: isAutopayTrial
+                        ? `Your 1-day trial for ${planDef.name} (₹${recurringAmountInr}/mo) is active. Next billing: ${expiresAt.toISOString().slice(0, 10)}.`
+                        : `Your Trimqa ${planDef.name} Plan (₹${planDef.priceInr}/mo · ${planDef.includedProjects} project${planDef.includedProjects === 1 ? '' : 's'} included) is now active.`,
                     route: '/billing',
                     link: '/billing',
                     skipPreferenceCheck: true,
@@ -765,15 +1067,41 @@ export class SocialBillingService {
                 console.error('[SocialBillingService] Failed to update user billingMetadata:', dbErr);
             }
 
-            return { newPassData, user };
+            return { newPassData, user, supersededSubId: existingPass?.remoteSubscriptionId && options.remoteSubscriptionId && existingPass.remoteSubscriptionId !== options.remoteSubscriptionId && !existingPass.cancelAtPeriodEnd ? String(existingPass.remoteSubscriptionId) : null };
         });
+
+        const activatedPass = (result as any)?.newPassData || result;
+        const resolvedUser = (result as any)?.user;
+        const supersededSubId = (result as any)?.supersededSubId;
+        if (supersededSubId) {
+            const { identityServer, clientId, clientSecret } = this.get180PayCredentials();
+            if (clientId && clientSecret) {
+                fetch(`${identityServer}/api/v1/subscriptions/${encodeURIComponent(supersededSubId)}/cancel`, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({
+                        clientId,
+                        clientSecret,
+                        client_id: clientId,
+                        client_secret: clientSecret,
+                        cancelAtPeriodEnd: false,
+                        reason: 'superseded_by_upgrade',
+                    }),
+                }).catch(() => {});
+            }
+        }
         await Promise.all([
+            this.cacheSubscriptionUserLink(
+                String(resolvedUser?.id || lockKey),
+                activatedPass?.remoteSubscriptionId,
+                activatedPass?.razorpaySubscriptionId
+            ),
             bumpNamespaceVersion(`billing:${lockKey}`),
             bumpNamespaceVersion(`billing:${userId}`),
             bumpNamespaceVersion(`proj:${lockKey}`),
-            invalidateCanonicalUserCache(lockKey, (result as any)?.user?.ssoId, (result as any)?.user?.email),
+            invalidateCanonicalUserCache(lockKey, resolvedUser?.ssoId, resolvedUser?.email),
         ]);
-        return (result as any)?.newPassData || result;
+        return activatedPass;
     }
 
     static async activateExtraProjects(
@@ -992,18 +1320,31 @@ export class SocialBillingService {
               ? normalizePaidPlanId(options.planId)
               : 'pro_1500';
         const selectedPlanDef = TRIMQA_PLAN_CATALOG[selectedBasePlanId];
+        const extMeta = getExternalPlanMeta(selectedBasePlanId);
+        const currentMeta = parseBillingMetadata(user?.billingMetadata);
+        const existingPass = currentMeta.creatorPass;
+        const hasUsedTrial = Boolean(
+            currentMeta.autopayTrialUsed ||
+                currentMeta.trialGrantedOnce ||
+                user?.trialEndDate ||
+                existingPass?.isAutopayTrial ||
+                (existingPass?.expiresAt && existingPass?.status !== 'TRIALING')
+        );
 
         const rawDays = options.days ? Math.max(1, options.days) : selectedPlanDef.billingDays;
         const isMonthly = Boolean(options.planId) || (options.type || 'monthly') === 'monthly' || rawDays >= DAILY_BASE_DAYS;
         const type: 'monthly' | 'recharge' = isMonthly ? 'monthly' : 'recharge';
-        const days = isMonthly ? 30 : rawDays;
+        const trialDays = checkoutKind === 'base' && isMonthly && !hasUsedTrial ? 1 : 0;
+        const setupAmount = trialDays > 0 ? 1 : 0;
+        const days = trialDays > 0 ? 1 : (isMonthly ? 30 : rawDays);
 
         let validProjectIds: string[] = [];
         let slotCount = 0;
-        let amount = selectedPlanDef.priceInr;
-        let title = `Trimqa ${selectedPlanDef.name} (₹${selectedPlanDef.priceInr}/mo)`;
+        let recurringAmount = selectedPlanDef.priceInr;
+        let amount = setupAmount > 0 ? setupAmount : recurringAmount;
+        let title = extMeta.checkoutTitle;
         let mode: 'subscription' | 'payment' = isMonthly ? 'subscription' : 'payment';
-        let planId: string = selectedBasePlanId;
+        let planId: string = extMeta.externalPlanId;
 
         if (checkoutKind === 'extra_projects' || checkoutKind === 'new_extra_slot') {
             const baseStatus = await this.getBillingStatus(canonicalUserId, userEmail, { skipPendingVerify: true });
@@ -1076,40 +1417,52 @@ export class SocialBillingService {
             planId = 'new_extra_project_slot';
         }
 
-        const identityServer = (process.env.IDENTITY_SERVER_URL || 'https://api.180core.cloud').replace(/\/+$/, '');
-        const payPortalUrl = (process.env.ONE_EIGHTY_PAY_URL || 'https://pay.vaishora.com').replace(/\/+$/, '');
-        const clientId = process.env['180_CLIENT_ID'] || process.env.ONE_EIGHTY_CLIENT_ID;
-        const clientSecret = process.env['180_CLIENT_SECRET'] || process.env.ONE_EIGHTY_CLIENT_SECRET;
+        const { identityServer, payPortalUrl, clientId, clientSecret } = this.get180PayCredentials();
         const returnUrl = options.returnUrl || '180social://oauth-callback';
+        const cancelUrl = returnUrl.includes('?') ? `${returnUrl}&status=cancelled` : `${returnUrl}?status=cancelled`;
 
         if (clientId && clientSecret) {
             try {
+                const requestPayload: Record<string, any> = {
+                    clientId,
+                    clientSecret,
+                    client_id: clientId,
+                    client_secret: clientSecret,
+                    mode,
+                    planId,
+                    billingInterval: mode === 'subscription' ? 'MONTHLY' : 'ONE_TIME',
+                    ...(mode === 'subscription' && trialDays > 0
+                        ? { trialDays, setupAmount, recurringAmount }
+                        : mode === 'subscription'
+                          ? { trialDays: 0, setupAmount: 0, recurringAmount }
+                          : {}),
+                    amount,
+                    currency: 'INR',
+                    title,
+                    customerEmail: userEmail || user?.email,
+                    returnUrl,
+                    cancelUrl,
+                    metadata: {
+                        userId: canonicalUserId,
+                        userEmail: userEmail || user?.email,
+                        planId: selectedBasePlanId,
+                        externalPlanId: extMeta.externalPlanId,
+                        planTier: extMeta.planTier,
+                        type,
+                        days,
+                        trialDays,
+                        setupAmount,
+                        recurringAmount,
+                        checkoutKind,
+                        projectIds: validProjectIds,
+                        slotCount,
+                        unitPriceInr: EXTRA_PROJECT_PRICE_INR,
+                    },
+                };
                 const remoteRes = await fetch(`${identityServer}/api/v1/checkout/sessions`, {
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({
-                        client_id: clientId,
-                        client_secret: clientSecret,
-                        mode,
-                        planId,
-                        billingInterval: mode === 'subscription' ? 'MONTHLY' : 'ONE_TIME',
-                        amount,
-                        currency: 'INR',
-                        title,
-                        customerEmail: userEmail || user?.email,
-                        returnUrl,
-                        metadata: {
-                            userId: canonicalUserId,
-                            userEmail: userEmail || user?.email,
-                            planId: selectedBasePlanId,
-                            type,
-                            days,
-                            checkoutKind,
-                            projectIds: validProjectIds,
-                            slotCount,
-                            unitPriceInr: EXTRA_PROJECT_PRICE_INR,
-                        },
-                    }),
+                    body: JSON.stringify(requestPayload),
                 });
 
                 if (remoteRes.ok) {
@@ -1131,8 +1484,13 @@ export class SocialBillingService {
                                     sessionId: remoteSessionId,
                                     userId: canonicalUserId,
                                     planId: selectedBasePlanId,
+                                    externalPlanId: extMeta.externalPlanId,
+                                    planTier: extMeta.planTier,
                                     type,
                                     days,
+                                    trialDays,
+                                    setupAmount,
+                                    recurringAmount,
                                     checkoutKind,
                                     projectIds: validProjectIds,
                                     slotCount,
@@ -1171,8 +1529,13 @@ export class SocialBillingService {
                             status: remoteData.status || 'pending',
                             provider: '180_pay',
                             amount,
+                            recurringAmount,
+                            trialDays,
+                            setupAmount,
                             currency: 'INR',
                             planId: selectedBasePlanId,
+                            externalPlanId: extMeta.externalPlanId,
+                            planTier: extMeta.planTier,
                             type,
                             days,
                             checkoutKind,
@@ -1212,6 +1575,10 @@ export class SocialBillingService {
                 planId: selectedBasePlanId,
                 days,
                 amount: checkoutKind === 'base' ? amount : selectedPlanDef.priceInr,
+                recurringAmountInr: recurringAmount,
+                billingStatus: trialDays > 0 ? 'TRIALING' : 'ACTIVE',
+                isAutopayTrial: trialDays > 0,
+                autoPayEnabled: mode === 'subscription',
                 sessionId,
                 userEmail: userEmail || user?.email,
             });
@@ -1228,7 +1595,7 @@ export class SocialBillingService {
         }
 
         const baseUrl = process.env.API_BASE_URL || 'https://api.180workspace.com';
-        const checkoutUrl = `${baseUrl}/api/v1/social-media/billing/pay-modal?session_id=${sessionId}&planId=${encodeURIComponent(selectedBasePlanId)}&type=${type}&days=${days}&amount=${amount}&checkoutKind=${encodeURIComponent(checkoutKind)}&returnUrl=${encodeURIComponent(returnUrl)}`;
+        const checkoutUrl = `${baseUrl}/api/v1/social-media/billing/pay-modal?session_id=${sessionId}&planId=${encodeURIComponent(selectedBasePlanId)}&type=${type}&days=${days}&amount=${amount}&recurringAmount=${recurringAmount}&trialDays=${trialDays}&checkoutKind=${encodeURIComponent(checkoutKind)}&returnUrl=${encodeURIComponent(returnUrl)}`;
 
         return {
             checkoutUrl,
@@ -1236,8 +1603,13 @@ export class SocialBillingService {
             status: 'completed',
             provider: 'local_fallback',
             amount,
+            recurringAmount,
+            trialDays,
+            setupAmount,
             currency: 'INR',
             planId: selectedBasePlanId,
+            externalPlanId: extMeta.externalPlanId,
+            planTier: extMeta.planTier,
             type,
             days,
             checkoutKind,
@@ -1305,6 +1677,9 @@ export class SocialBillingService {
 
         let pass: any = null;
         let extraActivation: any = null;
+        let outSubId: string | null = null;
+        let outRzpSubId: string | null = null;
+        let outSubStatus: string | null = null;
         if (isSettled) {
             const storedPending = Array.isArray(callerMeta.pendingCheckoutSessions)
                 ? callerMeta.pendingCheckoutSessions.find((s: any) => s?.sessionId === sessionId)
@@ -1326,28 +1701,61 @@ export class SocialBillingService {
             const targetUser = meta.userId || storedPending?.userId || userId;
             const targetMail = meta.userEmail || userEmail;
             const txId = data.transactionId || data.paymentId || data.payment_id || rawData.transactionId;
-            const paidAmount = data.amount ? Number(data.amount) : storedPending?.amount;
+            const paidAmount = data.amount !== undefined && data.amount !== null ? Number(data.amount) : storedPending?.amount;
+            const remoteSubscriptionId =
+                data.subscriptionId ||
+                rawData.subscriptionId ||
+                data.recurringSubscriptionId ||
+                rawData.recurringSubscriptionId ||
+                data.subscription?.id ||
+                storedPending?.subscriptionId ||
+                undefined;
+            const razorpaySubscriptionId =
+                data.razorpaySubscriptionId ||
+                rawData.razorpaySubscriptionId ||
+                data.razorpay_subscription_id ||
+                data.subscription?.razorpaySubscriptionId ||
+                undefined;
+            const remoteSubStatus = String(
+                data.subscriptionStatus || rawData.subscriptionStatus || data.subscription?.status || ''
+            ).toUpperCase();
+            outSubId = remoteSubscriptionId ? String(remoteSubscriptionId) : null;
+            outRzpSubId = razorpaySubscriptionId ? String(razorpaySubscriptionId) : null;
+            outSubStatus = remoteSubStatus || null;
 
             if (checkoutKind === 'base' || checkoutKind === 'base_and_extra') {
                 const expectedBasePlanId: PaidPlanId = resolvedPlanId
                     ? (isValidPaidPlanId(resolvedPlanId) ? resolvedPlanId : normalizePaidPlanId(resolvedPlanId))
                     : 'pro_1500';
                 const expectedBaseInr = TRIMQA_PLAN_CATALOG[expectedBasePlanId].priceInr;
-                const legacyFloorInr =
-                    !resolvedPlanId && expectedBasePlanId === 'pro_1500' && paidAmount === 1499
-                        ? 1499
-                        : expectedBaseInr;
-                if (typeof paidAmount === 'number' && Number.isFinite(paidAmount) && paidAmount > 0 && paidAmount < legacyFloorInr) {
+                const isTrialMandate = Boolean(
+                    checkoutKind === 'base' &&
+                        (remoteSubStatus === 'TRIALING' ||
+                            storedPending?.trialDays === 1 ||
+                            (Number(meta.trialDays) === 1 && Number(meta.setupAmount) === 1 && (remoteSubscriptionId || razorpaySubscriptionId || state === 'trialing')))
+                );
+                outSubStatus = outSubStatus || (isTrialMandate ? 'TRIALING' : 'ACTIVE');
+                const requiredFloorInr = isTrialMandate
+                    ? Math.max(1, Number(meta.setupAmount || storedPending?.setupAmount || 1))
+                    : expectedBaseInr;
+                if (typeof paidAmount === 'number' && Number.isFinite(paidAmount) && paidAmount < requiredFloorInr && (paidAmount > 0 || !isTrialMandate)) {
                     throw Object.assign(
-                        new Error(`Paid amount ₹${paidAmount} is less than required ₹${expectedBaseInr} for ${expectedBasePlanId}.`),
+                        new Error(`Paid amount ₹${paidAmount} is less than required ₹${requiredFloorInr} for ${expectedBasePlanId}.`),
                         { statusCode: 403, code: 'PAYMENT_AMOUNT_MISMATCH' },
                     );
                 }
                 pass = await this.activatePass(targetUser, {
                     type: resolvedType,
                     planId: expectedBasePlanId,
-                    days: resolvedDays,
-                    amount: checkoutKind === 'base' ? (paidAmount || expectedBaseInr) : expectedBaseInr,
+                    days: isTrialMandate ? 1 : resolvedDays,
+                    amount: isTrialMandate ? (paidAmount || requiredFloorInr) : (checkoutKind === 'base' ? (paidAmount || expectedBaseInr) : expectedBaseInr),
+                    recurringAmountInr: expectedBaseInr,
+                    billingStatus: isTrialMandate ? 'TRIALING' : 'ACTIVE',
+                    isAutopayTrial: isTrialMandate,
+                    autoPayEnabled: Boolean(remoteSubscriptionId || razorpaySubscriptionId || isTrialMandate || meta.trialDays === 1),
+                    remoteSubscriptionId: remoteSubscriptionId ? String(remoteSubscriptionId) : undefined,
+                    razorpaySubscriptionId: razorpaySubscriptionId ? String(razorpaySubscriptionId) : undefined,
+                    nextBillingDate: data.nextBillingDate || data.trialEndsAt || rawData.nextBillingDate,
                     sessionId,
                     transactionId: txId,
                     userEmail: targetMail,
@@ -1385,7 +1793,67 @@ export class SocialBillingService {
             }
         }
 
-        return { sessionId, status: state || 'pending', settled: isSettled, pass, extraActivation };
+        return {
+            sessionId,
+            status: state || 'pending',
+            settled: isSettled,
+            subscriptionId: outSubId,
+            razorpaySubscriptionId: outRzpSubId,
+            subscriptionStatus: outSubStatus,
+            pass,
+            extraActivation,
+        };
+    }
+
+    private static verifyWebhookHmac(rawBuffer: Buffer, headers: Record<string, any>, secret: string): boolean {
+        const signatureHeader = String(headers?.['x-180-signature'] || headers?.['X-180-Signature'] || '').trim();
+        if (!signatureHeader) return false;
+
+        let timestamp = String(headers?.['x-180-timestamp'] || headers?.['X-180-Timestamp'] || '').trim();
+        let sigValue = signatureHeader.replace(/^sha256=/i, '');
+
+        // Support Stripe/180-style header: "t=1735689600,v1=<hex>"
+        if (signatureHeader.includes('v1=')) {
+            const parts = Object.fromEntries(
+                signatureHeader.split(',').map((part) => {
+                    const eqIdx = part.indexOf('=');
+                    return eqIdx > 0
+                        ? [part.slice(0, eqIdx).trim(), part.slice(eqIdx + 1).trim()]
+                        : [part.trim(), ''];
+                })
+            );
+            if (parts.t) timestamp = parts.t;
+            if (parts.v1) sigValue = parts.v1;
+        }
+
+        const candidateSecrets = Array.from(
+            new Set(
+                [
+                    secret,
+                    process.env['180_WEBHOOK_SECRET'],
+                    process.env.ONE_EIGHTY_WEBHOOK_SECRET,
+                    process.env['180_CLIENT_SECRET'],
+                    process.env.ONE_EIGHTY_CLIENT_SECRET,
+                ]
+                    .map((s) => String(s || '').trim())
+                    .filter(Boolean)
+            )
+        );
+
+        const rawString = rawBuffer.toString('utf8');
+        const sigBuf = Buffer.from(sigValue, 'utf8');
+
+        for (const sec of candidateSecrets) {
+            const payloadsToCheck = timestamp ? [`${timestamp}.${rawString}`, rawBuffer] : [rawBuffer];
+            for (const candidatePayload of payloadsToCheck) {
+                const digest = crypto.createHmac('sha256', sec).update(candidatePayload).digest('hex');
+                const digBuf = Buffer.from(digest, 'utf8');
+                if (sigBuf.length === digBuf.length && crypto.timingSafeEqual(sigBuf, digBuf)) {
+                    return true;
+                }
+            }
+        }
+        return false;
     }
 
     static async handleWebhook(rawOrParsedBody: any, headers?: Record<string, any>): Promise<any> {
@@ -1412,11 +1880,7 @@ export class SocialBillingService {
               );
 
         if (secret && signatureHeader) {
-            const sig = String(signatureHeader).trim().replace(/^sha256=/i, '');
-            const digest = crypto.createHmac('sha256', secret).update(rawBuffer).digest('hex');
-            const sigBuf = Buffer.from(sig, 'utf8');
-            const digBuf = Buffer.from(digest, 'utf8');
-            if (sigBuf.length !== digBuf.length || !crypto.timingSafeEqual(sigBuf, digBuf)) {
+            if (!this.verifyWebhookHmac(rawBuffer, headers || {}, secret)) {
                 const err: any = new Error('Invalid X-180-Signature');
                 err.statusCode = 401;
                 throw err;
@@ -1436,12 +1900,37 @@ export class SocialBillingService {
         const meta = obj?.metadata || payload?.metadata || {};
         const targetUserId = meta.userId || obj?.userId || payload?.userId;
         const targetEmail = meta.userEmail || obj?.customerEmail || payload?.email;
+        const remoteSubscriptionId =
+            String(
+                obj?.subscriptionId ||
+                    obj?.subscription_id ||
+                    obj?.subscription?.id ||
+                    (String(obj?.id || '').startsWith('sub_') ? obj.id : '')
+            ).trim() || undefined;
+        const razorpaySubscriptionId =
+            String(
+                obj?.razorpaySubscriptionId ||
+                    obj?.razorpay_subscription_id ||
+                    obj?.subscription?.razorpaySubscriptionId ||
+                    ''
+            ).trim() || undefined;
+        const nextBillingDate = obj?.nextBillingDate || obj?.next_billing_date || obj?.currentPeriodEnd || obj?.trialEndsAt;
+
+        const bumpUserBillingCaches = async (u: any) => {
+            if (!u?.id) return;
+            await Promise.all([
+                bumpNamespaceVersion(`billing:${u.id}`),
+                targetUserId ? bumpNamespaceVersion(`billing:${targetUserId}`) : Promise.resolve(),
+                bumpNamespaceVersion(`proj:${u.id}`),
+                invalidateCanonicalUserCache(String(u.id), u.ssoId, u.email),
+            ]).catch(() => {});
+        };
 
         if (['subscription.cancelled', 'subscription.canceled', 'subscription.expired', 'charge.refunded'].includes(eventType)) {
-            if (targetUserId || targetEmail) {
-                const user = await this.resolveUser(targetUserId, targetEmail);
+            const user = await this.resolveUserForWebhook(targetUserId, targetEmail, remoteSubscriptionId, razorpaySubscriptionId);
+            if (user?.id) {
                 const curMeta = parseBillingMetadata(user?.billingMetadata);
-                if (user?.id && curMeta.creatorPass) {
+                if (curMeta.creatorPass) {
                     const immediateExpire = eventType === 'subscription.expired' || eventType === 'charge.refunded';
                     await (prisma as any).user.update({
                         where: { id: user.id },
@@ -1453,11 +1942,134 @@ export class SocialBillingService {
                                     status: immediateExpire ? 'EXPIRED' : 'CANCELLED',
                                     cancelAtPeriodEnd: true,
                                     autoRenew: false,
+                                    autoPayEnabled: false,
                                     ...(immediateExpire ? { expiresAt: new Date().toISOString() } : {}),
                                 },
                             },
                             subscriptionStatus: immediateExpire ? 'expired' : 'cancelled',
                         },
+                    });
+                    await bumpUserBillingCaches(user);
+                }
+            }
+            return { received: true, status: 'processed', eventType };
+        }
+
+        if (eventType === 'subscription.paused' || eventType === 'subscription.resumed') {
+            const user = await this.resolveUserForWebhook(targetUserId, targetEmail, remoteSubscriptionId, razorpaySubscriptionId);
+            if (user?.id) {
+                const curMeta = parseBillingMetadata(user?.billingMetadata);
+                if (curMeta.creatorPass) {
+                    const isPause = eventType === 'subscription.paused';
+                    const isTrialPass = Boolean(curMeta.creatorPass.isAutopayTrial);
+                    const nextStatus = isPause ? 'PAUSED' : (isTrialPass ? 'TRIALING' : 'ACTIVE');
+                    await (prisma as any).user.update({
+                        where: { id: user.id },
+                        data: {
+                            billingMetadata: {
+                                ...curMeta,
+                                creatorPass: {
+                                    ...curMeta.creatorPass,
+                                    status: nextStatus,
+                                    autoPayEnabled: !isPause,
+                                    autoRenew: !isPause,
+                                    ...(nextBillingDate && !isPause ? { nextBillingDate: String(nextBillingDate) } : {}),
+                                },
+                            },
+                            subscriptionStatus: isPause ? 'paused' : (isTrialPass ? 'trial' : 'active'),
+                        },
+                    });
+                    await bumpUserBillingCaches(user);
+                }
+            }
+            return { received: true, status: 'processed', eventType };
+        }
+
+        if (eventType === 'subscription.payment_failed') {
+            const user = await this.resolveUserForWebhook(targetUserId, targetEmail, remoteSubscriptionId, razorpaySubscriptionId);
+            if (user?.id) {
+                const curMeta = parseBillingMetadata(user?.billingMetadata);
+                if (curMeta.creatorPass) {
+                    await (prisma as any).user.update({
+                        where: { id: user.id },
+                        data: {
+                            billingMetadata: {
+                                ...curMeta,
+                                creatorPass: {
+                                    ...curMeta.creatorPass,
+                                    status: 'PAST_DUE',
+                                    autoPayEnabled: false,
+                                    lastPaymentFailedAt: new Date().toISOString(),
+                                },
+                            },
+                            subscriptionStatus: 'past_due',
+                        },
+                    });
+                    void NotificationService.dispatch({
+                        userId: String(user.id),
+                        type: 'subscription_payment_failed',
+                        title: 'AutoPay renewal failed',
+                        message: 'Your Trimqa AutoPay renewal could not be charged. Update your mandate or renew to avoid interruption.',
+                        route: '/billing',
+                        link: '/billing',
+                        skipPreferenceCheck: true,
+                    }).catch(() => {});
+                    await bumpUserBillingCaches(user);
+                }
+            }
+            return { received: true, status: 'processed', eventType };
+        }
+
+        if (eventType === 'subscription.trial_verified' || eventType === 'subscription.authenticated') {
+            const user = await this.resolveUserForWebhook(targetUserId, targetEmail, remoteSubscriptionId, razorpaySubscriptionId);
+            if (user?.id) {
+                const curMeta = parseBillingMetadata(user?.billingMetadata);
+                if (curMeta.creatorPass) {
+                    await (prisma as any).user.update({
+                        where: { id: user.id },
+                        data: {
+                            billingMetadata: {
+                                ...curMeta,
+                                autopayTrialUsed: true,
+                                creatorPass: {
+                                    ...curMeta.creatorPass,
+                                    autoPayEnabled: true,
+                                    autoRenew: true,
+                                    ...(remoteSubscriptionId ? { remoteSubscriptionId } : {}),
+                                    ...(razorpaySubscriptionId ? { razorpaySubscriptionId } : {}),
+                                    mandateVerifiedAt: new Date().toISOString(),
+                                },
+                            },
+                        },
+                    });
+                    await Promise.all([
+                        this.cacheSubscriptionUserLink(
+                            String(user.id),
+                            remoteSubscriptionId || curMeta.creatorPass.remoteSubscriptionId,
+                            razorpaySubscriptionId || curMeta.creatorPass.razorpaySubscriptionId
+                        ),
+                        bumpUserBillingCaches(user),
+                    ]);
+                } else {
+                    const resolvedPlanId = (meta.planId || obj?.planId || payload?.planId) as PaidPlanId | undefined;
+                    const webhookPlanId: PaidPlanId = resolvedPlanId
+                        ? (isValidPaidPlanId(resolvedPlanId) ? resolvedPlanId : normalizePaidPlanId(resolvedPlanId))
+                        : 'starter_500';
+                    await this.activatePass(user.id, {
+                        type: 'monthly',
+                        planId: webhookPlanId,
+                        days: 1,
+                        amount: obj?.amount ? Number(obj.amount) : 1,
+                        recurringAmountInr: TRIMQA_PLAN_CATALOG[webhookPlanId].priceInr,
+                        billingStatus: 'TRIALING',
+                        isAutopayTrial: true,
+                        autoPayEnabled: true,
+                        remoteSubscriptionId,
+                        razorpaySubscriptionId,
+                        nextBillingDate: nextBillingDate ? String(nextBillingDate) : undefined,
+                        sessionId: obj?.sessionId || payload?.sessionId || (remoteSubscriptionId ? `sub_trial_${remoteSubscriptionId}` : undefined),
+                        transactionId: String(obj?.paymentId || obj?.razorpayPaymentId || ''),
+                        userEmail: targetEmail || user.email,
                     });
                 }
             }
@@ -1474,6 +2086,7 @@ export class SocialBillingService {
                 'checkout.completed',
                 'checkout_session.completed',
                 'subscription.activated',
+                'subscription.renewed',
                 'subscription.charged',
                 'invoice.paid',
                 'order.paid',
@@ -1485,27 +2098,40 @@ export class SocialBillingService {
             return { received: true, status: 'ignored', eventType };
         }
 
-        const idempotentSessionId =
-            String(
-                obj?.sessionId ||
-                obj?.checkoutSessionId ||
-                obj?.checkout_session_id ||
-                obj?.id ||
-                payload?.sessionId ||
-                payload?.id ||
-                ''
-            ).trim() ||
-            undefined;
+        const isRenewalEvent = eventType === 'subscription.renewed' || eventType === 'subscription.charged' || eventType === 'invoice.paid';
         const transactionId =
             String(obj?.transactionId || obj?.paymentId || obj?.payment_id || payload?.transactionId || '').trim() ||
             undefined;
+        const idempotentSessionId = isRenewalEvent
+            ? (String(payload?.id || obj?.invoiceId || transactionId || obj?.id || '').trim() || undefined)
+            : (String(
+                  obj?.sessionId ||
+                  obj?.checkoutSessionId ||
+                  obj?.checkout_session_id ||
+                  obj?.id ||
+                  payload?.sessionId ||
+                  payload?.id ||
+                  ''
+              ).trim() || undefined);
 
-        if (targetUserId || targetEmail) {
+        const resolvedWebhookUser = await this.resolveUserForWebhook(
+            targetUserId,
+            targetEmail,
+            remoteSubscriptionId,
+            razorpaySubscriptionId
+        );
+        const effectiveTargetUserId = targetUserId || resolvedWebhookUser?.id;
+        const effectiveTargetEmail = targetEmail || resolvedWebhookUser?.email;
+
+        if (effectiveTargetUserId || effectiveTargetEmail) {
+            const existingPassPlan = parseBillingMetadata(resolvedWebhookUser?.billingMetadata)?.creatorPass?.planId;
             const checkoutKind: CheckoutKind = meta.checkoutKind || 'base';
-            const resolvedPlanId = (meta.planId || payload?.planId) as PaidPlanId | undefined;
+            const resolvedPlanId = (meta.planId || obj?.planId || payload?.planId || (isRenewalEvent ? existingPassPlan : undefined)) as PaidPlanId | undefined;
             const resolvedType = (meta.type || payload?.type) === 'recharge' ? 'recharge' : 'monthly';
             const resolvedDays = meta.days || payload?.days ? parseInt(String(meta.days || payload?.days), 10) : undefined;
-            const resolvedAmount = obj?.amount || payload?.amount ? Number(obj?.amount || payload?.amount) : undefined;
+            const resolvedAmount = obj?.amount !== undefined && obj?.amount !== null
+                ? Number(obj.amount)
+                : (payload?.amount !== undefined && payload?.amount !== null ? Number(payload.amount) : undefined);
             const resolvedProjectIds = Array.isArray(meta.projectIds) ? meta.projectIds : [];
             const resolvedSlotCount = meta.slotCount ? parseInt(String(meta.slotCount), 10) : 1;
 
@@ -1514,23 +2140,39 @@ export class SocialBillingService {
                     ? (isValidPaidPlanId(resolvedPlanId) ? resolvedPlanId : normalizePaidPlanId(resolvedPlanId))
                     : 'pro_1500';
                 const expectedBaseInr = TRIMQA_PLAN_CATALOG[webhookPlanId].priceInr;
-                const legacyFloorInr =
-                    !resolvedPlanId && webhookPlanId === 'pro_1500' && resolvedAmount === 1499
-                        ? 1499
-                        : expectedBaseInr;
-                if (typeof resolvedAmount === 'number' && Number.isFinite(resolvedAmount) && resolvedAmount > 0 && resolvedAmount < legacyFloorInr) {
-                    const err: any = new Error(`Webhook amount mismatch: paid ₹${resolvedAmount} < ₹${expectedBaseInr}`);
+                const objStatusUpper = String(obj?.status || obj?.subscriptionStatus || '').toUpperCase();
+                const isTrialActivation =
+                    eventType === 'subscription.activated' &&
+                    !isRenewalEvent &&
+                    (objStatusUpper === 'TRIALING' || Number(meta.trialDays) === 1 || Number(meta.setupAmount) === 1);
+                const requiredFloorInr = isTrialActivation
+                    ? Math.max(1, Number(meta.setupAmount || 1))
+                    : expectedBaseInr;
+
+                if (typeof resolvedAmount === 'number' && Number.isFinite(resolvedAmount) && resolvedAmount < requiredFloorInr && (resolvedAmount > 0 || !isTrialActivation)) {
+                    const err: any = new Error(`Webhook amount mismatch: paid ₹${resolvedAmount} < ₹${requiredFloorInr}`);
                     err.statusCode = 403;
                     throw err;
                 }
-                await this.activatePass(targetUserId || String(targetEmail), {
+                await this.activatePass(effectiveTargetUserId || String(effectiveTargetEmail), {
                     type: resolvedType,
                     planId: webhookPlanId,
-                    days: resolvedDays,
-                    amount: resolvedAmount || expectedBaseInr,
+                    days: isTrialActivation ? 1 : resolvedDays,
+                    amount: resolvedAmount || (isTrialActivation ? 1 : expectedBaseInr),
+                    recurringAmountInr: expectedBaseInr,
+                    billingStatus: isTrialActivation ? 'TRIALING' : 'ACTIVE',
+                    isAutopayTrial: isTrialActivation,
+                    autoPayEnabled: Boolean(
+                        remoteSubscriptionId || razorpaySubscriptionId || isTrialActivation || eventType.startsWith('subscription.')
+                    ),
+                    remoteSubscriptionId,
+                    razorpaySubscriptionId,
+                    nextBillingDate: nextBillingDate ? String(nextBillingDate) : undefined,
+                    forceRenewCycle: isRenewalEvent,
+                    useRemotePeriodAsExpiry: isRenewalEvent,
                     sessionId: idempotentSessionId,
                     transactionId,
-                    userEmail: targetEmail,
+                    userEmail: effectiveTargetEmail,
                 });
             }
             if (checkoutKind === 'extra_projects' || checkoutKind === 'new_extra_slot' || checkoutKind === 'base_and_extra') {
@@ -1542,21 +2184,20 @@ export class SocialBillingService {
                     checkoutKind !== 'base_and_extra' &&
                     typeof resolvedAmount === 'number' &&
                     Number.isFinite(resolvedAmount) &&
-                    resolvedAmount > 0 &&
                     resolvedAmount < expectedExtraInr
                 ) {
                     const err: any = new Error(`Webhook amount mismatch: paid ₹${resolvedAmount} < ₹${expectedExtraInr}`);
                     err.statusCode = 403;
                     throw err;
                 }
-                await this.activateExtraProjects(targetUserId || String(targetEmail), {
+                await this.activateExtraProjects(effectiveTargetUserId || String(effectiveTargetEmail), {
                     checkoutKind: checkoutKind === 'new_extra_slot' ? 'new_extra_slot' : 'extra_projects',
                     projectIds: resolvedProjectIds,
                     slotCount: resolvedSlotCount,
                     amount: resolvedAmount,
                     sessionId: idempotentSessionId,
                     transactionId,
-                    userEmail: targetEmail,
+                    userEmail: effectiveTargetEmail,
                 });
             }
         }
@@ -1593,6 +2234,7 @@ export class SocialBillingService {
             ...existingPass,
             status: 'CANCELLED',
             autoRenew: false,
+            autoPayEnabled: false,
             cancelAtPeriodEnd: true,
             cancelledAt,
             cancelledBy: user.id,
@@ -1611,16 +2253,26 @@ export class SocialBillingService {
                 subscriptionStatus: 'cancelled',
             },
         });
+        await Promise.all([
+            bumpNamespaceVersion(`billing:${user.id}`),
+            bumpNamespaceVersion(`proj:${user.id}`),
+            invalidateCanonicalUserCache(String(user.id), user.ssoId, user.email),
+        ]).catch(() => {});
 
         const remoteSubId = existingPass.remoteSubscriptionId || existingPass.subscriptionId;
         if (remoteSubId) {
-            const identityServer = (process.env.IDENTITY_SERVER_URL || 'https://api.180core.cloud').replace(/\/+$/, '');
-            const clientId = process.env['180_CLIENT_ID'] || process.env.ONE_EIGHTY_CLIENT_ID;
-            const clientSecret = process.env['180_CLIENT_SECRET'] || process.env.ONE_EIGHTY_CLIENT_SECRET;
+            const { identityServer, clientId, clientSecret } = this.get180PayCredentials();
             fetch(`${identityServer}/api/v1/subscriptions/${encodeURIComponent(String(remoteSubId))}/cancel`, {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ client_id: clientId, client_secret: clientSecret, cancelAtPeriodEnd: true, refund: false }),
+                body: JSON.stringify({
+                    clientId,
+                    clientSecret,
+                    client_id: clientId,
+                    client_secret: clientSecret,
+                    cancelAtPeriodEnd: true,
+                    refund: false,
+                }),
             }).catch((err: any) => console.warn('[SocialBillingService] Remote cancel notify warning:', err?.message));
         }
 
@@ -1634,13 +2286,116 @@ export class SocialBillingService {
         };
     }
 
+    static async getRemoteSubscription(userId: string, userEmail?: string) {
+        const user = await this.resolveUser(userId, userEmail);
+        const currentMeta = parseBillingMetadata(user?.billingMetadata);
+        const existingPass = currentMeta.creatorPass;
+        const remoteSubId = existingPass?.remoteSubscriptionId || existingPass?.subscriptionId;
+        let remote: any = null;
+
+        if (remoteSubId) {
+            const { identityServer, clientId, clientSecret } = this.get180PayCredentials();
+            if (clientId && clientSecret) {
+                try {
+                    const url = `${identityServer}/api/v1/subscriptions/${encodeURIComponent(String(remoteSubId))}?clientId=${encodeURIComponent(clientId)}&clientSecret=${encodeURIComponent(clientSecret)}`;
+                    const res = await fetch(url, { method: 'GET', headers: { Accept: 'application/json' } });
+                    if (res.ok) remote = await res.json();
+                } catch (_) {}
+            }
+        }
+        return {
+            subscriptionId: remoteSubId || null,
+            razorpaySubscriptionId: existingPass?.razorpaySubscriptionId || null,
+            localPass: existingPass || null,
+            remote,
+        };
+    }
+
+    static async pauseSubscription(userId: string, userEmail?: string) {
+        const db = prisma as any;
+        const user = await this.resolveUser(userId, userEmail);
+        const currentMeta = parseBillingMetadata(user?.billingMetadata);
+        const existingPass = currentMeta.creatorPass;
+        const now = Date.now();
+        if (!existingPass?.expiresAt || new Date(existingPass.expiresAt).getTime() <= now) {
+            throw Object.assign(new Error('No active subscription found to pause.'), { statusCode: 400, code: 'NO_ACTIVE_PLAN' });
+        }
+        const remoteSubId = existingPass.remoteSubscriptionId || existingPass.subscriptionId;
+        if (remoteSubId) {
+            const { identityServer, clientId, clientSecret } = this.get180PayCredentials();
+            if (clientId && clientSecret) {
+                await fetch(`${identityServer}/api/v1/subscriptions/${encodeURIComponent(String(remoteSubId))}/pause`, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ clientId, clientSecret }),
+                }).catch(() => {});
+            }
+        }
+        await db.user.update({
+            where: { id: user.id },
+            data: {
+                billingMetadata: {
+                    ...currentMeta,
+                    creatorPass: { ...existingPass, status: 'PAUSED', autoPayEnabled: false, autoRenew: false },
+                },
+                subscriptionStatus: 'paused',
+            },
+        });
+        await bumpNamespaceVersion(`billing:${user.id}`).catch(() => {});
+        return { paused: true, status: await this.getBillingStatus(user.id, userEmail) };
+    }
+
+    static async resumeSubscription(userId: string, userEmail?: string) {
+        const db = prisma as any;
+        const user = await this.resolveUser(userId, userEmail);
+        const currentMeta = parseBillingMetadata(user?.billingMetadata);
+        const existingPass = currentMeta.creatorPass;
+        if (!existingPass) {
+            throw Object.assign(new Error('No subscription found to resume.'), { statusCode: 400, code: 'NO_ACTIVE_PLAN' });
+        }
+        const remoteSubId = existingPass.remoteSubscriptionId || existingPass.subscriptionId;
+        if (remoteSubId) {
+            const { identityServer, clientId, clientSecret } = this.get180PayCredentials();
+            if (clientId && clientSecret) {
+                await fetch(`${identityServer}/api/v1/subscriptions/${encodeURIComponent(String(remoteSubId))}/resume`, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ clientId, clientSecret }),
+                }).catch(() => {});
+            }
+        }
+        const isTrialPass = Boolean(existingPass.isAutopayTrial);
+        await db.user.update({
+            where: { id: user.id },
+            data: {
+                billingMetadata: {
+                    ...currentMeta,
+                    creatorPass: {
+                        ...existingPass,
+                        status: isTrialPass ? 'TRIALING' : 'ACTIVE',
+                        autoPayEnabled: true,
+                        autoRenew: true,
+                        cancelAtPeriodEnd: false,
+                    },
+                },
+                subscriptionStatus: isTrialPass ? 'trial' : 'active',
+            },
+        });
+        await bumpNamespaceVersion(`billing:${user.id}`).catch(() => {});
+        return { resumed: true, status: await this.getBillingStatus(user.id, userEmail) };
+    }
+
     static async getPlans() {
         return [
             {
                 id: TRIMQA_PLAN_CATALOG.starter_500.id,
+                externalPlanId: TRIMQA_PLAN_CATALOG.starter_500.externalPlanId,
+                planTier: TRIMQA_PLAN_CATALOG.starter_500.planTier,
                 name: 'Starter',
                 badge: TRIMQA_PLAN_CATALOG.starter_500.badge,
                 price: TRIMQA_PLAN_CATALOG.starter_500.priceInr,
+                trialDays: 1,
+                trialSetupAmountInr: 1,
                 currency: 'INR',
                 interval: 'monthly',
                 billingDays: 30,
@@ -1655,9 +2410,13 @@ export class SocialBillingService {
             },
             {
                 id: TRIMQA_PLAN_CATALOG.creator_1000.id,
+                externalPlanId: TRIMQA_PLAN_CATALOG.creator_1000.externalPlanId,
+                planTier: TRIMQA_PLAN_CATALOG.creator_1000.planTier,
                 name: 'Creator',
                 badge: TRIMQA_PLAN_CATALOG.creator_1000.badge,
                 price: TRIMQA_PLAN_CATALOG.creator_1000.priceInr,
+                trialDays: 1,
+                trialSetupAmountInr: 1,
                 currency: 'INR',
                 interval: 'monthly',
                 billingDays: 30,
@@ -1673,9 +2432,13 @@ export class SocialBillingService {
             },
             {
                 id: TRIMQA_PLAN_CATALOG.pro_1500.id,
+                externalPlanId: TRIMQA_PLAN_CATALOG.pro_1500.externalPlanId,
+                planTier: TRIMQA_PLAN_CATALOG.pro_1500.planTier,
                 name: 'Pro',
                 badge: TRIMQA_PLAN_CATALOG.pro_1500.badge,
                 price: TRIMQA_PLAN_CATALOG.pro_1500.priceInr,
+                trialDays: 1,
+                trialSetupAmountInr: 1,
                 currency: 'INR',
                 interval: 'monthly',
                 billingDays: 30,

@@ -19,6 +19,9 @@ class OneEightyPayResult {
     required this.isSuccess,
     this.transactionId,
     this.sessionId,
+    this.subscriptionId,
+    this.razorpaySubscriptionId,
+    this.subscriptionStatus,
     this.amount,
     this.currency,
     this.rawPayload,
@@ -29,6 +32,9 @@ class OneEightyPayResult {
   final bool isSuccess;
   final String? transactionId;
   final String? sessionId;
+  final String? subscriptionId;
+  final String? razorpaySubscriptionId;
+  final String? subscriptionStatus;
   final double? amount;
   final String? currency;
   final Map<String, dynamic>? rawPayload;
@@ -38,6 +44,9 @@ class OneEightyPayResult {
   factory OneEightyPayResult.success({
     String? transactionId,
     String? sessionId,
+    String? subscriptionId,
+    String? razorpaySubscriptionId,
+    String? subscriptionStatus,
     double? amount,
     String? currency,
     Map<String, dynamic>? rawPayload,
@@ -46,6 +55,9 @@ class OneEightyPayResult {
       isSuccess: true,
       transactionId: transactionId,
       sessionId: sessionId,
+      subscriptionId: subscriptionId,
+      razorpaySubscriptionId: razorpaySubscriptionId,
+      subscriptionStatus: subscriptionStatus,
       amount: amount,
       currency: currency,
       rawPayload: rawPayload,
@@ -320,10 +332,12 @@ class OneEightyPay {
     root.append(sheet);
     html.document.body?.append(root);
 
+    StreamSubscription? msgSub;
     bool isClosed = false;
     void closeSheet(OneEightyPayResult result) {
       if (isClosed) return;
       isClosed = true;
+      msgSub?.cancel();
       sheet.style.animation = fullScreen
           ? 'one-eighty-fade-out 0.2s ease-in forwards'
           : 'one-eighty-slide-down 0.25s cubic-bezier(0.16, 1, 0.3, 1) forwards';
@@ -356,7 +370,6 @@ class OneEightyPay {
 
     closeBtn.onClick.listen((_) => closeSheet(OneEightyPayResult.cancelled()));
 
-    late StreamSubscription msgSub;
     msgSub = html.window.onMessage.listen((event) {
       dynamic data = event.data;
       if (data is String) {
@@ -367,11 +380,14 @@ class OneEightyPay {
       if (data is Map) {
         final type = data['type'];
         if (type == '180_PAYMENT_SUCCESS' || type == '180_PAY_SUCCESS') {
-          msgSub.cancel();
+          msgSub?.cancel();
           closeSheet(
             OneEightyPayResult.success(
-              transactionId: data['transactionId']?.toString(),
+              transactionId: data['transactionId']?.toString() ?? data['razorpay_payment_id']?.toString(),
               sessionId: data['sessionId']?.toString(),
+              subscriptionId: data['subscriptionId']?.toString(),
+              razorpaySubscriptionId: data['razorpaySubscriptionId']?.toString() ?? data['razorpay_subscription_id']?.toString(),
+              subscriptionStatus: data['subscriptionStatus']?.toString(),
               amount: (data['amount'] is num) ? (data['amount'] as num).toDouble() : null,
               currency: data['currency']?.toString(),
               rawPayload: Map<String, dynamic>.from(data),
@@ -381,7 +397,7 @@ class OneEightyPay {
             type == '180_PAY_CLOSE' ||
             type == '180_MODAL_CLOSE' ||
             type == '180_IDENTITY_CLOSE') {
-          msgSub.cancel();
+          msgSub?.cancel();
           closeSheet(OneEightyPayResult.cancelled());
         }
       }
@@ -560,8 +576,11 @@ class _OneEightyPayModalSheetState extends State<_OneEightyPayModalSheet> {
                 if (type == '180_PAYMENT_SUCCESS' || type == '180_PAY_SUCCESS') {
                   _popResult(
                     OneEightyPayResult.success(
-                      transactionId: data['transactionId']?.toString(),
+                      transactionId: data['transactionId']?.toString() ?? data['razorpay_payment_id']?.toString(),
                       sessionId: data['sessionId']?.toString(),
+                      subscriptionId: data['subscriptionId']?.toString(),
+                      razorpaySubscriptionId: data['razorpaySubscriptionId']?.toString() ?? data['razorpay_subscription_id']?.toString(),
+                      subscriptionStatus: data['subscriptionStatus']?.toString(),
                       amount: (data['amount'] is num)
                           ? (data['amount'] as num).toDouble()
                           : null,
@@ -686,6 +705,8 @@ class _OneEightyPayModalSheetState extends State<_OneEightyPayModalSheet> {
     if (url.contains('payment=success') ||
         url.contains('status=success') ||
         url.contains('paid=true') ||
+        url.contains('subscriptionStatus=TRIALING') ||
+        url.contains('subscriptionStatus=ACTIVE') ||
         url.toLowerCase().contains('180_payment_success') || url.toLowerCase().contains('status=paid') || url.toLowerCase().contains('status=captured') || url.toLowerCase().contains('status=completed') || url.toLowerCase().contains('status=succeeded') || url.toLowerCase().contains('payment_status=paid') || url.toLowerCase().contains('ispaid=true')) {
       final uri = Uri.tryParse(url);
       final qp = uri?.queryParameters ?? {};
@@ -693,6 +714,9 @@ class _OneEightyPayModalSheetState extends State<_OneEightyPayModalSheet> {
         OneEightyPayResult.success(
           transactionId: qp['transactionId'] ?? qp['payment_id'] ?? qp['razorpay_payment_id'],
           sessionId: qp['sessionId'] ?? qp['session_id'],
+          subscriptionId: qp['subscriptionId'] ?? qp['subscription_id'],
+          razorpaySubscriptionId: qp['razorpaySubscriptionId'] ?? qp['razorpay_subscription_id'],
+          subscriptionStatus: qp['subscriptionStatus'],
           amount: double.tryParse(qp['amount'] ?? ''),
           currency: qp['currency'],
         ),
@@ -708,13 +732,18 @@ class _OneEightyPayModalSheetState extends State<_OneEightyPayModalSheet> {
     final isSuccess = qp['status'] == 'success' ||
         qp['payment'] == 'success' ||
         qp['paid'] == 'true' ||
+        qp['subscriptionStatus'] == 'TRIALING' ||
+        qp['subscriptionStatus'] == 'ACTIVE' ||
         ['paid', 'captured', 'completed', 'succeeded', 'success'].contains((qp['status'] ?? qp['payment_status'] ?? qp['payment'] ?? '').toLowerCase()) || qp['isPaid'] == 'true' || url.toLowerCase().contains('success');
 
     if (isSuccess) {
       _popResult(
         OneEightyPayResult.success(
-          transactionId: qp['transactionId'] ?? qp['payment_id'],
+          transactionId: qp['transactionId'] ?? qp['payment_id'] ?? qp['razorpay_payment_id'],
           sessionId: qp['sessionId'] ?? qp['session_id'],
+          subscriptionId: qp['subscriptionId'] ?? qp['subscription_id'],
+          razorpaySubscriptionId: qp['razorpaySubscriptionId'] ?? qp['razorpay_subscription_id'],
+          subscriptionStatus: qp['subscriptionStatus'],
           amount: double.tryParse(qp['amount'] ?? ''),
           currency: qp['currency'],
         ),

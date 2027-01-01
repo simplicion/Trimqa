@@ -84,7 +84,7 @@ class _AccountsTabState extends ConsumerState<AccountsTab> {
         featureKey: 'multi_platform',
         title: '1 Platform Connected on Starter',
         message:
-            'Starter & Free Trial support 1 connected social platform. Upgrade to Creator (₹1,000/mo) or Pro (₹1,500/mo) to connect multiple platforms.',
+            'Starter supports 1 connected social platform. Upgrade to Creator (₹999/mo) or Pro (₹1,499/mo) to connect multiple platforms.',
       );
       return;
     }

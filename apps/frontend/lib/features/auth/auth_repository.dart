@@ -365,7 +365,7 @@ class AuthRepository {
           isPaidPlan: false,
           enabledApps: const [],
           creatorBilling: creatorBilling,
-          message: creatorBilling.message ?? 'Your 3-day free trial has expired. Subscribe or recharge to unlock full creator access.',
+          message: creatorBilling.message ?? 'Choose Starter (₹499), Creator (₹999), or Pro (₹1,499) to unlock access.',
         );
       }
     } catch (_) {

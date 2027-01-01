@@ -159,12 +159,12 @@ test('INR 1,499 Pricing Table: exact amounts across 1..30 days and /plans respon
     const plans = await SocialBillingService.getPlans();
     assert.equal(plans.length, 4);
     assert.equal(plans[0].id, 'starter_500');
-    assert.equal(plans[0].price, 500);
+    assert.equal(plans[0].price, 499);
     assert.equal((plans[0] as any).currency, 'INR');
     assert.equal(plans[1].id, 'creator_1000');
-    assert.equal(plans[1].price, 1000);
+    assert.equal(plans[1].price, 999);
     assert.equal(plans[2].id, 'pro_1500');
-    assert.equal(plans[2].price, 1500);
+    assert.equal(plans[2].price, 1499);
     assert.equal((plans[2] as any).currency, 'INR');
     assert.equal(plans[3].id, 'extra_project_monthly');
     assert.equal(plans[3].price, 650);
@@ -300,67 +300,59 @@ test('E2E + Race Simulation: New User Onboarding -> Pre-Payment Gate -> 180 Pay 
             });
             assert.equal(proj2.status, 403);
 
-            // 3. New account strictly receives 3-Day Free Trial (~72h) + welcome notification + active access!
+            // 3. New account starts in pending_plan (no free trial without ₹1 AutoPay) & pays ₹1 after creating first project
             const createdUser = fakeDb.users.get('founder@trimqa.app');
-            assert.ok(createdUser?.trialEndDate, 'New account must receive trialEndDate');
-            const trialHours = Math.round((new Date(createdUser.trialEndDate).getTime() - Date.now()) / (1000 * 60 * 60));
-            assert.ok(trialHours >= 70 && trialHours <= 72, `Expected 3-day (72h) trial, got ${trialHours}h`);
-            assert.equal(
-                fakeDb.notifications.some((n) => n.userId === c1.user.id && n.type === 'trial_active'),
-                true,
-                'New account must receive 3-day free trial welcome notification'
-            );
+            assert.equal(createdUser?.trialEndDate, null);
+            assert.equal(createdUser?.subscriptionStatus, 'pending_plan');
 
-            const trialBilling: any = await (await origFetch(`${base}/api/v1/social-media/billing/status`, {
+            const pendingBilling: any = await (await origFetch(`${base}/api/v1/social-media/billing/status`, {
                 headers: { Authorization: `Bearer ${token}` },
             })).json();
-            assert.equal(trialBilling.canAccess, true);
-            assert.equal(trialBilling.isTrial, true);
-            assert.equal(trialBilling.trialDaysRemaining, 3);
+            assert.equal(pendingBilling.canAccess, false);
+            assert.equal(pendingBilling.isTrial, false);
+            assert.equal(pendingBilling.lockReason, 'planSelectionRequired');
 
-            const duringTrial = await origFetch(`${base}/api/v1/social-media/projects`, {
+            // Downstream routes stay locked until ₹1 AutoPay mandate is authorized
+            const gatedBeforePay = await origFetch(`${base}/api/v1/social-media/projects`, {
                 headers: { Authorization: `Bearer ${token}` },
             });
-            assert.equal(duringTrial.status, 200);
+            assert.equal(gatedBeforePay.status, 403);
 
-            // Once 3-day free trial expires on server DB -> downstream routes strictly lock with 403 SUBSCRIPTION_EXPIRED!
-            createdUser.trialEndDate = new Date(Date.now() - 60_000);
-            const gatedAfterExpiry = await origFetch(`${base}/api/v1/social-media/projects`, {
-                headers: { Authorization: `Bearer ${token}` },
-            });
-            assert.equal(gatedAfterExpiry.status, 403);
-
-            // 4. Create INR ₹1,499 monthly checkout session
+            // 4. Create ₹1 AutoPay 1-day trial checkout session for Pro (₹1,499/mo recurring)
             const coRes = await origFetch(`${base}/api/v1/social-media/billing/checkout`, {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
-                body: JSON.stringify({ type: 'monthly', days: 30, returnUrl: 'workspace180://oauth/callback' }),
+                body: JSON.stringify({ planId: 'pro_1500', returnUrl: 'workspace180://oauth/callback' }),
             });
             assert.equal(coRes.status, 200);
             const coJson: any = await coRes.json();
-            assert.equal(coJson.amount, 1500);
+            assert.equal(coJson.amount, 1);
+            assert.equal(coJson.recurringAmount, 1499);
+            assert.equal(coJson.trialDays, 1);
             assert.equal(coJson.currency, 'INR');
             const sid = coJson.sessionId;
             assert.ok(sid);
 
-            // Mark settled at payment gateway & race webhook + 10 concurrent polls + /activate
+            // Simulate ₹1 AutoPay trial verification + concurrent webhook/polling race
             checkoutSessions.get(sid)!.settled = true;
-            const whBody = JSON.stringify({
-                type: 'payment.captured',
+            const trialWhBody = JSON.stringify({
+                type: 'subscription.activated',
                 data: {
                     sessionId: sid,
                     transactionId: `pay_${sid}`,
-                    amount: 1500,
-                    metadata: { userId: c1.user.id, userEmail: 'founder@trimqa.app', type: 'monthly', days: 30, planId: 'pro_1500' },
+                    subscriptionId: 'sub_e2e_1',
+                    status: 'TRIALING',
+                    amount: 1,
+                    metadata: { userId: c1.user.id, userEmail: 'founder@trimqa.app', type: 'monthly', days: 1, trialDays: 1, setupAmount: 1, recurringAmount: 1499, planId: 'pro_1500' },
                 },
             });
-            const whSig = crypto.createHmac('sha256', 'test_webhook_secret_180').update(whBody).digest('hex');
+            const trialWhSig = crypto.createHmac('sha256', 'test_webhook_secret_180').update(trialWhBody).digest('hex');
 
             const burst = await Promise.all([
                 origFetch(`${base}/api/v1/social-media/billing/webhook`, {
                     method: 'POST',
-                    headers: { 'Content-Type': 'application/json', 'x-180-signature': whSig },
-                    body: whBody,
+                    headers: { 'Content-Type': 'application/json', 'x-180-signature': trialWhSig },
+                    body: trialWhBody,
                 }),
                 origFetch(`${base}/api/v1/social-media/billing/activate`, {
                     method: 'POST',
@@ -375,13 +367,42 @@ test('E2E + Race Simulation: New User Onboarding -> Pre-Payment Gate -> 180 Pay 
             ]);
             for (const r of burst) assert.equal(r.status, 200);
 
-            // Verify user was NOT double-credited under race and access is unlocked
+            // Verify 1-day trial is active (next billing = ₹1,499) before renewal
+            const trialStRes: any = await (await origFetch(`${base}/api/v1/social-media/billing/status`, {
+                headers: { Authorization: `Bearer ${token}` },
+            })).json();
+            assert.equal(trialStRes.canAccess, true);
+            assert.equal(trialStRes.isTrial, true);
+            assert.equal(trialStRes.autoPayEnabled, true);
+            assert.equal(trialStRes.nextBillingAmountInr, 1499);
+
+            // Fire subscription.renewed webhook (₹1,499 recurring cycle)
+            const renewBody = JSON.stringify({
+                id: 'evt_e2e_renew_1',
+                type: 'subscription.renewed',
+                data: {
+                    subscriptionId: 'sub_e2e_1',
+                    paymentId: `pay_renew_${sid}`,
+                    amount: 1499,
+                    metadata: { userId: c1.user.id, userEmail: 'founder@trimqa.app', type: 'monthly', days: 30, planId: 'pro_1500' },
+                },
+            });
+            const renewSig = crypto.createHmac('sha256', 'test_webhook_secret_180').update(renewBody).digest('hex');
+            const renewRes = await origFetch(`${base}/api/v1/social-media/billing/webhook`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json', 'x-180-signature': renewSig },
+                body: renewBody,
+            });
+            assert.equal(renewRes.status, 200);
+
+            // Verify full monthly subscription unlocked after renewal
             const stRes: any = await (await origFetch(`${base}/api/v1/social-media/billing/status`, {
                 headers: { Authorization: `Bearer ${token}` },
             })).json();
             assert.equal(stRes.canAccess, true);
+            assert.equal(stRes.isTrial, false);
             assert.equal(stRes.hasActiveSubscription, true);
-            assert.equal(stRes.monthlyRate, 1500);
+            assert.equal(stRes.monthlyRate, 1499);
             assert.equal(stRes.passDetails.days, 30);
 
             const unlockedProjects = await origFetch(`${base}/api/v1/social-media/projects`, {

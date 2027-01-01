@@ -92,7 +92,7 @@ class _EngagementTabState extends ConsumerState<EngagementTab> {
       featureKey: 'engagement_existing_post',
       title: 'Existing Post Automation Locked',
       message:
-          'Automated replies & DMs on existing posts unlock on Creator (₹1,000/mo) and Pro (₹1,500/mo). Comment Funnel is already available on Starter.',
+          'Automated replies & DMs on existing posts unlock on Creator (₹999/mo) and Pro (₹1,499/mo). Comment Funnel is already available on Starter.',
     );
     if (!ok || !context.mounted) return;
     final accounts = ref.read(projectAccountsProvider(project.id)).valueOrNull ?? const <SocialAccount>[];

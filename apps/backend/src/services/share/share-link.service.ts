@@ -224,13 +224,13 @@ export class ShareLinkService {
         } else if (input.targetType === 'creator_invite') {
             canRemix = false;
             title = `${firstName} invited you to Trimqa`;
-            subtitle = 'Create 2D animated videos, AI content calendars, captions & auto-DMs from one Android studio. Try free for 3 days.';
+            subtitle = 'Create 2D animated videos, AI content calendars, captions & auto-DMs from one Android studio. Start a 1-day trial for ₹1.';
             extraMeta = {
                 creatorName: firstName,
                 canRemix: false,
                 referralCode: userId,
-                trialDays: 3,
-                inviteBadge: '3-Day Free Trial Included',
+                trialDays: 1,
+                inviteBadge: '1-Day Free Trial (₹1 AutoPay)',
             };
         }
 

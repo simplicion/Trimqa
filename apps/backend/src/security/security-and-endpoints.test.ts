@@ -381,9 +381,9 @@ test('security: upload-direct blocks unauthenticated/unsigned PUT and accepts va
     const plans = await httpCall('GET', '/api/v1/social-media/billing/plans');
     assert.equal(plans.status, 200);
     assert.equal(plans.json.plans.length, 4);
-    assert.equal(plans.json.plans.some((p: any) => p.id === 'starter_500' && p.price === 500), true);
-    assert.equal(plans.json.plans.some((p: any) => p.id === 'creator_1000' && p.price === 1000), true);
-    assert.equal(plans.json.plans.some((p: any) => p.id === 'pro_1500' && p.price === 1500), true);
+    assert.equal(plans.json.plans.some((p: any) => p.id === 'starter_500' && p.price === 499 && p.externalPlanId === 'trimqa_starter_monthly'), true);
+    assert.equal(plans.json.plans.some((p: any) => p.id === 'creator_1000' && p.price === 999 && p.externalPlanId === 'trimqa_pro_monthly'), true);
+    assert.equal(plans.json.plans.some((p: any) => p.id === 'pro_1500' && p.price === 1499 && p.externalPlanId === 'trimqa_scale_monthly'), true);
     assert.equal(plans.json.plans.some((p: any) => p.id === 'extra_project_monthly' && p.price === 650), true);
     assert.ok(os.platform().length > 0);
 });

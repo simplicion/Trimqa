@@ -780,6 +780,78 @@ void main() {
     // Icon-only radial arc: no bottom sheet title "Add to Library"
     expect(find.text('Add to Library'), findsNothing);
   });
+
+  testWidgets('Folder view shows Upload to Cloud banner & per-item cloud upload trigger for local-only clips', (tester) async {
+    final folder = VaultFolder(id: 'f_tp', name: 'Teleprompter Clips');
+    final localClip = VaultItem(
+      id: 'clip_local_1',
+      folderId: 'f_tp',
+      name: 'Clip 1 (00:14)',
+      type: VaultItemType.video,
+      localPath: '/data/user/0/app/clips/take_1.mp4',
+      fileSizeBytes: 10 * 1024 * 1024,
+      durationMs: 14000,
+      compressionStatus: 'none',
+      tags: const ['take-1', 'teleprompter', 'local-only'],
+    );
+    final cloudReadyClip = VaultItem(
+      id: 'clip_cloud_1',
+      folderId: 'f_tp',
+      name: 'Clip 2 (00:20)',
+      type: VaultItemType.video,
+      localPath: '/data/user/0/app/clips/take_2.mp4',
+      r2Key: 'library-media/u1/clip_cloud_1/hls/master.m3u8',
+      r2Url: 'https://r2.example/clip_cloud_1/master.m3u8',
+      hlsMasterKey: 'library-media/u1/clip_cloud_1/hls/master.m3u8',
+      hlsMasterUrl: 'https://r2.example/clip_cloud_1/master.m3u8',
+      compressionStatus: 'ready',
+      rawSizeBytes: 14 * 1024 * 1024,
+      compressedSizeBytes: 5 * 1024 * 1024,
+      fileSizeBytes: 5 * 1024 * 1024,
+    );
+
+    final fakeItems = _FakeItemsNotifier([localClip, cloudReadyClip]);
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          vaultFoldersProvider.overrideWith(() => _FakeFoldersNotifier([folder])),
+          vaultItemsProvider.overrideWith(() => fakeItems),
+        ],
+        child: MaterialApp(
+          theme: AppTheme.darkTheme,
+          home: const LibraryScreen(),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    // Navigate into the Teleprompter Clips folder
+    await tester.tap(find.text('Teleprompter Clips'));
+    await tester.pumpAndSettle();
+
+    // Folder header & banner show 1 local-only clip ready for cloud upload
+    expect(find.byKey(const Key('library.folder.uploadAllCloud')), findsOneWidget);
+    expect(find.byKey(const Key('library.folder.localCloudBanner')), findsOneWidget);
+    expect(find.byKey(const Key('library.folder.uploadBannerBtn')), findsOneWidget);
+    expect(find.text('1 clip saved locally on device'), findsOneWidget);
+
+    // Local clip has per-item Cloud Upload button; already-uploaded cloud clip does not
+    expect(find.byKey(const Key('library.item.uploadCloud.clip_local_1')), findsOneWidget);
+    expect(find.byKey(const Key('library.item.uploadCloud.clip_cloud_1')), findsNothing);
+
+    // Tapping item shows "Upload to Cloud" sheet option & local-only summary
+    await tester.tap(find.text('Clip 1 (00:14)'));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('library.sheet.uploadCloud')), findsOneWidget);
+    expect(find.text('On device only'), findsOneWidget);
+
+    // Tapping Upload to Cloud inside sheet triggers uploadLocalItemToCloud with clip_local_1
+    await tester.tap(find.byKey(const Key('library.sheet.uploadCloud')));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 200));
+    expect(fakeItems.uploadedItemIds, ['clip_local_1']);
+    expect(find.textContaining('Compressing…'), findsOneWidget);
+  });
 }
 
 class _FakeFoldersNotifier extends VaultFoldersNotifier {
@@ -793,9 +865,20 @@ class _FakeFoldersNotifier extends VaultFoldersNotifier {
 class _FakeItemsNotifier extends VaultItemsNotifier {
   _FakeItemsNotifier(this._items);
   List<VaultItem> _items;
+  final List<String> uploadedItemIds = [];
 
   @override
   Future<List<VaultItem>> build() async => _items;
+
+  @override
+  Future<VaultItem> uploadLocalItemToCloud(String itemId) async {
+    uploadedItemIds.add(itemId);
+    final item = _items.firstWhere((i) => i.id == itemId);
+    final updated = item.copyWith(compressionStatus: 'media_queued');
+    _items = _items.map((i) => i.id == itemId ? updated : i).toList();
+    state = AsyncData(_items);
+    return updated;
+  }
 
   @override
   Future<void> renameItem(String id, String newName) async {

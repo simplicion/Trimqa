@@ -367,7 +367,7 @@ void showProfileAndAccountsSheet(BuildContext context, WidgetRef ref) {
                         String badgeText = 'Subscribe';
                         String actionLabel = 'Upgrade';
                         Color badgeColor = AppTheme.warning;
-                        String planSub = 'Starter ₹500 · Creator ₹1,000 · Pro ₹1,500';
+                        String planSub = 'Starter ₹499 · Creator ₹999 · Pro ₹1,499';
                         if (billing?.hasActiveSubscription == true) {
                           final activeSpec = kTrimqaPlans.where((p) => p.id == billing!.effectivePlanId).firstOrNull;
                           planTitle = 'Monthly Plan';
@@ -641,7 +641,7 @@ void showProfileAndAccountsSheet(BuildContext context, WidgetRef ref) {
                                 targetType: 'creator_invite',
                                 targetId: project?.id ?? 'trimqa',
                                 title: 'Create 2D animations & automate socials on Trimqa',
-                                subtitle: 'Turn scripts, reels & trends into studio posts — try 3 days free.',
+                                subtitle: 'Turn scripts, reels & trends into studio posts — 1-day trial for ₹1.',
                                 fallbackShareText:
                                     'Create 2D animations & automate socials on Trimqa: https://play.google.com/store/apps/details?id=$kTrimqaPackageId',
                               );
@@ -957,7 +957,7 @@ class StudioDashboardScreen extends ConsumerWidget {
                     ref,
                     featureKey: 'shared_content',
                     title: 'Shared Content Locked',
-                    message: 'Cross-app Shared Content curation unlocks on Creator (₹1,000/mo) and Pro (₹1,500/mo).',
+                    message: 'Cross-app Shared Content curation unlocks on Creator (₹999/mo) and Pro (₹1,499/mo).',
                   );
                   if (!ok || !context.mounted) return;
                   context.push(
@@ -1603,7 +1603,7 @@ class _OverviewState extends ConsumerState<_Overview> {
         featureKey: 'multi_platform',
         title: '1 Platform Connected on Starter',
         message:
-            'Starter & Free Trial support 1 connected social platform. Upgrade to Creator (₹1,000/mo) or Pro (₹1,500/mo) to connect multiple platforms.',
+            'Starter supports 1 connected social platform. Upgrade to Creator (₹999/mo) or Pro (₹1,499/mo) to connect multiple platforms.',
       );
       return;
     }

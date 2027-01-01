@@ -159,7 +159,7 @@ class WelcomeTourController extends StateNotifier<WelcomeTourState> {
         state = WelcomeTourState(
           phase: WelcomeTourPhase.celebration,
           stepIndex: 0,
-          trialDaysRemaining: billing.trialDaysRemaining > 0 ? billing.trialDaysRemaining : 3,
+          trialDaysRemaining: billing.trialDaysRemaining > 0 ? billing.trialDaysRemaining : 1,
         );
       }
     } finally {

@@ -60,6 +60,8 @@ class VaultFoldersNotifier extends AsyncNotifier<List<VaultFolder>> {
   VaultStorageService get _storage => ref.read(vaultStorageServiceProvider);
   String? get _userId => ref.watch(sessionProvider).valueOrNull?.user.id;
   String? get _projectId => ref.watch(activeProjectProvider).valueOrNull?.id;
+  String? get _currentUserId => ref.read(sessionProvider).valueOrNull?.user.id;
+  String? get _currentProjectId => ref.read(activeProjectProvider).valueOrNull?.id;
 
   LibrarySync get _sync => ref.read(librarySyncProvider);
 
@@ -118,8 +120,8 @@ class VaultFoldersNotifier extends AsyncNotifier<List<VaultFolder>> {
   }
 
   Future<void> refreshFromServer() async {
-    final uid = _userId;
-    final pid = _projectId;
+    final uid = _currentUserId;
+    final pid = _currentProjectId;
     if (uid != null && pid == null) return;
     await _syncInBackground(
       state.valueOrNull ?? const <VaultFolder>[],
@@ -164,13 +166,23 @@ class VaultFoldersNotifier extends AsyncNotifier<List<VaultFolder>> {
     return trimmed.length <= 64 ? trimmed : trimmed.substring(0, 64).trimRight();
   }
 
+  Future<List<VaultFolder>> _safeCurrent() async {
+    final cached = state.valueOrNull;
+    if (cached != null) return cached;
+    try {
+      return await future.timeout(const Duration(milliseconds: 250));
+    } catch (_) {
+      return state.valueOrNull ?? const <VaultFolder>[];
+    }
+  }
+
   Future<VaultFolder> createFolder({
     required String name,
     int colorValue = 0xFF18181B,
     String? parentId,
   }) async {
-    final uid = _userId;
-    final pid = _projectId;
+    final uid = _currentUserId;
+    final pid = _currentProjectId;
     final normalizedName = normalizeFolderName(name);
     if (normalizedName.toLowerCase() == 'required assets') {
       throw ApiException(
@@ -180,7 +192,7 @@ class VaultFoldersNotifier extends AsyncNotifier<List<VaultFolder>> {
         message: '"Required Assets" is a reserved system folder.',
       );
     }
-    final current = state.valueOrNull ?? [];
+    final current = await _safeCurrent();
     final newFolder = VaultFolder(
       id: const Uuid().v4(),
       name: normalizedName,
@@ -195,7 +207,7 @@ class VaultFoldersNotifier extends AsyncNotifier<List<VaultFolder>> {
   }
 
   Future<void> renameFolder(String id, String newName, {int? colorValue}) async {
-    final current = state.valueOrNull ?? [];
+    final current = await _safeCurrent();
     final target = current.where((f) => f.id == id).firstOrNull;
     if (target != null && target.isProtected) {
       throw ApiException(
@@ -215,8 +227,8 @@ class VaultFoldersNotifier extends AsyncNotifier<List<VaultFolder>> {
       }
       return f;
     }).toList();
-    final uid = _userId;
-    final pid = _projectId;
+    final uid = _currentUserId;
+    final pid = _currentProjectId;
     state = AsyncData(updated);
     await _storage.saveFolders(updated, userId: uid, projectId: pid);
     _sync.push(projectId: pid, folders: updated.where((f) => f.id == id).toList());
@@ -230,7 +242,7 @@ class VaultFoldersNotifier extends AsyncNotifier<List<VaultFolder>> {
   Future<void> deleteFolders(Iterable<String> ids) async {
     final targetIds = ids.toSet();
     if (targetIds.isEmpty) return;
-    final current = state.valueOrNull ?? [];
+    final current = await _safeCurrent();
     final protectedTarget = current.where((f) => targetIds.contains(f.id) && f.isProtected).firstOrNull;
     if (protectedTarget != null) {
       throw ApiException(
@@ -260,8 +272,8 @@ class VaultFoldersNotifier extends AsyncNotifier<List<VaultFolder>> {
       );
     }
 
-    final uid = _userId;
-    final pid = _projectId;
+    final uid = _currentUserId;
+    final pid = _currentProjectId;
     final updated = current.where((f) => !allRemovedIds.contains(f.id)).toList();
     state = AsyncData(updated);
     await _storage.saveFolders(updated, userId: uid, projectId: pid);
@@ -319,6 +331,8 @@ class VaultItemsNotifier extends AsyncNotifier<List<VaultItem>> {
   VaultStorageService get _storage => ref.read(vaultStorageServiceProvider);
   String? get _userId => ref.watch(sessionProvider.select((s) => s.valueOrNull?.user.id));
   String? get _projectId => ref.watch(activeProjectProvider.select((p) => p.valueOrNull?.id));
+  String? get _currentUserId => ref.read(sessionProvider).valueOrNull?.user.id;
+  String? get _currentProjectId => ref.read(activeProjectProvider).valueOrNull?.id;
 
   LibrarySync get _sync => ref.read(librarySyncProvider);
 
@@ -438,8 +452,8 @@ class VaultItemsNotifier extends AsyncNotifier<List<VaultItem>> {
   }
 
   Future<void> refreshFromServer() async {
-    final uid = _userId;
-    final pid = _projectId;
+    final uid = _currentUserId;
+    final pid = _currentProjectId;
     if (uid != null && pid == null) return;
     final baseline = state.valueOrNull ?? const <VaultItem>[];
     await _syncInBackground(
@@ -479,6 +493,16 @@ class VaultItemsNotifier extends AsyncNotifier<List<VaultItem>> {
     return out;
   }
 
+  Future<List<VaultItem>> _safeCurrent() async {
+    final cached = state.valueOrNull;
+    if (cached != null) return cached;
+    try {
+      return await future.timeout(const Duration(milliseconds: 250));
+    } catch (_) {
+      return state.valueOrNull ?? const <VaultItem>[];
+    }
+  }
+
   Future<VaultItem> addItem({
     String? folderId,
     required String name,
@@ -495,8 +519,12 @@ class VaultItemsNotifier extends AsyncNotifier<List<VaultItem>> {
     List<String> tags = const [],
     String? pieceId,
     int? takeIndex,
+    bool syncToCloud = true,
   }) async {
-    final current = state.valueOrNull ?? [];
+    final current = await _safeCurrent();
+    final resolvedTags = syncToCloud
+        ? tags
+        : <String>{...tags, 'local-only'}.toList();
     final newItem = VaultItem(
       id: const Uuid().v4(),
       folderId: folderId,
@@ -511,16 +539,18 @@ class VaultItemsNotifier extends AsyncNotifier<List<VaultItem>> {
       durationMs: durationMs,
       noteContent: noteContent,
       noteCategory: noteCategory,
-      tags: tags,
+      tags: resolvedTags,
       pieceId: pieceId,
       takeIndex: takeIndex,
     );
-    final uid = _userId;
-    final pid = _projectId;
+    final uid = _currentUserId;
+    final pid = _currentProjectId;
     final updated = [newItem, ...current];
     state = AsyncData(updated);
     await _storage.saveItems(updated, userId: uid, projectId: pid);
-    _sync.push(projectId: pid, items: [newItem]);
+    if (syncToCloud) {
+      _sync.push(projectId: pid, items: [newItem]);
+    }
     return newItem;
   }
 
@@ -538,7 +568,9 @@ class VaultItemsNotifier extends AsyncNotifier<List<VaultItem>> {
     List<String> tags = const [],
   }) async {
     final cleanName = filename.trim();
-    final sigKey = '${_projectId ?? 'global'}:${folderId ?? 'root'}:${cleanName.toLowerCase()}:$sizeBytes';
+    final uid = _currentUserId;
+    final pid = _currentProjectId;
+    final sigKey = '${pid ?? 'global'}:${folderId ?? 'root'}:${cleanName.toLowerCase()}:$sizeBytes';
     final existingInFlight = _inFlightFileSignatures[sigKey];
     if (existingInFlight != null) {
       return existingInFlight;
@@ -567,7 +599,7 @@ class VaultItemsNotifier extends AsyncNotifier<List<VaultItem>> {
 
     final startRes = await socialApi.startLibraryMultipartUpload({
       'assetId': assetId,
-      'projectId': ?_projectId,
+      'projectId': ?pid,
       'folderId': ?folderId,
       'name': cleanName,
       'filename': cleanName,
@@ -601,10 +633,10 @@ class VaultItemsNotifier extends AsyncNotifier<List<VaultItem>> {
       durationMs: durationMs,
       tags: tags,
     );
-    final current = state.valueOrNull ?? [];
+    final current = await _safeCurrent();
     final withNew = [uploadingItem, ...current.where((i) => i.id != assetId)];
     state = AsyncData(withNew);
-    await _storage.saveItems(withNew, userId: _userId, projectId: _projectId);
+    await _storage.saveItems(withNew, userId: uid, projectId: pid);
 
     void setProgress(double frac) {
       ref.read(libraryUploadProgressProvider.notifier).update((m) => {...m, assetId: frac.clamp(0.0, 1.0)});
@@ -612,7 +644,7 @@ class VaultItemsNotifier extends AsyncNotifier<List<VaultItem>> {
             ActiveTaskItem(
               id: 'lib_upload:$assetId',
               kind: 'library_upload',
-              projectId: _projectId,
+              projectId: pid,
               title: 'Library: ${filename.trim()}',
               stage: 'Uploading (${(frac * 100).round()}%)...',
               progress: (frac * 100).round().clamp(1, 99),
@@ -642,6 +674,7 @@ class VaultItemsNotifier extends AsyncNotifier<List<VaultItem>> {
             completeApiUrl: '$baseUrl${SocialApi.base}/library/uploads/multipart/complete',
             completeBody: {
               'assetId': assetId,
+              'projectId': ?pid,
               'key': key,
               'uploadId': uploadId,
               'sizeBytes': sizeBytes,
@@ -699,7 +732,7 @@ class VaultItemsNotifier extends AsyncNotifier<List<VaultItem>> {
                 ActiveTaskItem(
                   id: 'lib_process:$assetId',
                   kind: 'library_upload',
-                  projectId: _projectId,
+                  projectId: pid,
                   title: 'Library: ${filename.trim()}',
                   stage: 'Processing & optimizing (HLS)...',
                   progress: 85,
@@ -723,7 +756,7 @@ class VaultItemsNotifier extends AsyncNotifier<List<VaultItem>> {
         ref.read(activeTasksProvider.notifier).fail('lib_upload:$assetId', e.toString());
         final latestList = (state.valueOrNull ?? []).where((i) => i.id != assetId).toList();
         state = AsyncData(latestList);
-        await _storage.saveItems(latestList, userId: _userId, projectId: _projectId);
+        await _storage.saveItems(latestList, userId: uid, projectId: pid);
         unawaited(socialApi.abortLibraryMultipartUpload({
           'assetId': assetId,
           'key': key,
@@ -742,17 +775,311 @@ class VaultItemsNotifier extends AsyncNotifier<List<VaultItem>> {
   }
 
   Future<void> updateItemLocalOnly(VaultItem item) async {
-    final current = state.valueOrNull ?? [];
+    final current = await _safeCurrent();
     final updated = current.map((i) => i.id == item.id ? item : i).toList();
     state = AsyncData(updated);
-    await _storage.saveItems(updated, userId: _userId, projectId: _projectId);
+    await _storage.saveItems(updated, userId: _currentUserId, projectId: _currentProjectId);
+  }
+
+  /// Uploads an existing local-only recorded/saved file (e.g. a Teleprompter clip) to Cloudflare R2
+  /// using its existing `assetId`, then queues it for backend Media Worker compression and raw cleanup.
+  /// If the upload fails or is aborted, the local recording stays untouched on the user's device.
+  Future<VaultItem> uploadLocalItemToCloud(String itemId) async {
+    final active = _inFlightCloudUploads[itemId];
+    if (active != null) return active;
+
+    final pid = _currentProjectId;
+    final current = await _safeCurrent();
+    final item = current.where((i) => i.id == itemId).firstOrNull;
+    if (item == null) {
+      throw Exception('Clip not found in Library.');
+    }
+    if (item.isCompressing || item.isCloudReady) {
+      return item;
+    }
+    final localPath = item.localPath?.trim() ?? '';
+    if (localPath.isEmpty) {
+      throw Exception('Local video file path is missing on this device.');
+    }
+    int sizeBytes = item.fileSizeBytes;
+    if (!kIsWeb) {
+      final f = File(localPath);
+      if (!await f.exists()) {
+        throw Exception('Recorded file could not be found on this device.');
+      }
+      sizeBytes = await f.length();
+    }
+    if (sizeBytes <= 0) {
+      throw Exception('Recorded file is empty and cannot be uploaded.');
+    }
+    const maxBytes = 300 * 1024 * 1024;
+    if (sizeBytes > maxBytes) {
+      throw ApiException(
+        kind: ApiErrorKind.validation,
+        statusCode: 413,
+        code: 'FILE_TOO_LARGE',
+        message: '"${item.name}" is ${VaultItem.formatBytes(sizeBytes)} — max upload size is 300 MB.',
+      );
+    }
+    if ((item.type == VaultItemType.video || item.type == VaultItemType.audio) &&
+        item.durationMs > 305 * 1000) {
+      throw ApiException(
+        kind: ApiErrorKind.validation,
+        statusCode: 413,
+        code: 'MEDIA_TOO_LONG',
+        message: '"${item.name}" exceeds the 5-minute maximum upload limit.',
+      );
+    }
+
+    // Ensure the target folder exists on the server before reserving R2 upload slots.
+    if (item.folderId != null && item.folderId!.isNotEmpty) {
+      final folders =
+          ref.read(vaultFoldersProvider).valueOrNull ?? (await ref.read(vaultFoldersProvider.future)) ?? const <VaultFolder>[];
+      final targetFolder = folders.where((f) => f.id == item.folderId).firstOrNull;
+      if (targetFolder != null && !isSystemRequiredAssetsFolder(targetFolder)) {
+        await _sync.pushStrict(projectId: pid, folders: [targetFolder]);
+      }
+    }
+
+    final spec = item.resolveUploadFileSpec();
+    final effectiveMime = (item.mimeType != null && item.mimeType!.isNotEmpty)
+        ? item.mimeType!
+        : _mimeForSpec(item.type, spec.ext);
+    final cloudTags = <String>{
+      ...item.tags.where((t) => t != 'local-only' && t != 'offline-saved'),
+      'cloud-library',
+    }.toList();
+
+    final socialApi = ref.read(socialApiProvider);
+    final apiClient = ref.read(apiClientProvider);
+
+    final startRes = await socialApi.startLibraryMultipartUpload({
+      'assetId': item.id,
+      'projectId': ?pid,
+      'folderId': ?item.folderId,
+      'name': item.name,
+      'filename': spec.uploadFilename,
+      'mimeType': effectiveMime,
+      'sizeBytes': sizeBytes,
+      'durationMs': item.durationMs,
+      'pieceId': ?item.pieceId,
+      'takeIndex': ?item.takeIndex,
+      'tags': cloudTags,
+      'deviceId': await _sync.deviceId(),
+    });
+
+    if (startRes['storage'] is Map) {
+      ref.read(serverLibraryStorageProvider.notifier).state =
+          LibraryStorageUsage.fromJson(Map<String, dynamic>.from(startRes['storage'] as Map));
+    }
+
+    final key = startRes['key']?.toString() ?? '';
+    final uploadId = startRes['uploadId']?.toString() ?? '';
+    final partSize = (startRes['partSizeBytes'] as num?)?.toInt() ?? (8 * 1024 * 1024);
+    final rawParts = (startRes['parts'] as List?)?.whereType<Map>().toList() ?? const [];
+
+    final uploadingItem = item.copyWith(
+      r2Key: key,
+      mimeType: effectiveMime,
+      compressionStatus: 'uploading',
+      fileSizeBytes: sizeBytes,
+      rawSizeBytes: sizeBytes,
+      tags: cloudTags,
+    );
+    await updateItemLocalOnly(uploadingItem);
+
+    void setProgress(double frac) {
+      ref.read(libraryUploadProgressProvider.notifier).update((m) => {...m, item.id: frac.clamp(0.0, 1.0)});
+      ref.read(activeTasksProvider.notifier).upsert(
+            ActiveTaskItem(
+              id: 'lib_upload:${item.id}',
+              kind: 'library_upload',
+              projectId: pid,
+              title: 'Library: ${item.name}',
+              stage: 'Uploading (${(frac * 100).round()}%)...',
+              progress: (frac * 100).round().clamp(1, 99),
+              status: ActiveTaskStatus.running,
+              updatedAt: DateTime.now(),
+              route: '/library',
+            ),
+            notify: false,
+          );
+    }
+
+    setProgress(0.02);
+
+    final runFuture = () async {
+      try {
+        Map<String, dynamic>? completeRes;
+        if (!kIsWeb && Platform.isAndroid) {
+          final token = await apiClient.tokens.accessToken;
+          final baseUrl = apiClient.dio.options.baseUrl.replaceAll(RegExp(r'/+$'), '');
+          completeRes = await MediaUploadBridge.tryUploadMultipartNatively(
+            taskId: item.id,
+            title: item.name,
+            filePath: localPath,
+            sizeBytes: sizeBytes,
+            partSizeBytes: partSize,
+            parts: rawParts.map((p) => Map<String, dynamic>.from(p)).toList(),
+            completeApiUrl: '$baseUrl${SocialApi.base}/library/uploads/multipart/complete',
+            completeBody: {
+              'assetId': item.id,
+              'projectId': ?pid,
+              'key': key,
+              'uploadId': uploadId,
+              'sizeBytes': sizeBytes,
+            },
+            authToken: token,
+            onProgress: (sent, total) {
+              if (total > 0) setProgress(sent / total);
+            },
+          );
+        }
+
+        if (completeRes == null) {
+          final directDio = Dio(
+            BaseOptions(
+              connectTimeout: const Duration(seconds: 30),
+              sendTimeout: const Duration(minutes: 10),
+              receiveTimeout: const Duration(minutes: 3),
+            ),
+          );
+          await MediaUploadBridge.uploadPartsViaDio(
+            dio: directDio,
+            filePath: localPath,
+            sizeBytes: sizeBytes,
+            partSizeBytes: partSize,
+            parts: rawParts.map((p) => Map<String, dynamic>.from(p)).toList(),
+            onProgress: (sent, total) {
+              if (total > 0) setProgress(sent / total);
+            },
+            onComplete: (completedParts) async {
+              completeRes = await socialApi.completeLibraryMultipartUpload({
+                'assetId': item.id,
+                'key': key,
+                'uploadId': uploadId,
+                'sizeBytes': sizeBytes,
+                'parts': completedParts,
+              });
+            },
+            onAbort: () => socialApi.abortLibraryMultipartUpload({
+              'assetId': item.id,
+              'key': key,
+              'uploadId': uploadId,
+            }),
+          );
+        }
+
+        ref.read(libraryUploadProgressProvider.notifier).update((m) => {...m}..remove(item.id));
+        ref.read(activeTasksProvider.notifier).dismiss('lib_upload:${item.id}');
+
+        final rawAsset = completeRes?['asset'];
+        final settled = rawAsset is Map
+            ? VaultItem.fromJson({
+                ...Map<String, dynamic>.from(rawAsset),
+                'localPath': localPath,
+                if ((rawAsset['tags'] as List?)?.isEmpty ?? true) 'tags': cloudTags,
+              })
+            : uploadingItem.copyWith(compressionStatus: 'media_queued');
+        if (settled.isCompressing) {
+          ref.read(activeTasksProvider.notifier).upsert(
+                ActiveTaskItem(
+                  id: 'lib_process:${item.id}',
+                  kind: 'library_upload',
+                  projectId: pid,
+                  title: 'Library: ${item.name}',
+                  stage: 'Compressing & deleting raw file...',
+                  progress: 85,
+                  status: ActiveTaskStatus.running,
+                  updatedAt: DateTime.now(),
+                  route: '/library',
+                ),
+                notify: false,
+              );
+        } else {
+          ref.read(activeTasksProvider.notifier).dismiss('lib_process:${item.id}');
+        }
+        if (completeRes?['storage'] is Map) {
+          ref.read(serverLibraryStorageProvider.notifier).state =
+              LibraryStorageUsage.fromJson(Map<String, dynamic>.from(completeRes!['storage'] as Map));
+        }
+        await updateItemLocalOnly(settled);
+        return settled;
+      } catch (e) {
+        ref.read(libraryUploadProgressProvider.notifier).update((m) => {...m}..remove(item.id));
+        ref.read(activeTasksProvider.notifier).fail('lib_upload:${item.id}', e.toString());
+        // Preserve the user's local video intact if cloud upload failed or aborted.
+        final restored = item.copyWith(
+          compressionStatus: 'none',
+          clearCloudFields: true,
+          fileSizeBytes: sizeBytes,
+        );
+        await updateItemLocalOnly(restored);
+        unawaited(socialApi.abortLibraryMultipartUpload({
+          'assetId': item.id,
+          'key': key,
+          'uploadId': uploadId,
+        }).catchError((_) {}));
+        rethrow;
+      } finally {
+        _inFlightCloudUploads.remove(item.id);
+      }
+    }();
+    _inFlightCloudUploads[item.id] = runFuture;
+    return runFuture;
+  }
+
+  /// Uploads every local-only media file inside [folderId] to Cloudflare R2 so the Media Worker
+  /// can compress each file and delete raw storage automatically.
+  Future<({int uploaded, int failed, String? firstError})> uploadFolderLocalItemsToCloud(String folderId) async {
+    final current = await _safeCurrent();
+    final candidates = current
+        .where((i) => i.folderId == folderId && i.needsCloudUpload)
+        .toList();
+    var uploaded = 0;
+    var failed = 0;
+    String? firstError;
+    for (final item in candidates) {
+      try {
+        await uploadLocalItemToCloud(item.id);
+        uploaded++;
+      } catch (e) {
+        failed++;
+        firstError ??= errorText(e);
+        if (e is ApiException && e.statusCode == 413) {
+          break;
+        }
+      }
+    }
+    return (uploaded: uploaded, failed: failed, firstError: firstError);
+  }
+
+  static String _mimeForSpec(VaultItemType type, String ext) {
+    final lower = ext.toLowerCase();
+    if (lower == 'mov') return 'video/quicktime';
+    if (lower == 'webm') return 'video/webm';
+    if (lower == 'mkv') return 'video/x-matroska';
+    if (lower == 'mp4' || lower == 'm4v') return 'video/mp4';
+    if (lower == 'png') return 'image/png';
+    if (lower == 'webp') return 'image/webp';
+    if (lower == 'jpg' || lower == 'jpeg') return 'image/jpeg';
+    if (lower == 'mp3') return 'audio/mpeg';
+    if (lower == 'm4a') return 'audio/mp4';
+    if (lower == 'wav') return 'audio/wav';
+    if (lower == 'pdf') return 'application/pdf';
+    return switch (type) {
+      VaultItemType.video => 'video/mp4',
+      VaultItemType.audio => 'audio/mpeg',
+      VaultItemType.image => 'image/jpeg',
+      _ => 'application/octet-stream',
+    };
   }
 
   Future<void> renameItem(String id, String newName) async {
     final trimmed = newName.trim();
     if (trimmed.isEmpty) return;
     final cleanName = trimmed.length <= 200 ? trimmed : trimmed.substring(0, 200).trimRight();
-    final current = state.valueOrNull ?? [];
+    final current = await _safeCurrent();
     VaultItem? renamed;
     final updated = current.map((i) {
       if (i.id == id) {
@@ -762,21 +1089,25 @@ class VaultItemsNotifier extends AsyncNotifier<List<VaultItem>> {
       return i;
     }).toList();
     if (renamed == null) return;
-    final uid = _userId;
-    final pid = _projectId;
+    final uid = _currentUserId;
+    final pid = _currentProjectId;
     state = AsyncData(updated);
     await _storage.saveItems(updated, userId: uid, projectId: pid);
-    _sync.push(projectId: pid, items: [renamed!]);
+    if (!renamed!.isExplicitLocalOnlyDraft) {
+      _sync.push(projectId: pid, items: [renamed!]);
+    }
   }
 
   Future<void> updateItem(VaultItem item) async {
-    final uid = _userId;
-    final pid = _projectId;
-    final current = state.valueOrNull ?? [];
+    final uid = _currentUserId;
+    final pid = _currentProjectId;
+    final current = await _safeCurrent();
     final updated = current.map((i) => i.id == item.id ? item : i).toList();
     state = AsyncData(updated);
     await _storage.saveItems(updated, userId: uid, projectId: pid);
-    _sync.push(projectId: pid, items: [item]);
+    if (!item.isExplicitLocalOnlyDraft) {
+      _sync.push(projectId: pid, items: [item]);
+    }
   }
 
   Future<void> deleteItem(String id) async {
@@ -787,7 +1118,7 @@ class VaultItemsNotifier extends AsyncNotifier<List<VaultItem>> {
   Future<void> deleteItems(Iterable<String> ids) async {
     final targetIds = ids.toSet();
     if (targetIds.isEmpty) return;
-    final current = state.valueOrNull ?? [];
+    final current = await _safeCurrent();
     final protected = current.where((i) => targetIds.contains(i.id) && i.isProtected).firstOrNull;
     if (protected != null) {
       throw ApiException(
@@ -801,8 +1132,8 @@ class VaultItemsNotifier extends AsyncNotifier<List<VaultItem>> {
     final removed = current.where((i) => targetIds.contains(i.id)).toList();
     if (removed.isEmpty) return;
     final updated = current.where((i) => !targetIds.contains(i.id)).toList();
-    final uid = _userId;
-    final pid = _projectId;
+    final uid = _currentUserId;
+    final pid = _currentProjectId;
     state = AsyncData(updated);
     await _storage.saveItems(updated, userId: uid, projectId: pid);
     await _deleteOwnedFiles(removed);
@@ -810,7 +1141,13 @@ class VaultItemsNotifier extends AsyncNotifier<List<VaultItem>> {
     if (removed.any((r) => r.r2Key != null && r.r2Key!.isNotEmpty)) {
       ref.read(serverLibraryStorageProvider.notifier).state = null;
     }
-    _sync.push(projectId: pid, deletedItemIds: [for (final r in removed) r.id]);
+    final serverDeleteIds = [
+      for (final r in removed)
+        if (!r.isExplicitLocalOnlyDraft) r.id,
+    ];
+    if (serverDeleteIds.isNotEmpty) {
+      _sync.push(projectId: pid, deletedItemIds: serverDeleteIds);
+    }
   }
 
   Future<void> deleteItemsInFolder(String folderId) async {
@@ -819,9 +1156,9 @@ class VaultItemsNotifier extends AsyncNotifier<List<VaultItem>> {
 
   Future<void> deleteItemsInFolders(Set<String> folderIds) async {
     if (folderIds.isEmpty) return;
-    final uid = _userId;
-    final pid = _projectId;
-    final current = state.valueOrNull ?? [];
+    final uid = _currentUserId;
+    final pid = _currentProjectId;
+    final current = await _safeCurrent();
     final removed = current.where((i) => i.folderId != null && folderIds.contains(i.folderId)).toList();
     if (removed.isEmpty) return;
     final updated = current.where((i) => i.folderId == null || !folderIds.contains(i.folderId)).toList();
@@ -831,7 +1168,13 @@ class VaultItemsNotifier extends AsyncNotifier<List<VaultItem>> {
     if (removed.any((r) => r.r2Key != null && r.r2Key!.isNotEmpty)) {
       ref.read(serverLibraryStorageProvider.notifier).state = null;
     }
-    _sync.push(projectId: pid, deletedItemIds: [for (final r in removed) r.id]);
+    final serverDeleteIds = [
+      for (final r in removed)
+        if (!r.isExplicitLocalOnlyDraft) r.id,
+    ];
+    if (serverDeleteIds.isNotEmpty) {
+      _sync.push(projectId: pid, deletedItemIds: serverDeleteIds);
+    }
   }
 
   /// Frees the space of deleted takes recorded in the app; files picked from the gallery are never touched.
@@ -847,7 +1190,7 @@ class VaultItemsNotifier extends AsyncNotifier<List<VaultItem>> {
   }
 
   Future<void> moveItem(String itemId, String? newFolderId) async {
-    final current = state.valueOrNull ?? [];
+    final current = await _safeCurrent();
     final target = current.where((i) => i.id == itemId).firstOrNull;
     if (target != null && target.isProtected) {
       throw ApiException(
@@ -858,17 +1201,22 @@ class VaultItemsNotifier extends AsyncNotifier<List<VaultItem>> {
             '"${target.name}" is locked in Required Assets while used by ${target.protectedReason ?? "a template or style"}.',
       );
     }
+    VaultItem? moved;
     final updated = current.map((i) {
       if (i.id == itemId) {
-        return i.copyWith(folderId: newFolderId);
+        moved = i.copyWith(folderId: newFolderId);
+        return moved!;
       }
       return i;
     }).toList();
-    final uid = _userId;
-    final pid = _projectId;
+    if (moved == null) return;
+    final uid = _currentUserId;
+    final pid = _currentProjectId;
     state = AsyncData(updated);
     await _storage.saveItems(updated, userId: uid, projectId: pid);
-    _sync.push(projectId: pid, items: updated.where((i) => i.id == itemId).toList());
+    if (!moved!.isExplicitLocalOnlyDraft) {
+      _sync.push(projectId: pid, items: [moved!]);
+    }
   }
 }
 

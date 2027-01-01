@@ -180,7 +180,7 @@ class CreatorBillingStatus {
     this.planId,
     this.planName,
     this.dailyRate = 54.0,
-    this.monthlyRate = 500.0,
+    this.monthlyRate = 499.0,
     this.entitlements,
     this.baseIncludedProjects = 1,
     this.extraProjectPriceInr = 650,
@@ -192,6 +192,13 @@ class CreatorBillingStatus {
     this.welcomeTourSeen = false,
     this.cancelAtPeriodEnd = false,
     this.cancelledAt,
+    this.autoPayEnabled = false,
+    this.subscriptionStatus,
+    this.nextBillingDate,
+    this.nextBillingAmountInr,
+    this.remoteSubscriptionId,
+    this.razorpaySubscriptionId,
+    this.hasUsedTrial = false,
     this.lockReason,
     this.message,
   });
@@ -224,10 +231,24 @@ class CreatorBillingStatus {
   final bool welcomeTourSeen;
   final bool cancelAtPeriodEnd;
   final DateTime? cancelledAt;
+  final bool autoPayEnabled;
+  final String? subscriptionStatus;
+  final DateTime? nextBillingDate;
+  final int? nextBillingAmountInr;
+  final String? remoteSubscriptionId;
+  final String? razorpaySubscriptionId;
+  final bool hasUsedTrial;
   final String? lockReason;
   final String? message;
 
   bool get hasActivePlan => hasActiveSubscription || hasActivePass;
+  int get resolvedRecurringAmountInr =>
+      nextBillingAmountInr ??
+      (effectivePlanId == 'starter_500'
+          ? 499
+          : effectivePlanId == 'creator_1000'
+              ? 999
+              : 1499);
   String get effectivePlanId => entitlements?.planId ?? planId ?? (isTrial ? 'trial' : 'starter_500');
   int get effectiveIncludedProjects => entitlements?.includedProjects ?? baseIncludedProjects;
   int get effectiveMaxDurationSec => entitlements?.maxVideoDurationSec ?? ((effectivePlanId == 'creator_1000' || effectivePlanId == 'pro_1500') ? 180 : 90);
@@ -338,6 +359,13 @@ class CreatorBillingStatus {
         'welcomeTourSeen': welcomeTourSeen,
         'cancelAtPeriodEnd': cancelAtPeriodEnd,
         if (cancelledAt != null) 'cancelledAt': cancelledAt!.toUtc().toIso8601String(),
+        'autoPayEnabled': autoPayEnabled,
+        if (subscriptionStatus != null) 'subscriptionStatus': subscriptionStatus,
+        if (nextBillingDate != null) 'nextBillingDate': nextBillingDate!.toUtc().toIso8601String(),
+        if (nextBillingAmountInr != null) 'nextBillingAmountInr': nextBillingAmountInr,
+        if (remoteSubscriptionId != null) 'remoteSubscriptionId': remoteSubscriptionId,
+        if (razorpaySubscriptionId != null) 'razorpaySubscriptionId': razorpaySubscriptionId,
+        'hasUsedTrial': hasUsedTrial,
         if (lockReason != null) 'lockReason': lockReason,
         if (message != null) 'message': message,
       };
@@ -361,7 +389,7 @@ class CreatorBillingStatus {
       planId: jStr(j['planId']),
       planName: jStr(j['planName']),
       dailyRate: (j['dailyRate'] as num?)?.toDouble() ?? 54.0,
-      monthlyRate: (j['monthlyRate'] as num?)?.toDouble() ?? 500.0,
+      monthlyRate: (j['monthlyRate'] as num?)?.toDouble() ?? 499.0,
       entitlements: j['entitlements'] is Map ? PlanEntitlements.fromJson(jMap(j['entitlements'])) : null,
       baseIncludedProjects: jInt(j['baseIncludedProjects']) ?? 1,
       extraProjectPriceInr: jInt(j['extraProjectPriceInr']) ?? 650,
@@ -373,23 +401,31 @@ class CreatorBillingStatus {
       welcomeTourSeen: jBool(j['welcomeTourSeen']),
       cancelAtPeriodEnd: jBool(j['cancelAtPeriodEnd']),
       cancelledAt: jDate(j['cancelledAt']),
+      autoPayEnabled: jBool(j['autoPayEnabled']),
+      subscriptionStatus: jStr(j['subscriptionStatus']),
+      nextBillingDate: jDate(j['nextBillingDate']),
+      nextBillingAmountInr: jInt(j['nextBillingAmountInr']),
+      remoteSubscriptionId: jStr(j['remoteSubscriptionId']),
+      razorpaySubscriptionId: jStr(j['razorpaySubscriptionId']),
+      hasUsedTrial: jBool(j['hasUsedTrial']),
       lockReason: jStr(j['lockReason']),
       message: jStr(j['message']),
     );
   }
 
   static const initial = CreatorBillingStatus(
-    canAccess: true,
-    isTrial: true,
-    trialDaysRemaining: 3,
+    canAccess: false,
+    isTrial: false,
+    trialDaysRemaining: 0,
     welcomeTourSeen: false,
     hasActiveSubscription: false,
     hasActivePass: false,
     passDaysRemaining: 0,
-    planId: 'trial',
+    planId: null,
     dailyRate: 54.0,
-    monthlyRate: 500.0,
+    monthlyRate: 499.0,
     baseIncludedProjects: 1,
+    hasUsedTrial: false,
   );
 }
 
@@ -398,11 +434,16 @@ class CreatorCheckoutResult {
   const CreatorCheckoutResult({
     required this.checkoutUrl,
     required this.amount,
+    this.recurringAmount,
+    this.trialDays = 0,
+    this.setupAmount = 0,
     this.orderId,
     this.sessionId,
     this.currency = 'INR',
     this.title = '',
     this.planId,
+    this.externalPlanId,
+    this.planTier,
     this.type = 'monthly',
     this.days = 30,
     this.checkoutKind = 'base',
@@ -411,11 +452,16 @@ class CreatorCheckoutResult {
 
   final String checkoutUrl;
   final double amount;
+  final double? recurringAmount;
+  final int trialDays;
+  final double setupAmount;
   final String? orderId;
   final String? sessionId;
   final String currency;
   final String title;
   final String? planId;
+  final String? externalPlanId;
+  final String? planTier;
   final String type;
   final int days;
   final String checkoutKind;
@@ -424,12 +470,17 @@ class CreatorCheckoutResult {
   factory CreatorCheckoutResult.fromJson(Json j) {
     return CreatorCheckoutResult(
       checkoutUrl: jStrOr(j['checkoutUrl'], ''),
-      amount: (j['amount'] as num?)?.toDouble() ?? 500.0,
+      amount: (j['amount'] as num?)?.toDouble() ?? 499.0,
+      recurringAmount: (j['recurringAmount'] as num?)?.toDouble(),
+      trialDays: jInt(j['trialDays']) ?? 0,
+      setupAmount: (j['setupAmount'] as num?)?.toDouble() ?? 0.0,
       orderId: jStr(j['orderId']),
       sessionId: jStr(j['sessionId']) ?? jStr(j['session_id']),
       currency: jStrOr(j['currency'], 'INR'),
       title: jStrOr(j['title'], ''),
       planId: jStr(j['planId']),
+      externalPlanId: jStr(j['externalPlanId']),
+      planTier: jStr(j['planTier']),
       type: jStrOr(j['type'], 'monthly'),
       days: jInt(j['days']) ?? 30,
       checkoutKind: jStrOr(j['checkoutKind'], 'base'),

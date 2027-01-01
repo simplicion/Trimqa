@@ -116,6 +116,9 @@ router.post('/uploads/multipart/start', async (req: Request, res: Response) => {
             sizeBytes,
             durationMs: b.durationMs != null ? Number(b.durationMs) : 0,
             deviceId: b.deviceId ? String(b.deviceId) : null,
+            pieceId: b.pieceId ? String(b.pieceId) : null,
+            takeIndex: b.takeIndex != null ? Number(b.takeIndex) : null,
+            tags: Array.isArray(b.tags) ? b.tags : undefined,
         });
 
         const partCount = Math.max(1, Math.ceil(sizeBytes / partSizeBytes));

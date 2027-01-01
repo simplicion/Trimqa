@@ -4,12 +4,9 @@ import jwt from 'jsonwebtoken';
 import { prisma, getSharedCacheAdapter } from '@workspace/db';
 import { redis } from '../config/redis';
 import { protect, AuthenticatedRequest } from '../middleware/auth';
-import { requireActiveSubscriptionOrPass } from '../middleware/creator-access-guard';
 import { SocialBillingService } from '../api/v1/social-media/billing/social-billing.service';
 import { clearActiveSession, createSessionId, isSessionActive, setActiveSession } from '../services/session/active-session.service';
 import {
-    FREE_TRIAL_DURATION_MS,
-    createFreeTrialWelcomeNotification,
     invalidateCanonicalUserCache,
     resolveCanonicalUser,
     serializePublicUser,
@@ -371,16 +368,14 @@ router.post('/signup/complete', async (req: Request, res: Response) => {
                     authProvider: 'email',
                     onboardingCompleted: false,
                     role: 'user',
-                    subscriptionStatus: 'trial',
-                    trialEndDate: new Date(now + FREE_TRIAL_DURATION_MS),
-                    billingMetadata: { trialGrantedAt: new Date(now).toISOString(), trialGrantedOnce: true },
+                    // AutoPay 1-day ₹1 trial starts only after the user creates their first project and selects a plan on the paywall.
+                    subscriptionStatus: 'pending_plan',
+                    trialEndDate: null,
+                    billingMetadata: { signupAt: new Date(now).toISOString(), trialGrantedOnce: false },
                     ...(typeof req.body?.phone === 'string' && req.body.phone.trim() ? { phone: req.body.phone.trim().slice(0, 32) } : {}),
                     ...(typeof req.body?.country === 'string' && req.body.country.trim() ? { country: req.body.country.trim().slice(0, 80) } : {}),
                 },
             });
-            if (userRecord?.id) {
-                await createFreeTrialWelcomeNotification(String(userRecord.id), db);
-            }
         }
 
         return res.status(201).json(await buildAuthResponse(userRecord));
@@ -634,7 +629,7 @@ router.get('/google/callback', async (req: Request, res: Response) => {
             emailVerifiedAt: new Date(),
             updateProfile: true,
             createIfMissing: true,
-            grantNewAccountTrial: true,
+            grantNewAccountTrial: false,
         });
 
         const oneTimeCode = await storeGoogleAuthCode(String(canonical?.id || uId), normalizedEmail);
@@ -777,18 +772,31 @@ router.put('/profile', protect, async (req: AuthenticatedRequest, res: Response)
     }
 });
 
-// POST /api/auth/onboarding/project (Authenticated: allows creating the very first brand project during onboarding)
-router.post('/onboarding/project', protect, requireActiveSubscriptionOrPass, async (req: AuthenticatedRequest, res: Response) => {
+// POST /api/auth/onboarding/project (Authenticated: allows creating the very first brand project during onboarding before post-project plan selection)
+router.post('/onboarding/project', protect, async (req: AuthenticatedRequest, res: Response) => {
     try {
         const userId = req.user?.id;
         if (!userId) return res.status(401).json({ success: false, error: 'Authentication required.' });
 
+        const db = prisma as any;
+        const userRecord = await db.user?.findUnique?.({ where: { id: userId } }).catch(() => null);
         const existingCount = await getUserProjectCount(userId);
         if (existingCount > 0) {
             return res.status(403).json({
                 success: false,
                 code: 'ONBOARDING_PROJECT_ALREADY_CREATED',
                 error: 'Initial onboarding project already exists. Activate a plan to create additional projects.',
+            });
+        }
+
+        const billingStatus = await SocialBillingService.getBillingStatus(userId).catch(() => null);
+        const accountStatus = String(userRecord?.subscriptionStatus || '').toLowerCase();
+        const isBlockedExpired = (accountStatus === 'expired' || accountStatus === 'suspended') && !billingStatus?.canAccess;
+        if (isBlockedExpired) {
+            return res.status(403).json({
+                success: false,
+                code: 'SUBSCRIPTION_EXPIRED',
+                error: 'Subscription required. Choose a Trimqa plan to continue.',
             });
         }
 
@@ -800,7 +808,6 @@ router.post('/onboarding/project', protect, requireActiveSubscriptionOrPass, asy
         }
 
         const project = await projectService.createProject(req.body || {}, userId, userId);
-        const db = prisma as any;
         await db.user?.update?.({
             where: { id: userId },
             data: { onboardingCompleted: true },

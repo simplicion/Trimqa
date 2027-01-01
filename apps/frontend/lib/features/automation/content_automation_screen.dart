@@ -180,7 +180,7 @@ class _ContentAutomationScreenState extends ConsumerState<ContentAutomationScree
       featureKey: 'autopilot',
       title: 'Automations Locked',
       message:
-          'Automated daily carousels & text auto-posting unlock on Creator (₹1,000/mo) and Pro (₹1,500/mo).',
+          'Automated daily carousels & text auto-posting unlock on Creator (₹999/mo) and Pro (₹1,499/mo).',
     );
     if (!okPlan || !mounted) return;
     setState(() => _saving = true);
@@ -214,7 +214,7 @@ class _ContentAutomationScreenState extends ConsumerState<ContentAutomationScree
       featureKey: 'autopilot',
       title: 'Automations Locked',
       message:
-          'Automated daily carousels & text auto-posting unlock on Creator (₹1,000/mo) and Pro (₹1,500/mo).',
+          'Automated daily carousels & text auto-posting unlock on Creator (₹999/mo) and Pro (₹1,499/mo).',
     );
     if (!okPlan || !mounted) return;
     setState(() => _testingKind = true);

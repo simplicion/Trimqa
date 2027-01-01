@@ -180,7 +180,7 @@ test('getBillingStatus auto-reconciles pending 180 Pay sessions from server', as
     }
 });
 
-test('createCheckout converts >= 28 days to ₹1,500 Pro monthly plan and uses authoritative 3-tier pricing', async () => {
+test('createCheckout converts >= 28 days to ₹1,499 Pro monthly plan and creates ₹1 AutoPay 1-day trial for eligible new users', async () => {
     const dbStub = stubUserDb();
     const origFetch = globalThis.fetch;
     const origNodeEnv = process.env.NODE_ENV;
@@ -193,32 +193,46 @@ test('createCheckout converts >= 28 days to ₹1,500 Pro monthly plan and uses a
     delete process.env['180_CLIENT_SECRET'];
 
     try {
+        // Brand-new eligible user gets 1-day trial for ₹1 with AutoPay recurring amount set per tier
         const co = await SocialBillingService.createCheckout('user_1', 'u@example.com', {
             type: 'recharge',
             days: 30,
         });
         assert.equal(co.type, 'monthly');
-        assert.equal(co.days, 30);
-        assert.equal(co.amount, 1500);
+        assert.equal(co.trialDays, 1);
+        assert.equal(co.setupAmount, 1);
+        assert.equal(co.amount, 1);
+        assert.equal(co.recurringAmount, 1499);
+        assert.equal(co.externalPlanId, 'trimqa_scale_monthly');
+        assert.equal(co.planTier, 'SCALE');
         assert.equal(co.currency, 'INR');
+
+        // Mark trial already used -> subsequent checkouts charge full ₹499 / ₹999 / ₹1,499 recurring rate directly
+        dbStub.userRecord.billingMetadata = { autopayTrialUsed: true, creatorPass: { status: 'EXPIRED', expiresAt: new Date(Date.now() - 1000).toISOString() } };
 
         const coStarter = await SocialBillingService.createCheckout('user_1', 'u@example.com', {
             planId: 'starter_500',
         });
         assert.equal(coStarter.planId, 'starter_500');
-        assert.equal(coStarter.amount, 500);
+        assert.equal(coStarter.externalPlanId, 'trimqa_starter_monthly');
+        assert.equal(coStarter.planTier, 'STARTER');
+        assert.equal(coStarter.amount, 499);
 
         const coCreator = await SocialBillingService.createCheckout('user_1', 'u@example.com', {
             planId: 'creator_1000',
         });
         assert.equal(coCreator.planId, 'creator_1000');
-        assert.equal(coCreator.amount, 1000);
+        assert.equal(coCreator.externalPlanId, 'trimqa_pro_monthly');
+        assert.equal(coCreator.planTier, 'PRO');
+        assert.equal(coCreator.amount, 999);
 
         const coPro = await SocialBillingService.createCheckout('user_1', 'u@example.com', {
             planId: 'pro_1500',
         });
         assert.equal(coPro.planId, 'pro_1500');
-        assert.equal(coPro.amount, 1500);
+        assert.equal(coPro.externalPlanId, 'trimqa_scale_monthly');
+        assert.equal(coPro.planTier, 'SCALE');
+        assert.equal(coPro.amount, 1499);
     } finally {
         globalThis.fetch = origFetch;
         process.env.NODE_ENV = origNodeEnv;
@@ -1198,5 +1212,139 @@ test('3-Day Trial returns exact remainingLabel, serverNow, trialSecondsRemaining
         assert.equal(stExpired.lockReason, 'subscriptionExpired');
     } finally {
         env.restore();
+    }
+});
+
+test('180 Pay AutoPay lifecycle: ₹1 trial session + timestamped X-180-Signature webhooks + pause/resume/renewal', async () => {
+    const dbStub = stubUserDb();
+    const origFetch = globalThis.fetch;
+    const origClientId = process.env['180_CLIENT_ID'];
+    const origClientSecret = process.env['180_CLIENT_SECRET'];
+    const origWebhookSecret = process.env['180_WEBHOOK_SECRET'];
+    process.env['180_CLIENT_ID'] = 'cid_autopay';
+    process.env['180_CLIENT_SECRET'] = 'csec_autopay_secret';
+    delete process.env['180_WEBHOOK_SECRET'];
+
+    const capturedRequests: Array<{ url: string; body: any }> = [];
+    globalThis.fetch = (async (url: any, init: any) => {
+        const parsedBody = init?.body ? JSON.parse(String(init.body)) : null;
+        capturedRequests.push({ url: String(url), body: parsedBody });
+        if (String(url).endsWith('/api/v1/checkout/sessions')) {
+            return {
+                ok: true,
+                status: 200,
+                json: async () => ({ success: true, sessionId: 'sess_autopay_1', checkoutUrl: 'https://pay.vaishora.com/checkout/sess_autopay_1' }),
+            } as any;
+        }
+        return { ok: true, status: 200, json: async () => ({ success: true }) } as any;
+    }) as any;
+
+    try {
+        // 1) createCheckout sends exact 180 Pay AutoPay spec
+        const co = await SocialBillingService.createCheckout('user_1', 'u@example.com', {
+            planId: 'creator_1000',
+            returnUrl: 'workspace180://oauth/callback',
+        });
+        assert.equal(co.amount, 1);
+        assert.equal(co.recurringAmount, 999);
+        assert.equal(co.trialDays, 1);
+        assert.equal(co.setupAmount, 1);
+        assert.equal(capturedRequests[0].body.mode, 'subscription');
+        assert.equal(capturedRequests[0].body.planId, 'trimqa_pro_monthly');
+        assert.equal(capturedRequests[0].body.billingInterval, 'MONTHLY');
+        assert.equal(capturedRequests[0].body.trialDays, 1);
+        assert.equal(capturedRequests[0].body.setupAmount, 1);
+        assert.equal(capturedRequests[0].body.recurringAmount, 999);
+
+        const signTimestamped = (bodyStr: string, ts: string) =>
+            crypto.createHmac('sha256', 'csec_autopay_secret').update(`${ts}.${bodyStr}`).digest('hex');
+
+        // 2) Webhook subscription.activated (TRIALING, ₹1) via timestamped X-180-Signature
+        const nextBill = new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString();
+        const actBody = JSON.stringify({
+            type: 'subscription.activated',
+            data: {
+                sessionId: 'sess_autopay_1',
+                subscriptionId: 'sub_180_abc',
+                razorpaySubscriptionId: 'sub_RP123456',
+                status: 'TRIALING',
+                amount: 1,
+                nextBillingDate: nextBill,
+                metadata: { userId: 'user_1', planId: 'creator_1000', trialDays: 1, setupAmount: 1, recurringAmount: 999 },
+            },
+        });
+        await SocialBillingService.handleWebhook(Buffer.from(actBody), {
+            'x-180-timestamp': '1735689600',
+            'x-180-signature': signTimestamped(actBody, '1735689600'),
+        });
+
+        let st = await SocialBillingService.getBillingStatus('user_1', 'u@example.com');
+        assert.equal(st.canAccess, true);
+        assert.equal(st.isTrial, true);
+        assert.equal(st.subscriptionStatus, 'TRIALING');
+        assert.equal(st.autoPayEnabled, true);
+        assert.equal(st.nextBillingAmountInr, 999);
+        assert.equal(st.remoteSubscriptionId, 'sub_180_abc');
+        assert.equal(st.razorpaySubscriptionId, 'sub_RP123456');
+
+        // 3) Anti-tamper: ₹1 non-trial one-time spoof without TRIALING flag MUST still reject (403)
+        const spoofBody = JSON.stringify({
+            type: 'payment.captured',
+            data: {
+                sessionId: 'sess_spoof_1',
+                amount: 1,
+                metadata: { userId: 'user_1', planId: 'pro_1500' },
+            },
+        });
+        await assert.rejects(
+            () => SocialBillingService.handleWebhook(Buffer.from(spoofBody), {
+                'x-180-signature': `t=1735689601,v1=${signTimestamped(spoofBody, '1735689601')}`,
+            }),
+            (err: any) => err?.statusCode === 403
+        );
+
+        // 4) Pause & Resume AutoPay
+        await SocialBillingService.pauseSubscription('user_1', 'u@example.com');
+        st = await SocialBillingService.getBillingStatus('user_1', 'u@example.com');
+        assert.equal(st.subscriptionStatus, 'PAUSED');
+        assert.equal(st.autoPayEnabled, false);
+
+        await SocialBillingService.resumeSubscription('user_1', 'u@example.com');
+        st = await SocialBillingService.getBillingStatus('user_1', 'u@example.com');
+        assert.equal(st.subscriptionStatus, 'TRIALING');
+        assert.equal(st.autoPayEnabled, true);
+
+        // 5) Renewal webhook transitions TRIALING -> ACTIVE for 30 days
+        const nextMonth = new Date(Date.now() + 30 * 86_400_000).toISOString();
+        const renBody = JSON.stringify({
+            id: 'evt_renew_1',
+            type: 'subscription.renewed',
+            data: {
+                subscriptionId: 'sub_180_abc',
+                paymentId: 'pay_rp_999',
+                amount: 999,
+                nextBillingDate: nextMonth,
+                metadata: { userId: 'user_1', planId: 'creator_1000' },
+            },
+        });
+        await SocialBillingService.handleWebhook(Buffer.from(renBody), {
+            'x-180-signature': `t=1735689700,v1=${signTimestamped(renBody, '1735689700')}`,
+        });
+
+        st = await SocialBillingService.getBillingStatus('user_1', 'u@example.com');
+        assert.equal(st.canAccess, true);
+        assert.equal(st.isTrial, false);
+        assert.equal(st.hasActiveSubscription, true);
+        assert.equal(st.subscriptionStatus, 'ACTIVE');
+        assert.equal(st.planId, 'creator_1000');
+        assert.equal(st.nextBillingAmountInr, 999);
+    } finally {
+        globalThis.fetch = origFetch;
+        if (origClientId !== undefined) process.env['180_CLIENT_ID'] = origClientId;
+        else delete process.env['180_CLIENT_ID'];
+        if (origClientSecret !== undefined) process.env['180_CLIENT_SECRET'] = origClientSecret;
+        else delete process.env['180_CLIENT_SECRET'];
+        if (origWebhookSecret !== undefined) process.env['180_WEBHOOK_SECRET'] = origWebhookSecret;
+        dbStub.restore();
     }
 });

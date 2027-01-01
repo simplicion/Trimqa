@@ -77,6 +77,26 @@ class LibrarySync {
     }
   }
 
+  /// Awaited push used before cloud multipart upload so newly created local folders exist on the server.
+  Future<void> pushStrict({
+    String? projectId,
+    List<VaultFolder> folders = const [],
+    List<VaultItem> items = const [],
+  }) async {
+    final effectiveProjectId = projectId ?? _projectId;
+    if (!_canSyncWithProject(effectiveProjectId)) return;
+    final safeFolders = folders.where((f) => !isSystemRequiredAssetsFolder(f)).toList();
+    if (safeFolders.isEmpty && items.isEmpty) return;
+    await _ref.read(socialApiProvider).pushStudioLibrary({
+      if (effectiveProjectId != null && effectiveProjectId.isNotEmpty) 'projectId': effectiveProjectId,
+      'deviceId': await deviceId(),
+      'folders': [for (final f in safeFolders) f.toJson()],
+      'items': [for (final i in items) i.toJson()],
+      'deletedFolderIds': const <String>[],
+      'deletedItemIds': const <String>[],
+    });
+  }
+
   /// Server rows for this project, or null when offline / unreachable / project unresolved.
   Future<({List<Json> folders, List<Json> items, Json? storage})?> pull({String? projectId}) async {
     if (!_ref.read(outboxProvider).online) return null;
@@ -112,13 +132,16 @@ class LibrarySync {
       final mine = jStr(row['deviceId']) == me;
       final remote = VaultItem.fromJson({...row, if (!mine) 'localPath': null});
       final existing = byId[id];
+      final serverProgressed = existing != null &&
+          (existing.isUploading || existing.isCompressing) &&
+          (remote.isCloudReady || remote.isFailed || remote.isCompressing);
       if (existing == null) {
         byId[id] = remote;
-      } else if (remote.updatedAt.isAfter(existing.updatedAt)) {
+      } else if (serverProgressed || remote.updatedAt.isAfter(existing.updatedAt)) {
         byId[id] = remote.copyWith(localPath: existing.localPath);
       }
     }
-    final unsynced = local.where((i) => !seen.contains(i.id)).toList();
+    final unsynced = local.where((i) => !seen.contains(i.id) && !i.isExplicitLocalOnlyDraft).toList();
     if (pushUnsynced && unsynced.isNotEmpty) {
       await push(projectId: projectId, items: unsynced);
     }

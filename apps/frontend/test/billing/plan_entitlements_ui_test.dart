@@ -159,9 +159,9 @@ void main() {
     await tester.tap(find.text('Trigger Clipper'));
     await tester.pumpAndSettle();
     expect(find.text('Auto-Clipper Locked'), findsOneWidget);
-    expect(find.text('Creator · ₹1,000/mo'), findsNothing); // Verify plan card labels render cleanly
-    expect(find.text('₹1,000/mo'), findsOneWidget);
-    expect(find.text('₹1,500/mo'), findsOneWidget);
+    expect(find.text('Creator · ₹999/mo'), findsNothing); // Verify plan card labels render cleanly
+    expect(find.text('₹999/mo'), findsOneWidget);
+    expect(find.text('₹1,499/mo'), findsOneWidget);
 
     await tester.tap(find.byIcon(Icons.close_rounded).last);
     await tester.pumpAndSettle();

@@ -106,7 +106,7 @@ class SessionController extends AsyncNotifier<Session?> {
         isPaidPlan: false,
         enabledApps: const [],
         creatorBilling: billing,
-        message: billing.message ?? 'Your 3-day free trial has expired. Subscribe or recharge to unlock Trimqa.',
+        message: billing.message ?? 'Choose a Trimqa plan to unlock access.',
       );
     }
     return Entitlement(
@@ -174,9 +174,9 @@ class SessionController extends AsyncNotifier<Session?> {
       final label = billing.trialEndDate != null && rem != null
           ? CreatorBillingStatus.formatCompactRemaining(rem)
           : (billing.remainingLabel ?? '${billing.trialDaysRemaining}d left');
-      final title = '3-Day Free Trial Active ($label)';
+      final title = '1-Day Free Trial Active ($label)';
       final msg = billing.message ??
-          'You are currently on the 3-day free trial plan with full access ($label).';
+          '1-Day Free Trial Active ($label).';
       final existingIdx = current.indexWhere((n) => n.id == 'local_trial_active');
       final hasServerTrial = current.any((n) => n.type == 'trial_active' && n.id != 'local_trial_active');
       if (!hasServerTrial) {

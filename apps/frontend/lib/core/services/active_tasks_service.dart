@@ -523,8 +523,8 @@ class _ActiveTasksPollerState extends ConsumerState<ActiveTasksPoller> with Widg
             ServerNotificationItem(
               id: 'local_trial_active',
               type: 'trial_active',
-              title: '3-Day Free Trial Active ($label)',
-              message: billing.message ?? 'You are currently on the 3-day free trial plan with full access ($label).',
+              title: '1-Day Free Trial Active ($label)',
+              message: billing.message ?? 'Your 1-day free trial is active ($label).',
               isRead: false,
               createdAt: DateTime.now(),
               link: '/billing',

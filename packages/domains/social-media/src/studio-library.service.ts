@@ -202,6 +202,9 @@ export class StudioLibraryService {
             sizeBytes: number;
             durationMs?: number;
             deviceId?: string | null;
+            pieceId?: string | null;
+            takeIndex?: number | null;
+            tags?: string[];
         },
     ) {
         requireUserId(userId);
@@ -216,6 +219,16 @@ export class StudioLibraryService {
         }
 
         const durationMs = int(input.durationMs, 0, 24 * 3600_000);
+        const pieceId = optId(input.pieceId, 'pieceId');
+        const takeIndex = input.takeIndex == null ? null : int(input.takeIndex, 1, 10_000);
+        const rawTags = Array.isArray(input.tags)
+            ? input.tags
+                  .filter((t): t is string => typeof t === 'string')
+                  .map((t) => t.trim().slice(0, 60))
+                  .filter((t) => t.length > 0 && t !== 'local-only')
+                  .slice(0, 29)
+            : [];
+        const tags = Array.from(new Set([...rawTags, 'cloud-library']));
         if ((type === 'video' || type === 'audio') && durationMs > MAX_LIBRARY_MEDIA_DURATION_MS) {
             throw new SocialDomainError(
                 'MEDIA_TOO_LONG',
@@ -276,6 +289,9 @@ export class StudioLibraryService {
                 name: displayName,
                 type,
                 durationMs,
+                pieceId,
+                takeIndex,
+                tags,
                 fileSizeBytes: BigInt(Math.round(sizeBytes)),
                 rawSizeBytes: BigInt(Math.round(sizeBytes)),
                 compressedSizeBytes: BigInt(0),

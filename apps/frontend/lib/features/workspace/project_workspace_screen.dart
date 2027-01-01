@@ -139,14 +139,14 @@ class ProjectWorkspaceScreen extends ConsumerWidget {
         : _PlanLockedTabCard(
             featureKey: 'auto_clipper',
             title: 'Auto-Clipper Locked',
-            message: 'Auto-Clipper unlocks on Creator (₹1,000/mo) and Pro (₹1,500/mo).',
+            message: 'Auto-Clipper unlocks on Creator (₹999/mo) and Pro (₹1,499/mo).',
           ),
     'shared_content' => hasPlanFeature(ref, 'shared_content')
         ? SharedContentTab(projectId: d.project.id)
         : _PlanLockedTabCard(
             featureKey: 'shared_content',
             title: 'Shared Content Locked',
-            message: 'Shared Content curation unlocks on Creator (₹1,000/mo) and Pro (₹1,500/mo).',
+            message: 'Shared Content curation unlocks on Creator (₹999/mo) and Pro (₹1,499/mo).',
           ),
     _ => SizedBox.shrink(),
   };

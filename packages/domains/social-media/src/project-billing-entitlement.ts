@@ -635,7 +635,7 @@ export async function assertUserPlatformAllowed(
             feature: 'multi_platform',
             currentPlanId: baseAccess.planId,
             requiredPlanId: 'creator_1000',
-            message: `Your ${limits.name} plan supports connecting ${limits.maxConnectedPlatforms} social platform (${Array.from(connectedPlatforms)[0]}). Upgrade to Creator (₹1,000/mo) to connect ${normTarget} and all platforms.`,
+            message: `Your ${limits.name} plan supports connecting ${limits.maxConnectedPlatforms} social platform (${Array.from(connectedPlatforms)[0]}). Upgrade to Creator (₹999/mo) to connect ${normTarget} and all platforms.`,
         });
     }
 }

@@ -242,7 +242,7 @@ class _Step1CreateProjectSheetState
             featureKey: 'extra_projects',
             title: 'Project Limit Reached',
             message:
-                'Starter includes 1 project. Upgrade to Pro (₹1,500/mo) for 2 projects + 80 AI videos/mo.',
+                'Starter includes 1 project. Upgrade to Pro (₹1,499/mo) for 2 projects + 80 AI videos/mo.',
             recommendedPlanId: 'pro_1500',
           );
         } else {
@@ -332,7 +332,7 @@ class _Step1CreateProjectSheetState
             child: Text(
               canAddExtra
                   ? 'Your plan covers $includedLimit project${includedLimit == 1 ? '' : 's'}. Project #${existingCount + 1} prompts for ₹$kExtraProjectPriceInr/month via 180 Pay (+35 videos/mo).'
-                  : 'Starter includes 1 project. Upgrade to Pro (₹1,500/mo) to run 2 isolated projects.',
+                  : 'Starter includes 1 project. Upgrade to Pro (₹1,499/mo) to run 2 isolated projects.',
               style: TextStyle(
                 fontSize: 12,
                 color: AppTheme.textPrimary,

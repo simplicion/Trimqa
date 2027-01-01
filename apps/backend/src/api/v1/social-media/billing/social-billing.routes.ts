@@ -178,17 +178,17 @@ router.get('/pay-modal', (req: Request, res: Response) => {
         checkoutKind === 'base_and_extra';
     const isMonthly = type === 'monthly' || isExtraCheckout;
     const safeDays = Math.min(Math.max(Number.parseInt(String(days || '1'), 10) || 1, 1), 3650);
-    const defaultPlanAmount = planId === 'starter_500' ? '500' : planId === 'creator_1000' ? '1000' : '1500';
+    const defaultPlanAmount = planId === 'starter_500' ? '499' : planId === 'creator_1000' ? '999' : '1499';
     const parsedAmount = Number.parseFloat(String(amount || ''));
     const safeAmount = Number.isFinite(parsedAmount) && parsedAmount > 0 && parsedAmount <= 100000
         ? String(Math.round(parsedAmount))
         : (checkoutKind === 'extra_projects' || checkoutKind === 'new_extra_slot' ? '650' : (isMonthly ? defaultPlanAmount : '375'));
     const safeSessionId = String(session_id || '').replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 128);
     const basePlanTitle = planId === 'starter_500'
-        ? 'Trimqa Starter Monthly (₹500)'
+        ? 'Trimqa Starter Monthly (₹499)'
         : planId === 'creator_1000'
-          ? 'Trimqa Creator Monthly (₹1,000)'
-          : 'Trimqa Pro Monthly (₹1,500)';
+          ? 'Trimqa Creator Monthly (₹999)'
+          : 'Trimqa Pro Monthly (₹1,499)';
     const planTitle = checkoutKind === 'new_extra_slot'
         ? 'Trimqa +1 Extra Project Slot (+35 Videos)'
         : checkoutKind === 'extra_projects'
@@ -384,8 +384,58 @@ router.get('/sessions/:sessionId/status', protect, async (req: Request, res: Res
 });
 
 /**
+ * GET /api/v1/social-media/billing/subscription
+ * Inspect active AutoPay subscription state.
+ */
+router.get('/subscription', protect, async (req: Request, res: Response) => {
+    try {
+        const user = extractUserFromRequest(req);
+        const result = await SocialBillingService.getRemoteSubscription(user.id, user.email);
+        return res.json({ success: true, ...result });
+    } catch (error: any) {
+        return res.status(500).json({ success: false, error: 'SUBSCRIPTION_FETCH_FAILED', message: error?.message || 'Failed to load subscription.' });
+    }
+});
+
+/**
+ * POST /api/v1/social-media/billing/subscription/pause
+ */
+router.post('/subscription/pause', protect, async (req: Request, res: Response) => {
+    try {
+        const user = extractUserFromRequest(req);
+        const result = await SocialBillingService.pauseSubscription(user.id, user.email);
+        return res.json({ success: true, ...result });
+    } catch (error: any) {
+        const status = Number(error?.statusCode);
+        return res.status(Number.isInteger(status) && status >= 400 && status < 600 ? status : 500).json({
+            success: false,
+            error: error?.code || 'PAUSE_FAILED',
+            message: error?.message || 'Failed to pause subscription.',
+        });
+    }
+});
+
+/**
+ * POST /api/v1/social-media/billing/subscription/resume
+ */
+router.post('/subscription/resume', protect, async (req: Request, res: Response) => {
+    try {
+        const user = extractUserFromRequest(req);
+        const result = await SocialBillingService.resumeSubscription(user.id, user.email);
+        return res.json({ success: true, ...result });
+    } catch (error: any) {
+        const status = Number(error?.statusCode);
+        return res.status(Number.isInteger(status) && status >= 400 && status < 600 ? status : 500).json({
+            success: false,
+            error: error?.code || 'RESUME_FAILED',
+            message: error?.message || 'Failed to resume subscription.',
+        });
+    }
+});
+
+/**
  * POST /api/v1/social-media/billing/welcome-seen
- * Marks the first-time 3-day free trial celebration claimed / welcome tour completed on the server.
+ * Marks the first-time 1-day trial celebration claimed / welcome tour completed on the server.
  */
 router.post('/welcome-seen', protect, async (req: Request, res: Response) => {
     try {

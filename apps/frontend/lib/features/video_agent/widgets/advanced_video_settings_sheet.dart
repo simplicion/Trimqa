@@ -466,7 +466,7 @@ class _AdvancedVideoSettingsSheetState extends ConsumerState<AdvancedVideoSettin
                                   ref,
                                   title: '3-Minute Videos Locked',
                                   message:
-                                      'Your plan allows up to ${maxDur ~/ 60}m ${maxDur % 60}s per render. Upgrade to Creator (₹1,000/mo) for up to 3-minute videos.',
+                                      'Your plan allows up to ${maxDur ~/ 60}m ${maxDur % 60}s per render. Upgrade to Creator (₹999/mo) for up to 3-minute videos.',
                                   requiredPlanId: 'creator_1000',
                                 );
                                 return;
@@ -551,7 +551,7 @@ class _AdvancedVideoSettingsSheetState extends ConsumerState<AdvancedVideoSettin
                                   ref,
                                   featureKey: 'video_3d',
                                   title: '3D Studio Locked',
-                                  message: '3D Studio videos unlock on Creator (₹1,000/mo) and Pro (₹1,500/mo).',
+                                  message: '3D Studio videos unlock on Creator (₹999/mo) and Pro (₹1,499/mo).',
                                 );
                                 return;
                               }

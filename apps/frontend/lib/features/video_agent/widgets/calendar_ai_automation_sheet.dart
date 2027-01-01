@@ -275,7 +275,7 @@ class _CalendarAiAutomationSheetState extends ConsumerState<CalendarAiAutomation
       featureKey: 'auto_post',
       title: 'Calendar Auto-Posting Locked',
       message:
-          'Automated calendar rendering & direct auto-posting unlock on Creator (₹1,000/mo) and Pro (₹1,500/mo).',
+          'Automated calendar rendering & direct auto-posting unlock on Creator (₹999/mo) and Pro (₹1,499/mo).',
     );
     if (!okPlan || !mounted) return;
     if (_selectedAccountIds.isEmpty) {

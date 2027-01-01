@@ -10,10 +10,12 @@ import 'package:google_fonts/google_fonts.dart';
 
 import '../../core/media/gallery_saver.dart';
 import '../../core/native_engine/device_media_handoff_service.dart';
+import '../../core/native_engine/media_engine_service.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/widgets/common.dart';
 import '../../data/models/vault_item.dart';
 import '../library/vault_provider.dart';
+import '../projects/project_provider.dart';
 import '../video_agent/widgets/edit_destination_sheet.dart';
 
 /// Teleprompter camera with live script scrolling, customizable speed/font size,
@@ -53,6 +55,7 @@ class _CameraScreenState extends ConsumerState<CameraScreen> with WidgetsBinding
   Object? _error;
   bool _recording = false;
   bool _busy = false;
+  bool _appResumed = true;
   int _seconds = 0;
   Timer? _timer;
   Timer? _scrollTimer;
@@ -95,6 +98,11 @@ class _CameraScreenState extends ConsumerState<CameraScreen> with WidgetsBinding
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      _appResumed = true;
+    } else if (state == AppLifecycleState.paused || state == AppLifecycleState.detached) {
+      _appResumed = false;
+    }
     final cam = _cam;
     if (cam == null || !cam.value.isInitialized) return;
     if (state == AppLifecycleState.paused || state == AppLifecycleState.detached) {
@@ -227,8 +235,29 @@ class _CameraScreenState extends ConsumerState<CameraScreen> with WidgetsBinding
         if (mounted) showError(context, 'Recording stopped too early — hold for at least 1 second.');
         return;
       }
-      // Move the take out of the purgeable camera cache before anything references its path.
-      final file = XFile(await ref.read(clipStoreProvider).persist(recorded.path, projectId: widget.projectId));
+      // Wait briefly for MediaMuxer to finish flushing the MP4 trailer on slower devices.
+      final rawFile = File(recorded.path);
+      for (var attempt = 0; attempt < 6; attempt++) {
+        if (await rawFile.exists() && await rawFile.length() > 0) break;
+        await Future<void>.delayed(const Duration(milliseconds: 100));
+      }
+      if (!await rawFile.exists() || await rawFile.length() <= 0) {
+        if (mounted) {
+          showError(context, 'Recording could not be finalized on device storage. Please try again.');
+        }
+        return;
+      }
+      // Move the take out of the purgeable camera cache into durable app storage.
+      final effectiveProjectId = widget.projectId ?? ref.read(activeProjectProvider).valueOrNull?.id;
+      final persistedPath = await ref.read(clipStoreProvider).persist(recorded.path, projectId: effectiveProjectId);
+      final persistedFile = File(persistedPath);
+      if (!await persistedFile.exists() || await persistedFile.length() <= 0) {
+        if (mounted) {
+          showError(context, 'Could not store recorded clip locally on this device.');
+        }
+        return;
+      }
+      final file = XFile(persistedPath);
       if (!mounted) return;
 
       await _handleRecordedClip(file, recordedSeconds);
@@ -245,25 +274,46 @@ class _CameraScreenState extends ConsumerState<CameraScreen> with WidgetsBinding
     }
   }
 
-  /// Handles saving the clip into the project's Library folder and offering multi-clip options.
+  /// Handles saving the clip locally on this device inside the project's Library folder.
   Future<void> _handleRecordedClip(XFile file, int durationSeconds) async {
     int fileSize = 0;
     try {
       fileSize = await file.length();
     } catch (_) {}
+    if (fileSize <= 0) {
+      try {
+        fileSize = await File(file.path).length();
+      } catch (_) {}
+    }
+    var resolvedDurationMs = durationSeconds * 1000;
+    try {
+      final info = await MediaEngineService.getVideoInfo(file.path);
+      if (info.durationMs > 0) {
+        resolvedDurationMs = info.durationMs;
+      }
+    } catch (_) {}
+    final displayDurationSeconds = (resolvedDurationMs / 1000).round().clamp(1, 86400);
 
+    final existingItems =
+        ref.read(vaultItemsProvider).valueOrNull ?? (await ref.read(vaultItemsProvider.future)) ?? const <VaultItem>[];
     final pieceId = widget.pieceId;
-    final takeNumber = pieceId != null
-        ? (ref
-                    .read(vaultItemsProvider)
-                    .valueOrNull
-                    ?.where((i) => i.pieceId == pieceId && i.type == VaultItemType.video)
-                    .length ??
-                _savedClips.length) +
-            1
-        : _savedClips.length + 1;
+    int takeNumber;
+    if (pieceId != null) {
+      final existingPieceTakes = existingItems
+          .where((i) => i.pieceId == pieceId && i.type == VaultItemType.video)
+          .toList();
+      final maxTake = existingPieceTakes.fold<int>(0, (m, i) => (i.takeIndex ?? 0) > m ? i.takeIndex! : m);
+      takeNumber = (maxTake > existingPieceTakes.length ? maxTake : existingPieceTakes.length) + 1;
+    } else if (_folderId != null && _folderId!.isNotEmpty) {
+      final existingFolderVideos = existingItems
+          .where((i) => i.folderId == _folderId && i.type == VaultItemType.video)
+          .length;
+      takeNumber = existingFolderVideos + 1;
+    } else {
+      takeNumber = _savedClips.length + 1;
+    }
     final cleanClipTitle = 'Clip $takeNumber';
-    final clipFileName = '$cleanClipTitle (${_formatTimecode(durationSeconds * 1000)})';
+    final clipFileName = '$cleanClipTitle (${_formatTimecode(resolvedDurationMs)})';
 
     Future<void> ensureDefaultFolder() async {
       if (_folderId != null && _folderId!.isNotEmpty) return;
@@ -279,7 +329,7 @@ class _CameraScreenState extends ConsumerState<CameraScreen> with WidgetsBinding
 
     String? savedFolderId;
     VaultItem? saved;
-    // Saves the take once. A failure is shown and keeps the sheet open, so a clip is never lost silently.
+    // Saves the take locally ONLY on user's device (no auto-upload to cloud/R2 until user clicks Cloud Upload in folder).
     Future<VaultItem?> saveTake() async {
       if (saved != null) return saved;
       await ensureDefaultFolder();
@@ -289,11 +339,14 @@ class _CameraScreenState extends ConsumerState<CameraScreen> with WidgetsBinding
               name: clipFileName,
               type: VaultItemType.video,
               localPath: file.path,
+              mimeType: 'video/mp4',
+              compressionStatus: 'none',
               fileSizeBytes: fileSize,
-              durationMs: durationSeconds * 1000,
-              tags: ['take-$takeNumber', 'teleprompter'],
+              durationMs: resolvedDurationMs,
+              tags: ['take-$takeNumber', 'teleprompter', 'local-only'],
               pieceId: pieceId,
               takeIndex: pieceId == null ? null : takeNumber,
+              syncToCloud: false,
             );
         saved = item;
         savedFolderId = _folderId;
@@ -303,6 +356,12 @@ class _CameraScreenState extends ConsumerState<CameraScreen> with WidgetsBinding
         if (mounted) showError(context, 'The clip could not be saved: ${errorText(e)}');
         return null;
       }
+    }
+
+    // If app was backgrounded during stop (e.g., screen locked while shooting), persist locally right away so clip isn't lost.
+    if (!_appResumed) {
+      await saveTake();
+      return;
     }
 
     Future<VaultFolder?> pickFolderWithSearch(BuildContext hostContext) async {
@@ -527,8 +586,17 @@ class _CameraScreenState extends ConsumerState<CameraScreen> with WidgetsBinding
     await showPostShootClipSheet(
       context,
       clipTitle: cleanClipTitle,
-      durationSeconds: durationSeconds,
+      durationSeconds: displayDurationSeconds,
       initialActiveFolderName: hasStickyFolder ? _folderName : null,
+      onSaveToActiveFolder: !hasStickyFolder
+          ? null
+          : () async {
+              final item = await saveTake();
+              if (item != null && mounted) {
+                showInfo(context, '$cleanClipTitle saved locally in "${_folderName ?? 'Folder'}"');
+              }
+              return item != null ? (_folderName ?? 'Folder') : null;
+            },
       onRetake: () {
         try {
           File(file.path).deleteSync();
@@ -542,7 +610,7 @@ class _CameraScreenState extends ConsumerState<CameraScreen> with WidgetsBinding
         if (mounted) {
           setState(() => _seconds = 0);
           if (_folderName != null && _folderName!.trim().isNotEmpty) {
-            showInfo(context, '$cleanClipTitle saved to $_folderName');
+            showInfo(context, '$cleanClipTitle saved locally to $_folderName');
           }
         }
         if (_scrollCtl.hasClients) _scrollCtl.jumpTo(0);
@@ -558,12 +626,12 @@ class _CameraScreenState extends ConsumerState<CameraScreen> with WidgetsBinding
             await ref.read(vaultItemsProvider.notifier).moveItem(saved!.id, picked.id);
             savedFolderId = picked.id;
           }
-          if (mounted) showInfo(context, 'Saved to ${picked.name}');
+          if (mounted) showInfo(context, 'Saved locally to ${picked.name}');
           return picked.name;
         }
         final item = await saveTake();
         if (item != null && mounted) {
-          showInfo(context, 'Saved to ${picked.name}');
+          showInfo(context, 'Saved locally to ${picked.name}');
         }
         return item != null ? picked.name : null;
       },
@@ -582,7 +650,7 @@ class _CameraScreenState extends ConsumerState<CameraScreen> with WidgetsBinding
           localVideoPath: file.path,
           projectId: widget.projectId,
           pieceId: widget.pieceId,
-          initialDurationSec: durationSeconds > 5 ? durationSeconds : 30,
+          initialDurationSec: displayDurationSeconds > 5 ? displayDurationSeconds : 30,
         );
         return true;
       },
@@ -1059,6 +1127,7 @@ Future<void> showPostShootClipSheet(
   required Future<bool> Function() onSaveToPhone,
   required Future<bool> Function() onEditVideo,
   required Future<void> Function() onOpenInstagramEdits,
+  Future<String?> Function()? onSaveToActiveFolder,
   String? initialActiveFolderName,
 }) {
   final displayDuration = '${durationSeconds}s';
@@ -1156,6 +1225,28 @@ Future<void> showPostShootClipSheet(
                               minimumSize: const Size(36, 36),
                             ),
                           ),
+                        ] else if (hasTargetFolder && onSaveToActiveFolder != null) ...[
+                          const SizedBox(width: 6),
+                          IconButton(
+                            key: const ValueKey('camera.saveActiveQuick'),
+                            tooltip: 'Save locally & Done',
+                            onPressed: busyNext
+                                ? null
+                                : () async {
+                                    setModalState(() => busyNext = true);
+                                    final savedName = await onSaveToActiveFolder();
+                                    if (!modalCtx.mounted) return;
+                                    setModalState(() => busyNext = false);
+                                    if (savedName != null && modalCtx.mounted) {
+                                      Navigator.of(modalCtx).pop();
+                                    }
+                                  },
+                            icon: Icon(Icons.check_rounded, color: AppTheme.primary, size: 22),
+                            style: IconButton.styleFrom(
+                              backgroundColor: AppTheme.primary.withValues(alpha: 0.14),
+                              minimumSize: const Size(36, 36),
+                            ),
+                          ),
                         ],
                       ],
                     ),
@@ -1195,6 +1286,7 @@ Future<void> showPostShootClipSheet(
                                     }
                                   },
                                   onAddToFolder: onAddToFolder,
+                                  onSaveToActiveFolder: onSaveToActiveFolder,
                                   onSaveToPhone: onSaveToPhone,
                                   onEditVideo: () async {
                                     final opened = await onEditVideo();
@@ -1300,6 +1392,7 @@ class _ClipSaveOptionsSheet extends StatefulWidget {
     required this.onEditVideo,
     required this.onOpenInstagramEdits,
     required this.onFolderSaved,
+    this.onSaveToActiveFolder,
     this.initialFolderName,
     this.initialAlreadySavedInFolder = false,
   });
@@ -1310,6 +1403,7 @@ class _ClipSaveOptionsSheet extends StatefulWidget {
   final bool initialAlreadySavedInFolder;
   final void Function(String folderName) onFolderSaved;
   final Future<String?> Function(BuildContext pickerHostCtx) onAddToFolder;
+  final Future<String?> Function()? onSaveToActiveFolder;
   final Future<bool> Function() onSaveToPhone;
   final Future<bool> Function() onEditVideo;
   final Future<void> Function() onOpenInstagramEdits;
@@ -1398,6 +1492,31 @@ class _ClipSaveOptionsSheetState extends State<_ClipSaveOptionsSheet> {
                         ),
                       ),
                     ),
+                    if (!_savedInFolder && widget.onSaveToActiveFolder != null)
+                      TextButton(
+                        key: const ValueKey('camera.changeFolder'),
+                        style: TextButton.styleFrom(
+                          visualDensity: VisualDensity.compact,
+                          padding: const EdgeInsets.symmetric(horizontal: 8),
+                          minimumSize: Size.zero,
+                        ),
+                        onPressed: _savingFolder
+                            ? null
+                            : () async {
+                                setState(() => _savingFolder = true);
+                                final folderName = await widget.onAddToFolder(context);
+                                if (!mounted) return;
+                                setState(() {
+                                  _savingFolder = false;
+                                  if (folderName != null) {
+                                    _folderName = folderName;
+                                    _savedInFolder = true;
+                                    widget.onFolderSaved(folderName);
+                                  }
+                                });
+                              },
+                        child: const Text('Change', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700)),
+                      ),
                   ],
                 ),
               ),
@@ -1428,7 +1547,11 @@ class _ClipSaveOptionsSheetState extends State<_ClipSaveOptionsSheet> {
                       child: Text(
                         _savingFolder
                             ? 'Saving...'
-                            : (_savedInFolder ? 'Change Folder' : 'Add Clip to Folder'),
+                            : (_savedInFolder
+                                ? 'Change Folder'
+                                : (_folderName != null && widget.onSaveToActiveFolder != null
+                                    ? 'Save to "$_folderName"'
+                                    : 'Add Clip to Folder')),
                         maxLines: 1,
                         softWrap: false,
                         style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13, color: Colors.white),
@@ -1438,7 +1561,11 @@ class _ClipSaveOptionsSheetState extends State<_ClipSaveOptionsSheet> {
                         ? null
                         : () async {
                             setState(() => _savingFolder = true);
-                            final folderName = await widget.onAddToFolder(context);
+                            final folderName = (!_savedInFolder &&
+                                    _folderName != null &&
+                                    widget.onSaveToActiveFolder != null)
+                                ? await widget.onSaveToActiveFolder!()
+                                : await widget.onAddToFolder(context);
                             if (!mounted) return;
                             setState(() {
                               _savingFolder = false;

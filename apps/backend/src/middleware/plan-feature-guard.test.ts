@@ -16,21 +16,21 @@ import {
 } from './plan-feature-guard';
 
 test('PLAN_CATALOG enforces exact projects, video quotas (+35/extra slot), durations, and revisions across 3 tiers', () => {
-    assert.equal(TRIMQA_PLAN_CATALOG.starter_500.priceInr, 500);
+    assert.equal(TRIMQA_PLAN_CATALOG.starter_500.priceInr, 499);
     assert.equal(TRIMQA_PLAN_CATALOG.starter_500.includedProjects, 1);
     assert.equal(TRIMQA_PLAN_CATALOG.starter_500.baseVideosPerMonth, 35);
     assert.equal(TRIMQA_PLAN_CATALOG.starter_500.maxVideoDurationSec, 90);
     assert.equal(TRIMQA_PLAN_CATALOG.starter_500.maxRevisionsPerVideo, 1);
     assert.equal(TRIMQA_PLAN_CATALOG.starter_500.maxConnectedPlatforms, 1);
 
-    assert.equal(TRIMQA_PLAN_CATALOG.creator_1000.priceInr, 1000);
+    assert.equal(TRIMQA_PLAN_CATALOG.creator_1000.priceInr, 999);
     assert.equal(TRIMQA_PLAN_CATALOG.creator_1000.includedProjects, 1);
     assert.equal(TRIMQA_PLAN_CATALOG.creator_1000.baseVideosPerMonth, 45);
     assert.equal(TRIMQA_PLAN_CATALOG.creator_1000.maxVideoDurationSec, 180);
     assert.equal(TRIMQA_PLAN_CATALOG.creator_1000.maxRevisionsPerVideo, 3);
     assert.equal(TRIMQA_PLAN_CATALOG.creator_1000.maxConnectedPlatforms, null);
 
-    assert.equal(TRIMQA_PLAN_CATALOG.pro_1500.priceInr, 1500);
+    assert.equal(TRIMQA_PLAN_CATALOG.pro_1500.priceInr, 1499);
     assert.equal(TRIMQA_PLAN_CATALOG.pro_1500.includedProjects, 2);
     assert.equal(TRIMQA_PLAN_CATALOG.pro_1500.baseVideosPerMonth, 80); // 45 + 35 included for 2nd project
     assert.equal(TRIMQA_PLAN_CATALOG.pro_1500.maxVideoDurationSec, 180);
@@ -138,7 +138,7 @@ test('requirePlanFeature middleware returns HTTP 403 PLAN_FEATURE_LOCKED on Star
         assert.equal(body.code, 'PLAN_FEATURE_LOCKED');
         assert.equal(body.feature, 'shared_content');
         assert.equal(body.requiredPlanId, 'creator_1000');
-        assert.equal(body.requiredPriceInr, 1000);
+        assert.equal(body.requiredPriceInr, 999);
 
         const allowed = await fetch(`http://127.0.0.1:${port}/shared-test`, {
             method: 'POST',
@@ -211,6 +211,6 @@ test('reserveVideoRenderQuota blocks 3D, >90s/>180s duration, and enforces 35-vi
     // Conditional assertRequestPlanFeature throws cleanly
     await assert.rejects(
         () => assertRequestPlanFeature(makeReq('starter_500'), 'auto_post'),
-        (err: any) => err?.code === 'PLAN_FEATURE_LOCKED' && err?.requiredPriceInr === 1000,
+        (err: any) => err?.code === 'PLAN_FEATURE_LOCKED' && err?.requiredPriceInr === 999,
     );
 });
