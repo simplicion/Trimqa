@@ -53,6 +53,20 @@ router.get('/storage', async (_req: Request, res: Response) => {
     });
 });
 
+router.post('/resolve-url', async (req: Request, res: Response) => {
+    try {
+        getUserId(req);
+        const b = req.body || {};
+        const resolved = await LibraryUrlImportService.resolveUrlCandidates(
+            String(b.url || ''),
+            Boolean(b.extractAudio),
+        );
+        res.json({ success: true, ...resolved });
+    } catch (error: any) {
+        sendRouteError(res, error, 'library.resolve-url');
+    }
+});
+
 router.post('/import-url', async (req: Request, res: Response) => {
     try {
         const userId = getUserId(req);

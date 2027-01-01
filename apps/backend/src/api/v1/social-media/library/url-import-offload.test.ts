@@ -171,3 +171,28 @@ test('LibraryUrlImportService tracks active slots in Redis and offloads queued j
         registerSharedCacheAdapter(null);
     }
 });
+
+test('LibraryUrlImportService.resolveUrlCandidates rejects local URLs and resolves direct media URLs without R2 storage', async () => {
+    await assert.rejects(
+        () => LibraryUrlImportService.resolveUrlCandidates('http://127.0.0.1/secret.mp4', false),
+        (err: any) => err?.code === 'INVALID_URL' && err?.statusCode === 400,
+    );
+
+    const origFetch = globalThis.fetch;
+    globalThis.fetch = (async (_url: any, init?: any) => {
+        if (init?.method === 'HEAD') {
+            return new Response(null, { status: 200, headers: { 'content-type': 'video/mp4' } });
+        }
+        return new Response('', { status: 200 });
+    }) as any;
+
+    try {
+        const res = await LibraryUrlImportService.resolveUrlCandidates('https://example.com/clips/hero.mp4', false);
+        assert.equal(res.source, 'direct');
+        assert.equal(res.items.length, 1);
+        assert.equal(res.items[0].type, 'video');
+        assert.equal(res.items[0].url, 'https://example.com/clips/hero.mp4');
+    } finally {
+        globalThis.fetch = origFetch;
+    }
+});

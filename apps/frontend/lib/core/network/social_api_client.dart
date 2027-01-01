@@ -1019,6 +1019,18 @@ class SocialApi {
   Future<Json> deleteLibraryCloudAsset(String assetId) =>
       _api.delete('$base/library/assets/$assetId');
 
+  Future<Json> resolveLibraryUrl({
+    required String url,
+    bool extractAudio = false,
+  }) =>
+      _api.post(
+        '$base/library/resolve-url',
+        body: {
+          'url': url,
+          'extractAudio': extractAudio,
+        },
+      );
+
   Future<Json> startLibraryUrlImport({
     required String url,
     String? projectId,

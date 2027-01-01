@@ -45,6 +45,12 @@ typedef NativeMuxFn = Future<String> Function({
   bool useWebm,
 });
 
+typedef ExtractAudioFn = Future<ExtractedAudio> Function({
+  required String sourcePath,
+  required String destPath,
+  SttAudioFormat? format,
+});
+
 /// On-device multi-platform media extractor executed on the user's residential/mobile IP
 /// when cloud server datacenter IPs hit anti-bot walls (e.g. YouTube "Sign in to confirm you're not a bot").
 class DeviceUrlMediaExtractor {
@@ -216,6 +222,7 @@ class DeviceUrlMediaExtractor {
     void Function(int progressPct, String stage)? onProgress,
     Dio? dio,
     NativeMuxFn? muxFn,
+    ExtractAudioFn? extractAudioFn,
   }) async {
     final http = dio ??
         Dio(
@@ -227,6 +234,7 @@ class DeviceUrlMediaExtractor {
             headers: const {'User-Agent': _desktopUa, 'Accept-Language': 'en-US,en;q=0.9'},
           ),
         );
+    final audioExtractor = extractAudioFn ?? MediaEngineService.extractAudio;
 
     final tmpRoot = await getTemporaryDirectory();
     final workDir = Directory('${tmpRoot.path}/trimqa_devurl_${DateTime.now().millisecondsSinceEpoch}');
@@ -246,28 +254,99 @@ class DeviceUrlMediaExtractor {
       }
 
       final lower = url.toLowerCase();
+      DeviceExtractionResult? res;
       if (lower.contains('x.com') || lower.contains('twitter.com')) {
-        return await _downloadTwitterOnDevice(url: url, workDir: workDir, extractAudio: extractAudio, onProgress: onProgress, dio: http);
+        res = await _downloadTwitterOnDevice(
+            url: url, workDir: workDir, extractAudio: extractAudio, onProgress: onProgress, dio: http, extractAudioFn: audioExtractor);
+      } else if (lower.contains('instagram.com') || lower.contains('instagr.am') || lower.contains('ig.me')) {
+        res = await _downloadInstagramOnDevice(
+            url: url, workDir: workDir, extractAudio: extractAudio, onProgress: onProgress, dio: http, extractAudioFn: audioExtractor);
+      } else if (lower.contains('facebook.com') || lower.contains('fb.watch') || lower.contains('fb.com')) {
+        res = await _downloadFacebookOnDevice(
+            url: url, workDir: workDir, extractAudio: extractAudio, onProgress: onProgress, dio: http, extractAudioFn: audioExtractor);
+      } else if (lower.contains('linkedin.com') || lower.contains('lnkd.in')) {
+        res = await _downloadLinkedInOnDevice(
+            url: url, workDir: workDir, extractAudio: extractAudio, onProgress: onProgress, dio: http, extractAudioFn: audioExtractor);
+      } else if (lower.contains('tiktok.com')) {
+        res = await _downloadTikTokOnDevice(
+            url: url, workDir: workDir, extractAudio: extractAudio, onProgress: onProgress, dio: http, extractAudioFn: audioExtractor);
+      } else if (lower.contains('threads.net') || lower.contains('threads.com')) {
+        res = await _downloadThreadsOnDevice(
+            url: url, workDir: workDir, extractAudio: extractAudio, onProgress: onProgress, dio: http, extractAudioFn: audioExtractor);
+      } else if (lower.contains('snapchat.com')) {
+        res = await _downloadSnapchatOnDevice(
+            url: url, workDir: workDir, extractAudio: extractAudio, onProgress: onProgress, dio: http, extractAudioFn: audioExtractor);
+      } else {
+        res = await _downloadDirectOrOpenGraphOnDevice(
+            url: url, workDir: workDir, extractAudio: extractAudio, onProgress: onProgress, dio: http, extractAudioFn: audioExtractor);
       }
-      if (lower.contains('instagram.com') || lower.contains('instagr.am') || lower.contains('ig.me')) {
-        return await _downloadInstagramOnDevice(url: url, workDir: workDir, extractAudio: extractAudio, onProgress: onProgress, dio: http);
+      if (res == null || res.files.isEmpty) {
+        await workDir.delete(recursive: true).catchError((_) => workDir);
       }
-      if (lower.contains('facebook.com') || lower.contains('fb.watch') || lower.contains('fb.com')) {
-        return await _downloadFacebookOnDevice(url: url, workDir: workDir, extractAudio: extractAudio, onProgress: onProgress, dio: http);
+      return res;
+    } catch (_) {
+      await workDir.delete(recursive: true).catchError((_) => workDir);
+      rethrow;
+    }
+  }
+
+  /// Downloads pre-resolved direct CDN candidates (e.g. from stateless `/library/resolve-url`)
+  /// straight onto the phone and extracts `.m4a` audio on-device if [extractAudio] is enabled.
+  static Future<DeviceExtractionResult?> downloadResolvedCandidates({
+    required String title,
+    required List<Map<String, dynamic>> rawCandidates,
+    bool extractAudio = false,
+    void Function(int progressPct, String stage)? onProgress,
+    Dio? dio,
+    ExtractAudioFn? extractAudioFn,
+  }) async {
+    if (rawCandidates.isEmpty) return null;
+    final http = dio ??
+        Dio(
+          BaseOptions(
+            connectTimeout: const Duration(seconds: 25),
+            receiveTimeout: const Duration(minutes: 4),
+            followRedirects: true,
+            maxRedirects: 5,
+            headers: const {'User-Agent': _desktopUa, 'Accept-Language': 'en-US,en;q=0.9'},
+          ),
+        );
+    final tmpRoot = await getTemporaryDirectory();
+    final workDir = Directory('${tmpRoot.path}/trimqa_resolved_${DateTime.now().millisecondsSinceEpoch}');
+    await workDir.create(recursive: true);
+
+    try {
+      final safeBase = sanitizeFilename(title, 'imported_media');
+      final candidates = <Map<String, String>>[];
+      Map<String, String> headers = const {};
+      for (final c in rawCandidates) {
+        final u = c['url']?.toString() ?? '';
+        if (!u.startsWith('http')) continue;
+        final t = c['type']?.toString() ?? 'video';
+        final ext = (c['ext']?.toString() ?? (t == 'image' ? 'jpg' : t == 'audio' ? 'm4a' : 'mp4')).replaceFirst(RegExp(r'^\.'), '');
+        final mime = c['mime']?.toString() ?? (t == 'image' ? 'image/jpeg' : t == 'audio' ? 'audio/mp4' : 'video/mp4');
+        if (headers.isEmpty && c['headers'] is Map) {
+          headers = Map<String, String>.from(
+            (c['headers'] as Map).map((k, v) => MapEntry(k.toString(), v.toString())),
+          );
+        }
+        candidates.add({'url': u, 'type': t, 'ext': ext, 'mime': mime});
       }
-      if (lower.contains('linkedin.com') || lower.contains('lnkd.in')) {
-        return await _downloadLinkedInOnDevice(url: url, workDir: workDir, extractAudio: extractAudio, onProgress: onProgress, dio: http);
+      if (candidates.isEmpty) {
+        await workDir.delete(recursive: true).catchError((_) => workDir);
+        return null;
       }
-      if (lower.contains('tiktok.com')) {
-        return await _downloadTikTokOnDevice(url: url, workDir: workDir, extractAudio: extractAudio, onProgress: onProgress, dio: http);
-      }
-      if (lower.contains('threads.net') || lower.contains('threads.com')) {
-        return await _downloadThreadsOnDevice(url: url, workDir: workDir, extractAudio: extractAudio, onProgress: onProgress, dio: http);
-      }
-      if (lower.contains('snapchat.com')) {
-        return await _downloadSnapchatOnDevice(url: url, workDir: workDir, extractAudio: extractAudio, onProgress: onProgress, dio: http);
-      }
-      return null;
+      return await _downloadCandidateList(
+        candidates,
+        safeBase,
+        title,
+        workDir,
+        onProgress,
+        http,
+        extraHeaders: headers,
+        extractAudio: extractAudio,
+        extractAudioFn: extractAudioFn ?? MediaEngineService.extractAudio,
+      );
     } catch (_) {
       await workDir.delete(recursive: true).catchError((_) => workDir);
       rethrow;
@@ -547,6 +626,7 @@ class DeviceUrlMediaExtractor {
     required bool extractAudio,
     void Function(int, String)? onProgress,
     required Dio dio,
+    ExtractAudioFn? extractAudioFn,
   }) async {
     final m = RegExp(r'^https?://(?:(?:www|mobile)\.)?(?:twitter\.com|x\.com)/([^/?#]+)/status/(\d+)', caseSensitive: false)
         .firstMatch(url);
@@ -581,7 +661,16 @@ class DeviceUrlMediaExtractor {
           }
         }
         if (mediaList.isEmpty) continue;
-        return await _downloadCandidateList(mediaList, safe, title, workDir, onProgress, dio);
+        return await _downloadCandidateList(
+          mediaList,
+          safe,
+          title,
+          workDir,
+          onProgress,
+          dio,
+          extractAudio: extractAudio,
+          extractAudioFn: extractAudioFn,
+        );
       } catch (_) {}
     }
     return null;
@@ -593,6 +682,7 @@ class DeviceUrlMediaExtractor {
     required bool extractAudio,
     void Function(int, String)? onProgress,
     required Dio dio,
+    ExtractAudioFn? extractAudioFn,
   }) async {
     onProgress?.call(25, 'Fetching Instagram media via device...');
     final scMatch = RegExp(r'instagram\.com/(?:p|reel|reels|tv)/([A-Za-z0-9_-]+)', caseSensitive: false).firstMatch(url);
@@ -649,7 +739,16 @@ class DeviceUrlMediaExtractor {
         }
         if (mediaList.isNotEmpty) {
           final safe = sc != null ? 'instagram_$sc' : 'instagram_media';
-          return await _downloadCandidateList(mediaList, safe, 'Instagram Media', workDir, onProgress, dio);
+          return await _downloadCandidateList(
+            mediaList,
+            safe,
+            'Instagram Media',
+            workDir,
+            onProgress,
+            dio,
+            extractAudio: extractAudio,
+            extractAudioFn: extractAudioFn,
+          );
         }
       } catch (_) {}
     }
@@ -662,6 +761,7 @@ class DeviceUrlMediaExtractor {
     required bool extractAudio,
     void Function(int, String)? onProgress,
     required Dio dio,
+    ExtractAudioFn? extractAudioFn,
   }) async {
     onProgress?.call(25, 'Fetching Facebook video via device...');
     final attempts = <({String ep, String ua})>[
@@ -694,6 +794,8 @@ class DeviceUrlMediaExtractor {
                 workDir,
                 onProgress,
                 dio,
+                extractAudio: extractAudio,
+                extractAudioFn: extractAudioFn,
               );
             }
           }
@@ -709,6 +811,7 @@ class DeviceUrlMediaExtractor {
     required bool extractAudio,
     void Function(int, String)? onProgress,
     required Dio dio,
+    ExtractAudioFn? extractAudioFn,
   }) async {
     onProgress?.call(25, 'Fetching Threads media via device...');
     final normalized = url.replaceFirst(RegExp(r'threads\.com', caseSensitive: false), 'threads.net');
@@ -749,7 +852,16 @@ class DeviceUrlMediaExtractor {
             }
           }
           if (mediaList.isNotEmpty) {
-            return await _downloadCandidateList(mediaList, sanitizeFilename(title, 'threads_post'), title, workDir, onProgress, dio);
+            return await _downloadCandidateList(
+              mediaList,
+              sanitizeFilename(title, 'threads_post'),
+              title,
+              workDir,
+              onProgress,
+              dio,
+              extractAudio: extractAudio,
+              extractAudioFn: extractAudioFn,
+            );
           }
         } catch (_) {}
       }
@@ -763,6 +875,7 @@ class DeviceUrlMediaExtractor {
     required bool extractAudio,
     void Function(int, String)? onProgress,
     required Dio dio,
+    ExtractAudioFn? extractAudioFn,
   }) async {
     onProgress?.call(25, 'Fetching Snapchat Spotlight via device...');
     for (final ua in [_desktopUa, _metaCrawlerUa]) {
@@ -795,7 +908,16 @@ class DeviceUrlMediaExtractor {
           }
         }
         if (mediaList.isNotEmpty) {
-          return await _downloadCandidateList(mediaList, sanitizeFilename(title, 'snapchat_spotlight'), title, workDir, onProgress, dio);
+          return await _downloadCandidateList(
+            mediaList,
+            sanitizeFilename(title, 'snapchat_spotlight'),
+            title,
+            workDir,
+            onProgress,
+            dio,
+            extractAudio: extractAudio,
+            extractAudioFn: extractAudioFn,
+          );
         }
       } catch (_) {}
     }
@@ -808,6 +930,7 @@ class DeviceUrlMediaExtractor {
     required bool extractAudio,
     void Function(int, String)? onProgress,
     required Dio dio,
+    ExtractAudioFn? extractAudioFn,
   }) async {
     onProgress?.call(25, 'Fetching LinkedIn video via device...');
     final r = await dio.get<String>(url);
@@ -844,7 +967,16 @@ class DeviceUrlMediaExtractor {
     }
 
     if (mediaList.isEmpty) return null;
-    return await _downloadCandidateList(mediaList, sanitizeFilename(title, 'linkedin_video'), title, workDir, onProgress, dio);
+    return await _downloadCandidateList(
+      mediaList,
+      sanitizeFilename(title, 'linkedin_video'),
+      title,
+      workDir,
+      onProgress,
+      dio,
+      extractAudio: extractAudio,
+      extractAudioFn: extractAudioFn,
+    );
   }
 
   static Future<DeviceExtractionResult?> _downloadTikTokOnDevice({
@@ -853,6 +985,7 @@ class DeviceUrlMediaExtractor {
     required bool extractAudio,
     void Function(int, String)? onProgress,
     required Dio dio,
+    ExtractAudioFn? extractAudioFn,
   }) async {
     onProgress?.call(25, 'Fetching TikTok media via device...');
     final r = await dio.get<String>(url, options: Options(headers: {'Referer': 'https://www.tiktok.com/'}));
@@ -879,10 +1012,128 @@ class DeviceUrlMediaExtractor {
         onProgress,
         dio,
         extraHeaders: const {'Referer': 'https://www.tiktok.com/'},
+        extractAudio: extractAudio,
+        extractAudioFn: extractAudioFn,
       );
     } catch (_) {
       return null;
     }
+  }
+
+  static Future<DeviceExtractionResult?> _downloadDirectOrOpenGraphOnDevice({
+    required String url,
+    required Directory workDir,
+    required bool extractAudio,
+    void Function(int, String)? onProgress,
+    required Dio dio,
+    ExtractAudioFn? extractAudioFn,
+  }) async {
+    onProgress?.call(22, 'Inspecting media link on device...');
+    final uri = Uri.tryParse(url);
+    if (uri == null || !uri.hasScheme) return null;
+    final pathLower = uri.path.toLowerCase();
+    final filenameRaw = uri.pathSegments.isNotEmpty ? uri.pathSegments.last : 'imported_media';
+    final safeBase = sanitizeFilename(filenameRaw.replaceFirst(RegExp(r'\.[^.]+$'), ''), 'imported_media');
+
+    String? contentType;
+    try {
+      final head = await dio.head<void>(url);
+      contentType = head.headers.value('content-type')?.toLowerCase();
+    } catch (_) {}
+
+    final isVideoExt = RegExp(r'\.(mp4|mov|webm|mkv|m4v)$').hasMatch(pathLower);
+    final isAudioExt = RegExp(r'\.(mp3|m4a|wav|aac|ogg|flac)$').hasMatch(pathLower);
+    final isImageExt = RegExp(r'\.(png|jpg|jpeg|webp|gif)$').hasMatch(pathLower);
+    final ct = contentType ?? '';
+
+    if (ct.startsWith('video/') || isVideoExt) {
+      final ext = pathLower.contains('.') ? pathLower.split('.').last : 'mp4';
+      return _downloadCandidateList(
+        [{'url': url, 'type': 'video', 'ext': ext, 'mime': ct.startsWith('video/') ? ct.split(';').first : 'video/mp4'}],
+        safeBase,
+        safeBase,
+        workDir,
+        onProgress,
+        dio,
+        extractAudio: extractAudio,
+        extractAudioFn: extractAudioFn,
+      );
+    }
+    if (ct.startsWith('audio/') || isAudioExt) {
+      final ext = pathLower.contains('.') ? pathLower.split('.').last : (ct.contains('mpeg') ? 'mp3' : 'm4a');
+      return _downloadCandidateList(
+        [{'url': url, 'type': 'audio', 'ext': ext, 'mime': ct.startsWith('audio/') ? ct.split(';').first : 'audio/mp4'}],
+        safeBase,
+        safeBase,
+        workDir,
+        onProgress,
+        dio,
+        extractAudio: extractAudio,
+        extractAudioFn: extractAudioFn,
+      );
+    }
+    if (!extractAudio && (ct.startsWith('image/') || isImageExt)) {
+      final ext = pathLower.contains('.') ? pathLower.split('.').last : (ct.contains('png') ? 'png' : 'jpg');
+      return _downloadCandidateList(
+        [{'url': url, 'type': 'image', 'ext': ext, 'mime': ct.startsWith('image/') ? ct.split(';').first : 'image/jpeg'}],
+        safeBase,
+        safeBase,
+        workDir,
+        onProgress,
+        dio,
+        extractAudio: false,
+      );
+    }
+
+    // Generic OpenGraph HTML scrape fallback (works on mobile residential IP without EC2)
+    try {
+      final r = await dio.get<String>(url);
+      final html = r.data ?? '';
+      if (html.isEmpty) return null;
+      final title = _decodeEscaped(
+        RegExp(r'<meta[^>]+property="og:title"[^>]+content="([^"]+)"', caseSensitive: false).firstMatch(html)?.group(1) ?? safeBase,
+      );
+      final ogVideo = RegExp(
+        r'<meta[^>]+(?:property|name)="(?:og:video(?::secure_url|:url)?|twitter:player:stream)"[^>]+content="([^"]+)"',
+        caseSensitive: false,
+      ).firstMatch(html)?.group(1);
+      if (ogVideo != null) {
+        final u = _decodeEscaped(ogVideo);
+        if (u.startsWith('http') && !isStaticChromeAsset(u)) {
+          return await _downloadCandidateList(
+            [{'url': u, 'type': 'video', 'ext': 'mp4', 'mime': 'video/mp4'}],
+            sanitizeFilename(title, 'imported_video'),
+            title,
+            workDir,
+            onProgress,
+            dio,
+            extractAudio: extractAudio,
+            extractAudioFn: extractAudioFn,
+          );
+        }
+      }
+      if (!extractAudio) {
+        final ogImg = RegExp(r'<meta[^>]+(?:property|name)="(?:og:image(?::secure_url)?|twitter:image)"[^>]+content="([^"]+)"',
+                caseSensitive: false)
+            .firstMatch(html)
+            ?.group(1);
+        if (ogImg != null) {
+          final u = _decodeEscaped(ogImg);
+          if (u.startsWith('http') && !isStaticChromeAsset(u)) {
+            return await _downloadCandidateList(
+              [{'url': u, 'type': 'image', 'ext': 'jpg', 'mime': 'image/jpeg'}],
+              sanitizeFilename(title, 'imported_image'),
+              title,
+              workDir,
+              onProgress,
+              dio,
+              extractAudio: false,
+            );
+          }
+        }
+      }
+    } catch (_) {}
+    return null;
   }
 
   static Future<DeviceExtractionResult?> _downloadCandidateList(
@@ -893,12 +1144,17 @@ class DeviceUrlMediaExtractor {
     void Function(int, String)? onProgress,
     Dio dio, {
     Map<String, String> extraHeaders = const {},
+    bool extractAudio = false,
+    ExtractAudioFn? extractAudioFn,
   }) async {
     final files = <DeviceExtractedMediaFile>[];
-    for (var i = 0; i < candidates.length; i++) {
-      final c = candidates[i];
+    final activeList = extractAudio ? candidates.where((c) => c['type'] != 'image').take(1).toList() : candidates;
+    if (activeList.isEmpty) return null;
+
+    for (var i = 0; i < activeList.length; i++) {
+      final c = activeList[i];
       final ext = c['ext'] ?? 'mp4';
-      final name = candidates.length > 1 ? '${safeBase}_${i + 1}.$ext' : '$safeBase.$ext';
+      final name = activeList.length > 1 ? '${safeBase}_${i + 1}.$ext' : '$safeBase.$ext';
       final dst = '${workDir.path}/$name';
       await _downloadStream(
         dio: dio,
@@ -906,16 +1162,41 @@ class DeviceUrlMediaExtractor {
         destPath: dst,
         ua: _desktopUa,
         extraHeaders: extraHeaders,
-        onPct: (f) => onProgress?.call(30 + ((i + f) / candidates.length * 45).round(), 'Downloading media (${(f * 100).round()}%)...'),
+        onPct: (f) => onProgress?.call(30 + ((i + f) / activeList.length * 45).round(), 'Downloading media (${(f * 100).round()}%)...'),
       );
-      final size = await File(dst).length();
-      files.add(DeviceExtractedMediaFile(
-        localPath: dst,
-        filename: name,
-        type: c['type'] == 'image' ? VaultItemType.image : (c['type'] == 'audio' ? VaultItemType.audio : VaultItemType.video),
-        mimeType: c['mime'] ?? 'video/mp4',
-        sizeBytes: size,
-      ));
+
+      if (extractAudio && c['type'] == 'video') {
+        onProgress?.call(78, 'Extracting audio on device...');
+        final extractor = extractAudioFn ?? MediaEngineService.extractAudio;
+        final m4aName = '$safeBase${activeList.length > 1 ? '_${i + 1}' : ''}.m4a';
+        final m4aDest = '${workDir.path}/$m4aName';
+        final extracted = await extractor(
+          sourcePath: dst,
+          destPath: m4aDest,
+          format: SttAudioFormat.m4a,
+        );
+        await File(dst).delete().catchError((_) => File(dst));
+        final outFile = File(extracted.path);
+        final audioSize = await outFile.exists() ? await outFile.length() : extracted.fileSizeBytes;
+        final isWav = extracted.format == SttAudioFormat.wav || extracted.path.toLowerCase().endsWith('.wav');
+        files.add(DeviceExtractedMediaFile(
+          localPath: extracted.path,
+          filename: isWav ? '$safeBase${activeList.length > 1 ? '_${i + 1}' : ''}.wav' : m4aName,
+          type: VaultItemType.audio,
+          mimeType: isWav ? 'audio/wav' : 'audio/mp4',
+          sizeBytes: audioSize,
+          durationMs: extracted.durationMs,
+        ));
+      } else {
+        final size = await File(dst).length();
+        files.add(DeviceExtractedMediaFile(
+          localPath: dst,
+          filename: name,
+          type: c['type'] == 'image' ? VaultItemType.image : (c['type'] == 'audio' ? VaultItemType.audio : VaultItemType.video),
+          mimeType: c['mime'] ?? 'video/mp4',
+          sizeBytes: size,
+        ));
+      }
     }
     if (files.isEmpty) return null;
     return DeviceExtractionResult(title: rawTitle, files: files, workDir: workDir.path);

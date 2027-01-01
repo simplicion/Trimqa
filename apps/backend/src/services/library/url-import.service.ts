@@ -700,7 +700,278 @@ async function getUserStorageUsage(userId: string, dbOverride?: any) {
     return StudioLibraryService.getStorageUsage(userId);
 }
 
+export interface ResolvedUrlCandidate {
+    url: string;
+    type: 'video' | 'audio' | 'image';
+    ext: string;
+    mime: string;
+    title?: string;
+    headers?: Record<string, string>;
+    durationMs?: number;
+}
+
 export class LibraryUrlImportService {
+    /**
+     * Stateless lightweight resolver returning direct CDN media URLs so the mobile app downloads
+     * and extracts audio directly on-device with zero EC2 media bandwidth, FFmpeg CPU, or R2 storage.
+     */
+    static async resolveUrlCandidates(
+        rawUrl: string,
+        extractAudio = false,
+    ): Promise<{ title: string; source: string; items: ResolvedUrlCandidate[] }> {
+        const trimmed = String(rawUrl || '').trim();
+        if (!trimmed) {
+            throw new SocialDomainError('URL_REQUIRED', 400, 'Please paste a media or social post URL.');
+        }
+        const normalizedUrl = /^https?:\/\//i.test(trimmed) ? trimmed : `https://${trimmed}`;
+        try {
+            await assertSafePublicUrl(normalizedUrl);
+        } catch (err: any) {
+            throw new SocialDomainError('INVALID_URL', 400, err?.message || 'Invalid or disallowed URL.');
+        }
+
+        const resolvedUrl = await resolveSocialUrl(normalizedUrl);
+        await assertSafePublicUrl(resolvedUrl);
+
+        // 1) Direct downloadable file URL (mp4/mov/webm/mp3/m4a/wav/png/jpg/webp)
+        try {
+            const parsedDirect = new URL(resolvedUrl);
+            const pathExt = path.extname(parsedDirect.pathname).toLowerCase();
+            const directVideoExt = ['.mp4', '.mov', '.webm', '.mkv', '.m4v'].includes(pathExt);
+            const directAudioExt = ['.mp3', '.m4a', '.wav', '.aac', '.ogg', '.flac'].includes(pathExt);
+            const directImageExt = ['.png', '.jpg', '.jpeg', '.webp', '.gif'].includes(pathExt);
+            const head = await fetchWithSafeRedirects(resolvedUrl, {
+                method: 'HEAD',
+                headers: { 'User-Agent': 'Mozilla/5.0 (compatible; TrimqaBot/1.0)' },
+                timeoutMs: 6_000,
+            });
+            const ct = String(head.headers.get('content-type') || '').toLowerCase();
+            const isMediaMime = ct.startsWith('video/') || ct.startsWith('audio/') || ct.startsWith('image/');
+            if (head.ok && (isMediaMime || directVideoExt || directAudioExt || directImageExt)) {
+                const mediaType: 'video' | 'audio' | 'image' =
+                    ct.startsWith('image/') || (!isMediaMime && directImageExt)
+                        ? 'image'
+                        : ct.startsWith('audio/') || (!isMediaMime && directAudioExt)
+                          ? 'audio'
+                          : 'video';
+                const ext = (isMediaMime ? extFromMime(ct, mediaType) : pathExt || extFromMime(ct, mediaType)).replace(/^\./, '');
+                const fname = path.basename(parsedDirect.pathname) || `media.${ext}`;
+                const title = fname.replace(/\.[^.]+$/, '') || 'Imported Media';
+                if (!(extractAudio && mediaType === 'image')) {
+                    return {
+                        title,
+                        source: 'direct',
+                        items: [
+                            {
+                                url: resolvedUrl,
+                                type: mediaType,
+                                ext,
+                                mime: ct || (mediaType === 'audio' ? 'audio/mp4' : mediaType === 'image' ? 'image/jpeg' : 'video/mp4'),
+                                title,
+                            },
+                        ],
+                    };
+                }
+            }
+        } catch {}
+
+        // 2) Cobalt JSON resolver (picker carousel or redirect/tunnel URL without storing on EC2)
+        const cobaltEndpoint = (process.env.COBALT_API_URL || '').trim().replace(/\/+$/, '');
+        if (cobaltEndpoint) {
+            try {
+                await assertSafePublicUrl(cobaltEndpoint);
+                const resp = await fetch(cobaltEndpoint, {
+                    method: 'POST',
+                    headers: {
+                        'Content-Type': 'application/json',
+                        Accept: 'application/json',
+                        ...(process.env.COBALT_API_KEY ? { Authorization: `Api-Key ${process.env.COBALT_API_KEY}` } : {}),
+                    },
+                    body: JSON.stringify({
+                        url: resolvedUrl,
+                        videoQuality: '1080',
+                        downloadMode: extractAudio ? 'audio' : 'auto',
+                    }),
+                    signal: AbortSignal.timeout(15_000),
+                });
+                if (resp.ok) {
+                    const data: any = await resp.json().catch(() => null);
+                    if (data?.status === 'picker' && Array.isArray(data.picker) && data.picker.length > 0) {
+                        const items: ResolvedUrlCandidate[] = [];
+                        for (let i = 0; i < Math.min(20, data.picker.length); i++) {
+                            const slide = data.picker[i];
+                            const su = typeof slide?.url === 'string' ? slide.url : '';
+                            if (!su.startsWith('http')) continue;
+                            const isPhoto = slide?.type === 'photo';
+                            if (extractAudio && isPhoto) continue;
+                            items.push({
+                                url: su,
+                                type: isPhoto ? 'image' : 'video',
+                                ext: isPhoto ? 'jpg' : 'mp4',
+                                mime: isPhoto ? 'image/jpeg' : 'video/mp4',
+                                title: `Carousel Slide ${i + 1}`,
+                            });
+                        }
+                        if (items.length > 0) return { title: 'Imported Carousel', source: 'cobalt', items };
+                    }
+                    if ((data?.status === 'redirect' || data?.status === 'tunnel') && typeof data.url === 'string') {
+                        const isAudio = Boolean(extractAudio);
+                        return {
+                            title: String(data.filename || 'Imported Media').replace(/\.[^.]+$/, ''),
+                            source: 'cobalt',
+                            items: [
+                                {
+                                    url: data.url,
+                                    type: isAudio ? 'audio' : 'video',
+                                    ext: isAudio ? 'm4a' : 'mp4',
+                                    mime: isAudio ? 'audio/mp4' : 'video/mp4',
+                                    title: String(data.filename || 'Imported Media'),
+                                },
+                            ],
+                        };
+                    }
+                }
+            } catch {}
+        }
+
+        // 3) Fast native platform extractors (X FxTwitter, IG /embed/captioned/, FB HD, LinkedIn, TikTok, InnerTube)
+        try {
+            const fallback = await extractByPlatformFallback(resolvedUrl);
+            if (fallback && fallback.candidates.length > 0) {
+                const filtered = extractAudio
+                    ? fallback.candidates.filter((c) => c.type === 'audio' || c.type === 'video').slice(0, 1)
+                    : fallback.candidates;
+                if (filtered.length > 0) {
+                    return {
+                        title: (fallback.title || 'Imported Media').slice(0, 140),
+                        source: 'platform_extractor',
+                        items: filtered.slice(0, 20).map((c) => ({
+                            url: c.url,
+                            type: c.type,
+                            ext: String(c.ext || (c.type === 'image' ? 'jpg' : c.type === 'audio' ? 'm4a' : 'mp4')).replace(/^\./, ''),
+                            mime: c.type === 'image' ? 'image/jpeg' : c.type === 'audio' ? 'audio/mp4' : 'video/mp4',
+                            title: c.title || fallback.title,
+                            ...(c.headers ? { headers: c.headers } : {}),
+                        })),
+                    };
+                }
+            }
+        } catch {}
+
+        // 4) yt-dlp dumpSingleJson metadata-only resolution (no media bytes downloaded to EC2!)
+        try {
+            const isYouTube = /(?:youtube\.com|youtu\.be)/i.test(resolvedUrl);
+            const info: any = await YtDlpService.executeWithFallback(
+                resolvedUrl,
+                {
+                    ...YtDlpService.buildBaseFlags({ isYouTube }),
+                    dumpSingleJson: true,
+                    noPlaylist: true,
+                },
+                isYouTube,
+            );
+            const durSec = Number(info?.duration || 0);
+            if (durSec > 605) {
+                throw new SocialDomainError(
+                    'MEDIA_TOO_LONG',
+                    413,
+                    'URL media exceeds the 10-minute (600s) maximum import limit.',
+                );
+            }
+            const formats: any[] = Array.isArray(info?.formats) ? info.formats : [];
+            const title = String(info?.title || 'Imported Media').slice(0, 140);
+            const httpHeaders =
+                info?.http_headers && typeof info.http_headers === 'object' ? (info.http_headers as Record<string, string>) : undefined;
+
+            if (extractAudio) {
+                const audioOnly = formats
+                    .filter((f) => f?.url && f?.vcodec === 'none' && f?.acodec && f.acodec !== 'none' && String(f.protocol || '').startsWith('http'))
+                    .sort((a, b) => Number(b.abr || b.tbr || 0) - Number(a.abr || a.tbr || 0))[0];
+                const fallbackMuxed = formats
+                    .filter((f) => f?.url && f?.vcodec && f.vcodec !== 'none' && f?.acodec && f.acodec !== 'none' && String(f.protocol || '').startsWith('http'))
+                    .sort((a, b) => Number(b.height || 0) - Number(a.height || 0))[0];
+                const picked = audioOnly || fallbackMuxed;
+                if (picked?.url) {
+                    const isPureAudio = picked.vcodec === 'none';
+                    return {
+                        title,
+                        source: 'ytdlp_json',
+                        items: [
+                            {
+                                url: String(picked.url),
+                                type: isPureAudio ? 'audio' : 'video',
+                                ext: String(picked.ext || (isPureAudio ? 'm4a' : 'mp4')),
+                                mime: isPureAudio ? 'audio/mp4' : 'video/mp4',
+                                title,
+                                durationMs: durSec > 0 ? Math.round(durSec * 1000) : 0,
+                                ...(httpHeaders ? { headers: httpHeaders } : {}),
+                            },
+                        ],
+                    };
+                }
+            } else {
+                const bestMuxed = formats
+                    .filter(
+                        (f) =>
+                            f?.url &&
+                            f?.vcodec &&
+                            f.vcodec !== 'none' &&
+                            f?.acodec &&
+                            f.acodec !== 'none' &&
+                            (Number(f.height || 0) <= 1080) &&
+                            String(f.protocol || '').startsWith('http'),
+                    )
+                    .sort((a, b) => Number(b.height || 0) - Number(a.height || 0) || Number(b.tbr || 0) - Number(a.tbr || 0))[0];
+                const directUrl = bestMuxed?.url || (typeof info?.url === 'string' && String(info?.protocol || '').startsWith('http') ? info.url : null);
+                if (directUrl) {
+                    return {
+                        title,
+                        source: 'ytdlp_json',
+                        items: [
+                            {
+                                url: String(directUrl),
+                                type: 'video',
+                                ext: String(bestMuxed?.ext || info?.ext || 'mp4'),
+                                mime: 'video/mp4',
+                                title,
+                                durationMs: durSec > 0 ? Math.round(durSec * 1000) : 0,
+                                ...(httpHeaders ? { headers: httpHeaders } : {}),
+                            },
+                        ],
+                    };
+                }
+            }
+        } catch (err: any) {
+            if (err instanceof SocialDomainError) throw err;
+        }
+
+        // 5) OpenGraph HTML video / image metadata
+        try {
+            const og = await fetchOpenGraphMeta(resolvedUrl);
+            const title = (og.title || 'Imported Media').slice(0, 120);
+            if (og.videoUrl) {
+                return {
+                    title,
+                    source: 'opengraph',
+                    items: [{ url: og.videoUrl, type: 'video', ext: 'mp4', mime: 'video/mp4', title }],
+                };
+            }
+            if (!extractAudio && og.image) {
+                return {
+                    title,
+                    source: 'opengraph',
+                    items: [{ url: og.image, type: 'image', ext: 'jpg', mime: 'image/jpeg', title }],
+                };
+            }
+        } catch {}
+
+        throw new SocialDomainError(
+            'URL_RESOLVE_FAILED',
+            422,
+            'Could not resolve a direct media link from this URL (it may be private or require sign-in).',
+        );
+    }
+
     static async startImport(
         params: {
             userId: string;

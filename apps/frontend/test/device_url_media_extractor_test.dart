@@ -1,8 +1,14 @@
 import 'dart:convert';
+import 'dart:io';
+import 'package:dio/dio.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:social_studio_mobile/core/native_engine/media_engine_service.dart';
+import 'package:social_studio_mobile/data/models/vault_item.dart';
 import 'package:social_studio_mobile/features/library/device_url_media_extractor.dart';
 
 void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
   group('DeviceUrlMediaExtractor', () {
     test('extractYouTubeVideoId parses watch, youtu.be, shorts, live, and embed URLs', () {
       expect(DeviceUrlMediaExtractor.extractYouTubeVideoId('https://youtube.com/shorts/HMs_b25bDbg?si=hz-tIL_VSi5kpRaT'), 'HMs_b25bDbg');
@@ -89,6 +95,66 @@ void main() {
         isFalse,
       );
     });
+
+    test('downloadResolvedCandidates converts downloaded video to m4a audio on-device when extractAudio=true', () async {
+      final fakeTemp = await Directory.systemTemp.createTemp('trimqa_url_ext_test_');
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger.setMockMethodCallHandler(
+        const MethodChannel('plugins.flutter.io/path_provider'),
+        (call) async => fakeTemp.path,
+      );
+      try {
+        final res = await DeviceUrlMediaExtractor.downloadResolvedCandidates(
+          title: 'Creator Reel',
+          rawCandidates: const [
+            {'url': 'https://cdn.example.com/reel.mp4', 'type': 'video', 'ext': 'mp4', 'mime': 'video/mp4'},
+          ],
+          extractAudio: true,
+          extractAudioFn: ({required sourcePath, required destPath, format}) async {
+            await File(destPath).writeAsBytes(List.filled(1024, 7));
+            return ExtractedAudio(
+              path: destPath,
+              format: SttAudioFormat.m4a,
+              sampleRate: 44100,
+              channels: 2,
+              durationMs: 12500,
+              fileSizeBytes: 1024,
+            );
+          },
+          dio: _FakeStreamDio(),
+        );
+        expect(res, isNotNull);
+        expect(res!.files.length, 1);
+        expect(res.files.first.type, VaultItemType.audio);
+        expect(res.files.first.filename.endsWith('.m4a'), isTrue);
+        expect(res.files.first.durationMs, 12500);
+        await Directory(res.workDir).delete(recursive: true).catchError((_) => Directory(res.workDir));
+      } finally {
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger.setMockMethodCallHandler(
+          const MethodChannel('plugins.flutter.io/path_provider'),
+          null,
+        );
+        await fakeTemp.delete(recursive: true).catchError((_) => fakeTemp);
+      }
+    });
   });
+}
+
+class _FakeStreamDio extends Fake implements Dio {
+  @override
+  Future<Response<dynamic>> download(
+    String urlPath,
+    dynamic savePath, {
+    ProgressCallback? onReceiveProgress,
+    Map<String, dynamic>? queryParameters,
+    CancelToken? cancelToken,
+    bool deleteOnError = true,
+    FileAccessMode fileAccessMode = FileAccessMode.write,
+    String lengthHeader = Headers.contentLengthHeader,
+    Object? data,
+    Options? options,
+  }) async {
+    await File(savePath as String).writeAsBytes(List.filled(2048, 3));
+    return Response(requestOptions: RequestOptions(path: urlPath), statusCode: 200);
+  }
 }
 

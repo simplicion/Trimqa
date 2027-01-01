@@ -1409,22 +1409,14 @@ class LibraryUrlDownloadsNotifier extends StateNotifier<List<LibraryUrlDownloadT
     String? folderId,
     bool extractAudio = false,
   }) async {
-    final socialApi = _ref.read(socialApiProvider);
     final projectId = _ref.read(activeProjectProvider).valueOrNull?.id;
-    final res = await socialApi.startLibraryUrlImport(
-      url: url,
-      projectId: projectId,
-      folderId: folderId,
-      extractAudio: extractAudio,
-    );
-    final rawJob = res['job'] is Map ? Map<String, dynamic>.from(res['job'] as Map) : <String, dynamic>{};
-    final jobId = rawJob['id']?.toString() ?? 'url_${DateTime.now().millisecondsSinceEpoch}';
+    final jobId = 'url_${DateTime.now().millisecondsSinceEpoch}';
     final initialTask = LibraryUrlDownloadTask(
       jobId: jobId,
       url: url,
-      status: rawJob['status']?.toString() ?? 'queued',
-      progress: (rawJob['progress'] as num?)?.toInt() ?? 10,
-      stage: rawJob['stage']?.toString() ?? 'Downloading from URL...',
+      status: 'downloading',
+      progress: 12,
+      stage: kIsWeb ? 'Starting cloud import...' : 'Extracting media on your device...',
       folderId: folderId,
       extractAudio: extractAudio,
     );
@@ -1444,8 +1436,102 @@ class LibraryUrlDownloadsNotifier extends StateNotifier<List<LibraryUrlDownloadT
           ),
         );
 
-    if (_polling.add(jobId)) {
-      unawaited(_pollUntilSettled(jobId));
+    if (!kIsWeb) {
+      unawaited(_runDeviceFirstDownload(
+        jobId: jobId,
+        url: url,
+        folderId: folderId,
+        extractAudio: extractAudio,
+      ));
+      return;
+    }
+
+    final socialApi = _ref.read(socialApiProvider);
+    final res = await socialApi.startLibraryUrlImport(
+      url: url,
+      projectId: projectId,
+      folderId: folderId,
+      extractAudio: extractAudio,
+    );
+    final rawJob = res['job'] is Map ? Map<String, dynamic>.from(res['job'] as Map) : <String, dynamic>{};
+    final serverJobId = rawJob['id']?.toString() ?? jobId;
+    if (_polling.add(serverJobId)) {
+      unawaited(_pollUntilSettled(serverJobId));
+    }
+  }
+
+  Future<void> _runDeviceFirstDownload({
+    required String jobId,
+    required String url,
+    required String? folderId,
+    required bool extractAudio,
+  }) async {
+    try {
+      final ok = await _recoverOnDeviceAndUploadToCloud(
+        jobId: jobId,
+        url: url,
+        folderId: folderId,
+        extractAudio: extractAudio,
+      );
+      if (ok) return;
+
+      // Tier 2: Stateless lightweight backend URL resolver (returns direct CDN links; ₹0 media storage/FFmpeg on server)
+      if (!mounted) return;
+      state = state
+          .map((t) => t.jobId == jobId
+              ? t.copyWith(status: 'downloading', progress: 22, stage: 'Resolving stream link...', error: null)
+              : t)
+          .toList();
+      final socialApi = _ref.read(socialApiProvider);
+      final resolved = await socialApi.resolveLibraryUrl(url: url, extractAudio: extractAudio);
+      final rawItems = (resolved['items'] as List?)
+              ?.whereType<Map>()
+              .map((m) => Map<String, dynamic>.from(m))
+              .toList() ??
+          const <Map<String, dynamic>>[];
+      if (rawItems.isNotEmpty) {
+        final title = resolved['title']?.toString() ?? 'Imported Media';
+        final downloaded = await DeviceUrlMediaExtractor.downloadResolvedCandidates(
+          title: title,
+          rawCandidates: rawItems,
+          extractAudio: extractAudio,
+          onProgress: (pct, stage) {
+            if (!mounted) return;
+            state = state
+                .map((t) => t.jobId == jobId
+                    ? t.copyWith(status: 'downloading', progress: pct.clamp(20, 98), stage: stage, error: null)
+                    : t)
+                .toList();
+          },
+        );
+        if (downloaded != null && downloaded.files.isNotEmpty) {
+          final saved = await _saveExtractedToLocalLibrary(
+            jobId: jobId,
+            extracted: downloaded,
+            folderId: folderId,
+            extractAudio: extractAudio,
+          );
+          if (saved) return;
+        }
+      }
+
+      const failMsg = 'Could not download media from this link (it may be private or require sign-in).';
+      if (mounted) {
+        state = state
+            .map((t) => t.jobId == jobId ? t.copyWith(status: 'failed', progress: 0, stage: 'Download failed', error: failMsg) : t)
+            .toList();
+      }
+      _ref.read(activeTasksProvider.notifier).fail('lib_url:$jobId', failMsg);
+      showGlobalError(failMsg);
+    } catch (e) {
+      final msg = errorText(e);
+      if (mounted) {
+        state = state
+            .map((t) => t.jobId == jobId ? t.copyWith(status: 'failed', progress: 0, stage: 'Download failed', error: msg) : t)
+            .toList();
+      }
+      _ref.read(activeTasksProvider.notifier).fail('lib_url:$jobId', msg);
+      showGlobalError(msg);
     }
   }
 
@@ -1545,47 +1631,36 @@ class LibraryUrlDownloadsNotifier extends StateNotifier<List<LibraryUrlDownloadT
     }
   }
 
-  Future<bool> _recoverOnDeviceAndUploadToCloud({
+  void _updateDownloadProgress(String jobId, int pct, String stage, {required bool extractAudio}) {
+    if (!mounted) return;
+    state = state
+        .map((t) => t.jobId == jobId
+            ? t.copyWith(status: 'downloading', progress: pct.clamp(15, 98), stage: stage, error: null)
+            : t)
+        .toList();
+    _ref.read(activeTasksProvider.notifier).upsert(
+          ActiveTaskItem(
+            id: 'lib_url:$jobId',
+            kind: 'library_upload',
+            projectId: _ref.read(activeProjectProvider).valueOrNull?.id,
+            title: extractAudio ? 'URL Audio Import' : 'URL 1080p Import',
+            stage: stage,
+            progress: pct.clamp(15, 98),
+            status: ActiveTaskStatus.running,
+            updatedAt: DateTime.now(),
+            route: '/library',
+          ),
+          notify: false,
+        );
+  }
+
+  Future<bool> _saveExtractedToLocalLibrary({
     required String jobId,
-    required String url,
+    required DeviceExtractionResult extracted,
     required String? folderId,
     required bool extractAudio,
   }) async {
-    DeviceExtractionResult? extracted;
-    void setProgress(int pct, String stage) {
-      if (!mounted) return;
-      state = state
-          .map((t) => t.jobId == jobId
-              ? t.copyWith(status: 'downloading', progress: pct.clamp(15, 98), stage: stage, error: null)
-              : t)
-          .toList();
-      _ref.read(activeTasksProvider.notifier).upsert(
-            ActiveTaskItem(
-              id: 'lib_url:$jobId',
-              kind: 'library_upload',
-              projectId: _ref.read(activeProjectProvider).valueOrNull?.id,
-              title: extractAudio ? 'URL Audio Import' : 'URL 1080p Import',
-              stage: stage,
-              progress: pct.clamp(15, 98),
-              status: ActiveTaskStatus.running,
-              updatedAt: DateTime.now(),
-              route: '/library',
-            ),
-            notify: false,
-          );
-    }
-
     try {
-      setProgress(20, 'Switching to direct device download...');
-      extracted = await DeviceUrlMediaExtractor.extractAndDownload(
-        url: url,
-        extractAudio: extractAudio,
-        onProgress: setProgress,
-      );
-      if (extracted == null || extracted.files.isEmpty) {
-        return false;
-      }
-
       final tooLong = extracted.files.where(
         (f) => (f.type == VaultItemType.video || f.type == VaultItemType.audio) && f.durationMs > 605 * 1000,
       );
@@ -1607,7 +1682,12 @@ class LibraryUrlDownloadsNotifier extends StateNotifier<List<LibraryUrlDownloadT
       final total = extracted.files.length;
       for (var i = 0; i < total; i++) {
         final f = extracted.files[i];
-        setProgress(80 + ((i + 1) * 18 ~/ total), 'Saving ${i + 1}/$total to Local Library...');
+        _updateDownloadProgress(
+          jobId,
+          80 + ((i + 1) * 18 ~/ total),
+          'Saving ${i + 1}/$total to Local Library...',
+          extractAudio: extractAudio,
+        );
         final itemId = const Uuid().v4().replaceAll('-', '').substring(0, 16);
         final durable = await storage.persistLocalMediaFile(
           sourcePath: f.localPath,
@@ -1640,21 +1720,48 @@ class LibraryUrlDownloadsNotifier extends StateNotifier<List<LibraryUrlDownloadT
           .toList();
       _ref.read(activeTasksProvider.notifier).complete(
             'lib_url:$jobId',
-            stage: 'Downloaded to Local Library',
+            stage: extractAudio ? 'Audio extracted to Local Library' : 'Downloaded to Local Library',
             route: '/library',
           );
-      showGlobalSuccess('Saved downloaded media to Local Library');
+      showGlobalSuccess(extractAudio ? 'Extracted audio to Local Library' : 'Saved media to Local Library');
       await Future<void>.delayed(const Duration(seconds: 4));
       if (mounted) {
         state = state.where((t) => t.jobId != jobId).toList();
       }
       return true;
-    } catch (_) {
-      return false;
     } finally {
+      await Directory(extracted.workDir).delete(recursive: true).catchError((_) => Directory(extracted.workDir));
+    }
+  }
+
+  Future<bool> _recoverOnDeviceAndUploadToCloud({
+    required String jobId,
+    required String url,
+    required String? folderId,
+    required bool extractAudio,
+  }) async {
+    DeviceExtractionResult? extracted;
+    try {
+      _updateDownloadProgress(jobId, 20, 'Downloading directly on device...', extractAudio: extractAudio);
+      extracted = await DeviceUrlMediaExtractor.extractAndDownload(
+        url: url,
+        extractAudio: extractAudio,
+        onProgress: (pct, stage) => _updateDownloadProgress(jobId, pct, stage, extractAudio: extractAudio),
+      );
+      if (extracted == null || extracted.files.isEmpty) {
+        return false;
+      }
+      return await _saveExtractedToLocalLibrary(
+        jobId: jobId,
+        extracted: extracted,
+        folderId: folderId,
+        extractAudio: extractAudio,
+      );
+    } catch (_) {
       if (extracted != null) {
         await Directory(extracted.workDir).delete(recursive: true).catchError((_) => Directory(extracted!.workDir));
       }
+      return false;
     }
   }
 }
