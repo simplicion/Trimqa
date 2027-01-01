@@ -6,9 +6,39 @@ set -euo pipefail
 APP_DIR="${APP_DIR:-/home/ubuntu/180socialstudio}"
 BRANCH="${BRANCH:-production}"
 
-echo "=== [1/5] Installing Docker, Host FFmpeg, Node 20, pnpm, pm2, and tsx ==="
-sudo apt-get update -y
-sudo apt-get install -y ca-certificates curl git tar gzip ffmpeg python3 python-is-python3
+echo "=== [0/5] Reclaiming stale apt/journal/docker build cache before package checks ==="
+sudo apt-get clean >/dev/null 2>&1 || true
+sudo rm -rf /var/lib/apt/lists/* >/dev/null 2>&1 || true
+sudo journalctl --vacuum-size=50M >/dev/null 2>&1 || true
+sudo find /tmp -maxdepth 1 \( -name 'trimqa-render-*' -o -name 'trimqa-auth-*' -o -name 'awscli*' \) -mmin +240 -exec rm -rf {} + 2>/dev/null || true
+if command -v docker >/dev/null 2>&1 && sudo docker info >/dev/null 2>&1; then
+  # Only prune exited containers, untagged/dangling images, and stale build cache (never touch running jobs or :latest)
+  sudo docker container prune -f >/dev/null 2>&1 || true
+  sudo docker image prune -f >/dev/null 2>&1 || true
+  sudo docker builder prune -f --filter "until=12h" >/dev/null 2>&1 || true
+  AVAIL_PRE_GB=$(df -BG --output=avail / | tail -1 | tr -dc '0-9' || echo 20)
+  if [ "${AVAIL_PRE_GB:-20}" -lt 14 ]; then
+    echo "Low disk (${AVAIL_PRE_GB}G free < 14G) — pruning Docker builder cache before install..."
+    sudo docker builder prune -af >/dev/null 2>&1 || true
+    sudo docker rmi "${RENDER_SANDBOX_IMAGE:-trimqa/render-sandbox}:staging" 2>/dev/null || true
+  fi
+fi
+df -h /
+
+echo "=== [1/5] Ensuring Docker, Host FFmpeg, Node 20, pnpm, pm2, and tsx ==="
+MISSING_APT=""
+command -v curl >/dev/null 2>&1 || MISSING_APT="${MISSING_APT} curl"
+command -v git >/dev/null 2>&1 || MISSING_APT="${MISSING_APT} git"
+command -v tar >/dev/null 2>&1 || MISSING_APT="${MISSING_APT} tar"
+command -v gzip >/dev/null 2>&1 || MISSING_APT="${MISSING_APT} gzip"
+command -v ffmpeg >/dev/null 2>&1 || MISSING_APT="${MISSING_APT} ffmpeg"
+command -v python3 >/dev/null 2>&1 || MISSING_APT="${MISSING_APT} python3 python-is-python3"
+if [ -n "${MISSING_APT}" ]; then
+  sudo apt-get update -y
+  sudo apt-get install -y ca-certificates ${MISSING_APT}
+  sudo apt-get clean >/dev/null 2>&1 || true
+  sudo rm -rf /var/lib/apt/lists/* >/dev/null 2>&1 || true
+fi
 if ! command -v python >/dev/null 2>&1 && command -v python3 >/dev/null 2>&1; then
   sudo ln -sf "$(command -v python3)" /usr/local/bin/python
 fi
@@ -21,9 +51,13 @@ fi
 if ! command -v node >/dev/null 2>&1; then
   curl -fsSL https://deb.nodesource.com/setup_20.x | sudo -E bash -
   sudo apt-get install -y nodejs
+  sudo apt-get clean >/dev/null 2>&1 || true
+  sudo rm -rf /var/lib/apt/lists/* >/dev/null 2>&1 || true
 fi
 
-sudo npm install -g pnpm@9 pm2 tsx
+if ! command -v pnpm >/dev/null 2>&1 || ! command -v pm2 >/dev/null 2>&1 || ! command -v tsx >/dev/null 2>&1; then
+  sudo npm install -g pnpm@9 pm2 tsx
+fi
 
 echo "=== [2/5] Ensuring Trimqa repository is present ==="
 if [ "${SKIP_GIT_SYNC:-0}" != "1" ]; then
@@ -111,38 +145,47 @@ else
   fi
   df -h /
 
-  # Build into :staging: if base ECR cache image was pulled, apply fast incremental overlay (~1 GB, zero full-disk bloat); otherwise prune & build full Dockerfile.sandbox.
+  # Build into :staging with BuildKit enabled + nice/ionice so concurrent live render jobs keep priority.
+  USE_BUILDKIT=0
+  if sudo docker buildx version >/dev/null 2>&1; then
+    USE_BUILDKIT=1
+  fi
   if [ "${ECR_PULLED}" = "1" ] && [ -n "${RENDER_SANDBOX_ECR_URI:-}" ]; then
-    echo "Applying incremental sandbox overlay on top of ${RENDER_SANDBOX_ECR_URI}..."
-    cat > services/render-worker/sandbox/Dockerfile.overlay << OVERLAY_EOF
-FROM ${RENDER_SANDBOX_ECR_URI}
+    echo "Applying BuildKit incremental sandbox overlay on top of ${RENDER_SANDBOX_ECR_URI} (BUILDKIT=${USE_BUILDKIT})..."
+    cat > services/render-worker/sandbox/Dockerfile.overlay << 'OVERLAY_EOF'
+ARG BASE_IMAGE=trimqa/render-sandbox:latest
+FROM ${BASE_IMAGE}
 USER root
 ENV PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH=/usr/bin/chromium
+
+# Cached base-runtime & Google Fonts layers stay BEFORE volatile COPYs so BuildKit skips re-downloading on unchanged deploys.
 RUN (command -v fc-cache >/dev/null 2>&1 || (apt-get update && apt-get install -y --no-install-recommends fontconfig && rm -rf /var/lib/apt/lists/*)) \
     && (ldconfig -p 2>/dev/null | grep -q libatomic || (apt-get update && apt-get install -y --no-install-recommends libatomic1 && rm -rf /var/lib/apt/lists/*)) \
     && (/opt/motion-venv/bin/python -c "import cv2, playwright, faster_whisper, imageio_ffmpeg" 2>/dev/null || /opt/motion-venv/bin/pip install --no-cache-dir opencv-python-headless playwright faster-whisper imageio-ffmpeg) \
     && chmod -R a+rX /opt/motion-venv
-COPY template-remotion/remotion.config.ts /opt/template-remotion/remotion.config.ts
-COPY template-remotion/src /opt/template-remotion/src
-RUN cd /opt/template-remotion && npm run typecheck && chown -R renderuser:renderuser /opt/template-remotion
-COPY 3d-assets /opt/3d-assets
-COPY sfx-library /opt/sfx-library
-RUN chmod -R a+rX /opt/3d-assets /opt/sfx-library
-COPY rbx-studio/package*.json /opt/rbx-studio/
-RUN if [ ! -d /opt/rbx-studio/node_modules ]; then cd /opt/rbx-studio && npm install --no-audit --no-fund && npm cache clean --force; fi
-COPY rbx-studio /opt/rbx-studio
-RUN cd /opt/rbx-studio && npm run typecheck && ln -sfn /opt/sfx-library /opt/rbx-studio/sfx && chown -R renderuser:renderuser /opt/rbx-studio
 COPY download-caption-fonts.py /tmp/download-caption-fonts.py
 RUN CAPTION_FONTS_DIR=/opt/caption-fonts python3 /tmp/download-caption-fonts.py \
     && rm -f /tmp/download-caption-fonts.py \
     && rm -rf /usr/local/share/fonts/caption-fonts \
     && ln -sfn /opt/caption-fonts /usr/local/share/fonts/caption-fonts \
-    && fc-cache -f || true
+    && (fc-cache -f || true)
+
+# Batched COPYs followed by ONE unified RUN eliminate per-step container commit bloat.
+COPY template-remotion/remotion.config.ts /opt/template-remotion/remotion.config.ts
+COPY template-remotion/src /opt/template-remotion/src
+COPY 3d-assets /opt/3d-assets
+COPY sfx-library /opt/sfx-library
+COPY rbx-studio /opt/rbx-studio
 COPY video-skills /opt/video-skills
 COPY carousel-skills /opt/carousel-skills
 COPY audio-qa /opt/audio-qa
 COPY tts-generate.sh whisper-transcribe.py enhance-media.py sfx-synth.mjs hyperframes-cli.mjs openverse-fetch.mjs render-final.mjs carousel-cutout.py carousel-crop.py render-carousel-deck.mjs run-agent-cli.sh run-job.sh rbx-render.sh caption-editor-job.sh caption_editor_runner.py /tmp/sandbox-bin/
-RUN mkdir -p /opt/video-tools \
+
+RUN cd /opt/template-remotion && npm run typecheck && chown -R renderuser:renderuser /opt/template-remotion \
+    && if [ ! -d /opt/rbx-studio/node_modules ]; then cd /opt/rbx-studio && npm install --no-audit --no-fund && npm cache clean --force; fi \
+    && cd /opt/rbx-studio && npm run typecheck && ln -sfn /opt/sfx-library /opt/rbx-studio/sfx && chown -R renderuser:renderuser /opt/rbx-studio \
+    && chmod -R a+rX /opt/3d-assets /opt/sfx-library \
+    && mkdir -p /opt/video-tools \
     && mv /tmp/sandbox-bin/tts-generate.sh /usr/local/bin/tts-generate \
     && mv /tmp/sandbox-bin/whisper-transcribe.py /usr/local/bin/whisper-transcribe \
     && mv /tmp/sandbox-bin/enhance-media.py /usr/local/bin/enhance-media \
@@ -162,27 +205,30 @@ RUN mkdir -p /opt/video-tools \
     && cp /opt/video-skills/CAPABILITIES.json /opt/video-tools/CAPABILITIES.json \
     && sed -i 's/\r$//' /opt/audio-qa/*.py /usr/local/bin/tts-generate /usr/local/bin/whisper-transcribe /usr/local/bin/enhance-media /usr/local/bin/sfx-synth /usr/local/bin/hyperframe-render /usr/local/bin/openverse-fetch /usr/local/bin/render-final /usr/local/bin/carousel-cutout.py /usr/local/bin/carousel-crop.py /usr/local/bin/render-carousel-deck /usr/local/bin/run-agent-cli /usr/local/bin/run-job.sh /usr/local/bin/rbx-render /usr/local/bin/caption-editor-job /usr/local/bin/caption_editor_runner.py \
     && for pytool in align-words tighten-pauses cut-retakes mix-audio voice-profile voice-check sfx-split sfx-adopt sfx-fetch qa-score verify-final board-sheet script-check gl-html-render; do \
-         printf '#!/bin/sh\nexec /opt/motion-venv/bin/python /opt/audio-qa/%s.py "$@"\n' "\$pytool" > "/usr/local/bin/\$pytool"; \
-         chmod +x "/usr/local/bin/\$pytool"; \
+         printf '#!/bin/sh\nexec /opt/motion-venv/bin/python /opt/audio-qa/%s.py "$@"\n' "$pytool" > "/usr/local/bin/$pytool"; \
+         chmod +x "/usr/local/bin/$pytool"; \
        done \
     && chmod +x /usr/local/bin/tts-generate /usr/local/bin/whisper-transcribe /usr/local/bin/enhance-media /usr/local/bin/sfx-synth /usr/local/bin/hyperframe-render /usr/local/bin/openverse-fetch /usr/local/bin/render-final /usr/local/bin/carousel-cutout /usr/local/bin/carousel-crop /usr/local/bin/carousel-cutout.py /usr/local/bin/carousel-crop.py /usr/local/bin/render-carousel-deck /usr/local/bin/run-agent-cli /usr/local/bin/run-job.sh /usr/local/bin/rbx-render /usr/local/bin/caption-editor-job /usr/local/bin/caption_editor_runner.py /usr/local/bin/manim /usr/local/bin/auto-editor /usr/local/bin/motion-python \
     && chmod -R a+rX /opt/video-skills /opt/carousel-skills /opt/video-tools /opt/audio-qa
+
 USER renderuser
 WORKDIR /workspace/project
 ENTRYPOINT ["/usr/local/bin/run-job.sh"]
 OVERLAY_EOF
-    sudo env DOCKER_BUILDKIT=0 docker build -t "${STAGING_IMAGE}" \
+    sudo nice -n 10 ionice -c2 -n7 env DOCKER_BUILDKIT="${USE_BUILDKIT}" docker build \
+      --build-arg "BASE_IMAGE=${RENDER_SANDBOX_ECR_URI}" \
+      -t "${STAGING_IMAGE}" \
       -f services/render-worker/sandbox/Dockerfile.overlay \
       services/render-worker/sandbox
     rm -f services/render-worker/sandbox/Dockerfile.overlay
   else
-    sudo env DOCKER_BUILDKIT=0 docker build -t "${STAGING_IMAGE}" \
+    sudo nice -n 10 ionice -c2 -n7 env DOCKER_BUILDKIT="${USE_BUILDKIT}" docker build -t "${STAGING_IMAGE}" \
       -f services/render-worker/sandbox/Dockerfile.sandbox \
       services/render-worker/sandbox
   fi
 
   sudo docker run --rm --entrypoint /bin/sh "${STAGING_IMAGE}" -c \
-    "node --version && ffmpeg -version >/dev/null && test -x /usr/local/bin/run-job.sh && test -x /usr/local/bin/tts-generate && test -x /usr/local/bin/render-final && test -x /usr/local/bin/cut-retakes && test -f /opt/video-tools/CAPABILITIES.json"
+    'node --version && ffmpeg -version >/dev/null && test -x /usr/local/bin/run-job.sh && test -x /usr/local/bin/tts-generate && test -x /usr/local/bin/render-final && test -x /usr/local/bin/cut-retakes && /usr/local/bin/cut-retakes --help >/dev/null && tail -n 1 /usr/local/bin/cut-retakes | grep -Fq "@" && test -f /opt/video-tools/CAPABILITIES.json'
 
   sudo docker tag "${STAGING_IMAGE}" "${SANDBOX_IMAGE}"
   if [ -n "${RENDER_SANDBOX_ECR_URI:-}" ] && command -v aws >/dev/null 2>&1; then
@@ -209,6 +255,10 @@ pm2 startOrReload ecosystem.config.cjs --only 180socialstudio-render-worker --up
 if grep -qE '^ENABLE_MEDIA_WORKER="?true"?' "${APP_DIR}/apps/backend/.env" 2>/dev/null; then
   pm2 startOrReload ecosystem.config.cjs --only 180socialstudio-media-worker --update-env || \
     { pm2 delete 180socialstudio-media-worker 2>/dev/null || true; pm2 start ecosystem.config.cjs --only 180socialstudio-media-worker; }
+  if pm2 jlist 2>/dev/null | grep -q '"name":"180socialstudio-media-worker"' && pm2 jlist 2>/dev/null | node -e 'const s=JSON.parse(require("fs").readFileSync(0,"utf8")); const p=s.find(x=>x.name==="180socialstudio-media-worker"); process.exit(p&&p.pm2_env&&p.pm2_env.status==="errored"?0:1)' 2>/dev/null; then
+    echo "NOTE: 180socialstudio-media-worker is errored; last stderr lines:"
+    pm2 logs 180socialstudio-media-worker --err --lines 15 --nostream || true
+  fi
 fi
 PM2_BIN=$(command -v pm2 || echo /usr/bin/pm2)
 sudo env PATH="$PATH:/usr/local/bin:/usr/bin" "${PM2_BIN}" startup systemd -u "${USER}" --hp "${HOME}" >/dev/null 2>&1 || true
