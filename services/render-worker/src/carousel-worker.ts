@@ -6,7 +6,7 @@ import { AgentProviderId, getProviderDisplayName, providerPriorityRank } from '.
 import { parseWorkerQuotaError } from './quota-parser';
 import { uploadArtifactToR2 } from './r2-uploader';
 import { SANDBOX_IMAGE, getAdapter, runDockerContainer } from './sandbox-runner';
-import { hasHostContainerHeadroom } from './host-container-semaphore';
+import { hasHostContainerHeadroom, setFastLaneDemand } from './host-container-semaphore';
 import { decryptCredentialBundle, encryptCredentialBundle } from './vault';
 
 const POLL_INTERVAL_MS = Math.max(1000, Number(process.env.CAROUSEL_POLL_INTERVAL_MS || 2500));
@@ -1104,7 +1104,7 @@ async function runContainerCarouselPass(params: {
     }
     dockerArgs.push(SANDBOX_IMAGE, '/workspace/run-carousel.sh');
 
-    const res = await runDockerContainer(dockerArgs, CAROUSEL_TIMEOUT_MS, containerName, outDir);
+    const res = await runDockerContainer(dockerArgs, CAROUSEL_TIMEOUT_MS, containerName, outDir, undefined, undefined, 'fast');
 
     let updatedCredentialBundle: { encrypted: string; keyId: string } | null = null;
     if (credMaterial && origBundle && aad) {
@@ -1718,7 +1718,11 @@ export function startCarouselWorker(prisma: any): NodeJS.Timeout {
                 })
                 .catch(() => {});
 
-            while (activeCarouselJobs < MAX_CONCURRENT_CAROUSELS && hasHostContainerHeadroom()) {
+            const pendingCount = Number(
+                (await prisma.carouselRenderSession?.count?.({ where: { status: 'queued' } }).catch(() => 0)) || 0,
+            );
+            setFastLaneDemand(pendingCount > 0 || activeCarouselJobs > 0);
+            while (activeCarouselJobs < MAX_CONCURRENT_CAROUSELS && hasHostContainerHeadroom('fast')) {
                 const candidate = await prisma.carouselRenderSession
                     ?.findFirst?.({
                         where: { status: 'queued' },

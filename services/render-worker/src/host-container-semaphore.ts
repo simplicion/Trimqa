@@ -17,31 +17,63 @@ export function computeAutoHostContainerLimit(
     return 1;
 }
 
+export type ContainerLane = 'heavy' | 'fast';
+
 export const HOST_MAX_CONTAINERS = computeAutoHostContainerLimit();
+export const HOST_FAST_LANE_SLOTS = Math.max(
+    0,
+    Math.min(
+        Math.max(0, HOST_MAX_CONTAINERS - 1),
+        Number(process.env.HOST_FAST_LANE_SLOTS ?? (HOST_MAX_CONTAINERS >= 3 ? 1 : 0)),
+    ),
+);
 const MIN_FREE_MB_FOR_CONCURRENT_CONTAINER = Math.max(
     512,
     Number(process.env.HOST_MIN_FREE_MB_PER_SLOT || 950),
 );
 
 let activeContainers = 0;
-const waiters: Array<() => void> = [];
+let activeFastContainers = 0;
+let fastLaneDemand = false;
+const waiters: Array<{ lane: ContainerLane; wake: () => void }> = [];
+
+export function setFastLaneDemand(hasDemand: boolean): void {
+    const prev = fastLaneDemand;
+    fastLaneDemand = Boolean(hasDemand);
+    if (!fastLaneDemand && prev) {
+        drainWaiters();
+    }
+}
 
 export function getHostContainerStatus(): {
     active: number;
+    activeFast: number;
     max: number;
+    fastReserve: number;
     queued: number;
     freeMemMb: number;
 } {
     return {
         active: activeContainers,
+        activeFast: activeFastContainers,
         max: HOST_MAX_CONTAINERS,
+        fastReserve: HOST_FAST_LANE_SLOTS,
         queued: waiters.length,
         freeMemMb: Math.round(os.freemem() / (1024 * 1024)),
     };
 }
 
-export function hasHostContainerHeadroom(): boolean {
+export function hasHostContainerHeadroom(lane: ContainerLane = 'heavy'): boolean {
     if (activeContainers >= HOST_MAX_CONTAINERS) return false;
+    if (lane === 'heavy' && HOST_FAST_LANE_SLOTS > 0) {
+        const fastWaiting = waiters.some((w) => w.lane === 'fast');
+        if ((fastLaneDemand || fastWaiting) && activeFastContainers === 0) {
+            // Reserve 1 slot so interactive CLI auth, carousels & short captions never wait behind 3D renders.
+            if (activeContainers >= HOST_MAX_CONTAINERS - HOST_FAST_LANE_SLOTS) {
+                return false;
+            }
+        }
+    }
     if (activeContainers > 0) {
         const freeMb = os.freemem() / (1024 * 1024);
         if (freeMb < MIN_FREE_MB_FOR_CONCURRENT_CONTAINER) return false;
@@ -50,9 +82,18 @@ export function hasHostContainerHeadroom(): boolean {
 }
 
 function drainWaiters() {
-    while (waiters.length > 0 && hasHostContainerHeadroom()) {
-        const next = waiters.shift();
-        if (next) next();
+    // Fast-lane tasks wake ahead of heavy tasks when a slot opens.
+    const fastIdx = waiters.findIndex((w) => w.lane === 'fast');
+    if (fastIdx >= 0 && hasHostContainerHeadroom('fast')) {
+        const [item] = waiters.splice(fastIdx, 1);
+        item.wake();
+        return;
+    }
+    while (waiters.length > 0) {
+        const idx = waiters.findIndex((w) => hasHostContainerHeadroom(w.lane));
+        if (idx < 0) break;
+        const [item] = waiters.splice(idx, 1);
+        item.wake();
     }
 }
 
@@ -62,35 +103,41 @@ function drainWaiters() {
 export async function acquireHostContainerSlot(
     label: string,
     isCancelled?: () => Promise<boolean>,
+    lane: ContainerLane = 'heavy',
 ): Promise<{ release: () => void; cancelled: boolean }> {
-    while (!hasHostContainerHeadroom()) {
+    while (!hasHostContainerHeadroom(lane)) {
         if (isCancelled && (await isCancelled().catch(() => false))) {
             return { release: () => {}, cancelled: true };
         }
         await new Promise<void>((resolve) => {
+            const entry = {
+                lane,
+                wake: () => {
+                    clearTimeout(timer);
+                    resolve();
+                },
+            };
             const timer = setTimeout(() => {
-                const idx = waiters.indexOf(wake);
+                const idx = waiters.indexOf(entry);
                 if (idx >= 0) waiters.splice(idx, 1);
                 resolve();
             }, 2500);
-            const wake = () => {
-                clearTimeout(timer);
-                resolve();
-            };
-            waiters.push(wake);
+            waiters.push(entry);
         });
     }
 
     activeContainers += 1;
+    if (lane === 'fast') activeFastContainers += 1;
     let released = false;
     const release = () => {
         if (released) return;
         released = true;
         activeContainers = Math.max(0, activeContainers - 1);
+        if (lane === 'fast') activeFastContainers = Math.max(0, activeFastContainers - 1);
         drainWaiters();
     };
     if (process.env.DEBUG_HOST_SEMAPHORE === 'true') {
-        console.log(`[host-semaphore] Acquired slot for ${label} (${activeContainers}/${HOST_MAX_CONTAINERS})`);
+        console.log(`[host-semaphore] Acquired ${lane} slot for ${label} (${activeContainers}/${HOST_MAX_CONTAINERS})`);
     }
     return { release, cancelled: false };
 }

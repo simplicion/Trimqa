@@ -428,7 +428,7 @@ export async function scheduleCalendarAi2dBatch(
     const aspectRatio = ['9:16', '16:9', '1:1'].includes(String(input.aspectRatio || ''))
         ? String(input.aspectRatio)
         : '9:16';
-    const durationSec = Math.min(300, Math.max(15, Math.round(Number(input.durationSec || 60))));
+    const durationSec = Math.min(180, Math.max(15, Math.round(Number(input.durationSec || 60))));
     const skillIds = Array.isArray(input.skillIds) ? input.skillIds.map(String).slice(0, 20) : [];
     const delayedPolicy = input.delayedPolicy === 'notify_hold' ? 'notify_hold' : 'auto_publish_when_ready';
     const productionConfig = asObj(input.productionConfig);

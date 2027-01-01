@@ -1,10 +1,36 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
+    HOST_FAST_LANE_SLOTS,
     acquireHostContainerSlot,
     computeAutoHostContainerLimit,
     getHostContainerStatus,
+    hasHostContainerHeadroom,
+    setFastLaneDemand,
 } from './host-container-semaphore';
+
+test('Fast-Lane demand reserves 1 slot from heavy 3D/2D jobs when capacity >= 3', async () => {
+    setFastLaneDemand(true);
+    try {
+        const status = getHostContainerStatus();
+        if (status.max >= 3 && HOST_FAST_LANE_SLOTS >= 1) {
+            const heavySlots = [];
+            for (let i = 0; i < status.max - HOST_FAST_LANE_SLOTS; i++) {
+                heavySlots.push(await acquireHostContainerSlot(`heavy-${i}`, undefined, 'heavy'));
+            }
+            assert.equal(hasHostContainerHeadroom('heavy'), false);
+            assert.equal(hasHostContainerHeadroom('fast'), true);
+            const fastSlot = await acquireHostContainerSlot('fast-carousel', undefined, 'fast');
+            assert.equal(fastSlot.cancelled, false);
+            fastSlot.release();
+            for (const h of heavySlots) h.release();
+        } else {
+            assert.equal(hasHostContainerHeadroom('fast'), true);
+        }
+    } finally {
+        setFastLaneDemand(false);
+    }
+});
 
 test('computeAutoHostContainerLimit scales with CPU/RAM tiers safely', () => {
     assert.equal(computeAutoHostContainerLimit(2, 3_900_000_000), 1);

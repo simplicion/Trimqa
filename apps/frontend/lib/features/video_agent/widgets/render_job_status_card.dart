@@ -70,9 +70,11 @@ class RenderJobStatusCard extends ConsumerWidget {
     final pct = job.progressPercent.clamp(0, 100);
     final thumbUrl = job.outputThumbnailUrl?.trim() ?? '';
     final durChip = _formatDurationChip(job.durationMs);
-    final liveStep = (job.progressMessage != null && job.progressMessage!.trim().isNotEmpty)
-        ? humanizeTechnicalText(job.progressMessage!)
-        : 'Creating...';
+    final liveStep = (job.status == 'QUEUED' && job.queueLabel != null && job.queueLabel!.trim().isNotEmpty)
+        ? job.queueLabel!.trim()
+        : (job.progressMessage != null && job.progressMessage!.trim().isNotEmpty)
+            ? humanizeTechnicalText(job.progressMessage!)
+            : 'Creating...';
     final createdLine = buildAuditSummary(
       createdAt: job.queuedAt,
       completedAt: job.completedAt,

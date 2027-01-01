@@ -6,7 +6,7 @@ import { AgentProviderId, getProviderDisplayName, providerPriorityRank } from '.
 import { parseWorkerQuotaError } from './quota-parser';
 import { uploadArtifactToR2 } from './r2-uploader';
 import { SANDBOX_IMAGE, getAdapter, runDockerContainer } from './sandbox-runner';
-import { hasHostContainerHeadroom } from './host-container-semaphore';
+import { hasHostContainerHeadroom, setFastLaneDemand } from './host-container-semaphore';
 import { decryptCredentialBundle, encryptCredentialBundle } from './vault';
 
 const POLL_INTERVAL_MS = Math.max(800, Number(process.env.CHAR_GEN_POLL_INTERVAL_MS || 2000));
@@ -251,7 +251,7 @@ async function runSingleCliAttempt(params: {
         dockerArgs.push(SANDBOX_IMAGE, '/workspace/generate-character.sh');
 
         await params.onProgress(`Building character code & preview with ${getProviderDisplayName(account.provider)}...`);
-        const res = await runDockerContainer(dockerArgs, CHAR_GEN_TIMEOUT_MS, containerName, outDir);
+        const res = await runDockerContainer(dockerArgs, CHAR_GEN_TIMEOUT_MS, containerName, outDir, undefined, undefined, 'fast');
 
         let updatedCredentialBundle: { encrypted: string; keyId: string } | null = null;
         const refreshed = await credMaterial.captureUpdatedBundle(homeDir, bundle).catch(() => null);
@@ -485,7 +485,11 @@ export function startCharacterGenerationWorker(prisma: any): NodeJS.Timeout {
                 })
                 .catch(() => {});
 
-            while (activeCharGens < MAX_CONCURRENT_CHAR_GEN && hasHostContainerHeadroom()) {
+            const pendingCharCount = Number(
+                (await prisma.videoAgentCharacterSession?.count?.({ where: { status: 'queued', expiresAt: { gt: new Date() } } }).catch(() => 0)) || 0,
+            );
+            if (pendingCharCount > 0 || activeCharGens > 0) setFastLaneDemand(true);
+            while (activeCharGens < MAX_CONCURRENT_CHAR_GEN && hasHostContainerHeadroom('fast')) {
                 const candidate = await prisma.videoAgentCharacterSession
                     ?.findFirst?.({
                         where: { status: 'queued', expiresAt: { gt: new Date() } },

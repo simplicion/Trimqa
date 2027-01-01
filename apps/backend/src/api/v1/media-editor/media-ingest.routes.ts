@@ -319,6 +319,13 @@ export async function ingestAutoClipHandler(req: Request, res: Response) {
     });
   } catch (err: any) {
     console.error("[MediaIngest AutoClip Error]:", err?.message || err);
+    if (err?.code === "MEDIA_TOO_LONG" || err?.statusCode === 400) {
+      return res.status(400).json({
+        success: false,
+        error: err?.code || "MEDIA_TOO_LONG",
+        message: err?.message || "Auto-Clipper supports videos up to 10 minutes (600 seconds).",
+      });
+    }
     return res.status(502).json({
       success: false,
       error: "AUTOCLIP_FAILED",

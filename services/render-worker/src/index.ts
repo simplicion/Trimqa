@@ -5,8 +5,8 @@ import path from 'path';
 import Redis from 'ioredis';
 import { Worker } from 'bullmq';
 import { PrismaClient } from '../../../packages/db/generated/client';
-import { SandboxRenderError, runIsolatedRenderJob, setWorkerPrismaClient } from './sandbox-runner';
-import { computeAutoHostContainerLimit, getHostContainerStatus, hasHostContainerHeadroom } from './host-container-semaphore';
+import { SandboxRenderError, flushActiveJobCheckpoints, runIsolatedRenderJob, setWorkerPrismaClient } from './sandbox-runner';
+import { ContainerLane, computeAutoHostContainerLimit, getHostContainerStatus, hasHostContainerHeadroom } from './host-container-semaphore';
 import {
     SpotLifecycleWatcher,
     isHostMarkedDraining,
@@ -303,11 +303,12 @@ export async function tryFailoverProjectJobOnQuota(
 
 export async function claimNextEligibleJob(
     db: any,
-    opts: { maxActivePerUser?: number; now?: Date; workerId?: string } = {}
+    opts: { maxActivePerUser?: number; now?: Date; workerId?: string; allowHeavy?: boolean } = {}
 ): Promise<any | null> {
     const now = opts.now ?? new Date();
     const maxPerUser = opts.maxActivePerUser ?? MAX_ACTIVE_PER_USER;
     const workerId = opts.workerId || WORKER_ID;
+    const allowHeavy = opts.allowHeavy !== false;
 
     // Count actively rendering jobs strictly per project (max 1 active build per project)
     // AND per user so multiple projects can progress while a single project stays strictly FIFO.
@@ -334,14 +335,22 @@ export async function claimNextEligibleJob(
                            ROW_NUMBER() OVER (
                                PARTITION BY j."userId", COALESCE(j."projectId", '')
                                ORDER BY j."queuedAt" ASC, j.id ASC
-                           ) AS project_rank
+                           ) AS project_rank,
+                           CASE
+                               WHEN COALESCE(j.instructions->>'jobType','') = 'caption_editor'
+                                    AND COALESCE((j.instructions->>'durationSec')::int, 60) <= 90 THEN 0
+                               WHEN j."attemptCount" = 0
+                                    AND COALESCE(j.instructions->'billingSnapshot'->>'planId', '') IN ('pro_1500', 'creator_1000') THEN 1
+                               WHEN j."attemptCount" = 0 THEN 2
+                               ELSE 3
+                           END AS priority_tier
                     FROM "video_render_jobs" j
                     WHERE j.status = 'QUEUED'
                 )
                 SELECT *
                 FROM ranked
                 WHERE project_rank = 1
-                ORDER BY "queuedAt" ASC, id ASC
+                ORDER BY priority_tier ASC, "queuedAt" ASC, id ASC
                 LIMIT 100
                 `
             );
@@ -368,11 +377,15 @@ export async function claimNextEligibleJob(
             continue;
         }
 
-        const isDeterministicCaptionJob = Boolean(
-            candidate?.instructions &&
-            typeof candidate.instructions === 'object' &&
-            (candidate.instructions as Record<string, unknown>).jobType === 'caption_editor',
-        );
+        const insObj = candidate?.instructions && typeof candidate.instructions === 'object'
+            ? (candidate.instructions as Record<string, unknown>)
+            : null;
+        const isDeterministicCaptionJob = Boolean(insObj && insObj.jobType === 'caption_editor');
+        const capDur = Number(insObj?.durationSec || 60);
+        const isFastLaneJob = (isDeterministicCaptionJob && capDur <= 90) || insObj?.lane === 'fast';
+        if (!allowHeavy && !isFastLaneJob) {
+            continue;
+        }
         // Before spinning up Docker, check if target account is connected and non-exhausted;
         // if exhausted, auto-switch inside the SAME project before starting.
         // Deterministic caption_editor jobs do not depend on external CLI OAuth/quota.
@@ -441,7 +454,7 @@ async function claimNextJob(): Promise<any | null> {
         }
         return null;
     }
-    return claimNextEligibleJob(prisma);
+    return claimNextEligibleJob(prisma, { allowHeavy: hasHostContainerHeadroom('heavy') });
 }
 
 async function processJob(job: any): Promise<void> {
@@ -489,6 +502,9 @@ async function processJob(job: any): Promise<void> {
             },
             onProgress: async (status, progressPercent, progressMessage) => {
                 await safeUpdateJob(job.id, { status, progressPercent, progressMessage });
+            },
+            onCheckpoint: async (sourceBundleKey) => {
+                await safeUpdateJob(job.id, { sourceBundleKey });
             },
             onUpdatedCredentialBundle: async (encrypted, keyId) => {
                 if (!isDeterministicCaptionJob && account?.id) {
@@ -887,7 +903,7 @@ async function main() {
             return;
         }
         while (activeJobs < MAX_CONCURRENCY && !shuttingDown) {
-            if (!hasMemoryHeadroomForSlot(activeJobs) || !hasHostContainerHeadroom()) {
+            if (!hasMemoryHeadroomForSlot(activeJobs) || !hasHostContainerHeadroom('fast')) {
                 console.warn(
                     `[render-worker] Deferring extra concurrent slot (activeJobs=${activeJobs}, freeMem=${Math.round(os.freemem() / (1024 * 1024))}MB < ${MIN_FREE_MB_FOR_EXTRA_SLOT}MB)`
                 );
@@ -974,6 +990,10 @@ async function main() {
         }
 
         if (activeJobIds.size > 0) {
+            const flushedCheckpoints = await flushActiveJobCheckpoints(activeJobIds).catch(() => ({} as Record<string, string>));
+            for (const [jid, bundleKey] of Object.entries(flushedCheckpoints)) {
+                await safeUpdateJob(jid, { sourceBundleKey: bundleKey }).catch(() => {});
+            }
             const requeued = await requeueInterruptedJobsForDrain({
                 db: prisma,
                 activeJobIds,
@@ -982,7 +1002,7 @@ async function main() {
                 queueKey: RENDER_QUEUE_KEY,
             });
             if (requeued > 0) {
-                console.warn(`[render-worker:${WORKER_ID}] Requeued ${requeued} interrupted job(s) back to QUEUED before exit.`);
+                console.warn(`[render-worker:${WORKER_ID}] Requeued ${requeued} interrupted job(s) with preserved checkpoints back to QUEUED before exit.`);
             }
         }
 

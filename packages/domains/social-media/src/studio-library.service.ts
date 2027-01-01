@@ -18,7 +18,7 @@ import {
 
 export const LIBRARY_QUOTA_BYTES = 2 * 1024 * 1024 * 1024; // 2 GB strict per-account quota
 export const MAX_SINGLE_LIBRARY_FILE_BYTES = 300 * 1024 * 1024; // 300 MB max single upload
-export const MAX_LIBRARY_MEDIA_DURATION_MS = 305_000; // 5 minutes (+5s container rounding tolerance)
+export const MAX_LIBRARY_MEDIA_DURATION_MS = 605_000; // 10 minutes (+5s container rounding tolerance for Auto-Clipper & Caption Editor)
 export const QUEUED_COMPRESSION_STATUSES = ['media_queued', 'queued'] as const;
 
 const ID_RE = /^[A-Za-z0-9_-]{1,64}$/;
@@ -233,7 +233,7 @@ export class StudioLibraryService {
             throw new SocialDomainError(
                 'MEDIA_TOO_LONG',
                 413,
-                'Maximum video/audio length is 5 minutes (300 seconds).'
+                'Maximum video/audio length is 10 minutes (600 seconds).'
             );
         }
 

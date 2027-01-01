@@ -45,7 +45,7 @@ export const ALLOWED_UPSCALE_QUALITIES = ['hd_1080', 'uhd_2k'] as const;
 export type VideoUpscaleQuality = (typeof ALLOWED_UPSCALE_QUALITIES)[number];
 
 export const VIDEO_DURATION_MIN_SEC = 5;
-export const VIDEO_DURATION_MAX_SEC = 300; // Up to 5 minutes
+export const VIDEO_DURATION_MAX_SEC = 180; // Up to 3 minutes max for AI Video Studio editing
 
 export type AttachmentCategory = 'video' | 'image' | 'audio';
 
@@ -234,15 +234,15 @@ export function validateJobInstructionsAndAssets(params: {
             throw new VideoAgentGuardError(
                 400,
                 'INVALID_DURATION',
-                `Video duration must be between ${VIDEO_DURATION_MIN_SEC} and ${VIDEO_DURATION_MAX_SEC} seconds (5 minutes max).`
+                `Video duration must be between ${VIDEO_DURATION_MIN_SEC} and ${VIDEO_DURATION_MAX_SEC} seconds (3 minutes max).`
             );
         }
         const rounded = Math.round(rawDur);
         raw.durationSec = rounded;
         raw.durationMode = 'flexible';
-        // Allow AI pacing to trim 5-10s if concise or extend up to +30s to complete thoughts naturally.
+        // Allow AI pacing to trim 5-10s if concise or extend up to +20s, strictly within 3m (180s).
         raw.durationMinSec = Math.max(5, rounded - 10);
-        raw.durationMaxSec = Math.min(330, rounded + 30);
+        raw.durationMaxSec = Math.min(VIDEO_DURATION_MAX_SEC, rounded + 30);
     }
 
     const voiceMode = String(raw.voiceMode || 'ai_voice').toLowerCase();

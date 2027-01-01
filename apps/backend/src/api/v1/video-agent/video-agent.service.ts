@@ -4,6 +4,7 @@ import { Queue } from 'bullmq';
 import { deleteObjectFromR2, getR2ObjectStream, isR2Configured } from '../../../services/storage/r2-storage';
 import { NotificationService } from '../../../services/notifications/notification.service';
 import { WorkerAutoscalerService } from '../../../services/infra/worker-autoscaler.service';
+import { computeLiveQueueEtasForDb, type LiveQueueEtaEntry } from './video-agent-queue-eta';
 import { redis } from '../../../config/redis';
 import {
     encryptCredentialBundle,
@@ -2129,7 +2130,7 @@ function extractPublicFailureReason(row: any): string | null {
     return summary ? summary.slice(0, 420) : rawMsg || null;
 }
 
-export function toPublicJob(row: any) {
+export function toPublicJob(row: any, queueEta?: LiveQueueEtaEntry | null) {
     const ins = row?.instructions && typeof row.instructions === 'object' ? (row.instructions as Record<string, any>) : {};
     const socialCopy = ins.generatedSocialCopy && typeof ins.generatedSocialCopy === 'object' ? ins.generatedSocialCopy : null;
     const socialTitle =
@@ -2178,7 +2179,15 @@ export function toPublicJob(row: any) {
         socialCaption,
         status: row.status,
         progressPercent: Number(row.progressPercent || 0),
-        progressMessage: row.progressMessage || null,
+        progressMessage:
+            row.status === 'QUEUED' && queueEta?.queueLabel
+                ? queueEta.queueLabel
+                : (row.progressMessage || null),
+        queuePosition: row.status === 'QUEUED' ? (queueEta?.queuePosition ?? null) : null,
+        aheadCount: row.status === 'QUEUED' ? (queueEta?.aheadCount ?? null) : null,
+        estimatedStartSec: row.status === 'QUEUED' ? (queueEta?.estimatedStartSec ?? null) : null,
+        estimatedTotalSec: row.status === 'QUEUED' ? (queueEta?.estimatedTotalSec ?? null) : null,
+        queueLabel: row.status === 'QUEUED' ? (queueEta?.queueLabel ?? null) : null,
         attemptCount: Number(row.attemptCount || 0),
         errorCode: row.status === 'FAILED' ? (row.errorCode || null) : null,
         errorMessage: row.status === 'FAILED' ? extractPublicFailureReason(row) : null,
@@ -2335,11 +2344,27 @@ export async function listUserRenderJobs(params: {
                 orderBy: { queuedAt: 'desc' },
                 take: fetchTake,
             });
+            const hasQueued = rows.some((r) => r.status === 'QUEUED');
+            const etaMap = hasQueued ? await computeLiveQueueEtasForDb(db) : new Map<string, LiveQueueEtaEntry>();
+            const applyEta = (pub: any) => {
+                if (!pub || pub.status !== 'QUEUED') return pub;
+                const eta = etaMap.get(String(pub.id));
+                if (!eta) return pub;
+                return {
+                    ...pub,
+                    progressMessage: eta.queueLabel,
+                    queuePosition: eta.queuePosition,
+                    aheadCount: eta.aheadCount,
+                    estimatedStartSec: eta.estimatedStartSec,
+                    estimatedTotalSec: eta.estimatedTotalSec,
+                    queueLabel: eta.queueLabel,
+                };
+            };
             const { enrichedById, latestPerFamily } = buildRenderFamilyGroups(rows);
             if (grouped) {
-                return latestPerFamily.slice(0, take);
+                return latestPerFamily.slice(0, take).map(applyEta);
             }
-            return rows.slice(0, take).map((r) => enrichedById.get(String(r.id)) || toPublicJob(r));
+            return rows.slice(0, take).map((r) => applyEta(enrichedById.get(String(r.id)) || toPublicJob(r)));
         },
         { l1CapSec: 4 },
     );
@@ -2391,7 +2416,8 @@ export async function getUserRenderJob(params: {
     if (!row || (params.projectId !== undefined && normalizeProjectId(row.projectId) !== scopedProjectId)) {
         throw new VideoAgentError(404, 'JOB_NOT_FOUND', 'Render job not found.');
     }
-    return toPublicJob(row);
+    const etaMap = row.status === 'QUEUED' ? await computeLiveQueueEtasForDb(db) : null;
+    return toPublicJob(row, etaMap?.get(String(row.id)) ?? null);
 }
 
 export async function cancelUserRenderJob(params: {

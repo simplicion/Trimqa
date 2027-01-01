@@ -672,3 +672,74 @@ test('WorkerAutoscalerService.wakeForRenderDemand wakes stopped worker instantly
     assert.equal(res4.woken, false);
     assert.equal(res4.state, 'spot_settling');
 });
+
+const TWO_RENDER_POOL_CONFIG: WorkerAutoscalerConfig = {
+    enabled: true,
+    region: 'us-east-1',
+    anchorInstanceId: '',
+    standbyInstanceId: 'i-r1',
+    renderWorkerInstanceIds: ['i-r1', 'i-r2'],
+    slotsPerWorker: 4,
+    asgName: '',
+    peakHours: 'off',
+    timeZone: 'Asia/Kolkata',
+    offPeakMinWorkers: 0,
+    peakMinWorkers: 0,
+    maxTotalWorkers: 2,
+    targetJobsPerWorker: 4,
+    idleCooldownMinutes: 10,
+    scaleUpCooldownSeconds: 15,
+    scaleDownCooldownSeconds: 180,
+    tickIntervalMs: 30_000,
+};
+
+test('2-Worker Stop/Start pool: jobs 1-4 wake Render #1 only; 5th job wakes Render #2; drops <=4 stop Render #2 first', () => {
+    const r1Stopped = { instanceId: 'i-r1', hostname: 'ip-r1', state: 'stopped' as const, busy: false, busyReason: null, idleSinceMs: null };
+    const r2Stopped = { instanceId: 'i-r2', hostname: 'ip-r2', state: 'stopped' as const, busy: false, busyReason: null, idleSinceMs: null };
+    const r1Running = { instanceId: 'i-r1', hostname: 'ip-r1', state: 'running' as const, busy: true, busyReason: 'active_render_or_container', idleSinceMs: null };
+    const r2IdleRunning = { instanceId: 'i-r2', hostname: 'ip-r2', state: 'running' as const, busy: false, busyReason: null, idleSinceMs: PEAK_NOW_MS - 12 * 60_000 };
+
+    // 4 active/queued jobs -> only Render #1 wakes
+    const p4 = evaluateWorkerScalingPlan(
+        baseInput({
+            queuedRenders: 4,
+            runningRenders: 0,
+            standbyInstance: r1Stopped,
+            renderWorkers: [r1Stopped, r2Stopped],
+            asgState: null,
+        }),
+        TWO_RENDER_POOL_CONFIG,
+    );
+    assert.equal(p4.desiredTotalWorkers, 1);
+    assert.deepEqual(p4.actions.startWorkerIds, ['i-r1']);
+
+    // 5th arrival (4 running on Render #1 + 1 queued) -> wakes Render #2 immediately!
+    const p5 = evaluateWorkerScalingPlan(
+        baseInput({
+            queuedRenders: 1,
+            runningRenders: 4,
+            standbyInstance: r1Running,
+            renderWorkers: [r1Running, r2Stopped],
+            asgState: null,
+        }),
+        TWO_RENDER_POOL_CONFIG,
+    );
+    assert.equal(p5.desiredTotalWorkers, 2);
+    assert.deepEqual(p5.actions.startWorkerIds, ['i-r2']);
+
+    // Load back down to 2 running on #1 + Render #2 idle 12m -> stops ONLY Render #2
+    const pScaleIn = evaluateWorkerScalingPlan(
+        baseInput({
+            nowMs: PEAK_NOW_MS,
+            queuedRenders: 0,
+            runningRenders: 2,
+            standbyInstance: r1Running,
+            renderWorkers: [r1Running, r2IdleRunning],
+            asgState: null,
+        }),
+        TWO_RENDER_POOL_CONFIG,
+    );
+    assert.equal(pScaleIn.desiredTotalWorkers, 1);
+    assert.deepEqual(pScaleIn.actions.stopWorkerIds, ['i-r2']);
+    assert.equal(pScaleIn.actions.stopStandby, true);
+});

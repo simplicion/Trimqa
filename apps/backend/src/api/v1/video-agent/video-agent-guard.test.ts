@@ -38,14 +38,14 @@ test('blocks package installs, shell pipes, server file mutations, and secret ac
     assert.throws(() => assertSafeSkillInstructions('Run sudo systemctl restart nginx before video'), { code: 'SKILL_POLICY_VIOLATION' });
 });
 
-test('validates duration up to 5 minutes (300s) and voice configuration', () => {
-    const ok5m = validateJobInstructionsAndAssets({
+test('validates duration up to 3 minutes (180s) and voice configuration', () => {
+    const ok3m = validateJobInstructionsAndAssets({
         userId: 'u1',
-        instructions: { durationSec: 300, voiceMode: 'ai_voice', voiceId: 'ryan' },
+        instructions: { durationSec: 180, voiceMode: 'ai_voice', voiceId: 'ryan' },
     });
-    assert.equal(ok5m.instructions.durationSec, 300);
-    assert.equal(ok5m.instructions.voiceMode, 'ai_voice');
-    assert.equal(ok5m.instructions.voiceId, 'ryan');
+    assert.equal(ok3m.instructions.durationSec, 180);
+    assert.equal(ok3m.instructions.voiceMode, 'ai_voice');
+    assert.equal(ok3m.instructions.voiceId, 'ryan');
 
     const originalVoice = validateJobInstructionsAndAssets({
         userId: 'u1',
@@ -67,7 +67,7 @@ test('validates duration up to 5 minutes (300s) and voice configuration', () => 
     assert.equal(geminiVoice.instructions.voiceStyle, 'calm, warm, confident');
 
     assert.throws(
-        () => validateJobInstructionsAndAssets({ userId: 'u1', instructions: { durationSec: 301 } }),
+        () => validateJobInstructionsAndAssets({ userId: 'u1', instructions: { durationSec: 181 } }),
         { code: 'INVALID_DURATION' }
     );
     assert.throws(

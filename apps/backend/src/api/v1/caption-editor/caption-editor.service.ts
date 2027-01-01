@@ -692,9 +692,24 @@ export async function validateCaptionEditorRenderBody(userId: string, body: any)
     };
 
     const rawDurSec = Number(body.durationSec);
+    if (Number.isFinite(rawDurSec) && rawDurSec > 600) {
+        throw new CaptionEditorError(
+            400,
+            'MEDIA_TOO_LONG',
+            'Caption Editor supports videos up to 10 minutes (600 seconds).'
+        );
+    }
+    const maxSourceDurMs = sourceAssets.reduce((mx, a: any) => Math.max(mx, Number(a?.durationMs || 0)), 0);
+    if (maxSourceDurMs > 605_000) {
+        throw new CaptionEditorError(
+            400,
+            'MEDIA_TOO_LONG',
+            'Caption Editor supports videos up to 10 minutes (600 seconds).'
+        );
+    }
     const durationSec = Number.isFinite(rawDurSec) && rawDurSec > 0
-        ? Math.min(300, Math.max(1, Math.round(rawDurSec)))
-        : Math.max(5, Math.min(300, Math.round(estimatedDurationMs / 1000)));
+        ? Math.min(600, Math.max(1, Math.round(rawDurSec)))
+        : Math.max(5, Math.min(600, Math.round(estimatedDurationMs / 1000)));
 
     const prompt = `Shorts Caption Editor render (${resolvedTpl.name}${exportMode !== 'video' ? `, ${exportMode}` : ''})`;
 

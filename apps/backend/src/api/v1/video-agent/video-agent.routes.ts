@@ -1039,7 +1039,32 @@ router.post('/jobs', async (req: AuthenticatedRequest, res: Response) => {
 
         const insObj = (enriched.instructions || {}) as Record<string, any>;
         const requestedDurationSec = insObj.durationSec != null ? Number(insObj.durationSec) : null;
-        const assetDurationSec = extractMaxAssetDurationSec(insObj);
+        let assetDurationSec = extractMaxAssetDurationSec(insObj);
+        const assetKeys = Array.isArray(insObj.sourceAssets)
+            ? insObj.sourceAssets.map((a: any) => String(a?.key || '')).filter(Boolean)
+            : [];
+        if (assetKeys.length > 0 && (prisma as any)?.studioMediaAsset?.findMany) {
+            const dbAssets: Array<{ durationMs?: number | null }> = await (prisma as any).studioMediaAsset
+                .findMany({
+                    where: { userId, r2Key: { in: assetKeys }, deletedAt: null },
+                    select: { durationMs: true },
+                })
+                .catch(() => []);
+            const maxDbSec = dbAssets.reduce(
+                (mx, row) => Math.max(mx, Math.round(Number(row?.durationMs || 0) / 1000)),
+                0,
+            );
+            if (maxDbSec > 0) {
+                assetDurationSec = assetDurationSec != null ? Math.max(assetDurationSec, maxDbSec) : maxDbSec;
+            }
+        }
+        if (studioType !== 'shorts_caption' && assetDurationSec != null && assetDurationSec > 180) {
+            throw new VideoAgentError(
+                400,
+                'MEDIA_TOO_LONG',
+                'AI Video Studio supports videos up to 3 minutes (180s). Use Auto-Clipper or Caption Editor for videos up to 10 minutes.',
+            );
+        }
         const effectiveDurationSec =
             requestedDurationSec != null && assetDurationSec != null
                 ? Math.max(requestedDurationSec, assetDurationSec)

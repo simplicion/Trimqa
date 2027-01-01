@@ -821,6 +821,11 @@ class VideoRenderJob {
     this.captionEditorOutputs,
     this.instructions = const {},
     this.progressMessage,
+    this.queuePosition,
+    this.aheadCount,
+    this.estimatedStartSec,
+    this.estimatedTotalSec,
+    this.queueLabel,
     this.errorCode,
     this.errorMessage,
     this.outputVideoUrl,
@@ -857,6 +862,11 @@ class VideoRenderJob {
   final CaptionEditorOutputs? captionEditorOutputs;
   final Map<String, dynamic> instructions;
   final String? progressMessage;
+  final int? queuePosition;
+  final int? aheadCount;
+  final int? estimatedStartSec;
+  final int? estimatedTotalSec;
+  final String? queueLabel;
   final String? errorCode;
   final String? errorMessage;
   final String? outputVideoUrl;
@@ -900,6 +910,11 @@ class VideoRenderJob {
     Map<String, dynamic>? instructions,
     String? progressMessage,
     bool clearProgressMessage = false,
+    int? queuePosition,
+    int? aheadCount,
+    int? estimatedStartSec,
+    int? estimatedTotalSec,
+    String? queueLabel,
     String? errorCode,
     String? errorMessage,
     bool clearError = false,
@@ -939,6 +954,11 @@ class VideoRenderJob {
       captionEditorOutputs: captionEditorOutputs ?? this.captionEditorOutputs,
       instructions: instructions ?? this.instructions,
       progressMessage: clearProgressMessage ? null : (progressMessage ?? this.progressMessage),
+      queuePosition: queuePosition ?? this.queuePosition,
+      aheadCount: aheadCount ?? this.aheadCount,
+      estimatedStartSec: estimatedStartSec ?? this.estimatedStartSec,
+      estimatedTotalSec: estimatedTotalSec ?? this.estimatedTotalSec,
+      queueLabel: queueLabel ?? this.queueLabel,
       errorCode: clearError ? null : (errorCode ?? this.errorCode),
       errorMessage: clearError ? null : (errorMessage ?? this.errorMessage),
       outputVideoUrl: outputVideoUrl ?? this.outputVideoUrl,
@@ -1136,6 +1156,11 @@ class VideoRenderJob {
       captionEditorOutputs: parsedOutputs,
       instructions: rawIns,
       progressMessage: json['progressMessage']?.toString(),
+      queuePosition: (json['queuePosition'] as num?)?.toInt(),
+      aheadCount: (json['aheadCount'] as num?)?.toInt(),
+      estimatedStartSec: (json['estimatedStartSec'] as num?)?.toInt(),
+      estimatedTotalSec: (json['estimatedTotalSec'] as num?)?.toInt(),
+      queueLabel: json['queueLabel']?.toString(),
       errorCode: json['errorCode']?.toString(),
       errorMessage: json['errorMessage']?.toString(),
       outputVideoUrl: json['outputVideoUrl']?.toString(),

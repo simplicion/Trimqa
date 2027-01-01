@@ -54,6 +54,8 @@ export interface AutoClipResult {
   shorts: ViralShortSegment[];
 }
 
+export const MAX_AUTO_CLIPPER_DURATION_SEC = 600; // 10 minutes max source video for Auto-Clipper
+
 export class AutoClipperService {
   /**
    * Synthesizes a clean warm audio chord (C-Major: 261.6Hz + 329.6Hz + 392.0Hz)
@@ -295,6 +297,14 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
       const meta = await YtDlpService.fetchMetadata(val.normalizedUrl!);
       sourceTitle = meta.title || "Remote Video";
       totalDurationSec = meta.durationSeconds || 60;
+      if (totalDurationSec > MAX_AUTO_CLIPPER_DURATION_SEC) {
+        const err: any = new Error(
+          `Auto-Clipper supports videos up to 10 minutes (${MAX_AUTO_CLIPPER_DURATION_SEC}s). This video is ${Math.round(totalDurationSec)}s.`
+        );
+        err.code = "MEDIA_TOO_LONG";
+        err.statusCode = 400;
+        throw err;
+      }
 
       const audioRes = await YtDlpService.extractAudio(val.normalizedUrl!, { outputDir });
       audioWavPath = audioRes.audioPath;
@@ -304,6 +314,20 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
         throw new Error(`Local media file not found: ${inputPath}`);
       }
       sourceTitle = path.basename(inputPath, path.extname(inputPath));
+      totalDurationSec = await new Promise<number>((resolve) => {
+        ffmpeg.ffprobe(inputPath, (err, metadata) => {
+          if (err || !metadata?.format?.duration) resolve(60);
+          else resolve(Math.round(metadata.format.duration));
+        });
+      });
+      if (totalDurationSec > MAX_AUTO_CLIPPER_DURATION_SEC) {
+        const err: any = new Error(
+          `Auto-Clipper supports videos up to 10 minutes (${MAX_AUTO_CLIPPER_DURATION_SEC}s). This video is ${Math.round(totalDurationSec)}s.`
+        );
+        err.code = "MEDIA_TOO_LONG";
+        err.statusCode = 400;
+        throw err;
+      }
       const extractedAudio = path.join(outputDir, `local_audio_${Date.now()}.wav`);
       await new Promise<void>((resolve, reject) => {
         ffmpeg(inputPath)
@@ -317,12 +341,6 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
           .run();
       });
       audioWavPath = extractedAudio;
-      totalDurationSec = await new Promise<number>((resolve) => {
-        ffmpeg.ffprobe(inputPath, (err, metadata) => {
-          if (err || !metadata?.format?.duration) resolve(60);
-          else resolve(Math.round(metadata.format.duration));
-        });
-      });
     }
 
     try {

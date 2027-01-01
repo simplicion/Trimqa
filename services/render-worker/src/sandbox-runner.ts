@@ -22,7 +22,7 @@ import {
     rovoDevAdapter,
 } from './adapters/extra-cli-adapters';
 import { downloadArtifactFromR2, materializeHlsToMp4, uploadArtifactToR2 } from './r2-uploader';
-import { acquireHostContainerSlot } from './host-container-semaphore';
+import { ContainerLane, acquireHostContainerSlot } from './host-container-semaphore';
 import { decryptCredentialBundle, encryptCredentialBundle } from './vault';
 import { PrismaClient } from '../../../packages/db/generated/client';
 
@@ -333,7 +333,23 @@ export interface RunRenderJobInput {
     parentSourceBundleKey?: string | null;
     isCancelled?: () => Promise<boolean>;
     onProgress: (status: string, percent: number, message: string) => Promise<void>;
+    onCheckpoint?: (sourceBundleKey: string) => Promise<void>;
     onUpdatedCredentialBundle: (encrypted: string, keyId: string) => Promise<void>;
+}
+
+const activeCheckpointFlushes = new Map<string, () => Promise<string | null>>();
+
+export async function flushActiveJobCheckpoints(jobIds: Iterable<string>): Promise<Record<string, string>> {
+    const out: Record<string, string> = {};
+    for (const id of Array.from(jobIds)) {
+        const fn = activeCheckpointFlushes.get(String(id));
+        if (!fn) continue;
+        try {
+            const key = await fn();
+            if (key) out[String(id)] = key;
+        } catch {}
+    }
+    return out;
 }
 
 export interface CaptionEditorOutputFiles {
@@ -422,9 +438,10 @@ export async function runDockerContainer(
     containerName: string,
     outDir: string,
     isCancelled?: () => Promise<boolean>,
-    onLiveProgress?: (status: string, percent: number, message: string) => Promise<void>
+    onLiveProgress?: (status: string, percent: number, message: string) => Promise<void>,
+    lane: ContainerLane = 'heavy',
 ): Promise<{ code: number; logs: string; cancelled: boolean }> {
-    const slot = await acquireHostContainerSlot(containerName, isCancelled);
+    const slot = await acquireHostContainerSlot(containerName, isCancelled, lane);
     if (slot.cancelled) {
         return { code: 130, logs: 'Cancelled while waiting for host container slot.', cancelled: true };
     }
@@ -1405,14 +1422,67 @@ export async function runIsolatedRenderJob(input: RunRenderJobInput): Promise<Ru
         }
         dockerArgs.push(SANDBOX_IMAGE);
 
-        const result = await runDockerContainer(
-            dockerArgs,
-            adaptiveTimeoutMs,
-            containerName,
-            outDir,
-            input.isCancelled,
-            input.onProgress
-        );
+        const r2Prefix = `video-agent/${job.userId}/${job.id}`;
+        let midCheckpointUploadedKey: string | null = null;
+        let midCheckpointPromise: Promise<string | null> | null = null;
+
+        const uploadProjectCheckpointToR2 = async (): Promise<string | null> => {
+            if (!fs.existsSync(projectDir)) return midCheckpointUploadedKey;
+            const entries = await fs.promises.readdir(projectDir).catch(() => [] as string[]);
+            if (entries.length === 0) return midCheckpointUploadedKey;
+            const ckptPath = path.join(outDir, 'checkpoint-stage2.tar.gz');
+            await new Promise<void>((resolve) => {
+                const pack = spawn(
+                    'tar',
+                    ['--exclude=node_modules', '--exclude=.env*', '--exclude=.git', '-czf', ckptPath, '-C', projectDir, '.'],
+                    { stdio: 'ignore' },
+                );
+                pack.on('close', () => resolve());
+                pack.on('error', () => resolve());
+            });
+            const st = await fs.promises.stat(ckptPath).catch(() => null);
+            if (!st || st.size <= 100) return midCheckpointUploadedKey;
+            const uploaded = await uploadArtifactToR2(ckptPath, `${r2Prefix}/source.tar.gz`, 'application/gzip').catch(() => null);
+            await fs.promises.rm(ckptPath, { force: true }).catch(() => {});
+            if (uploaded?.key) {
+                midCheckpointUploadedKey = uploaded.key;
+                if (input.onCheckpoint) {
+                    await input.onCheckpoint(uploaded.key).catch(() => {});
+                }
+            }
+            return midCheckpointUploadedKey;
+        };
+
+        activeCheckpointFlushes.set(String(job.id), uploadProjectCheckpointToR2);
+        const containerLane: ContainerLane =
+            isDeterministicCaptionJob && (targetDurationSec === 0 || targetDurationSec <= 90)
+                ? 'fast'
+                : 'heavy';
+
+        const wrappedProgress = async (status: string, percent: number, message: string) => {
+            await input.onProgress(status, percent, message);
+            // Once Stage 2 audio/captions/scenes reach >=48%, snapshot workspace to R2 once so Spot evictions resume cleanly.
+            if (percent >= 48 && !midCheckpointUploadedKey && !midCheckpointPromise) {
+                midCheckpointPromise = uploadProjectCheckpointToR2().finally(() => {
+                    midCheckpointPromise = null;
+                });
+            }
+        };
+
+        let result: { code: number; logs: string; cancelled: boolean };
+        try {
+            result = await runDockerContainer(
+                dockerArgs,
+                adaptiveTimeoutMs,
+                containerName,
+                outDir,
+                input.isCancelled,
+                wrappedProgress,
+                containerLane,
+            );
+        } finally {
+            activeCheckpointFlushes.delete(String(job.id));
+        }
 
         // Persist refreshed OAuth session back to the owning user's vault if changed
         if (credMaterial && bundle && aad) {
@@ -1427,13 +1497,12 @@ export async function runIsolatedRenderJob(input: RunRenderJobInput): Promise<Ru
             throw new Error('JOB_CANCELLED: Render job was cancelled by user.');
         }
 
-        const r2Prefix = `video-agent/${job.userId}/${job.id}`;
         const videoPath = path.join(outDir, 'final.mp4');
         const thumbPath = path.join(outDir, 'thumb.jpg');
         const sourcePath = path.join(outDir, 'source.tar.gz');
         const probePath = path.join(outDir, 'probe.json');
 
-        let sourceBundleKey: string | null = null;
+        let sourceBundleKey: string | null = midCheckpointUploadedKey;
         if (!fs.existsSync(sourcePath) && fs.existsSync(projectDir)) {
             const entries = await fs.promises.readdir(projectDir).catch(() => [] as string[]);
             if (entries.length > 0) {
