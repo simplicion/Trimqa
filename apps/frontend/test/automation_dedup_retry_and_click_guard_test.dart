@@ -144,6 +144,23 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Auto-posted live!'), findsOneWidget);
     expect(find.text('Skipped after 3 attempts: Day 2 Video'), findsNothing);
+
+    // Clear Search -> long-press selects a notification & Clear removes selected; Clear All clears remaining
+    await tester.enterText(find.byKey(const Key('notifications.searchField')), '');
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('notifications.clearAllButton')), findsOneWidget);
+
+    await tester.longPress(find.byKey(const Key('notif.card.n_skip')));
+    await tester.pumpAndSettle();
+    expect(find.text('1 selected'), findsOneWidget);
+    await tester.tap(find.byKey(const Key('notifications.clearSelectedButton')));
+    await tester.pumpAndSettle();
+    expect(find.text('Skipped after 3 attempts: Day 2 Video'), findsNothing);
+    expect(find.text('Auto-posted live!'), findsOneWidget);
+
+    await tester.tap(find.byKey(const Key('notifications.clearAllButton')));
+    await tester.pumpAndSettle();
+    expect(find.text('Auto-posted live!'), findsNothing);
   });
 
   testWidgets('DayPieceCard shows SKIPPED error banner and single-click Retry button', (tester) async {

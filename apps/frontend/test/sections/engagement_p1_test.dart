@@ -65,12 +65,10 @@ void main() {
     await pumpApp(tester, b, location: '/engagement');
     await tapVisible(tester, find.byKey(const Key('engagement.fab.main')));
     await settle(tester);
-    expect(find.byKey(const Key('engagement.fab.existingPost')), findsOneWidget);
-    expect(find.byKey(const Key('engagement.fab.commentFunnel')), findsOneWidget);
+    expect(find.text('Comment Funnel'), findsOneWidget);
+    expect(find.text('New Post'), findsOneWidget);
+    expect(find.text('Existing Post'), findsOneWidget);
     expect(find.text('DM Keyword'), findsNothing);
-
-    await tapVisible(tester, find.byKey(const Key('engagement.fab.commentFunnel')));
-    await settle(tester);
     await tester.enterText(find.widgetWithText(TextField, 'Automation Name *'), 'IG Reel DM Funnel');
     await tester.enterText(find.widgetWithText(TextField, 'Trigger Keywords *'), 'GUIDE');
 

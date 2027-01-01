@@ -110,7 +110,10 @@ void main() {
       expect(find.text('Curiosity Pattern Interrupt'), findsOneWidget);
       expect(find.text('B-Roll Clip 1'), findsOneWidget);
 
+      expect(find.text('Device Library · Stored offline on phone'), findsNothing);
+      final searchField = find.byType(TextField).first;
       final filterDropdown = find.byKey(const Key('library.filterDropdown'));
+      expect((tester.getCenter(filterDropdown).dy - tester.getCenter(searchField).dy).abs(), lessThan(20));
       await tester.ensureVisible(filterDropdown);
       await tester.tap(filterDropdown);
       await settle(tester);

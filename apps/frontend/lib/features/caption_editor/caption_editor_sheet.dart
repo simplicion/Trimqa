@@ -1,10 +1,9 @@
 import 'dart:async';
-import 'dart:convert';
 import 'dart:io';
 
 import 'package:dio/dio.dart';
-import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/scheduler.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:path_provider/path_provider.dart';
@@ -22,15 +21,13 @@ import '../../core/widgets/common.dart';
 import '../../data/models/vault_item.dart';
 import '../library/library_asset_picker_sheet.dart';
 import '../library/save_to_folder_sheet.dart';
-import '../captions/adjustment_presets_store.dart';
 import '../captions/caption_catalog.dart';
-import '../captions/caption_customize_sheet.dart';
 import '../captions/caption_languages.dart';
 import '../captions/caption_presets_store.dart';
 import '../captions/caption_template_apply.dart';
 import '../captions/caption_tools.dart';
 import '../captions/caption_v2_painter.dart';
-import '../captions/text_templates.dart';
+import '../captions/font_picker_sheet.dart';
 import '../captions/remote_caption_catalog_service.dart';
 import '../captions/safe_zone_guide.dart';
 import 'caption_editor_api.dart';
@@ -168,33 +165,35 @@ class CaptionEditorSheet extends ConsumerStatefulWidget {
 
 class _CaptionEditorSheetState extends ConsumerState<CaptionEditorSheet> with TickerProviderStateMixin {
   late final List<CaptionEditorClip> _clips = [...widget.initialClips];
-  int _selectedClipIndex = 0;
+  final int _selectedClipIndex = 0;
 
   CaptionEditorAutoSettings _auto = const CaptionEditorAutoSettings();
   String _captionTemplateId = 'FOUNDER_PUNCH';
   CaptionOverrides _captionOverrides = const CaptionOverrides();
-  SafeZonePlatform _safeZone = SafeZonePlatform.shorts;
+  final SafeZonePlatform _safeZone = SafeZonePlatform.none;
   List<CaptionEditorWord> _words = const [];
   List<CaptionEditorSegment> _segments = const [];
-  List<CaptionEditorSegment> _secondarySegments = const [];
+  final List<CaptionEditorSegment> _secondarySegments = const [];
   List<CaptionEditorSilenceRange> _silences = const [];
   final List<CaptionEditorTextOverlay> _textOverlays = [];
   final List<CaptionEditorMediaOverlay> _mediaOverlays = [];
   CaptionEditorColorGrade _color = const CaptionEditorColorGrade();
-  CaptionEditorAudioSettings _audio = const CaptionEditorAudioSettings();
+  final CaptionEditorAudioSettings _audio = const CaptionEditorAudioSettings();
   String _exportMode = 'video'; // video | green_screen | blue_screen
   String _upscaleQuality = 'hd_1080'; // hd_1080 | uhd_2k
-  String? _extractAudioFormat;
   List<FaceSample> _faceSamples = const [];
 
   VideoPlayerController? _player;
+  Ticker? _playbackTicker;
+  final Stopwatch _syncStopwatch = Stopwatch();
+  int _syncAnchorPosMs = 0;
+  int _lastPlayerPosMs = -1;
   bool _playerReady = false;
   bool _isPlaying = false;
+  bool _isDraggingCaption = false;
   int _playheadMs = 0;
-  int _tabIndex = 0;
-  int _colorSubTab = 0;
-  List<SavedAdjustmentPreset> _savedColorPresets = const [];
-  String? _activeRecipeId;
+  int _tabIndex = 0; // 0: Captions, 1: Color Controls
+  int _colorSubTab = 0; // 0: Light, 1: Color, 2: Details
   bool _isPreparing = false;
   bool _isExporting = false;
   String? _statusMessage;
@@ -203,20 +202,13 @@ class _CaptionEditorSheetState extends ConsumerState<CaptionEditorSheet> with Ti
   @override
   void initState() {
     super.initState();
-    Future.microtask(_loadSavedColorPresets);
+    _playbackTicker = createTicker(_onPlaybackFrame);
     if (_clips.isNotEmpty && widget.autoPrepareOnOpen) {
       Future.microtask(_bootstrapClips);
     }
   }
 
-  Future<void> _loadSavedColorPresets() async {
-    final loaded = await AdjustmentPresetsStore.load();
-    if (mounted) setState(() => _savedColorPresets = loaded);
-  }
-
   void _applyTemplateSelection(CaptionTemplate tpl, [CaptionOverrides presetOverrides = const CaptionOverrides()]) {
-    final layout = tpl.styleV2['layout'] as Map?;
-    final tplZone = SafeZonePlatform.fromName(layout?['safeZone']);
     final grouping = tpl.styleV2['grouping'] as Map?;
     final gMode = grouping?['mode']?.toString() ?? 'phrase';
     final maxWords = gMode == 'word'
@@ -227,9 +219,6 @@ class _CaptionEditorSheetState extends ConsumerState<CaptionEditorSheet> with Ti
     setState(() {
       _captionTemplateId = tpl.id;
       _captionOverrides = presetOverrides;
-      if (tplZone != SafeZonePlatform.none) {
-        _safeZone = tplZone;
-      }
       if (_words.isNotEmpty) {
         _segments = _regroupWordsForTemplate(_words, maxWords: maxWords, maxChars: maxChars, pauseBreakMs: pauseMs);
       }
@@ -279,69 +268,51 @@ class _CaptionEditorSheetState extends ConsumerState<CaptionEditorSheet> with Ti
     return out;
   }
 
-  void _applyLookRecipe(CaptionLookRecipe recipe) {
-    final tpl = CaptionCatalog.byId(recipe.captionTemplateId) ?? CaptionCatalog.templates.first;
-    _applyTemplateSelection(tpl);
-    setState(() {
-      _activeRecipeId = recipe.id;
-      _color = recipe.colorGrade;
-      _audio = _audio.copyWith(eqPreset: recipe.audioEqPreset);
-      _auto = _auto.copyWith(
-        enhanceVideoQuality: recipe.enhanceVideoQuality,
-        autoCutSilences: recipe.autoCutSilences,
-      );
-      _statusMessage = 'Applied look recipe: ${recipe.name}';
-    });
-  }
-
-  Future<void> _promptSaveColorPreset() async {
-    final ctrl = TextEditingController();
-    final name = await showDialog<String>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('Save Color Preset'),
-        content: TextField(
-          controller: ctrl,
-          autofocus: true,
-          decoration: const InputDecoration(hintText: 'e.g. Warm Studio Look'),
-        ),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
-          FilledButton(onPressed: () => Navigator.pop(ctx, ctrl.text), child: const Text('Save')),
-        ],
-      ),
-    );
-    ctrl.dispose();
-    if (name == null || name.trim().isEmpty) return;
-    final next = await AdjustmentPresetsStore.save(name, _color.toEditIrFilter());
-    if (mounted) {
-      setState(() {
-        _savedColorPresets = next;
-        _statusMessage = 'Saved preset "${name.trim()}"';
-      });
-    }
-  }
-
   @override
   void dispose() {
+    _playbackTicker?.stop();
+    _playbackTicker?.dispose();
+    _playbackTicker = null;
+    _syncStopwatch.stop();
     _disposePlayer();
     super.dispose();
   }
 
   void _disposePlayer() {
+    _playbackTicker?.stop();
+    _syncStopwatch.stop();
     final p = _player;
     _player = null;
     _playerReady = false;
     _isPlaying = false;
+    _lastPlayerPosMs = -1;
     if (p != null) {
       p.removeListener(_onPlayerTick);
       p.dispose();
     }
   }
 
+  void _onPlaybackFrame(Duration _) {
+    final p = _player;
+    if (!mounted || p == null || !_playerReady || !_isPlaying || _clips.isEmpty) return;
+    final active = _clips[_selectedClipIndex.clamp(0, _clips.length - 1)];
+    final start = active.trimStartMs;
+    final end = active.effectiveEndMs;
+    final speed = active.speed.clamp(0.25, 4.0);
+    final elapsedMs = (_syncStopwatch.elapsedMicroseconds * speed / 1000.0).round();
+    var interpolated = _syncAnchorPosMs + elapsedMs;
+    if (end > start + 250 && interpolated >= end) {
+      interpolated = start + ((interpolated - start) % (end - start));
+    }
+    interpolated = interpolated.clamp(start, end > start ? end : start + 15000);
+    if (interpolated != _playheadMs) {
+      setState(() => _playheadMs = interpolated);
+    }
+  }
+
   void _onPlayerTick() {
     final p = _player;
-    if (p == null || !mounted) return;
+    if (p == null || !mounted || _clips.isEmpty) return;
     final val = p.value;
     if (!val.isInitialized) return;
     final active = _clips[_selectedClipIndex.clamp(0, _clips.length - 1)];
@@ -353,7 +324,20 @@ class _CaptionEditorSheetState extends ConsumerState<CaptionEditorSheet> with Ti
       posMs = start;
     }
     final playing = val.isPlaying;
-    if ((posMs - _playheadMs).abs() >= 30 || playing != _isPlaying) {
+    final reportedChanged = posMs != _lastPlayerPosMs;
+    if (reportedChanged || playing != _isPlaying) {
+      _lastPlayerPosMs = posMs;
+      _syncAnchorPosMs = posMs;
+      _syncStopwatch.reset();
+      if (playing) {
+        _syncStopwatch.start();
+        if (_playbackTicker?.isActive != true) {
+          _playbackTicker?.start();
+        }
+      } else {
+        _syncStopwatch.stop();
+        _playbackTicker?.stop();
+      }
       setState(() {
         _playheadMs = posMs;
         _isPlaying = playing;
@@ -617,241 +601,6 @@ class _CaptionEditorSheetState extends ConsumerState<CaptionEditorSheet> with Ti
     }
   }
 
-  Future<void> _importSrtFile() async {
-    final files = await FilePicker.pickFiles(
-      type: FileType.custom,
-      allowedExtensions: const ['srt', 'txt'],
-    );
-    final file = files.firstOrNull;
-    if (file == null || file.path == null) return;
-    final raw = await File(file.path!).readAsString(encoding: utf8);
-    final segs = parseSrtSegments(raw);
-    if (!mounted) return;
-    if (segs.isEmpty) {
-      showError(context, 'Could not find valid .srt timestamps in that file.');
-      return;
-    }
-    setState(() {
-      _segments = segs;
-      _words = [for (final s in segs) ...s.words];
-      _statusMessage = 'Imported ${segs.length} caption lines from ${file.name}';
-    });
-  }
-
-  Future<void> _runTranslate() async {
-    if (_segments.isEmpty) {
-      showError(context, 'Generate or import captions first before adding a dual language track.');
-      return;
-    }
-    final lang = await showDialog<String>(
-      context: context,
-      builder: (ctx) => SimpleDialog(
-        backgroundColor: AppTheme.surface,
-        title: const Text('Dual-Language Track', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700)),
-        children: [
-          for (final opt in const [
-            ('hi', 'Hindi (हिन्दी)'),
-            ('hi-Latn', 'Hinglish (Roman)'),
-            ('en', 'English'),
-            ('es', 'Spanish'),
-            ('ar', 'Arabic'),
-            ('ta', 'Tamil'),
-            ('te', 'Telugu'),
-            ('none', 'Remove Dual Language Track'),
-          ])
-            SimpleDialogOption(
-              onPressed: () => Navigator.pop(ctx, opt.$1),
-              child: Text(opt.$2),
-            ),
-        ],
-      ),
-    );
-    if (lang == null || !mounted) return;
-    if (lang == 'none') {
-      setState(() => _secondarySegments = const []);
-      return;
-    }
-    setState(() {
-      _isPreparing = true;
-      _statusMessage = 'Translating captions to $lang...';
-    });
-    try {
-      final api = ref.read(captionEditorApiProvider);
-      final translated = await api.translateSegments(
-        segments: _segments,
-        targetLanguage: lang,
-        scriptMode: lang == 'hi-Latn' ? 'roman_only' : 'native',
-      );
-      if (!mounted) return;
-      setState(() {
-        _secondarySegments = translated;
-        _statusMessage = 'Dual-language captions ready ($lang)';
-      });
-    } catch (e) {
-      if (mounted) showError(context, errorText(e));
-    } finally {
-      if (mounted) setState(() => _isPreparing = false);
-    }
-  }
-
-  Future<void> _extractAudioOnly(String format) async {
-    final localPath = _clips.isNotEmpty ? await _ensureLocalClipPath(0) : null;
-    if (localPath == null || !mounted) {
-      if (mounted) showError(context, 'Attach a local video clip first.');
-      return;
-    }
-    setState(() {
-      _isPreparing = true;
-      _statusMessage = 'Extracting ${format == 'wav' ? 'WAV' : 'M4A'} audio locally...';
-    });
-    try {
-      final dir = await getTemporaryDirectory();
-      final ext = format == 'wav' ? 'wav' : 'm4a';
-      final dest = '${dir.path}/trimqa_audio_${DateTime.now().millisecondsSinceEpoch}.$ext';
-      final out = await MediaEngineService.extractAudio(
-        sourcePath: localPath,
-        destPath: dest,
-        format: format == 'wav' ? SttAudioFormat.wav : SttAudioFormat.m4a,
-      );
-      if (!mounted) return;
-      setState(() => _statusMessage = 'Extracted ${ext.toUpperCase()} ready on device');
-      await SharePlus.instance.share(
-        ShareParams(files: [XFile(out.path)], text: 'Extracted audio (${ext.toUpperCase()})'),
-      );
-    } catch (e) {
-      if (mounted) showError(context, errorText(e));
-    } finally {
-      if (mounted) setState(() => _isPreparing = false);
-    }
-  }
-
-  Future<void> _openStockAudioPicker(String type) async {
-    final ctrl = TextEditingController();
-    var loading = false;
-    var items = <Map<String, dynamic>>[];
-
-    Future<void> doSearch(StateSetter setModalState, String q) async {
-      setModalState(() => loading = true);
-      try {
-        final res = await ref.read(captionEditorApiProvider).searchStockAudio(query: q, type: type);
-        setModalState(() => items = res);
-      } catch (_) {
-      } finally {
-        setModalState(() => loading = false);
-      }
-    }
-
-    await showModalBottomSheet<void>(
-      context: context,
-      useRootNavigator: true,
-      isScrollControlled: true,
-      backgroundColor: AppTheme.surface,
-      shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(20))),
-      builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setModalState) {
-          if (items.isEmpty && !loading) {
-            Future.microtask(() => doSearch(setModalState, type == 'sfx' ? 'whoosh pop' : 'upbeat creator'));
-          }
-          return SizedBox(
-            height: MediaQuery.of(ctx).size.height * 0.65,
-            child: Padding(
-              padding: EdgeInsets.fromLTRB(16, 12, 16, MediaQuery.of(ctx).padding.bottom + 16),
-              child: Column(
-                children: [
-                  Container(
-                    width: 36,
-                    height: 4,
-                    decoration: BoxDecoration(color: AppTheme.border, borderRadius: BorderRadius.circular(2)),
-                  ),
-                  const SizedBox(height: 12),
-                  Row(
-                    children: [
-                      Expanded(
-                        child: TextField(
-                          controller: ctrl,
-                          decoration: InputDecoration(
-                            hintText: type == 'sfx' ? 'Search free SFX (whoosh, click, boom...)' : 'Search stock music...',
-                            prefixIcon: const Icon(Icons.search_rounded, size: 18),
-                            isDense: true,
-                          ),
-                          onSubmitted: (v) => doSearch(setModalState, v),
-                        ),
-                      ),
-                      const SizedBox(width: 8),
-                      IconButton(
-                        icon: const Icon(Icons.search_rounded),
-                        onPressed: () => doSearch(setModalState, ctrl.text),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 10),
-                  if (loading)
-                    const Expanded(child: Center(child: CircularProgressIndicator(strokeWidth: 2)))
-                  else if (items.isEmpty)
-                    Expanded(
-                      child: Center(
-                        child: Text('No tracks found. Try another keyword.',
-                            style: TextStyle(fontSize: 12.5, color: AppTheme.textSecondary)),
-                      ),
-                    )
-                  else
-                    Expanded(
-                      child: ListView.builder(
-                        itemCount: items.length,
-                        itemBuilder: (_, idx) {
-                          final it = items[idx];
-                          final title = (it['title'] ?? 'Audio ${idx + 1}').toString();
-                          final url = (it['url'] ?? it['downloadUrl'] ?? '').toString();
-                          final dur = (it['durationSec'] as num?)?.round();
-                          return ListTile(
-                            dense: true,
-                            leading: Icon(type == 'sfx' ? Icons.surround_sound_rounded : Icons.music_note_rounded),
-                            title: Text(title, maxLines: 1, overflow: TextOverflow.ellipsis),
-                            subtitle: Text(
-                              '${it['provider'] ?? 'stock'}${dur != null ? ' · ${dur}s' : ''}',
-                              style: TextStyle(fontSize: 11, color: AppTheme.textSecondary),
-                            ),
-                            trailing: const Icon(Icons.add_circle_outline_rounded),
-                            onTap: () {
-                              if (url.isEmpty) return;
-                              if (type == 'music') {
-                                setState(() {
-                                  _audio = _audio.copyWith(
-                                    bgmKey: null,
-                                    bgmUrl: url,
-                                    bgmTitle: title,
-                                  );
-                                });
-                              } else {
-                                setState(() {
-                                  _audio = _audio.copyWith(
-                                    sfx: [
-                                      ..._audio.sfx,
-                                      CaptionEditorSfxItem(
-                                        id: 'sfx_${DateTime.now().millisecondsSinceEpoch}',
-                                        title: title,
-                                        url: url,
-                                        atMs: _playheadMs,
-                                      ),
-                                    ],
-                                  );
-                                });
-                              }
-                              Navigator.pop(ctx);
-                            },
-                          );
-                        },
-                      ),
-                    ),
-                ],
-              ),
-            ),
-          );
-        },
-      ),
-    );
-  }
-
   Future<void> _openExportSheet() async {
     if (_clips.isEmpty) {
       if (mounted) showError(context, 'Attach a video clip first before exporting.');
@@ -1011,7 +760,11 @@ class _CaptionEditorSheetState extends ConsumerState<CaptionEditorSheet> with Ti
         editable: tpl.editable,
         sizeRange: tpl.sizeRangePx,
       ).spec;
-      if (_safeZone != SafeZonePlatform.none) {
+      if (_captionOverrides.position == 'custom') {
+        final layoutMap = Map<String, dynamic>.from((applied['layout'] as Map?) ?? const {});
+        layoutMap['safeZone'] = 'none';
+        applied['layout'] = layoutMap;
+      } else if (_safeZone != SafeZonePlatform.none) {
         final layoutMap = Map<String, dynamic>.from((applied['layout'] as Map?) ?? const {});
         layoutMap['safeZone'] = _safeZone.name;
         applied['layout'] = layoutMap;
@@ -1042,7 +795,7 @@ class _CaptionEditorSheetState extends ConsumerState<CaptionEditorSheet> with Ti
         audio: _audio,
         exportMode: _exportMode,
         upscaleQuality: _upscaleQuality,
-        extractAudioFormat: _extractAudioFormat,
+        extractAudioFormat: null,
       );
       final payload = spec.toRequestPayload(projectId: widget.projectId);
       payload['clips'] = [
@@ -1114,70 +867,99 @@ class _CaptionEditorSheetState extends ConsumerState<CaptionEditorSheet> with Ti
     await showModalBottomSheet<void>(
       context: context,
       useRootNavigator: true,
+      isDismissible: false,
+      enableDrag: false,
       backgroundColor: AppTheme.surface,
       shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(20))),
-      builder: (ctx) => Padding(
-        padding: EdgeInsets.fromLTRB(20, 14, 20, MediaQuery.of(ctx).padding.bottom + 24),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            const Center(child: AppSheetGrabHandle()),
-            const SizedBox(height: 12),
-            Row(
-              children: [
-                Icon(Icons.check_circle_rounded, color: AppTheme.success, size: 24),
-                const SizedBox(width: 8),
-                const Expanded(
-                  child: Text('Video Ready on Device', style: TextStyle(fontSize: 17, fontWeight: FontWeight.w700)),
-                ),
-              ],
-            ),
-            const SizedBox(height: 6),
-            Text(
-              'Choose where to save your finished captioned Reel:',
-              style: TextStyle(fontSize: 12.5, color: AppTheme.textSecondary),
-            ),
-            const SizedBox(height: 16),
-            FilledButton.icon(
-              onPressed: () async {
-                Navigator.pop(ctx);
-                await SaveToFolderSheet.showVideo(
-                  context,
-                  defaultTitle: '$baseName (Captioned)',
-                  localVideoPath: outputPath,
-                  durationMs: durationMs,
-                  tags: const ['caption-editor', 'local-only'],
-                );
-              },
-              icon: const Icon(Icons.create_new_folder_rounded, size: 18),
-              label: const Text('Save to Library Folder'),
-            ),
-            const SizedBox(height: 8),
-            OutlinedButton.icon(
-              onPressed: () async {
-                Navigator.pop(ctx);
-                final saved = await GallerySaver.saveVideo(outputPath);
-                if (mounted) {
-                  if (saved) {
-                    showSuccess(context, 'Saved to Phone Gallery');
-                  } else {
-                    showError(context, 'Could not save to Phone Gallery.');
+      builder: (ctx) => PopScope(
+        canPop: false,
+        child: Padding(
+          key: const Key('captionEditor.exportDoneSheet'),
+          padding: EdgeInsets.fromLTRB(20, 14, 20, MediaQuery.of(ctx).padding.bottom + 24),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Row(
+                children: [
+                  Icon(Icons.check_circle_rounded, color: AppTheme.success, size: 24),
+                  const SizedBox(width: 8),
+                  const Expanded(
+                    child: Text('Video Ready on Device', style: TextStyle(fontSize: 17, fontWeight: FontWeight.w700)),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 6),
+              Text(
+                'Save or discard your exported captioned video before continuing:',
+                style: TextStyle(fontSize: 12.5, color: AppTheme.textSecondary),
+              ),
+              const SizedBox(height: 16),
+              FilledButton.icon(
+                key: const Key('captionEditor.exportSaveLibrary'),
+                onPressed: () async {
+                  final savedFolder = await SaveToFolderSheet.showVideo(
+                    context,
+                    defaultTitle: '$baseName (Captioned)',
+                    localVideoPath: outputPath,
+                    durationMs: durationMs,
+                    tags: const ['caption-editor', 'local-only'],
+                  );
+                  if (savedFolder != null && ctx.mounted) {
+                    Navigator.pop(ctx);
                   }
-                }
-              },
-              icon: const Icon(Icons.photo_library_rounded, size: 18),
-              label: const Text('Save to Phone Gallery'),
-            ),
-            const SizedBox(height: 8),
-            OutlinedButton.icon(
-              onPressed: () async {
-                await SharePlus.instance.share(ShareParams(files: [XFile(outputPath)]));
-              },
-              icon: const Icon(Icons.share_rounded, size: 18),
-              label: const Text('Share Video'),
-            ),
-          ],
+                },
+                icon: const Icon(Icons.create_new_folder_rounded, size: 18),
+                label: const Text('Save to Library Folder'),
+              ),
+              const SizedBox(height: 8),
+              OutlinedButton.icon(
+                key: const Key('captionEditor.exportSaveGallery'),
+                onPressed: () async {
+                  final saved = await GallerySaver.saveVideo(outputPath);
+                  if (ctx.mounted && saved) {
+                    Navigator.pop(ctx);
+                  }
+                  if (mounted) {
+                    if (saved) {
+                      showSuccess(context, 'Saved to Phone Gallery');
+                    } else {
+                      showError(context, 'Could not save to Phone Gallery.');
+                    }
+                  }
+                },
+                icon: const Icon(Icons.photo_library_rounded, size: 18),
+                label: const Text('Save to Phone Gallery'),
+              ),
+              const SizedBox(height: 8),
+              OutlinedButton.icon(
+                key: const Key('captionEditor.exportShare'),
+                onPressed: () async {
+                  await SharePlus.instance.share(ShareParams(files: [XFile(outputPath)]));
+                },
+                icon: const Icon(Icons.share_rounded, size: 18),
+                label: const Text('Share Video'),
+              ),
+              const SizedBox(height: 10),
+              TextButton.icon(
+                key: const Key('captionEditor.exportDiscard'),
+                onPressed: () async {
+                  try {
+                    final f = File(outputPath);
+                    if (await f.exists()) {
+                      await f.delete();
+                    }
+                  } catch (_) {}
+                  if (ctx.mounted) Navigator.pop(ctx);
+                  if (mounted) {
+                    setState(() => _statusMessage = 'Export discarded');
+                  }
+                },
+                icon: Icon(Icons.delete_outline_rounded, size: 18, color: AppTheme.error),
+                label: Text('Discard', style: TextStyle(color: AppTheme.error, fontWeight: FontWeight.w600)),
+              ),
+            ],
+          ),
         ),
       ),
     );
@@ -1204,47 +986,450 @@ class _CaptionEditorSheetState extends ConsumerState<CaptionEditorSheet> with Ti
     );
   }
 
-  Future<void> _openCustomizeSheet() async {
-    final tpl = CaptionCatalog.byId(_captionTemplateId) ?? CaptionCatalog.templates.first;
+  Future<void> _openAutoPreferencesSheet() async {
+    final initialLang = _auto.language;
     await showModalBottomSheet<void>(
       context: context,
       useRootNavigator: true,
       isScrollControlled: true,
-      backgroundColor: Colors.transparent,
-      builder: (ctx) => DraggableScrollableSheet(
-        expand: false,
-        initialChildSize: 0.82,
-        minChildSize: 0.5,
-        maxChildSize: 0.94,
-        builder: (_, sc) => Material(
-          color: AppTheme.surface,
-          borderRadius: const BorderRadius.vertical(top: Radius.circular(20)),
-          clipBehavior: Clip.antiAlias,
-          child: SafeArea(
-            top: false,
-            child: SingleChildScrollView(
-              controller: sc,
-              padding: const EdgeInsets.fromLTRB(16, 12, 16, 20),
-              child: CaptionCustomizeSheet(
-                template: tpl,
-                initial: _captionOverrides,
-                safeZone: _safeZone,
-                sampleText: _segments.firstOrNull?.text ?? 'Your captions look sharp',
-                onApply: (overrides, zone) {
-                  setState(() {
-                    _captionOverrides = overrides;
-                    _safeZone = zone;
-                  });
-                  Navigator.pop(ctx);
-                },
-                onReset: () {
-                  setState(() => _captionOverrides = const CaptionOverrides());
-                  Navigator.pop(ctx);
-                },
+      backgroundColor: AppTheme.surface,
+      shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(20))),
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setModalState) {
+          final safeLang = CaptionLanguages.spoken.containsKey(_auto.language) ? _auto.language : CaptionLanguages.auto;
+          void updateAuto(CaptionEditorAutoSettings next) {
+            setState(() => _auto = next);
+            setModalState(() {});
+          }
+
+          return SizedBox(
+            height: MediaQuery.of(ctx).size.height * 0.78,
+            child: Padding(
+              key: const Key('captionEditor.autoPreferencesSheet'),
+              padding: EdgeInsets.fromLTRB(16, 12, 16, MediaQuery.of(ctx).padding.bottom + 16),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  const Center(child: AppSheetGrabHandle()),
+                  const SizedBox(height: 10),
+                  Row(
+                    children: [
+                      const Expanded(
+                        child: Text('Auto Preferences', style: TextStyle(fontSize: 16.5, fontWeight: FontWeight.w700)),
+                      ),
+                      TextButton(
+                        onPressed: () => Navigator.pop(ctx),
+                        child: const Text('Done'),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 8),
+                  DropdownButtonFormField<String>(
+                    key: const Key('captionEditor.spokenLanguage'),
+                    initialValue: safeLang,
+                    isExpanded: true,
+                    decoration: const InputDecoration(labelText: 'Spoken Language', isDense: true),
+                    items: [
+                      for (final entry in CaptionLanguages.spoken.entries)
+                        DropdownMenuItem(value: entry.key, child: Text(entry.value, overflow: TextOverflow.ellipsis)),
+                    ],
+                    onChanged: (v) {
+                      if (v != null) updateAuto(_auto.copyWith(language: v));
+                    },
+                  ),
+                  const SizedBox(height: 10),
+                  Expanded(
+                    child: ListView(
+                      children: [
+                        _checkboxTile(
+                          key: const Key('captionEditor.check.autoCaptions'),
+                          title: 'Auto Captions (Word-Sync)',
+                          subtitle: 'Sample-accurate word timing synced automatically',
+                          value: _auto.autoCaptions,
+                          onChanged: (v) => updateAuto(_auto.copyWith(autoCaptions: v)),
+                        ),
+                        _checkboxTile(
+                          key: const Key('captionEditor.check.autoCutSilences'),
+                          title: 'Auto-Cut Silences (Dead Air)',
+                          subtitle: 'Removes pauses > 0.45s automatically on export',
+                          value: _auto.autoCutSilences,
+                          onChanged: (v) => updateAuto(_auto.copyWith(autoCutSilences: v)),
+                        ),
+                        _checkboxTile(
+                          key: const Key('captionEditor.check.autoCutFillers'),
+                          title: 'Remove Fillers ("um/uh") & Retakes',
+                          subtitle: 'Trims hesitation fillers and false starts automatically',
+                          value: _auto.autoCutFillers,
+                          onChanged: (v) => updateAuto(_auto.copyWith(autoCutFillers: v)),
+                        ),
+                        _checkboxTile(
+                          key: const Key('captionEditor.check.cleanVoiceNoise'),
+                          title: 'Clean Background Voice Noise',
+                          subtitle: 'Isolates crisp voice frequencies',
+                          value: _auto.cleanVoiceNoise,
+                          onChanged: (v) => updateAuto(_auto.copyWith(cleanVoiceNoise: v)),
+                        ),
+                        _checkboxTile(
+                          key: const Key('captionEditor.check.levelVolume'),
+                          title: 'Level Voice Volume (-14 LUFS)',
+                          subtitle: 'Consistent broadcast loudness mastering',
+                          value: _auto.levelVolume,
+                          onChanged: (v) => updateAuto(_auto.copyWith(levelVolume: v)),
+                        ),
+                        _checkboxTile(
+                          key: const Key('captionEditor.check.enhanceVideoQuality'),
+                          title: 'Enhance Video Quality & Beauty',
+                          subtitle: 'Crisp sharpening, denoise & balanced tone',
+                          value: _auto.enhanceVideoQuality,
+                          onChanged: (v) => updateAuto(_auto.copyWith(enhanceVideoQuality: v)),
+                        ),
+                        _checkboxTile(
+                          key: const Key('captionEditor.check.stabilizeVideo'),
+                          title: 'Stabilize Shaky Video (Optical Flow)',
+                          subtitle: 'Smooths handheld camera shake on export',
+                          value: _auto.stabilizeVideo,
+                          onChanged: (v) => updateAuto(_auto.copyWith(stabilizeVideo: v)),
+                        ),
+                        _checkboxTile(
+                          key: const Key('captionEditor.check.autoReframe'),
+                          title: 'Auto Reframe Speaker (9:16 Center)',
+                          subtitle: 'Keeps moving speaker centered inside 9:16 crop',
+                          value: _auto.autoReframe,
+                          onChanged: (v) => updateAuto(_auto.copyWith(autoReframe: v)),
+                        ),
+                        _checkboxTile(
+                          key: const Key('captionEditor.check.autoEmoji'),
+                          title: 'Auto-Emoji On Key Words',
+                          subtitle: 'Adds contextual reaction emojis onto caption hooks',
+                          value: _auto.autoEmoji,
+                          onChanged: (v) => updateAuto(_auto.copyWith(autoEmoji: v)),
+                        ),
+                        _checkboxTile(
+                          key: const Key('captionEditor.check.keywordEmphasis'),
+                          title: 'Semantic Keyword Highlighting',
+                          subtitle: 'Highlights key numbers, money & hook words cleanly',
+                          value: _auto.keywordEmphasis,
+                          onChanged: (v) => updateAuto(_auto.copyWith(keywordEmphasis: v)),
+                        ),
+                        _checkboxTile(
+                          key: const Key('captionEditor.check.faceAvoid'),
+                          title: 'Face Avoidance Placement',
+                          subtitle: 'Keeps captions clear of detected face boxes',
+                          value: _auto.faceAvoid,
+                          onChanged: (v) => updateAuto(_auto.copyWith(faceAvoid: v)),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
               ),
             ),
-          ),
+          );
+        },
+      ),
+    );
+    if (mounted && _auto.language != initialLang && _clips.isNotEmpty && !_isPreparing) {
+      await _runPrepare();
+    }
+  }
+
+  Future<void> _openEditThemeSheet() async {
+    final tpl = CaptionCatalog.byId(_captionTemplateId) ?? CaptionCatalog.templates.first;
+    final legacy = CaptionTemplateApply.baseStyle(tpl);
+    final v2Typo = (tpl.styleV2['typography'] as Map?) ?? const {};
+    final v2Paint = (tpl.styleV2['paint'] as Map?) ?? const {};
+    final v2Fill = (v2Paint['fill'] as Map?) ?? const {};
+    final v2Words = (tpl.styleV2['words'] as Map?) ?? const {};
+    final v2Active = (v2Words['active'] as Map?) ?? const {};
+    final v2Motion = (v2Words['activeWord'] as Map?) ?? const {};
+    final v2Strokes = (v2Paint['strokes'] as List?) ?? const [];
+    final v2Bg = (v2Paint['background'] as Map?) ?? const {};
+    final v2Emphasis = (tpl.styleV2['emphasis'] as Map?) ?? const {};
+
+    final defaultFont = _captionOverrides.fontFamily ??
+        ((v2Typo['fonts'] is Map ? (v2Typo['fonts'] as Map)['latin'] : null)?.toString()) ??
+        (legacy['fontFamily']?.toString()) ??
+        'Inter';
+    final defaultWeight = ((v2Typo['weight'] ?? legacy['fontWeight'] ?? 800) as num).toInt();
+    final minSize = tpl.sizeRangePx.min;
+    final maxSize = tpl.sizeRangePx.max > tpl.sizeRangePx.min ? tpl.sizeRangePx.max : tpl.sizeRangePx.min + 40;
+    final defaultSize = ((v2Typo['sizePx'] ?? legacy['fontSizePx'] ?? 58.0) as num).toDouble().clamp(minSize, maxSize);
+
+    // Strictly determine only the color roles actually drawn by this theme
+    final hasActiveRole = v2Active['color'] != null ||
+        (v2Motion['type']?.toString() ?? 'none') != 'none' ||
+        legacy['highlightColor'] != null;
+    final hasStrokeRole = v2Strokes.any((s) => s is Map && ((s['widthPx'] as num?) ?? 0) > 0) ||
+        ((legacy['strokeWidthPx'] as num?) ?? 0) > 0;
+    final hasBgRole = (v2Bg['mode']?.toString() ?? 'none') != 'none' ||
+        v2Active['background'] != null ||
+        legacy['background'] != null;
+    final hasEmphasisRole = (v2Emphasis['policy']?.toString() ?? 'auto') != 'none' &&
+        (v2Emphasis['color'] != null || (v2Emphasis['defaultColor'] != null));
+
+    final colorRoles = <(String, String, String)>[
+      (
+        'text',
+        'Text',
+        v2Fill['color']?.toString() ?? v2Fill['top']?.toString() ?? legacy['textColor']?.toString() ?? '#FFFFFF',
+      ),
+      if (hasActiveRole)
+        (
+          'active',
+          'Active Word',
+          v2Active['color']?.toString() ?? legacy['highlightColor']?.toString() ?? '#FACC15',
         ),
+      if (hasStrokeRole)
+        (
+          'stroke',
+          'Outline',
+          (v2Strokes.firstOrNull is Map ? (v2Strokes.first as Map)['color']?.toString() : null) ??
+              legacy['strokeColor']?.toString() ??
+              '#000000',
+        ),
+      if (hasBgRole)
+        (
+          'background',
+          'Background',
+          v2Bg['color']?.toString() ??
+              ((v2Active['background'] as Map?)?['color']?.toString()) ??
+              ((legacy['background'] as Map?)?['color']?.toString()) ??
+              '#09090B',
+        ),
+      if (hasEmphasisRole)
+        (
+          'emphasis',
+          'Key Word',
+          v2Emphasis['color']?.toString() ?? '#FACC15',
+        ),
+    ];
+
+    const palette = [
+      '#FFFFFF',
+      '#000000',
+      '#FFE600',
+      '#FACC15',
+      '#22C55E',
+      '#22D3EE',
+      '#3B82F6',
+      '#F472B6',
+      '#EF4444',
+      '#A855F7',
+    ];
+    const weightOptions = <(int, String)>[
+      (300, 'Light (300)'),
+      (400, 'Regular (400)'),
+      (500, 'Medium (500)'),
+      (600, 'SemiBold (600)'),
+      (700, 'Bold (700)'),
+      (800, 'ExtraBold (800)'),
+      (900, 'Black (900)'),
+    ];
+
+    var draftFont = defaultFont;
+    var draftWeight = _captionOverrides.fontWeight ?? defaultWeight;
+    var draftSize = (_captionOverrides.sizePx ?? defaultSize).clamp(minSize, maxSize);
+    final draftColors = Map<String, String>.from(_captionOverrides.colors);
+
+    await showModalBottomSheet<void>(
+      context: context,
+      useRootNavigator: true,
+      isScrollControlled: true,
+      backgroundColor: AppTheme.surface,
+      shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(20))),
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setModalState) {
+          final snappedWeight = weightOptions
+              .map((w) => w.$1)
+              .reduce((a, b) => (a - draftWeight).abs() <= (b - draftWeight).abs() ? a : b);
+          final previewTextHex = draftColors['text'] ?? colorRoles.first.$3;
+          final previewActiveHex = draftColors['active'] ??
+              colorRoles.where((r) => r.$1 == 'active').firstOrNull?.$3 ??
+              previewTextHex;
+          final previewBgHex = draftColors['background'] ??
+              colorRoles.where((r) => r.$1 == 'background').firstOrNull?.$3;
+
+          return SizedBox(
+            height: MediaQuery.of(ctx).size.height * 0.78,
+            child: Padding(
+              key: const Key('captionEditor.editThemeSheet'),
+              padding: EdgeInsets.fromLTRB(16, 12, 16, MediaQuery.of(ctx).padding.bottom + 16),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  const Center(child: AppSheetGrabHandle()),
+                  const SizedBox(height: 10),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: Text('Edit ${tpl.name}', style: const TextStyle(fontSize: 16.5, fontWeight: FontWeight.w700)),
+                      ),
+                      TextButton(
+                        key: const Key('editTheme.reset'),
+                        onPressed: () {
+                          setState(() {
+                            _captionOverrides = CaptionOverrides(
+                              position: _captionOverrides.position,
+                              x: _captionOverrides.x,
+                              y: _captionOverrides.y,
+                            );
+                          });
+                          Navigator.pop(ctx);
+                        },
+                        child: const Text('Reset'),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 6),
+                  Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 14),
+                    decoration: BoxDecoration(
+                      color: const Color(0xFF0E1015),
+                      borderRadius: BorderRadius.circular(12),
+                      border: Border.all(color: AppTheme.border),
+                    ),
+                    alignment: Alignment.center,
+                    child: Container(
+                      padding: previewBgHex != null
+                          ? const EdgeInsets.symmetric(horizontal: 10, vertical: 5)
+                          : EdgeInsets.zero,
+                      decoration: previewBgHex != null
+                          ? BoxDecoration(
+                              color: _parseHex(previewBgHex, Colors.black87),
+                              borderRadius: BorderRadius.circular(8),
+                            )
+                          : null,
+                      child: RichText(
+                        textAlign: TextAlign.center,
+                        text: TextSpan(
+                          style: googleCaptionFont(draftFont, draftWeight).copyWith(
+                            fontSize: (draftSize * 0.34).clamp(15.0, 26.0),
+                          ),
+                          children: [
+                            TextSpan(
+                              text: 'Captions ',
+                              style: TextStyle(color: _parseHex(previewTextHex, Colors.white)),
+                            ),
+                            TextSpan(
+                              text: 'sync cleanly',
+                              style: TextStyle(color: _parseHex(previewActiveHex, Colors.amber)),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                  Expanded(
+                    child: ListView(
+                      children: [
+                        StylePickerRow(
+                          key: const Key('editTheme.fontFamily'),
+                          label: 'Font Family',
+                          valueLabel: draftFont,
+                          onTap: () async {
+                            final picked = await showFontPickerSheet(
+                              ctx,
+                              selectedFont: draftFont,
+                            );
+                            if (picked != null && ctx.mounted) {
+                              setModalState(() => draftFont = picked);
+                            }
+                          },
+                        ),
+                        const SizedBox(height: 12),
+                        DropdownButtonFormField<int>(
+                          key: const Key('editTheme.fontWeight'),
+                          initialValue: snappedWeight,
+                          decoration: const InputDecoration(labelText: 'Font Weight', isDense: true),
+                          items: [
+                            for (final w in weightOptions) DropdownMenuItem(value: w.$1, child: Text(w.$2)),
+                          ],
+                          onChanged: (v) {
+                            if (v != null) setModalState(() => draftWeight = v);
+                          },
+                        ),
+                        const SizedBox(height: 14),
+                        Row(
+                          children: [
+                            const Text('Font Size', style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600)),
+                            const Spacer(),
+                            Text('${draftSize.round()} px', style: TextStyle(fontSize: 12, color: AppTheme.textSecondary)),
+                          ],
+                        ),
+                        Slider(
+                          key: const Key('editTheme.fontSize'),
+                          value: draftSize.clamp(minSize, maxSize),
+                          min: minSize,
+                          max: maxSize,
+                          onChanged: (v) => setModalState(() => draftSize = v.roundToDouble()),
+                        ),
+                        for (final role in colorRoles) ...[
+                          Padding(
+                            padding: const EdgeInsets.only(top: 10, bottom: 6),
+                            child: Text(
+                              role.$2,
+                              style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: AppTheme.textSecondary),
+                            ),
+                          ),
+                          SingleChildScrollView(
+                            scrollDirection: Axis.horizontal,
+                            child: Row(
+                              children: [
+                                for (final hex in palette)
+                                  GestureDetector(
+                                    key: Key('editTheme.color.${role.$1}.$hex'),
+                                    onTap: () => setModalState(() => draftColors[role.$1] = hex),
+                                    child: Container(
+                                      width: 30,
+                                      height: 30,
+                                      margin: const EdgeInsets.only(right: 8),
+                                      decoration: BoxDecoration(
+                                        color: _parseHex(hex, Colors.white),
+                                        shape: BoxShape.circle,
+                                        border: Border.all(
+                                          color: (draftColors[role.$1] ?? role.$3).toUpperCase() == hex
+                                              ? AppTheme.primary
+                                              : AppTheme.border,
+                                          width: (draftColors[role.$1] ?? role.$3).toUpperCase() == hex ? 3 : 1,
+                                        ),
+                                      ),
+                                    ),
+                                  ),
+                              ],
+                            ),
+                          ),
+                        ],
+                      ],
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+                  FilledButton(
+                    key: const Key('editTheme.apply'),
+                    onPressed: () {
+                      setState(() {
+                        _captionOverrides = CaptionOverrides(
+                          colors: draftColors,
+                          sizePx: draftSize,
+                          position: _captionOverrides.position,
+                          x: _captionOverrides.x,
+                          y: _captionOverrides.y,
+                          textCase: _captionOverrides.textCase,
+                          maxWords: _captionOverrides.maxWords,
+                          motionIntensity: _captionOverrides.motionIntensity,
+                          fontFamily: draftFont,
+                          fontWeight: draftWeight,
+                        );
+                      });
+                      Navigator.pop(ctx);
+                    },
+                    child: const Text('Apply Theme'),
+                  ),
+                ],
+              ),
+            ),
+          );
+        },
       ),
     );
   }
@@ -1471,32 +1656,6 @@ class _CaptionEditorSheetState extends ConsumerState<CaptionEditorSheet> with Ti
                         ],
                       ),
                     ),
-                    InkWell(
-                      onTap: () => setState(() => _safeZone = _safeZone.next()),
-                      borderRadius: BorderRadius.circular(8),
-                      child: Padding(
-                        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-                        child: Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            Icon(
-                              Icons.crop_free_rounded,
-                              size: 16,
-                              color: _safeZone == SafeZonePlatform.none ? AppTheme.textSecondary : AppTheme.primary,
-                            ),
-                            const SizedBox(width: 4),
-                            Text(
-                              _safeZone.label,
-                              style: TextStyle(
-                                fontSize: 11,
-                                fontWeight: FontWeight.w600,
-                                color: _safeZone == SafeZonePlatform.none ? AppTheme.textSecondary : AppTheme.primary,
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                    ),
                     const SizedBox(width: 6),
                     FilledButton.icon(
                       key: const Key('captionEditor.exportButton'),
@@ -1614,17 +1773,19 @@ class _CaptionEditorSheetState extends ConsumerState<CaptionEditorSheet> with Ti
                                   // Live Draggable 52-Template Caption V2 Layer
                                   if (_auto.autoCaptions && activeSeg != null)
                                     GestureDetector(
+                                      key: const Key('captionEditor.previewDragSurface'),
                                       behavior: HitTestBehavior.translucent,
+                                      onPanStart: (_) => setState(() => _isDraggingCaption = true),
+                                      onPanEnd: (_) => setState(() => _isDraggingCaption = false),
+                                      onPanCancel: () => setState(() => _isDraggingCaption = false),
                                       onPanUpdate: (d) {
                                         final curX = _captionOverrides.x ?? 0.5;
                                         final curY = primaryCaptionY;
-                                        final next = _safeZone.clampCentre(
-                                          curX + d.delta.dx / box.maxWidth,
-                                          curY + d.delta.dy / box.maxHeight,
-                                        );
+                                        final nextX = (curX + d.delta.dx / box.maxWidth).clamp(0.12, 0.88);
+                                        final nextY = (curY + d.delta.dy / box.maxHeight).clamp(0.10, 0.90);
                                         setState(() {
                                           _captionOverrides = _captionOverrides.merge(
-                                            CaptionOverrides(position: 'custom', x: next.dx, y: next.dy),
+                                            CaptionOverrides(position: 'custom', x: nextX, y: nextY),
                                           );
                                         });
                                       },
@@ -1641,6 +1802,27 @@ class _CaptionEditorSheetState extends ConsumerState<CaptionEditorSheet> with Ti
                                           faces: _faceSamples,
                                           titleCase: _auto.titleCase,
                                           languageCode: _auto.language,
+                                        ),
+                                      ),
+                                    ),
+
+                                  if (_isDraggingCaption)
+                                    Positioned(
+                                      top: 10,
+                                      left: 0,
+                                      right: 0,
+                                      child: Center(
+                                        child: Container(
+                                          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                                          decoration: BoxDecoration(
+                                            color: Colors.black.withValues(alpha: 0.78),
+                                            borderRadius: BorderRadius.circular(20),
+                                            border: Border.all(color: Colors.white24),
+                                          ),
+                                          child: Text(
+                                            'Position · ${((_captionOverrides.x ?? 0.5) * 100).round()}%, ${(primaryCaptionY * 100).round()}%',
+                                            style: const TextStyle(color: Colors.white, fontSize: 10.5, fontWeight: FontWeight.w600),
+                                          ),
                                         ),
                                       ),
                                     ),
@@ -1663,8 +1845,6 @@ class _CaptionEditorSheetState extends ConsumerState<CaptionEditorSheet> with Ti
                                         ),
                                       ),
                                     ),
-
-                                  SafeZoneOverlayGuide(platform: _safeZone),
                                 ],
                               ),
                             ),
@@ -1717,6 +1897,10 @@ class _CaptionEditorSheetState extends ConsumerState<CaptionEditorSheet> with Ti
                                     max: totalMs.toDouble(),
                                     onChanged: (v) {
                                       final ms = v.round();
+                                      _syncAnchorPosMs = ms;
+                                      _lastPlayerPosMs = ms;
+                                      _syncStopwatch.reset();
+                                      if (_isPlaying) _syncStopwatch.start();
                                       setState(() => _playheadMs = ms);
                                       _player?.seekTo(Duration(milliseconds: ms));
                                     },
@@ -1744,27 +1928,24 @@ class _CaptionEditorSheetState extends ConsumerState<CaptionEditorSheet> with Ti
               flex: 60,
               child: Column(
                 children: [
-                  SingleChildScrollView(
-                    scrollDirection: Axis.horizontal,
+                  Padding(
                     padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
                     child: Row(
                       children: [
                         for (final tab in const [
-                          (0, Icons.auto_awesome_rounded, 'Auto'),
-                          (1, Icons.closed_caption_rounded, 'Captions'),
-                          (2, Icons.content_cut_rounded, 'Clips'),
-                          (3, Icons.title_rounded, 'Text'),
-                          (4, Icons.tune_rounded, 'Color'),
-                          (5, Icons.graphic_eq_rounded, 'Audio & Overlay'),
+                          (0, Icons.closed_caption_rounded, 'Captions'),
+                          (1, Icons.tune_rounded, 'Color Controls'),
                         ])
-                          Padding(
-                            padding: const EdgeInsets.only(right: 8),
-                            child: ChoiceChip(
-                              key: Key('captionEditor.tab.${tab.$1}'),
-                              avatar: Icon(tab.$2, size: 15),
-                              label: Text(tab.$3, style: const TextStyle(fontSize: 12)),
-                              selected: _tabIndex == tab.$1,
-                              onSelected: (_) => setState(() => _tabIndex = tab.$1),
+                          Expanded(
+                            child: Padding(
+                              padding: EdgeInsets.only(right: tab.$1 == 0 ? 8 : 0),
+                              child: ChoiceChip(
+                                key: Key('captionEditor.tab.${tab.$1}'),
+                                avatar: Icon(tab.$2, size: 15),
+                                label: Text(tab.$3, style: const TextStyle(fontSize: 12.5)),
+                                selected: _tabIndex == tab.$1,
+                                onSelected: (_) => setState(() => _tabIndex = tab.$1),
+                              ),
                             ),
                           ),
                       ],
@@ -1773,14 +1954,7 @@ class _CaptionEditorSheetState extends ConsumerState<CaptionEditorSheet> with Ti
                   Expanded(
                     child: SingleChildScrollView(
                       padding: EdgeInsets.fromLTRB(14, 4, 14, MediaQuery.of(context).padding.bottom + 20),
-                      child: switch (_tabIndex) {
-                        0 => _buildAutoTab(),
-                        1 => _buildCaptionsTab(tpl),
-                        2 => _buildClipsTab(activeClip),
-                        3 => _buildTextTab(totalMs),
-                        4 => _buildColorTab(),
-                        _ => _buildAudioAndOverlaysTab(totalMs),
-                      },
+                      child: _tabIndex == 0 ? _buildCaptionsTab(tpl) : _buildColorTab(),
                     ),
                   ),
                 ],
@@ -1877,252 +2051,132 @@ class _CaptionEditorSheetState extends ConsumerState<CaptionEditorSheet> with Ti
     );
   }
 
-  Widget _buildAutoTab() {
-    final safeLang = CaptionLanguages.spoken.containsKey(_auto.language) ? _auto.language : CaptionLanguages.auto;
+  Widget _buildCaptionsTab(CaptionTemplate tpl) {
+    final activeLangName = CaptionLanguages.spoken[_auto.language] ?? 'Auto Detect';
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        const Text('1-Tap Look Recipes', style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700)),
-        const SizedBox(height: 6),
-        SizedBox(
-          height: 36,
-          child: ListView.separated(
-            scrollDirection: Axis.horizontal,
-            itemCount: captionLookRecipes.length,
-            separatorBuilder: (_, _) => const SizedBox(width: 6),
-            itemBuilder: (_, idx) {
-              final r = captionLookRecipes[idx];
-              return ChoiceChip(
-                key: Key('captionEditor.recipe.${r.id}'),
-                label: Text(r.name, style: const TextStyle(fontSize: 11.5)),
-                selected: _activeRecipeId == r.id,
-                onSelected: (_) => _applyLookRecipe(r),
-              );
-            },
+        // Full-Width Theme Card (Active Theme + Change + Edit Theme)
+        Container(
+          key: const Key('captionEditor.themeCard'),
+          padding: const EdgeInsets.all(12),
+          decoration: BoxDecoration(
+            color: AppTheme.surface,
+            borderRadius: BorderRadius.circular(14),
+            border: Border.all(color: AppTheme.border),
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  Icon(Icons.style_rounded, size: 18, color: AppTheme.primary),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text('Theme', style: TextStyle(fontSize: 11, color: AppTheme.textSecondary)),
+                        Text(
+                          tpl.name,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(fontSize: 14.5, fontWeight: FontWeight.w700),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 10),
+              Row(
+                children: [
+                  Expanded(
+                    child: FilledButton.tonalIcon(
+                      key: const Key('captionEditor.openAll52Templates'),
+                      onPressed: _openCaptionTemplatesPicker,
+                      icon: const Icon(Icons.swap_horiz_rounded, size: 17),
+                      label: const Text('Change'),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: OutlinedButton.icon(
+                      key: const Key('captionEditor.editThemeButton'),
+                      onPressed: _openEditThemeSheet,
+                      icon: const Icon(Icons.palette_outlined, size: 17),
+                      label: const Text('Edit Theme'),
+                    ),
+                  ),
+                ],
+              ),
+            ],
           ),
         ),
         const SizedBox(height: 10),
+
+        // Dedicated Auto Preferences Bottom-Sheet Trigger
         SizedBox(
           width: double.infinity,
-          child: FilledButton.icon(
-            key: const Key('captionEditor.runPrepareButton'),
-            onPressed: _isPreparing ? null : _runPrepare,
-            icon: _isPreparing
-                ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2))
-                : const Icon(Icons.auto_fix_high_rounded, size: 18),
-            label: Text(_isPreparing ? 'Scanning Clip...' : 'Generate Captions & Scan Silences'),
+          child: OutlinedButton.icon(
+            key: const Key('captionEditor.autoPreferencesButton'),
+            style: OutlinedButton.styleFrom(
+              alignment: Alignment.centerLeft,
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+            ),
+            onPressed: _openAutoPreferencesSheet,
+            icon: const Icon(Icons.auto_awesome_rounded, size: 18),
+            label: Row(
+              children: [
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      const Text('Auto Preferences', style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w600)),
+                      Text(
+                        '$activeLangName · Drag captions on preview to reposition',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(fontSize: 11, color: AppTheme.textSecondary),
+                      ),
+                    ],
+                  ),
+                ),
+                Icon(Icons.chevron_right_rounded, size: 18, color: AppTheme.textSecondary),
+              ],
+            ),
           ),
-        ),
-        const SizedBox(height: 8),
-        Text(
-          'Checked enhancements run deterministically on FFmpeg + Whisper + DeepFilterNet3.${_silences.isNotEmpty ? " (${_silences.length} silences detected)" : ""}',
-          style: TextStyle(fontSize: 11.5, color: AppTheme.textSecondary),
-        ),
-        const SizedBox(height: 8),
-        _checkboxTile(
-          key: const Key('captionEditor.check.autoCaptions'),
-          title: 'Auto Captions (Whisper Word-Sync)',
-          subtitle: 'Sample-accurate timing synced to 52 templates',
-          value: _auto.autoCaptions,
-          onChanged: (v) => setState(() => _auto = _auto.copyWith(autoCaptions: v)),
-        ),
-        _checkboxTile(
-          key: const Key('captionEditor.check.autoCutSilences'),
-          title: 'Auto-Cut Silences (Dead Air)',
-          subtitle: 'Removes awkward pauses > 0.45s automatically',
-          value: _auto.autoCutSilences,
-          onChanged: (v) => setState(() => _auto = _auto.copyWith(autoCutSilences: v)),
-        ),
-        _checkboxTile(
-          key: const Key('captionEditor.check.autoCutFillers'),
-          title: 'Remove Fillers ("um/uh") & Retakes',
-          subtitle: 'Trims hesitation fillers and false-start stutters automatically',
-          value: _auto.autoCutFillers,
-          onChanged: (v) => setState(() => _auto = _auto.copyWith(autoCutFillers: v)),
-        ),
-        _checkboxTile(
-          key: const Key('captionEditor.check.cleanVoiceNoise'),
-          title: 'Clean Background Voice Noise',
-          subtitle: 'DeepFilterNet3 48kHz voice isolation',
-          value: _auto.cleanVoiceNoise,
-          onChanged: (v) => setState(() => _auto = _auto.copyWith(cleanVoiceNoise: v)),
-        ),
-        _checkboxTile(
-          key: const Key('captionEditor.check.levelVolume'),
-          title: 'Level Voice Volume (-14 LUFS)',
-          subtitle: 'Loudness mastering alongside manual Volume & EQ',
-          value: _auto.levelVolume,
-          onChanged: (v) => setState(() => _auto = _auto.copyWith(levelVolume: v)),
-        ),
-        _checkboxTile(
-          key: const Key('captionEditor.check.enhanceVideoQuality'),
-          title: 'Enhance Video Quality & Beauty',
-          subtitle: 'Crisp sharpening, denoise & balanced tone',
-          value: _auto.enhanceVideoQuality,
-          onChanged: (v) => setState(() => _auto = _auto.copyWith(enhanceVideoQuality: v)),
-        ),
-        _checkboxTile(
-          key: const Key('captionEditor.check.stabilizeVideo'),
-          title: 'Stabilize Shaky Video (Optical Flow)',
-          subtitle: 'Smooths handheld camera shake on render',
-          value: _auto.stabilizeVideo,
-          onChanged: (v) => setState(() => _auto = _auto.copyWith(stabilizeVideo: v)),
-        ),
-        _checkboxTile(
-          key: const Key('captionEditor.check.autoReframe'),
-          title: 'Auto Reframe Speaker (9:16 Center)',
-          subtitle: 'Keeps moving speaker centered inside 9:16 crop on export',
-          value: _auto.autoReframe,
-          onChanged: (v) => setState(() => _auto = _auto.copyWith(autoReframe: v)),
-        ),
-        _checkboxTile(
-          key: const Key('captionEditor.check.autoEmoji'),
-          title: 'Auto-Emoji On Key Words',
-          subtitle: 'Adds contextual reaction emojis onto caption hooks',
-          value: _auto.autoEmoji,
-          onChanged: (v) => setState(() => _auto = _auto.copyWith(autoEmoji: v)),
-        ),
-        _checkboxTile(
-          key: const Key('captionEditor.check.keywordEmphasis'),
-          title: 'Semantic Keyword Highlighting',
-          subtitle: 'Highlights numbers, money & warning hooks cleanly',
-          value: _auto.keywordEmphasis,
-          onChanged: (v) => setState(() => _auto = _auto.copyWith(keywordEmphasis: v)),
-        ),
-        _checkboxTile(
-          key: const Key('captionEditor.check.faceAvoid'),
-          title: 'Face Avoidance Placement',
-          subtitle: 'Keeps captions clear of detected face boxes',
-          value: _auto.faceAvoid,
-          onChanged: (v) => setState(() => _auto = _auto.copyWith(faceAvoid: v)),
         ),
         const SizedBox(height: 12),
         Row(
           children: [
             Expanded(
-              child: DropdownButtonFormField<String>(
-                initialValue: safeLang,
-                isExpanded: true,
-                decoration: const InputDecoration(labelText: 'Spoken Language', isDense: true),
-                items: [
-                  for (final entry in CaptionLanguages.spoken.entries)
-                    DropdownMenuItem(value: entry.key, child: Text(entry.value, overflow: TextOverflow.ellipsis)),
+              child: Text(
+                'Caption Lines (${_segments.length})',
+                style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w700),
+              ),
+            ),
+            if (_isPreparing)
+              Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  const SizedBox(width: 12, height: 12, child: CircularProgressIndicator(strokeWidth: 2)),
+                  const SizedBox(width: 6),
+                  Text('Syncing...', style: TextStyle(fontSize: 11, color: AppTheme.textSecondary)),
                 ],
-                onChanged: (v) {
-                  if (v != null) setState(() => _auto = _auto.copyWith(language: v));
-                },
+              )
+            else if (_errorMessage != null)
+              TextButton.icon(
+                onPressed: _runPrepare,
+                icon: const Icon(Icons.refresh_rounded, size: 15),
+                label: const Text('Retry', style: TextStyle(fontSize: 12)),
               ),
-            ),
-            const SizedBox(width: 10),
-            Expanded(
-              child: DropdownButtonFormField<String>(
-                initialValue: _auto.scriptMode,
-                decoration: const InputDecoration(labelText: 'Script Style', isDense: true),
-                items: const [
-                  DropdownMenuItem(value: 'native', child: Text('Native Script')),
-                  DropdownMenuItem(value: 'roman_mix', child: Text('Hinglish / Roman Mix')),
-                  DropdownMenuItem(value: 'roman_only', child: Text('Roman Only')),
-                ],
-                onChanged: (v) {
-                  if (v != null) setState(() => _auto = _auto.copyWith(scriptMode: v));
-                },
-              ),
-            ),
           ],
-        ),
-        const SizedBox(height: 10),
-        Wrap(
-          spacing: 8,
-          children: [
-            FilterChip(
-              label: const Text('Punctuation'),
-              selected: _auto.punctuation,
-              onSelected: (v) => setState(() => _auto = _auto.copyWith(punctuation: v)),
-            ),
-            FilterChip(
-              label: const Text('Title Case'),
-              selected: _auto.titleCase,
-              onSelected: (v) => setState(() => _auto = _auto.copyWith(titleCase: v)),
-            ),
-            FilterChip(
-              label: const Text('Allow Swear Words'),
-              selected: _auto.showCurseWords,
-              onSelected: (v) => setState(() => _auto = _auto.copyWith(showCurseWords: v)),
-            ),
-          ],
-        ),
-      ],
-    );
-  }
-
-  Widget _buildCaptionsTab(CaptionTemplate tpl) {
-    final quickTemplates = CaptionCatalog.templates.take(12).toList();
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Row(
-          children: [
-            Expanded(
-              child: FilledButton.tonalIcon(
-                key: const Key('captionEditor.openAll52Templates'),
-                onPressed: _openCaptionTemplatesPicker,
-                icon: const Icon(Icons.grid_view_rounded, size: 17),
-                label: Text('52 Styles (${tpl.name})'),
-              ),
-            ),
-            const SizedBox(width: 8),
-            Expanded(
-              child: OutlinedButton.icon(
-                key: const Key('captionEditor.customizeCaptions'),
-                onPressed: _openCustomizeSheet,
-                icon: const Icon(Icons.font_download_rounded, size: 17),
-                label: const Text('40 Fonts & Style'),
-              ),
-            ),
-          ],
-        ),
-        const SizedBox(height: 10),
-        SizedBox(
-          height: 36,
-          child: ListView.separated(
-            scrollDirection: Axis.horizontal,
-            itemCount: quickTemplates.length,
-            separatorBuilder: (_, _) => const SizedBox(width: 6),
-            itemBuilder: (_, idx) {
-              final item = quickTemplates[idx];
-              return ChoiceChip(
-                label: Text(item.name, style: const TextStyle(fontSize: 11.5)),
-                selected: item.id == _captionTemplateId,
-                onSelected: (_) => _applyTemplateSelection(item),
-              );
-            },
-          ),
-        ),
-        const SizedBox(height: 10),
-        Wrap(
-          spacing: 8,
-          runSpacing: 8,
-          children: [
-            OutlinedButton.icon(
-              onPressed: _importSrtFile,
-              icon: const Icon(Icons.subtitles_outlined, size: 16),
-              label: const Text('Import .SRT'),
-            ),
-            OutlinedButton.icon(
-              onPressed: _runTranslate,
-              icon: const Icon(Icons.translate_rounded, size: 16),
-              label: Text(_secondarySegments.isEmpty ? 'Dual Language' : 'Dual (${_secondarySegments.length} lines)'),
-            ),
-          ],
-        ),
-        const SizedBox(height: 12),
-        Text(
-          'Caption Lines (${_segments.length})',
-          style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w700),
         ),
         const SizedBox(height: 6),
         if (_segments.isEmpty)
           Container(
+            width: double.infinity,
             padding: const EdgeInsets.all(14),
             decoration: BoxDecoration(
               color: AppTheme.surface,
@@ -2130,7 +2184,9 @@ class _CaptionEditorSheetState extends ConsumerState<CaptionEditorSheet> with Ti
               border: Border.all(color: AppTheme.border),
             ),
             child: Text(
-              'No captions yet — tap "Generate Captions & Scan Silences" in Auto tab or import an .SRT file.',
+              _isPreparing
+                  ? 'Extracting audio and syncing captions automatically...'
+                  : 'Captions generate automatically when a video is attached.',
               style: TextStyle(fontSize: 12, color: AppTheme.textSecondary),
             ),
           )
@@ -2165,354 +2221,6 @@ class _CaptionEditorSheetState extends ConsumerState<CaptionEditorSheet> with Ti
     );
   }
 
-  Widget _buildClipsTab(CaptionEditorClip clip) {
-    final maxDur = clip.durationMs.clamp(1000, 600000).toDouble();
-    final maxDurInt = maxDur.round();
-    final end = clip.effectiveEndMs.clamp(300, maxDurInt).toDouble();
-    final start = clip.trimStartMs.clamp(0, end.round() - 300).toDouble();
-
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Row(
-          children: [
-            Expanded(
-              child: Text('Clips (${_clips.length})', style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w700)),
-            ),
-            TextButton.icon(
-              onPressed: _attachFromLibrary,
-              icon: const Icon(Icons.add_rounded, size: 17),
-              label: const Text('Library'),
-            ),
-            TextButton.icon(
-              onPressed: _attachFromGallery,
-              icon: const Icon(Icons.video_library_rounded, size: 16),
-              label: const Text('Gallery'),
-            ),
-          ],
-        ),
-        SizedBox(
-          height: 44,
-          child: ListView.separated(
-            scrollDirection: Axis.horizontal,
-            itemCount: _clips.length,
-            separatorBuilder: (_, _) => const SizedBox(width: 8),
-            itemBuilder: (_, idx) => ChoiceChip(
-              label: Text('Clip ${idx + 1}: ${(_clips[idx].effectiveDurationMs / 1000).toStringAsFixed(1)}s'),
-              selected: idx == _selectedClipIndex,
-              onSelected: (_) {
-                setState(() => _selectedClipIndex = idx);
-                _initPreviewPlayer();
-              },
-            ),
-          ),
-        ),
-        if (_clips.length > 1) ...[
-          const SizedBox(height: 6),
-          Row(
-            children: [
-              OutlinedButton.icon(
-                onPressed: _selectedClipIndex > 0
-                    ? () {
-                        setState(() {
-                          final moved = _clips.removeAt(_selectedClipIndex);
-                          _selectedClipIndex -= 1;
-                          _clips.insert(_selectedClipIndex, moved);
-                        });
-                      }
-                    : null,
-                icon: const Icon(Icons.arrow_back_rounded, size: 15),
-                label: const Text('Move Left', style: TextStyle(fontSize: 11.5)),
-              ),
-              const SizedBox(width: 6),
-              OutlinedButton.icon(
-                onPressed: _selectedClipIndex < _clips.length - 1
-                    ? () {
-                        setState(() {
-                          final moved = _clips.removeAt(_selectedClipIndex);
-                          _selectedClipIndex += 1;
-                          _clips.insert(_selectedClipIndex, moved);
-                        });
-                      }
-                    : null,
-                icon: const Icon(Icons.arrow_forward_rounded, size: 15),
-                label: const Text('Move Right', style: TextStyle(fontSize: 11.5)),
-              ),
-              const Spacer(),
-              IconButton(
-                icon: Icon(Icons.delete_outline_rounded, color: AppTheme.error),
-                tooltip: 'Remove Clip',
-                onPressed: () {
-                  setState(() {
-                    _clips.removeAt(_selectedClipIndex);
-                    _selectedClipIndex = _selectedClipIndex.clamp(0, _clips.length - 1);
-                  });
-                  _initPreviewPlayer();
-                },
-              ),
-            ],
-          ),
-        ],
-        const SizedBox(height: 10),
-        const Text('9:16 Framing / Crop', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600)),
-        const SizedBox(height: 6),
-        Wrap(
-          spacing: 8,
-          children: [
-            for (final cm in const [('fit', 'Fit 9:16'), ('fill', 'Fill Frame'), ('focus', 'Subject Reframe')])
-              ChoiceChip(
-                key: Key('captionEditor.crop.${cm.$1}'),
-                label: Text(cm.$2, style: const TextStyle(fontSize: 11.5)),
-                selected: clip.cropMode == cm.$1,
-                onSelected: (_) => setState(() => _clips[_selectedClipIndex] = clip.copyWith(cropMode: cm.$1)),
-              ),
-          ],
-        ),
-        const SizedBox(height: 12),
-        Text('Trim (${(start / 1000).toStringAsFixed(1)}s – ${(end / 1000).toStringAsFixed(1)}s)',
-            style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600)),
-        RangeSlider(
-          values: RangeValues(start, end),
-          min: 0,
-          max: maxDur,
-          onChanged: (r) {
-            if (r.end - r.start < 300) return;
-            setState(() {
-              _clips[_selectedClipIndex] = clip.copyWith(
-                trimStartMs: r.start.round(),
-                trimEndMs: r.end.round(),
-              );
-            });
-          },
-        ),
-        Row(
-          children: [
-            Expanded(
-              child: OutlinedButton.icon(
-                onPressed: () => setState(() => _clips[_selectedClipIndex] = clip.copyWith(flipH: !clip.flipH)),
-                icon: const Icon(Icons.flip_rounded, size: 17),
-                label: Text(clip.flipH ? 'Mirrored' : 'Mirror Flip'),
-              ),
-            ),
-            const SizedBox(width: 8),
-            Expanded(
-              child: OutlinedButton.icon(
-                onPressed: () {
-                  if (_playheadMs <= clip.trimStartMs + 300 || _playheadMs >= clip.effectiveEndMs - 300) {
-                    ScaffoldMessenger.of(context).showSnackBar(
-                      const SnackBar(content: Text('Move playhead away from clip edges before splitting.')),
-                    );
-                    return;
-                  }
-                  final mid = _playheadMs.clamp(clip.trimStartMs + 350, clip.effectiveEndMs - 350);
-                  final uniq = '${DateTime.now().microsecondsSinceEpoch}_${_clips.length}';
-                  final firstHalf = clip.copyWith(id: '${clip.id}_a_$uniq', trimEndMs: mid);
-                  final secondHalf = clip.copyWith(id: '${clip.id}_b_$uniq', trimStartMs: mid);
-                  setState(() {
-                    _clips.removeAt(_selectedClipIndex);
-                    _clips.insertAll(_selectedClipIndex, [firstHalf, secondHalf]);
-                  });
-                },
-                icon: const Icon(Icons.content_cut_rounded, size: 17),
-                label: const Text('Split Here'),
-              ),
-            ),
-          ],
-        ),
-        const SizedBox(height: 10),
-        Text('Playback Speed: ${clip.speed.toStringAsFixed(2)}x', style: const TextStyle(fontSize: 12)),
-        Slider(
-          value: clip.speed.clamp(0.25, 4.0),
-          min: 0.25,
-          max: 4.0,
-          divisions: 15,
-          onChanged: (v) {
-            setState(() => _clips[_selectedClipIndex] = clip.copyWith(speed: v));
-            _syncPlayerParams();
-          },
-        ),
-        Row(
-          children: [
-            Expanded(child: Text('Slip Offset: ${clip.slipMs} ms', style: const TextStyle(fontSize: 12))),
-            if (clip.slipMs != 0)
-              TextButton(
-                onPressed: () => setState(() => _clips[_selectedClipIndex] = clip.copyWith(slipMs: 0)),
-                child: const Text('Reset 0 ms', style: TextStyle(fontSize: 11.5)),
-              ),
-          ],
-        ),
-        Slider(
-          value: clip.slipMs.clamp(-5000, 5000).toDouble(),
-          min: -5000,
-          max: 5000,
-          divisions: 40,
-          onChanged: (v) => setState(() => _clips[_selectedClipIndex] = clip.copyWith(slipMs: v.round())),
-        ),
-        if (_clips.length > 1)
-          DropdownButtonFormField<String>(
-            initialValue: clip.transition,
-            decoration: const InputDecoration(labelText: 'Split Transition to Next Clip', isDense: true),
-            items: const [
-              DropdownMenuItem(value: 'none', child: Text('Hard Cut (None)')),
-              DropdownMenuItem(value: 'dissolve', child: Text('Dissolve')),
-              DropdownMenuItem(value: 'fadeToBlack', child: Text('Fade to Black')),
-              DropdownMenuItem(value: 'fadeToWhite', child: Text('Fade to White')),
-              DropdownMenuItem(value: 'slide', child: Text('Slide')),
-              DropdownMenuItem(value: 'push', child: Text('Push')),
-              DropdownMenuItem(value: 'wipe', child: Text('Wipe')),
-              DropdownMenuItem(value: 'zoomIn', child: Text('Zoom In')),
-              DropdownMenuItem(value: 'whipPan', child: Text('Whip Pan')),
-              DropdownMenuItem(value: 'iris', child: Text('Iris Open')),
-              DropdownMenuItem(value: 'diagonalWipe', child: Text('Diagonal Wipe')),
-              DropdownMenuItem(value: 'clockWipe', child: Text('Clock Wipe')),
-            ],
-            onChanged: (v) {
-              if (v != null) setState(() => _clips[_selectedClipIndex] = clip.copyWith(transition: v));
-            },
-          ),
-      ],
-    );
-  }
-
-  Widget _buildTextTab(int totalMs) {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        const Text('6 Text Templates Over Video', style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w700)),
-        const SizedBox(height: 8),
-        Wrap(
-          spacing: 8,
-          runSpacing: 8,
-          children: [
-            for (final tpl in TextTemplate.all)
-              ActionChip(
-                label: Text(tpl.name, style: const TextStyle(fontSize: 12)),
-                onPressed: () {
-                  final st = tpl.style();
-                  setState(() {
-                    _textOverlays.add(
-                      CaptionEditorTextOverlay(
-                        id: 'txt_${DateTime.now().millisecondsSinceEpoch}',
-                        text: tpl.sample,
-                        templateId: tpl.id,
-                        fontFamily: (st['fontFamily'] as String?) ?? 'Montserrat',
-                        fontSize: (st['fontSizePx'] as num?)?.toDouble() ?? 52.0,
-                        color: (st['textColor'] as String?) ?? '#FFFFFF',
-                        y: tpl.positionY,
-                        startMs: _playheadMs,
-                        endMs: (_playheadMs + tpl.defaultSeconds * 1000).clamp(500, totalMs),
-                      ),
-                    );
-                  });
-                },
-              ),
-          ],
-        ),
-        const SizedBox(height: 12),
-        for (var i = 0; i < _textOverlays.length; i++)
-          Container(
-            margin: const EdgeInsets.only(bottom: 10),
-            padding: const EdgeInsets.all(10),
-            decoration: BoxDecoration(
-              color: AppTheme.surface,
-              borderRadius: BorderRadius.circular(12),
-              border: Border.all(color: AppTheme.border),
-            ),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Row(
-                  children: [
-                    Expanded(
-                      child: TextFormField(
-                        initialValue: _textOverlays[i].text,
-                        decoration: const InputDecoration(labelText: 'Overlay Text', isDense: true),
-                        onChanged: (v) => setState(() => _textOverlays[i] = _textOverlays[i].copyWith(text: v)),
-                      ),
-                    ),
-                    IconButton(
-                      icon: Icon(Icons.delete_outline_rounded, color: AppTheme.error),
-                      tooltip: 'Remove Text Overlay',
-                      onPressed: () => setState(() => _textOverlays.removeAt(i)),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 8),
-                DropdownButtonFormField<String>(
-                  initialValue: _textOverlays[i].fontFamily,
-                  decoration: const InputDecoration(labelText: 'Font Family', isDense: true),
-                  items: const [
-                    DropdownMenuItem(value: 'Montserrat', child: Text('Montserrat')),
-                    DropdownMenuItem(value: 'Inter', child: Text('Inter')),
-                    DropdownMenuItem(value: 'Anton', child: Text('Anton')),
-                    DropdownMenuItem(value: 'Bebas Neue', child: Text('Bebas Neue')),
-                    DropdownMenuItem(value: 'Playfair Display', child: Text('Playfair Display')),
-                    DropdownMenuItem(value: 'Space Grotesk', child: Text('Space Grotesk')),
-                    DropdownMenuItem(value: 'Poppins', child: Text('Poppins')),
-                  ],
-                  onChanged: (v) {
-                    if (v != null) setState(() => _textOverlays[i] = _textOverlays[i].copyWith(fontFamily: v));
-                  },
-                ),
-                const SizedBox(height: 6),
-                Wrap(
-                  spacing: 6,
-                  children: [
-                    for (final cHex in const ['#FFFFFF', '#FFE600', '#EA580C', '#000000', '#22C55E', '#38BDF8'])
-                      ChoiceChip(
-                        label: Container(
-                          width: 14,
-                          height: 14,
-                          decoration: BoxDecoration(color: _parseHex(cHex, Colors.white), shape: BoxShape.circle),
-                        ),
-                        selected: _textOverlays[i].color == cHex,
-                        onSelected: (_) => setState(() => _textOverlays[i] = _textOverlays[i].copyWith(color: cHex)),
-                      ),
-                    ActionChip(
-                      label: Text(_textOverlays[i].bgColor == null ? '+ Pill Bg' : 'Remove Pill'),
-                      onPressed: () => setState(() {
-                        _textOverlays[i] = _textOverlays[i].bgColor == null
-                            ? _textOverlays[i].copyWith(bgColor: '#18181B')
-                            : _textOverlays[i].copyWith(clearBgColor: true);
-                      }),
-                    ),
-                  ],
-                ),
-                Slider(
-                  value: _textOverlays[i].fontSize.clamp(20, 110),
-                  min: 20,
-                  max: 110,
-                  onChanged: (v) => setState(() => _textOverlays[i] = _textOverlays[i].copyWith(fontSize: v)),
-                ),
-                SwitchListTile.adaptive(
-                  dense: true,
-                  contentPadding: EdgeInsets.zero,
-                  title: const Text('Apply to Entire Video', style: TextStyle(fontSize: 12)),
-                  value: _textOverlays[i].expandToFullVideo,
-                  onChanged: (v) => setState(() => _textOverlays[i] = _textOverlays[i].copyWith(expandToFullVideo: v)),
-                ),
-                if (!_textOverlays[i].expandToFullVideo)
-                  RangeSlider(
-                    values: RangeValues(
-                      _textOverlays[i].startMs.clamp(0, totalMs).toDouble(),
-                      _textOverlays[i].endMs.clamp(_textOverlays[i].startMs + 200, totalMs).toDouble(),
-                    ),
-                    min: 0,
-                    max: totalMs.toDouble(),
-                    onChanged: (r) => setState(() {
-                      _textOverlays[i] = _textOverlays[i].copyWith(
-                        startMs: r.start.round(),
-                        endMs: r.end.round(),
-                      );
-                    }),
-                  ),
-              ],
-            ),
-          ),
-      ],
-    );
-  }
-
   Widget _buildColorTab() {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -2520,81 +2228,33 @@ class _CaptionEditorSheetState extends ConsumerState<CaptionEditorSheet> with Ti
         Row(
           children: [
             const Expanded(
-              child: Text('17 Color Controls', style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w700)),
-            ),
-            TextButton.icon(
-              key: const Key('captionEditor.saveColorPreset'),
-              onPressed: _promptSaveColorPreset,
-              icon: const Icon(Icons.bookmark_add_outlined, size: 16),
-              label: const Text('Save Look'),
+              child: Text('Color Controls', style: TextStyle(fontSize: 14, fontWeight: FontWeight.w700)),
             ),
             TextButton(
+              key: const Key('captionEditor.colorReset'),
               onPressed: () => setState(() => _color = const CaptionEditorColorGrade()),
               child: const Text('Reset'),
             ),
           ],
         ),
-        if (_savedColorPresets.isNotEmpty) ...[
-          SizedBox(
-            height: 36,
-            child: ListView.separated(
-              scrollDirection: Axis.horizontal,
-              itemCount: _savedColorPresets.length,
-              separatorBuilder: (_, _) => const SizedBox(width: 6),
-              itemBuilder: (_, idx) {
-                final preset = _savedColorPresets[idx];
-                return InputChip(
-                  label: Text(preset.name, style: const TextStyle(fontSize: 11)),
-                  onPressed: () => setState(() => _color = CaptionEditorColorGrade.fromEditIrFilter(preset.filter)),
-                  onDeleted: () async {
-                    final next = await AdjustmentPresetsStore.delete(preset.id);
-                    if (mounted) setState(() => _savedColorPresets = next);
-                  },
-                );
-              },
-            ),
-          ),
-          const SizedBox(height: 8),
-        ],
-        SizedBox(
-          height: 36,
-          child: ListView(
-            scrollDirection: Axis.horizontal,
-            children: [
-              for (final p in const [
-                ('none', 'Normal'),
-                ('clean_creator', 'Clean'),
-                ('warm_film', 'Warm Film'),
-                ('crisp_tech', 'Crisp Tech'),
-                ('moody_noir', 'Noir B&W'),
-                ('punchy_pop', 'Punchy Pop'),
-              ])
-                Padding(
-                  padding: const EdgeInsets.only(right: 6),
-                  child: ChoiceChip(
-                    label: Text(p.$2, style: const TextStyle(fontSize: 11.5)),
-                    selected: _color.preset == p.$1,
-                    onSelected: (_) => setState(() => _color = _color.copyWith(preset: p.$1)),
-                  ),
-                ),
-            ],
-          ),
-        ),
-        const SizedBox(height: 10),
+        const SizedBox(height: 8),
         Row(
           children: [
-            for (final sub in const [(0, 'Light (7)'), (1, 'Color (4)'), (2, 'Detail (5)')])
-              Padding(
-                padding: const EdgeInsets.only(right: 8),
-                child: ChoiceChip(
-                  label: Text(sub.$2, style: const TextStyle(fontSize: 11.5)),
-                  selected: _colorSubTab == sub.$1,
-                  onSelected: (_) => setState(() => _colorSubTab = sub.$1),
+            for (final sub in const [(0, 'Light'), (1, 'Color'), (2, 'Details')])
+              Expanded(
+                child: Padding(
+                  padding: EdgeInsets.only(right: sub.$1 < 2 ? 8 : 0),
+                  child: ChoiceChip(
+                    key: Key('captionEditor.colorSub.${sub.$1}'),
+                    label: Text(sub.$2, style: const TextStyle(fontSize: 12)),
+                    selected: _colorSubTab == sub.$1,
+                    onSelected: (_) => setState(() => _colorSubTab = sub.$1),
+                  ),
                 ),
               ),
           ],
         ),
-        const SizedBox(height: 8),
+        const SizedBox(height: 10),
         if (_colorSubTab == 0) ...[
           _sliderRow('Brightness', _color.brightness, -0.5, 0.5, (v) => setState(() => _color = _color.copyWith(brightness: v)), resetVal: 0),
           _sliderRow('Contrast', _color.contrast, -0.5, 0.8, (v) => setState(() => _color = _color.copyWith(contrast: v)), resetVal: 0),
@@ -2615,296 +2275,6 @@ class _CaptionEditorSheetState extends ConsumerState<CaptionEditorSheet> with Ti
           _sliderRow('Fade', _color.fade, 0.0, 1.0, (v) => setState(() => _color = _color.copyWith(fade: v)), resetVal: 0),
           _sliderRow('Noise Reduction', _color.noiseReduction, 0.0, 1.0, (v) => setState(() => _color = _color.copyWith(noiseReduction: v)), resetVal: 0),
         ],
-      ],
-    );
-  }
-
-  Widget _buildAudioAndOverlaysTab(int totalMs) {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Row(
-          children: [
-            IconButton(
-              visualDensity: VisualDensity.compact,
-              tooltip: _audio.muted ? 'Unmute Audio' : 'Mute Audio',
-              icon: Icon(
-                _audio.muted ? Icons.volume_off_rounded : Icons.volume_up_rounded,
-                color: _audio.muted ? AppTheme.error : AppTheme.primary,
-              ),
-              onPressed: () {
-                setState(() => _audio = _audio.copyWith(muted: !_audio.muted));
-                _syncPlayerParams();
-              },
-            ),
-            Expanded(
-              child: Slider(
-                value: _audio.muted ? -60.0 : _audio.masterVolumeDb.clamp(-60, 12),
-                min: -60,
-                max: 12,
-                onChanged: (v) {
-                  setState(() => _audio = _audio.copyWith(muted: v <= -59.0, masterVolumeDb: v));
-                  _syncPlayerParams();
-                },
-              ),
-            ),
-            SizedBox(
-              width: 52,
-              child: Text(
-                _audio.muted ? 'Mute' : '${_audio.masterVolumeDb.toStringAsFixed(0)} dB',
-                textAlign: TextAlign.end,
-                style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w600),
-              ),
-            ),
-          ],
-        ),
-        const SizedBox(height: 6),
-        DropdownButtonFormField<String>(
-          initialValue: _audio.eqPreset,
-          decoration: const InputDecoration(labelText: 'Audio EQ Preset', isDense: true),
-          items: const [
-            DropdownMenuItem(value: 'voice_clarity', child: Text('Voice Clarity')),
-            DropdownMenuItem(value: 'flat', child: Text('Flat (Unchanged)')),
-            DropdownMenuItem(value: 'bass_boost', child: Text('Bass Boost')),
-            DropdownMenuItem(value: 'warm_podcast', child: Text('Warm Podcast')),
-            DropdownMenuItem(value: 'bright_crisp', child: Text('Bright & Crisp')),
-          ],
-          onChanged: (v) {
-            if (v != null) setState(() => _audio = _audio.copyWith(eqPreset: v));
-          },
-        ),
-        const SizedBox(height: 10),
-        Row(
-          children: [
-            Expanded(
-              child: OutlinedButton.icon(
-                onPressed: () async {
-                  final picked = await LibraryAssetPickerSheet.show(
-                    context,
-                    allowedTypes: const {VaultItemType.audio},
-                    multiSelect: false,
-                    title: 'Pick Background Music',
-                  );
-                  final item = picked?.firstOrNull;
-                  if (item == null || !mounted) return;
-                  final hasLocal = item.localPath != null && item.localPath!.isNotEmpty;
-                  final hasRemote = (item.r2Key?.isNotEmpty ?? false) || (item.r2Url?.isNotEmpty ?? false);
-                  if (!hasLocal && !hasRemote) return;
-                  setState(() {
-                    _audio = _audio.copyWith(
-                      bgmKey: item.r2Key,
-                      bgmUrl: item.r2Url,
-                      bgmLocalPath: item.localPath,
-                      bgmTitle: item.name,
-                    );
-                  });
-                },
-                icon: const Icon(Icons.music_note_rounded, size: 17),
-                label: Text(
-                  _audio.bgmTitle ?? 'Library Music',
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                ),
-              ),
-            ),
-            const SizedBox(width: 8),
-            Expanded(
-              child: OutlinedButton.icon(
-                onPressed: () => _openStockAudioPicker('music'),
-                icon: const Icon(Icons.library_music_rounded, size: 17),
-                label: const Text('Stock Music', maxLines: 1, overflow: TextOverflow.ellipsis),
-              ),
-            ),
-            if (_audio.bgmKey != null || _audio.bgmUrl != null || _audio.bgmLocalPath != null)
-              IconButton(
-                icon: const Icon(Icons.clear_rounded),
-                onPressed: () => setState(() => _audio = _audio.copyWith(clearBgm: true)),
-              ),
-          ],
-        ),
-        if (_audio.bgmKey != null || _audio.bgmUrl != null || _audio.bgmLocalPath != null) ...[
-          _sliderRow(
-            'Duck Level',
-            _audio.bgmVolumeDb,
-            -35,
-            0,
-            (v) => setState(() => _audio = _audio.copyWith(bgmVolumeDb: v)),
-          ),
-          SwitchListTile.adaptive(
-            dense: true,
-            contentPadding: EdgeInsets.zero,
-            title: const Text('Auto-Duck Music Behind Voice', style: TextStyle(fontSize: 12)),
-            value: _audio.autoDuck,
-            onChanged: (v) => setState(() => _audio = _audio.copyWith(autoDuck: v)),
-          ),
-        ],
-        const SizedBox(height: 10),
-        Row(
-          children: [
-            const Expanded(
-              child: Text('Sound Effects (SFX)', style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600)),
-            ),
-            TextButton.icon(
-              onPressed: () => _openStockAudioPicker('sfx'),
-              icon: const Icon(Icons.add_rounded, size: 17),
-              label: const Text('Add SFX Here'),
-            ),
-          ],
-        ),
-        if (_audio.sfx.isNotEmpty)
-          Wrap(
-            spacing: 6,
-            children: [
-              for (var sIdx = 0; sIdx < _audio.sfx.length; sIdx++)
-                InputChip(
-                  label: Text('${_audio.sfx[sIdx].title} @ ${(_audio.sfx[sIdx].atMs / 1000).toStringAsFixed(1)}s',
-                      style: const TextStyle(fontSize: 11)),
-                  onDeleted: () => setState(() {
-                    final next = [..._audio.sfx]..removeAt(sIdx);
-                    _audio = _audio.copyWith(sfx: next);
-                  }),
-                ),
-            ],
-          ),
-        const SizedBox(height: 10),
-        const Text('Extract Audio Only', style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600)),
-        const SizedBox(height: 6),
-        Wrap(
-          spacing: 8,
-          children: [
-            for (final fmt in const ['mp3', 'wav', 'm4a'])
-              ActionChip(
-                label: Text('Extract ${fmt.toUpperCase()}'),
-                onPressed: _isPreparing ? null : () => _extractAudioOnly(fmt),
-              ),
-          ],
-        ),
-        const SizedBox(height: 14),
-        Row(
-          children: [
-            const Expanded(
-              child: Text('Image / Video Overlays', style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600)),
-            ),
-            TextButton.icon(
-              onPressed: () async {
-                final picked = await LibraryAssetPickerSheet.show(
-                  context,
-                  allowedTypes: const {VaultItemType.image, VaultItemType.video},
-                  multiSelect: false,
-                  title: 'Add Overlay (PiP / Cutaway / Split)',
-                );
-                final item = picked?.firstOrNull;
-                if (item == null || (item.r2Key?.isEmpty ?? true) || !mounted) return;
-                setState(() {
-                  _mediaOverlays.add(
-                    CaptionEditorMediaOverlay(
-                      id: 'ov_${DateTime.now().millisecondsSinceEpoch}',
-                      filename: item.name,
-                      mimeType: item.mimeType ?? (item.type == VaultItemType.video ? 'video/mp4' : 'image/png'),
-                      r2Key: item.r2Key!,
-                      r2Url: item.r2Url,
-                      sizeBytes: item.fileSizeBytes,
-                      startMs: _playheadMs,
-                      endMs: (_playheadMs + 3500).clamp(500, totalMs),
-                    ),
-                  );
-                });
-              },
-              icon: const Icon(Icons.layers_rounded, size: 17),
-              label: const Text('Add Overlay'),
-            ),
-          ],
-        ),
-        for (var i = 0; i < _mediaOverlays.length; i++)
-          Container(
-            margin: const EdgeInsets.only(bottom: 8),
-            padding: const EdgeInsets.all(10),
-            decoration: BoxDecoration(
-              color: AppTheme.surface,
-              borderRadius: BorderRadius.circular(12),
-              border: Border.all(color: AppTheme.border),
-            ),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Row(
-                  children: [
-                    Expanded(
-                      child: Text(
-                        _mediaOverlays[i].filename,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600),
-                      ),
-                    ),
-                    IconButton(
-                      icon: const Icon(Icons.delete_outline_rounded, size: 18),
-                      onPressed: () => setState(() => _mediaOverlays.removeAt(i)),
-                    ),
-                  ],
-                ),
-                DropdownButtonFormField<String>(
-                  initialValue: _mediaOverlays[i].layout,
-                  isExpanded: true,
-                  isDense: true,
-                  decoration: const InputDecoration(labelText: 'Overlay Layout'),
-                  items: const [
-                    DropdownMenuItem(value: 'pip', child: Text('Picture-in-Picture (PiP)')),
-                    DropdownMenuItem(value: 'cutaway', child: Text('Full Cutaway')),
-                    DropdownMenuItem(value: 'split_top_bottom', child: Text('Split Top / Bottom')),
-                    DropdownMenuItem(value: 'split_left_right', child: Text('Split Left / Right')),
-                  ],
-                  onChanged: (v) {
-                    if (v != null) setState(() => _mediaOverlays[i] = _mediaOverlays[i].copyWith(layout: v));
-                  },
-                ),
-                if (_mediaOverlays[i].layout == 'pip')
-                  _sliderRow(
-                    'PiP Scale',
-                    _mediaOverlays[i].scale,
-                    0.2,
-                    0.75,
-                    (v) => setState(() => _mediaOverlays[i] = _mediaOverlays[i].copyWith(scale: v)),
-                  ),
-                RangeSlider(
-                  values: RangeValues(
-                    _mediaOverlays[i].startMs.clamp(0, totalMs).toDouble(),
-                    _mediaOverlays[i].endMs.clamp(_mediaOverlays[i].startMs + 200, totalMs).toDouble(),
-                  ),
-                  min: 0,
-                  max: totalMs.toDouble(),
-                  onChanged: (r) => setState(() {
-                    _mediaOverlays[i] = _mediaOverlays[i].copyWith(startMs: r.start.round(), endMs: r.end.round());
-                  }),
-                ),
-                SwitchListTile.adaptive(
-                  dense: true,
-                  contentPadding: EdgeInsets.zero,
-                  title: const Text('Chroma Key Cutout (Green/Blue Screen)', style: TextStyle(fontSize: 12)),
-                  value: _mediaOverlays[i].chromaKey,
-                  onChanged: (v) => setState(() => _mediaOverlays[i] = _mediaOverlays[i].copyWith(chromaKey: v)),
-                ),
-                if (_mediaOverlays[i].chromaKey)
-                  Wrap(
-                    spacing: 8,
-                    children: [
-                      ChoiceChip(
-                        label: const Text('Green (#00FF00)'),
-                        selected: _mediaOverlays[i].chromaColor == '#00FF00',
-                        onSelected: (_) =>
-                            setState(() => _mediaOverlays[i] = _mediaOverlays[i].copyWith(chromaColor: '#00FF00')),
-                      ),
-                      ChoiceChip(
-                        label: const Text('Blue (#0000FF)'),
-                        selected: _mediaOverlays[i].chromaColor == '#0000FF',
-                        onSelected: (_) =>
-                            setState(() => _mediaOverlays[i] = _mediaOverlays[i].copyWith(chromaColor: '#0000FF')),
-                      ),
-                    ],
-                  ),
-              ],
-            ),
-          ),
       ],
     );
   }
@@ -3036,7 +2406,9 @@ class _CaptionV2PreviewPainter extends CustomPainter {
       sizeRange: template.sizeRangePx,
     ).spec;
     final layout = Map<String, dynamic>.from((applied['layout'] as Map?) ?? const {});
-    if (safeZone != SafeZonePlatform.none) {
+    if (overrides.position == 'custom') {
+      layout['safeZone'] = 'none';
+    } else if (safeZone != SafeZonePlatform.none) {
       layout['safeZone'] = safeZone.name;
     }
     layout['faceAvoid'] = faceAvoid;
@@ -3205,7 +2577,12 @@ class _CaptionTemplatesGridModalState extends State<_CaptionTemplatesGridModal> 
 
   @override
   Widget build(BuildContext context) {
-    final filtered = widget.templates.where(_matchesCategory).toList();
+    final filtered = widget.templates.where(_matchesCategory).toList()
+      ..sort((a, b) {
+        if (a.id == widget.selectedId && b.id != widget.selectedId) return -1;
+        if (b.id == widget.selectedId && a.id != widget.selectedId) return 1;
+        return 0;
+      });
 
     return SizedBox(
       height: MediaQuery.of(context).size.height * 0.78,
@@ -3285,8 +2662,30 @@ class _CaptionTemplatesGridModalState extends State<_CaptionTemplatesGridModal> 
                           crossAxisAlignment: CrossAxisAlignment.start,
                           mainAxisAlignment: MainAxisAlignment.center,
                           children: [
-                            Text(tpl.name, maxLines: 1, overflow: TextOverflow.ellipsis,
-                                style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700)),
+                            Row(
+                              children: [
+                                Expanded(
+                                  child: Text(
+                                    tpl.name,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700),
+                                  ),
+                                ),
+                                if (selected)
+                                  Container(
+                                    padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                                    decoration: BoxDecoration(
+                                      color: AppTheme.primary.withValues(alpha: 0.2),
+                                      borderRadius: BorderRadius.circular(6),
+                                    ),
+                                    child: Text(
+                                      'Selected',
+                                      style: TextStyle(fontSize: 9.5, fontWeight: FontWeight.w700, color: AppTheme.primary),
+                                    ),
+                                  ),
+                              ],
+                            ),
                             const SizedBox(height: 3),
                             Text(tpl.description, maxLines: 2, overflow: TextOverflow.ellipsis,
                                 style: TextStyle(fontSize: 10.5, color: AppTheme.textSecondary)),

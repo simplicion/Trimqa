@@ -1,18 +1,21 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../core/billing/plan_access_guard.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/theme/theme_provider.dart';
 import '../../core/widgets/common.dart';
 import '../../core/widgets/radial_arc_fab.dart';
 import '../../data/models/social_post.dart';
+import '../../data/models/vault_item.dart';
 import '../dashboard/studio_dashboard_screen.dart';
+import '../library/library_asset_picker_sheet.dart';
 import '../posts/post_providers.dart';
 import '../projects/project_provider.dart';
 import '../video_agent/providers/video_agent_providers.dart';
 import '../video_agent/widgets/render_jobs_section.dart';
 import '../caption_editor/caption_editor_sheet.dart';
-import '../capture/teleprompter_setup_sheet.dart';
+import '../capture/camera_screen.dart';
 
 /// Studio tab: creation hub for Shorts Captions, Teleprompter, AI 2D Motion Studio, and pending posts.
 class StudioScreen extends ConsumerStatefulWidget {
@@ -52,9 +55,29 @@ class _StudioScreenState extends ConsumerState<StudioScreen> {
                     icon: Icons.closed_caption_rounded,
                     color: AppTheme.primary,
                     tooltip: 'Captions',
-                    onTap: () {
+                    onTap: () async {
                       setState(() => _fabOpen = false);
-                      CaptionEditorSheet.show(context, ref: ref, projectId: projectId);
+                      final allowed = await guardPlanFeature(
+                        context,
+                        ref,
+                        featureKey: 'shorts_caption_editing',
+                        title: 'Shorts Caption & Template Editor',
+                        message: 'Auto word-synced captions across 52 creator templates, silence cuts & audio mastering.',
+                      );
+                      if (!allowed || !context.mounted) return;
+                      final picked = await LibraryAssetPickerSheet.show(
+                        context,
+                        allowedTypes: const {VaultItemType.video},
+                        multiSelect: true,
+                        maxSelection: 6,
+                        title: 'Select Video for Captions',
+                      );
+                      if (picked == null || picked.isEmpty || !context.mounted) return;
+                      await CaptionEditorSheet.show(
+                        context,
+                        initialLibraryItems: picked,
+                        projectId: projectId,
+                      );
                     },
                   ),
                   RadialArcFabItem(
@@ -64,7 +87,11 @@ class _StudioScreenState extends ConsumerState<StudioScreen> {
                     tooltip: 'Shoot',
                     onTap: () {
                       setState(() => _fabOpen = false);
-                      showTeleprompterSetupSheet(context, projectId: projectId);
+                      Navigator.of(context, rootNavigator: true).push(
+                        MaterialPageRoute(
+                          builder: (_) => CameraScreen(projectId: projectId),
+                        ),
+                      );
                     },
                   ),
                   RadialArcFabItem(
@@ -122,12 +149,15 @@ class _StudioScreenState extends ConsumerState<StudioScreen> {
                           trailing: IconButton(
                             tooltip: 'Shoot for this post',
                             icon: Icon(Icons.videocam_rounded, color: AppTheme.primary),
-                            onPressed: () => showTeleprompterSetupSheet(
-                              context,
-                              projectId: projectId,
-                              postId: p.id,
-                              prefillHook: p.hook ?? p.displayTitle,
-                              prefillScript: p.content,
+                            onPressed: () => Navigator.of(context, rootNavigator: true).push(
+                              MaterialPageRoute(
+                                builder: (_) => CameraScreen(
+                                  projectId: projectId,
+                                  postId: p.id,
+                                  hook: p.hook ?? p.displayTitle,
+                                  script: p.content,
+                                ),
+                              ),
                             ),
                           ),
                         ),

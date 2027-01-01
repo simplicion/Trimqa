@@ -10,9 +10,8 @@ import '../../data/models/brand_voice.dart';
 import '../../data/models/project.dart';
 import '../projects/brand_voice_form.dart';
 import '../projects/project_provider.dart';
-import 'brand_identity_card.dart';
 
-/// Brand identity and optional brand consciousness editor.
+/// Brand identity editor (Project name, visual styling, languages, and strategy/voice).
 class BrandTab extends ConsumerWidget {
   const BrandTab({super.key, required this.project});
   final Project project;
@@ -38,12 +37,50 @@ class _BrandEditor extends ConsumerStatefulWidget {
 
 class _BrandEditorState extends ConsumerState<_BrandEditor> {
   late BrandVoice _voice = widget.initial;
+  late final TextEditingController _projectNameCtl = TextEditingController(text: widget.project.name);
   bool _dirty = false;
   bool _saving = false;
 
+  @override
+  void didUpdateWidget(covariant _BrandEditor oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.project.name != widget.project.name && !_dirty) {
+      _projectNameCtl.text = widget.project.name;
+    }
+  }
+
+  @override
+  void dispose() {
+    _projectNameCtl.dispose();
+    super.dispose();
+  }
+
   Future<void> _save() async {
+    final nextName = _projectNameCtl.text.trim();
+    if (nextName.isEmpty) {
+      showError(context, 'Project name cannot be empty');
+      return;
+    }
     setState(() => _saving = true);
-    final outcome = await guarded(context, () => ref.read(socialApiProvider).saveBrandVoice(widget.project.id, _voice));
+    final api = ref.read(socialApiProvider);
+    final nameChanged = nextName != widget.project.name;
+    if (nameChanged) {
+      final renameOutcome = await guarded(
+        context,
+        () => api.updateProject(widget.project.id, {'name': nextName}),
+      );
+      if (!mounted) return;
+      if (renameOutcome == null) {
+        setState(() => _saving = false);
+        return;
+      }
+      if (!renameOutcome.queued) {
+        ref.invalidate(projectDetailProvider(widget.project.id));
+        ref.invalidate(projectListProvider);
+        ref.invalidate(allProjectsProvider);
+      }
+    }
+    final outcome = await guarded(context, () => api.saveBrandVoice(widget.project.id, _voice));
     if (!mounted) return;
     setState(() => _saving = false);
     if (outcome == null) return;
@@ -97,8 +134,30 @@ class _BrandEditorState extends ConsumerState<_BrandEditor> {
             updatedVerb: 'Edited',
           ),
         ),
+      Container(
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+        margin: const EdgeInsets.only(bottom: 8),
+        decoration: BoxDecoration(
+          color: AppTheme.surface,
+          borderRadius: BorderRadius.circular(12),
+          border: Border.all(color: AppTheme.borderSubtle),
+        ),
+        child: TextField(
+          key: const Key('brand.projectNameField'),
+          controller: _projectNameCtl,
+          style: const TextStyle(fontSize: 13.5, fontWeight: FontWeight.w600),
+          onChanged: (_) {
+            if (!_dirty) setState(() => _dirty = true);
+          },
+          decoration: fieldDecoration('Project Name', hint: 'e.g. Acme Studio').copyWith(
+            isDense: true,
+            contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+          ),
+        ),
+      ),
       BrandVoiceForm(
         initial: _voice,
+        showOptionalIdentityFields: true,
         onUploadLogo: _uploadLogo,
         onChanged: (v) => setState(() {
           _voice = v;
@@ -115,8 +174,6 @@ class _BrandEditorState extends ConsumerState<_BrandEditor> {
               : const Text('Save brand identity', style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w700)),
         ),
       ),
-      const SizedBox(height: 10),
-      BrandIdentityCard(projectId: widget.project.id),
     ]);
   }
 }

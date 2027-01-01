@@ -156,24 +156,29 @@ void main() {
 
       expect(find.text('Configure CLI Agents'), findsOneWidget);
       expect(find.byKey(const Key('cliAgents.searchInput')), findsNothing);
-      expect(find.byKey(const Key('cliAgents.freeBox')), findsOneWidget);
-      // Free box shows logos only + "Free" tag — no provider words for Kilo Code or OpenCode
-      expect(find.descendant(of: find.byKey(const Key('cliAgents.freeBox')), matching: find.text('Free')), findsOneWidget);
-      expect(find.text('Kilo Code'), findsNothing);
-      expect(find.text('OpenCode'), findsNothing);
+      expect(find.byKey(const Key('cliAgents.freeBox')), findsNothing);
+      expect(find.byKey(const Key('cliAgents.skipBtn')), findsNothing);
 
-      // Direct sign-in 4-col grid shows OAuth apps and omits manual API-key CLIs
+      // Unified 4-col grid sorts connected engines (Kilo, OpenCode) first, then direct apps + Custom app icon
       expect(find.byKey(const Key('cliAgents.appsGrid')), findsOneWidget);
       expect(find.byKey(const Key('cliAgents.item.ANTIGRAVITY')), findsOneWidget);
       expect(find.byKey(const Key('cliAgents.item.CLAUDE_CODE')), findsOneWidget);
       expect(find.byKey(const Key('cliAgents.item.DEVIN')), findsOneWidget);
       expect(find.byKey(const Key('cliAgents.item.CODEX_CLI')), findsOneWidget);
       expect(find.byKey(const Key('cliAgents.item.GITHUB_COPILOT')), findsOneWidget);
+      expect(find.byKey(const Key('cliAgents.item.KILO_CODE')), findsOneWidget);
+      expect(find.byKey(const Key('cliAgents.item.OPENCODE')), findsOneWidget);
+      expect(find.byKey(const Key('cliAgents.customBtn')), findsOneWidget);
       expect(find.byKey(const Key('cliAgents.item.KIRO_CLI')), findsNothing);
       expect(find.byKey(const Key('cliAgents.item.GEMINI_CLI')), findsNothing);
       expect(find.byKey(const Key('cliAgents.item.MISTRAL_VIBE')), findsNothing);
-      expect(find.byKey(const Key('cliAgents.customBtn')), findsOneWidget);
-      expect(find.byKey(const Key('cliAgents.skipBtn')), findsOneWidget);
+
+      // Connected/default Kilo Code sorts before disconnected Antigravity; Custom sits at the end
+      final kiloLeft = tester.getTopLeft(find.byKey(const Key('cliAgents.item.KILO_CODE')));
+      final antiLeft = tester.getTopLeft(find.byKey(const Key('cliAgents.item.ANTIGRAVITY')));
+      final customBottom = tester.getTopLeft(find.byKey(const Key('cliAgents.customBtn')));
+      expect(kiloLeft.dx, lessThan(antiLeft.dx));
+      expect(customBottom.dy, greaterThan(kiloLeft.dy));
     });
 
     testWidgets('Create2dVideoSheet Brand Identity checkbox defaults to checked and sends useBrandIdentity=false when unchecked',
@@ -2188,7 +2193,7 @@ void main() {
 
       await tester.tap(find.byKey(const Key('videoAgent.resumeChooseCliBtn')));
       await tester.pumpAndSettle();
-      expect(find.byKey(const Key('cliAgents.freeBox')), findsOneWidget);
+      expect(find.byKey(const Key('cliAgents.appsGrid')), findsOneWidget);
       await tester.tap(find.byKey(const Key('cliAgents.item.OPENCODE')));
       await tester.pumpAndSettle();
       expect(fakeApi.lastResumedProvider, VideoAgentProvider.opencode);

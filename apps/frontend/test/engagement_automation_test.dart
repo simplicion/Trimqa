@@ -51,33 +51,36 @@ void main() {
     expect(find.text('AI Inbox Reply'), findsNothing);
     expect(find.byKey(const Key('engagement.autoDmCard')), findsNothing);
 
-    // 1. Expandable animated + FAB reveals Existing Post & Comment Funnel (DM Keyword removed)
+    // 1. Direct + FAB opens Comment Funnel sheet with New Post & Existing Post tabs (no intermediate radial menu)
     await tapVisible(tester, find.byKey(const Key('engagement.fab.main')));
     await settle(tester);
-    expect(find.byKey(const Key('engagement.fab.existingPost')), findsOneWidget);
-    expect(find.byKey(const Key('engagement.fab.commentFunnel')), findsOneWidget);
+    expect(find.text('Comment Funnel'), findsOneWidget);
+    expect(find.byKey(const Key('engagement.commentFunnelModeTabs')), findsOneWidget);
+    expect(find.text('New Post'), findsOneWidget);
+    expect(find.text('Existing Post'), findsOneWidget);
     expect(find.byKey(const Key('engagement.fab.dmKeyword')), findsNothing);
     expect(find.text('DM Keyword'), findsNothing);
 
-    // 2. Existing Post -> Choose Channel -> YouTube hides Auto-Like & Private DM sections automatically
-    await tapVisible(tester, find.byKey(const Key('engagement.fab.existingPost')));
+    // 2. Switch to Existing Post tab -> select YouTube channel from dropdown -> pick video -> hides Auto-Like & Private DM automatically
+    await tapVisible(tester, find.text('Existing Post'));
     await settle(tester);
-    expect(find.text('Choose Channel'), findsOneWidget);
-    await tapVisible(tester, find.text('YouTube'));
+    await tapVisible(tester, find.byKey(const Key('engagement.scopeDropdown')));
+    await settle(tester);
+    await tapVisible(tester, find.text('@creatoryt').last);
+    await settle(tester);
+    await tapVisible(tester, find.text('Pick Video or Post'));
+    await settle(tester);
     await tapVisible(tester, find.text('My 2D AI Workflow Video'));
     await settle(tester);
-    expect(find.text('Existing Post Funnel'), findsOneWidget);
     expect(find.text('Existing Video'), findsOneWidget);
     expect(find.text('Auto-Like'), findsNothing);
     expect(find.byKey(const Key('engagement.sendDmSwitch')), findsNothing);
 
-    Navigator.of(tester.element(find.text('Existing Post Funnel'))).pop();
+    Navigator.of(tester.element(find.text('Comment Funnel'))).pop();
     await settle(tester);
 
-    // 3. Comment Funnel: compact Universal scope dropdown beside Where It Runs, compressed When Someone Comments actions row,
-    // Private DM OFF by default -> toggling ON reveals clean Required Follow + unified DM Message & Link
+    // 3. Re-open + FAB -> New Post tab (default), Universal scope dropdown, compressed When Someone Comments actions row
     await tapVisible(tester, find.byKey(const Key('engagement.fab.main')));
-    await tapVisible(tester, find.byKey(const Key('engagement.fab.commentFunnel')));
     await settle(tester);
     expect(find.text('Comment Funnel'), findsOneWidget);
     expect(find.byKey(const Key('engagement.scopeDropdown')), findsOneWidget);

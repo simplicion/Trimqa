@@ -98,6 +98,15 @@ router.post(
                 throw new CaptionEditorError(400, 'AUDIO_REQUIRED', 'Upload extracted audio file as multipart field "audio".');
             }
             const b = req.body || {};
+            let parsedSilences: Array<{ startMs: number; endMs: number }> = [];
+            if (typeof b.silences === 'string' && b.silences.trim()) {
+                try {
+                    const arr = JSON.parse(b.silences);
+                    if (Array.isArray(arr)) parsedSilences = arr;
+                } catch {}
+            } else if (Array.isArray(b.silences)) {
+                parsedSilences = b.silences;
+            }
             const result = await prepareCaptionEditorAudioBuffer({
                 audioBuffer: file.buffer,
                 filename: String(file.originalname || 'audio.m4a'),
@@ -110,6 +119,7 @@ router.post(
                 titleCase: String(b.titleCase ?? 'true').toLowerCase() !== 'false',
                 showCurseWords: b.showCurseWords !== 'false' && b.showCurseWords !== false,
                 maxWordsPerSegment: b.maxWordsPerSegment != null ? Number(b.maxWordsPerSegment) : 4,
+                silences: parsedSilences,
             });
             return res.status(200).json({ success: true, ...result });
         } catch (err) {

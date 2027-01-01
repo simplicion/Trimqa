@@ -10,7 +10,6 @@ import '../../data/models/brand_voice.dart';
 import '../../data/models/project.dart';
 import '../projects/brand_voice_form.dart';
 import '../projects/project_provider.dart';
-import '../video_agent/widgets/cli_agents_sheet.dart';
 import 'auth_provider.dart';
 
 /// Post-signup onboarding flow shared by Email & Google signups:
@@ -143,7 +142,6 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen> {
       ref.invalidate(projectListProvider);
       if (created != null) {
         await ref.read(activeProjectIdProvider.notifier).select(created.id);
-        CliAgentsManagerSheet.pendingAutoPromptProjectId = created.id;
       }
       await ref.read(sessionProvider.notifier).completeProfileOnboarding(
             name: _name.text.trim(),

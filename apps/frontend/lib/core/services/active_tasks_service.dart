@@ -810,6 +810,7 @@ class _ActiveTasksSheetState extends ConsumerState<ActiveTasksSheet> {
   String _query = '';
   String _filter = 'all'; // all | failed | automation | studio | published
   final Set<String> _retryingNotifIds = {};
+  final Set<String> _selectedNotifIds = {};
 
   @override
   void initState() {
@@ -955,9 +956,87 @@ class _ActiveTasksSheetState extends ConsumerState<ActiveTasksSheet> {
     }
   }
 
+  static IconData _attentionIcon(String type) => switch (type) {
+    'approval_required' => Icons.verified_rounded,
+    'publishing_failed' => Icons.report_rounded,
+    'overdue_task' => Icons.alarm_rounded,
+    'unread_inbox' => Icons.mark_chat_unread_rounded,
+    'reauth_needed' => Icons.link_off_rounded,
+    _ => Icons.info_rounded,
+  };
+
+  Future<void> _clearNotificationsByIds(
+    List<String> ids, {
+    required List<ServerNotificationItem> allNotifications,
+    String? activeProjectId,
+  }) async {
+    if (ids.isEmpty) return;
+    final idSet = ids.toSet();
+    final serverIds = ids.where((id) => !id.startsWith('local_')).toList();
+    ref.read(serverNotificationsProvider.notifier).state = [
+      for (final item in allNotifications)
+        if (!idSet.contains(item.id)) item,
+    ];
+    if (mounted) {
+      setState(() => _selectedNotifIds.removeAll(idSet));
+    }
+    if (serverIds.isNotEmpty) {
+      try {
+        await ref.read(apiClientProvider).post(
+          '/api/v1/social-media/notifications/clear',
+          body: {
+            'ids': serverIds,
+            if (activeProjectId != null && activeProjectId.isNotEmpty) 'projectId': activeProjectId,
+          },
+        );
+      } catch (_) {}
+    }
+  }
+
+  Future<void> _clearAllNotifications({
+    required List<ServerNotificationItem> allNotifications,
+    required List<ServerNotificationItem> projectNotifications,
+    String? activeProjectId,
+  }) async {
+    if (projectNotifications.isEmpty) return;
+    final projectNotifIds = projectNotifications.map((e) => e.id).toSet();
+    ref.read(serverNotificationsProvider.notifier).state = [
+      for (final item in allNotifications)
+        if (!projectNotifIds.contains(item.id)) item,
+    ];
+    if (mounted) {
+      setState(() => _selectedNotifIds.clear());
+    }
+    try {
+      await ref.read(apiClientProvider).post(
+        '/api/v1/social-media/notifications/clear',
+        body: {
+          'all': true,
+          if (activeProjectId != null && activeProjectId.isNotEmpty) 'projectId': activeProjectId,
+        },
+      );
+    } catch (_) {}
+  }
+
   @override
   Widget build(BuildContext context) {
     final activeProjectId = ref.watch(activeProjectProvider).valueOrNull?.id;
+    final dashboardAsync = (activeProjectId != null && activeProjectId.isNotEmpty)
+        ? ref.watch(projectDashboardProvider(activeProjectId))
+        : null;
+    final filteredAttention = (dashboardAsync?.valueOrNull?.attentionItems ?? const [])
+        .where(
+          (item) =>
+              item.type != 'approval_required' &&
+              item.type != 'overdue_task' &&
+              item.type != 'unread_inbox' &&
+              !item.type.toLowerCase().contains('approval') &&
+              !item.type.toLowerCase().contains('overdue') &&
+              !item.type.toLowerCase().contains('unread') &&
+              !item.title.toLowerCase().contains('inquir'),
+        )
+        .toList();
+
     final allTasks = filterTasksForProject(ref.watch(activeTasksProvider), activeProjectId);
     final allNotifications = ref.watch(serverNotificationsProvider);
     final projectNotifications = filterNotificationsForProject(allNotifications, activeProjectId);
@@ -966,6 +1045,7 @@ class _ActiveTasksSheetState extends ConsumerState<ActiveTasksSheet> {
     final hasUnread = projectNotifications.any((n) => !n.isRead);
     final hasReadNotifications = projectNotifications.any((n) => n.isRead);
     final hasFinished = allTasks.any((t) => t.status != ActiveTaskStatus.running);
+    final isSelectingNotifs = _selectedNotifIds.isNotEmpty;
     final failedCount = projectNotifications.where((n) {
           final t = n.type.toLowerCase();
           return t.contains('failed') || t.contains('skipped') || t.contains('error') || t.contains('quota_paused');
@@ -1008,48 +1088,54 @@ class _ActiveTasksSheetState extends ConsumerState<ActiveTasksSheet> {
                     ),
                   ],
                 ),
-                if (hasUnread || hasReadNotifications || hasFinished)
+                if (hasUnread || hasReadNotifications || projectNotifications.isNotEmpty || hasFinished || isSelectingNotifs)
                   Padding(
                     padding: const EdgeInsets.only(top: 4),
                     child: Wrap(
                       spacing: 8,
                       runSpacing: 4,
+                      crossAxisAlignment: WrapCrossAlignment.center,
                       children: [
-                        if (hasUnread)
+                        if (isSelectingNotifs) ...[
+                          Text(
+                            '${_selectedNotifIds.length} selected',
+                            style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700),
+                          ),
                           TextButton(
+                            key: const Key('notifications.selectAllButton'),
                             style: TextButton.styleFrom(
                               visualDensity: VisualDensity.compact,
                               padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
                               minimumSize: Size.zero,
                               tapTargetSize: MaterialTapTargetSize.shrinkWrap,
                             ),
-                            onPressed: () async {
-                              try {
-                                await ref.read(apiClientProvider).post(
-                                  '/api/v1/social-media/notifications/read',
-                                  body: {
-                                    'all': true,
-                                    if (activeProjectId != null && activeProjectId.isNotEmpty) 'projectId': activeProjectId,
-                                  },
-                                );
-                                ref.read(serverNotificationsProvider.notifier).state = [
-                                  for (final n in allNotifications)
-                                    ServerNotificationItem(
-                                      id: n.id,
-                                      type: n.type,
-                                      title: n.title,
-                                      message: n.message,
-                                      isRead: true,
-                                      createdAt: n.createdAt,
-                                      projectId: n.projectId,
-                                      link: n.link,
-                                    ),
-                                ];
-                              } catch (_) {}
+                            onPressed: () {
+                              setState(() {
+                                if (_selectedNotifIds.length >= notifications.length) {
+                                  _selectedNotifIds.clear();
+                                } else {
+                                  _selectedNotifIds.addAll(notifications.map((e) => e.id));
+                                }
+                              });
                             },
-                            child: const Text('Mark read'),
+                            child: Text(_selectedNotifIds.length >= notifications.length ? 'Unselect' : 'Select all'),
                           ),
-                        if (hasReadNotifications)
+                          TextButton(
+                            key: const Key('notifications.clearSelectedButton'),
+                            style: TextButton.styleFrom(
+                              visualDensity: VisualDensity.compact,
+                              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                              minimumSize: Size.zero,
+                              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                              foregroundColor: AppTheme.error,
+                            ),
+                            onPressed: () => _clearNotificationsByIds(
+                              _selectedNotifIds.toList(),
+                              allNotifications: allNotifications,
+                              activeProjectId: activeProjectId,
+                            ),
+                            child: const Text('Clear', style: TextStyle(fontWeight: FontWeight.w700)),
+                          ),
                           TextButton(
                             style: TextButton.styleFrom(
                               visualDensity: VisualDensity.compact,
@@ -1057,33 +1143,73 @@ class _ActiveTasksSheetState extends ConsumerState<ActiveTasksSheet> {
                               minimumSize: Size.zero,
                               tapTargetSize: MaterialTapTargetSize.shrinkWrap,
                             ),
-                            onPressed: () async {
-                              try {
-                                await ref.read(apiClientProvider).post(
-                                  '/api/v1/social-media/notifications/clear',
-                                  body: {
-                                    if (activeProjectId != null && activeProjectId.isNotEmpty) 'projectId': activeProjectId,
-                                  },
-                                );
-                                ref.read(serverNotificationsProvider.notifier).state = [
-                                  for (final n in allNotifications)
-                                    if (!n.isRead) n,
-                                ];
-                              } catch (_) {}
-                            },
-                            child: const Text('Clear read'),
+                            onPressed: () => setState(() => _selectedNotifIds.clear()),
+                            child: const Text('Cancel'),
                           ),
-                        if (hasFinished)
-                          TextButton(
-                            style: TextButton.styleFrom(
-                              visualDensity: VisualDensity.compact,
-                              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-                              minimumSize: Size.zero,
-                              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                        ] else ...[
+                          if (hasUnread)
+                            TextButton(
+                              style: TextButton.styleFrom(
+                                visualDensity: VisualDensity.compact,
+                                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                                minimumSize: Size.zero,
+                                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                              ),
+                              onPressed: () async {
+                                try {
+                                  await ref.read(apiClientProvider).post(
+                                    '/api/v1/social-media/notifications/read',
+                                    body: {
+                                      'all': true,
+                                      if (activeProjectId != null && activeProjectId.isNotEmpty) 'projectId': activeProjectId,
+                                    },
+                                  );
+                                  ref.read(serverNotificationsProvider.notifier).state = [
+                                    for (final n in allNotifications)
+                                      ServerNotificationItem(
+                                        id: n.id,
+                                        type: n.type,
+                                        title: n.title,
+                                        message: n.message,
+                                        isRead: true,
+                                        createdAt: n.createdAt,
+                                        projectId: n.projectId,
+                                        link: n.link,
+                                      ),
+                                  ];
+                                } catch (_) {}
+                              },
+                              child: const Text('Mark read'),
                             ),
-                            onPressed: () => ref.read(activeTasksProvider.notifier).clearFinished(),
-                            child: const Text('Clear tasks'),
-                          ),
+                          if (projectNotifications.isNotEmpty)
+                            TextButton(
+                              key: const Key('notifications.clearAllButton'),
+                              style: TextButton.styleFrom(
+                                visualDensity: VisualDensity.compact,
+                                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                                minimumSize: Size.zero,
+                                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                                foregroundColor: AppTheme.error,
+                              ),
+                              onPressed: () => _clearAllNotifications(
+                                allNotifications: allNotifications,
+                                projectNotifications: projectNotifications,
+                                activeProjectId: activeProjectId,
+                              ),
+                              child: const Text('Clear All', style: TextStyle(fontWeight: FontWeight.w700)),
+                            ),
+                          if (hasFinished)
+                            TextButton(
+                              style: TextButton.styleFrom(
+                                visualDensity: VisualDensity.compact,
+                                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                                minimumSize: Size.zero,
+                                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                              ),
+                              onPressed: () => ref.read(activeTasksProvider.notifier).clearFinished(),
+                              child: const Text('Clear tasks'),
+                            ),
+                        ],
                       ],
                     ),
                   ),
@@ -1157,7 +1283,7 @@ class _ActiveTasksSheetState extends ConsumerState<ActiveTasksSheet> {
               ),
             ),
             const SizedBox(height: 10),
-            if (tasks.isEmpty && notifications.isEmpty)
+            if (tasks.isEmpty && notifications.isEmpty && filteredAttention.isEmpty)
               Padding(
                 padding: const EdgeInsets.symmetric(vertical: 28),
                 child: Column(
@@ -1179,6 +1305,66 @@ class _ActiveTasksSheetState extends ConsumerState<ActiveTasksSheet> {
                 child: ListView(
                   shrinkWrap: true,
                   children: [
+                    if (filteredAttention.isNotEmpty) ...[
+                      Padding(
+                        padding: const EdgeInsets.only(bottom: 6),
+                        child: Text(
+                          'Action required',
+                          style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: AppTheme.textSecondary),
+                        ),
+                      ),
+                      for (final item in filteredAttention)
+                        Padding(
+                          padding: const EdgeInsets.only(bottom: 8),
+                          child: Container(
+                            padding: const EdgeInsets.all(12),
+                            decoration: BoxDecoration(
+                              color: AppTheme.surfaceElevated,
+                              borderRadius: BorderRadius.circular(14),
+                              border: Border.all(
+                                color: item.priority == 'high'
+                                    ? AppTheme.error.withValues(alpha: 0.5)
+                                    : AppTheme.warning.withValues(alpha: 0.45),
+                              ),
+                            ),
+                            child: Row(
+                              children: [
+                                Icon(
+                                  _attentionIcon(item.type),
+                                  size: 18,
+                                  color: item.priority == 'high' ? AppTheme.error : AppTheme.warning,
+                                ),
+                                const SizedBox(width: 10),
+                                Expanded(
+                                  child: Column(
+                                    crossAxisAlignment: CrossAxisAlignment.start,
+                                    children: [
+                                      Text(item.title, style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13)),
+                                      if (item.description != null && item.description!.trim().isNotEmpty)
+                                        Text(
+                                          item.description!,
+                                          maxLines: 2,
+                                          overflow: TextOverflow.ellipsis,
+                                          style: TextStyle(fontSize: 11.5, color: AppTheme.textSecondary),
+                                        ),
+                                    ],
+                                  ),
+                                ),
+                                if (item.targetTab != null && activeProjectId != null)
+                                  TextButton(
+                                    onPressed: () {
+                                      final router = GoRouter.maybeOf(context);
+                                      Navigator.of(context).pop();
+                                      navigateToAppRoute(context, '/projects/$activeProjectId/${item.targetTab}', router: router);
+                                    },
+                                    child: const Text('Resolve'),
+                                  ),
+                              ],
+                            ),
+                          ),
+                        ),
+                      const SizedBox(height: 6),
+                    ],
                     if (tasks.isNotEmpty) ...[
                       Padding(
                         padding: const EdgeInsets.only(bottom: 6),
@@ -1382,11 +1568,33 @@ class _ActiveTasksSheetState extends ConsumerState<ActiveTasksSheet> {
                               child: Icon(Icons.delete_outline_rounded, color: AppTheme.error, size: 20),
                             ),
                             child: Material(
-                              color: AppTheme.surfaceElevated,
+                              color: _selectedNotifIds.contains(n.id)
+                                  ? AppTheme.primary.withValues(alpha: 0.14)
+                                  : AppTheme.surfaceElevated,
                               borderRadius: BorderRadius.circular(14),
                               child: InkWell(
+                                key: Key('notif.card.${n.id}'),
                                 borderRadius: BorderRadius.circular(14),
+                                onLongPress: () {
+                                  setState(() {
+                                    if (_selectedNotifIds.contains(n.id)) {
+                                      _selectedNotifIds.remove(n.id);
+                                    } else {
+                                      _selectedNotifIds.add(n.id);
+                                    }
+                                  });
+                                },
                                 onTap: () {
+                                  if (_selectedNotifIds.isNotEmpty) {
+                                    setState(() {
+                                      if (_selectedNotifIds.contains(n.id)) {
+                                        _selectedNotifIds.remove(n.id);
+                                      } else {
+                                        _selectedNotifIds.add(n.id);
+                                      }
+                                    });
+                                    return;
+                                  }
                                   final link = n.link;
                                   if (link != null && link.startsWith('/')) {
                                     final router = GoRouter.maybeOf(context);
@@ -1399,24 +1607,31 @@ class _ActiveTasksSheetState extends ConsumerState<ActiveTasksSheet> {
                                   decoration: BoxDecoration(
                                     borderRadius: BorderRadius.circular(14),
                                     border: Border.all(
-                                      color: n.isRead
-                                          ? AppTheme.border
-                                          : (n.type.contains('failed') || n.type.contains('skipped')
-                                              ? AppTheme.error.withValues(alpha: 0.55)
-                                              : AppTheme.primary.withValues(alpha: 0.45)),
+                                      color: _selectedNotifIds.contains(n.id)
+                                          ? AppTheme.primary
+                                          : n.isRead
+                                              ? AppTheme.border
+                                              : (n.type.contains('failed') || n.type.contains('skipped')
+                                                  ? AppTheme.error.withValues(alpha: 0.55)
+                                                  : AppTheme.primary.withValues(alpha: 0.45)),
+                                      width: _selectedNotifIds.contains(n.id) ? 1.8 : 1,
                                     ),
                                   ),
                                   child: Row(
                                     crossAxisAlignment: CrossAxisAlignment.start,
                                     children: [
                                       Icon(
-                                        n.icon,
+                                        _selectedNotifIds.contains(n.id)
+                                            ? Icons.check_circle_rounded
+                                            : (isSelectingNotifs ? Icons.radio_button_unchecked_rounded : n.icon),
                                         size: 18,
-                                        color: (n.type.contains('failed') || n.type.contains('skipped'))
-                                            ? AppTheme.error
-                                            : n.type == 'auto_post_published'
-                                                ? AppTheme.success
-                                                : AppTheme.primary,
+                                        color: _selectedNotifIds.contains(n.id)
+                                            ? AppTheme.primary
+                                            : (n.type.contains('failed') || n.type.contains('skipped'))
+                                                ? AppTheme.error
+                                                : n.type == 'auto_post_published'
+                                                    ? AppTheme.success
+                                                    : AppTheme.primary,
                                       ),
                                       const SizedBox(width: 10),
                                       Expanded(

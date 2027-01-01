@@ -10,9 +10,8 @@ import 'ai_provider_logo.dart';
 import 'video_agent_settings_screen.dart';
 
 /// App-launcher style sheet to configure & switch autonomous AI CLI engines.
-/// - Top box: auto-enabled Default Free AI pool (real logos only + `Free` tag, no text names).
-/// - Middle grid: 4-per-row Direct Browser/Device Sign-In apps (auto-launches browser on tap).
-/// - Bottom small `Custom` button: opens Select Model (searchable) + Email + API Key with live credit verification.
+/// - Unified 4-per-row app grid: Antigravity, Claude Code, Devin, Codex / Copilot, Kilo Code, OpenCode, Custom.
+/// - Connected & currently selected engines are sorted first with green checkmark badges.
 /// - Holding (`onLongPress`) or tapping any connected icon opens Engine Actions (`Set as Primary Engine`, `Render History & Usage`, `Disconnect`).
 class CliAgentsManagerSheet extends ConsumerStatefulWidget {
   const CliAgentsManagerSheet({
@@ -25,16 +24,6 @@ class CliAgentsManagerSheet extends ConsumerStatefulWidget {
   final String? projectId;
   final bool selectionMode;
   final VideoAgentProvider? selectedProvider;
-
-  /// One-shot project ID queued after account onboarding or project creation so
-  /// Configure CLI Agents opens cleanly as soon as the user lands on Home.
-  static String? pendingAutoPromptProjectId;
-
-  static String? consumePendingAutoPromptProjectId() {
-    final pid = pendingAutoPromptProjectId;
-    pendingAutoPromptProjectId = null;
-    return pid;
-  }
 
   static Future<bool?> showManager(BuildContext context, {String? projectId}) {
     return showModalBottomSheet<bool>(
@@ -272,17 +261,17 @@ class _CliAgentsManagerSheetState extends ConsumerState<CliAgentsManagerSheet> {
 
   Widget _buildStatusDot({
     required bool connected,
-    required bool isDefault,
+    required bool isSelected,
     required bool isExhausted,
     required Color bg,
   }) {
-    if (!connected && !isDefault && !isExhausted) return const SizedBox.shrink();
+    if (!connected && !isSelected && !isExhausted) return const SizedBox.shrink();
     final Color badgeColor = isExhausted
         ? AppTheme.warning
-        : (isDefault ? AppTheme.primary : AppTheme.success);
+        : (isSelected ? AppTheme.primary : AppTheme.success);
     final IconData badgeIcon = isExhausted
         ? Icons.priority_high_rounded
-        : (isDefault ? Icons.star_rounded : Icons.check_rounded);
+        : Icons.check_rounded;
     return Container(
       width: 17,
       height: 17,
@@ -308,17 +297,60 @@ class _CliAgentsManagerSheetState extends ConsumerState<CliAgentsManagerSheet> {
     final asyncSnap = ref.watch(videoAgentAccountsProvider);
     final snap = asyncSnap.valueOrNull;
 
-    final freeProviders = VideoAgentProvider.values.where((p) => p.isDefaultFreePool).toList();
-    final directAppProviders = VideoAgentProvider.values.where((p) => p.isDirectBrowserApp).toList();
-    final connectedCustom = VideoAgentProvider.values
-        .where((p) => !p.isDefaultFreePool && !p.isDirectBrowserApp)
-        .map((p) => snap?.accountFor(p))
-        .whereType<VideoAgentAccount>()
-        .where((a) => a.connected)
-        .toList();
+    const canonicalOrder = [
+      VideoAgentProvider.antigravity,
+      VideoAgentProvider.claudeCode,
+      VideoAgentProvider.devin,
+      VideoAgentProvider.codexCli,
+      VideoAgentProvider.githubCopilot,
+      VideoAgentProvider.kiloCode,
+      VideoAgentProvider.opencode,
+    ];
+
+    VideoAgentAccount accountFor(VideoAgentProvider p) {
+      final existing = snap?.accountFor(p);
+      if (existing != null) return existing;
+      if (p.isDefaultFreePool) {
+        return VideoAgentAccount(
+          provider: p,
+          connected: true,
+          status: 'CONNECTED',
+          authMode: 'free_tier',
+          isDefault: p == VideoAgentProvider.kiloCode,
+        );
+      }
+      return VideoAgentAccount(
+        provider: p,
+        connected: false,
+        status: 'DISCONNECTED',
+        isDefault: false,
+      );
+    }
+
+    final connectedCustom = snap == null
+        ? const <VideoAgentProvider>[]
+        : VideoAgentProvider.values
+            .where((p) => !canonicalOrder.contains(p) && snap.accountFor(p).connected)
+            .toList();
+    final baseList = [...canonicalOrder, ...connectedCustom];
+    final indexMap = {for (var i = 0; i < baseList.length; i++) baseList[i]: i};
+
+    int sortRank(VideoAgentProvider p) {
+      final acc = accountFor(p);
+      if (widget.selectionMode && widget.selectedProvider == p) return 0;
+      if (acc.connected && acc.isDefault) return 1;
+      if (acc.connected) return 2;
+      return 3;
+    }
+
+    final orderedProviders = [...baseList]
+      ..sort((a, b) {
+        final r = sortRank(a).compareTo(sortRank(b));
+        if (r != 0) return r;
+        return (indexMap[a] ?? 0).compareTo(indexMap[b] ?? 0);
+      });
 
     final connectedCount = snap?.accounts.where((a) => a.connected).length ?? 0;
-    final hasExplicitDefault = snap?.accounts.any((a) => a.connected && a.isDefault) ?? false;
     final onlyFreeExhausted = snap?.areOnlyFreeModelsExhausted == true;
 
     return Container(
@@ -364,181 +396,61 @@ class _CliAgentsManagerSheetState extends ConsumerState<CliAgentsManagerSheet> {
                             Text(
                               widget.selectionMode
                                   ? 'Tap an engine to run ($connectedCount active)'
-                                  : 'Free AI active · Connect more or Skip ($connectedCount)',
+                                  : 'Tap any AI app to connect or manage ($connectedCount active)',
                               style: TextStyle(fontSize: 11.5, color: textSecondary),
                             ),
                           ],
                         ),
                       ),
-                      if (!widget.selectionMode)
-                        TextButton(
-                          key: const Key('cliAgents.skipBtn'),
-                          onPressed: _busy ? null : () => Navigator.of(context).pop(false),
-                          style: TextButton.styleFrom(
-                            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-                            minimumSize: const Size(0, 32),
-                          ),
-                          child: Text(
-                            'Skip',
-                            style: TextStyle(
-                              fontSize: 13,
-                              fontWeight: FontWeight.w700,
-                              color: textSecondary,
-                            ),
-                          ),
-                        ),
+                      IconButton(
+                        key: const Key('cliAgents.historyBtn'),
+                        tooltip: 'Render History & Editing Styles',
+                        icon: Icon(Icons.history_rounded, color: textSecondary, size: 20),
+                        onPressed: () {
+                          Navigator.of(context).pop();
+                          Navigator.of(context).push(
+                            MaterialPageRoute(builder: (_) => const VideoAgentSettingsScreen()),
+                          );
+                        },
+                      ),
                     ],
                   ),
-                  const SizedBox(height: 14),
-
-                  // ── 1. Auto-Enabled Free Models Box (Logos only + Free tag, no words) ──
-                  Container(
-                    key: const Key('cliAgents.freeBox'),
-                    width: double.infinity,
-                    padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-                    decoration: BoxDecoration(
-                      color: surface,
-                      borderRadius: BorderRadius.circular(16),
-                      border: Border.all(
-                        color: onlyFreeExhausted ? AppTheme.warning.withValues(alpha: 0.65) : border,
+                  if (onlyFreeExhausted) ...[
+                    const SizedBox(height: 12),
+                    Container(
+                      width: double.infinity,
+                      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                      decoration: BoxDecoration(
+                        color: surface,
+                        borderRadius: BorderRadius.circular(12),
+                        border: Border.all(color: AppTheme.warning.withValues(alpha: 0.65)),
                       ),
-                    ),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Row(
-                          children: [
-                            Container(
-                              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-                              decoration: BoxDecoration(
-                                color: (onlyFreeExhausted ? AppTheme.warning : AppTheme.success)
-                                    .withValues(alpha: 0.14),
-                                borderRadius: BorderRadius.circular(999),
-                              ),
-                              child: Text(
-                                'Free',
-                                style: TextStyle(
-                                  fontSize: 10.5,
-                                  fontWeight: FontWeight.w800,
-                                  color: onlyFreeExhausted ? AppTheme.warning : AppTheme.success,
-                                ),
+                      child: Row(
+                        children: [
+                          Icon(Icons.warning_amber_rounded, size: 16, color: AppTheme.warning),
+                          const SizedBox(width: 6),
+                          Expanded(
+                            child: Text(
+                              'Free AI model credits are exhausted. Add your own AI account below to continue.',
+                              style: TextStyle(
+                                color: AppTheme.warning,
+                                fontSize: 11.5,
+                                fontWeight: FontWeight.w600,
                               ),
                             ),
-                            const Spacer(),
-                            for (final p in freeProviders) ...[
-                              Builder(builder: (_) {
-                                final acc = snap?.accountFor(p) ??
-                                    VideoAgentAccount(
-                                      provider: p,
-                                      connected: true,
-                                      status: 'CONNECTED',
-                                      authMode: 'free_tier',
-                                      isDefault: p == VideoAgentProvider.kiloCode,
-                                    );
-                                final showPrimary = acc.isDefault ||
-                                    (!hasExplicitDefault && acc.connected && p == VideoAgentProvider.kiloCode);
-                                final isExhausted = acc.isQuotaActivelyExhausted;
-                                final isSelected = widget.selectionMode && widget.selectedProvider == p;
-                                return Padding(
-                                  padding: const EdgeInsets.only(left: 10),
-                                  child: Tooltip(
-                                    message: p.displayName,
-                                    child: InkWell(
-                                      key: Key('cliAgents.item.${p.apiValue}'),
-                                      onTap: _busy
-                                          ? null
-                                          : () {
-                                              if (!acc.connected) {
-                                                _enableFreeTier(p);
-                                              } else if (widget.selectionMode) {
-                                                Navigator.of(context).pop(p);
-                                              } else {
-                                                _openActionsSheet(acc);
-                                              }
-                                            },
-                                      onLongPress: _busy || !acc.connected
-                                          ? null
-                                          : () => _openActionsSheet(acc),
-                                      borderRadius: BorderRadius.circular(13),
-                                      child: Stack(
-                                        clipBehavior: Clip.none,
-                                        children: [
-                                          Container(
-                                            decoration: BoxDecoration(
-                                              borderRadius: BorderRadius.circular(13),
-                                              border: Border.all(
-                                                color: isSelected
-                                                    ? AppTheme.primary
-                                                    : (isExhausted
-                                                        ? AppTheme.warning
-                                                        : (acc.connected
-                                                            ? AppTheme.success.withValues(alpha: 0.45)
-                                                            : border)),
-                                                width: isSelected ? 1.8 : 1.1,
-                                              ),
-                                            ),
-                                            child: AiProviderLogo(
-                                              provider: p,
-                                              size: 42,
-                                              borderRadius: 12,
-                                              dimmed: !acc.connected,
-                                            ),
-                                          ),
-                                          Positioned(
-                                            right: -4,
-                                            top: -4,
-                                            child: _buildStatusDot(
-                                              connected: acc.connected,
-                                              isDefault: showPrimary,
-                                              isExhausted: isExhausted,
-                                              bg: surface,
-                                            ),
-                                          ),
-                                        ],
-                                      ),
-                                    ),
-                                  ),
-                                );
-                              }),
-                            ],
-                          ],
-                        ),
-                        if (onlyFreeExhausted) ...[
-                          const SizedBox(height: 10),
-                          Row(
-                            children: [
-                              Icon(Icons.warning_amber_rounded, size: 16, color: AppTheme.warning),
-                              const SizedBox(width: 6),
-                              Expanded(
-                                child: Text(
-                                  'Free AI model credits are exhausted. Add your own AI account below to continue.',
-                                  style: TextStyle(
-                                    color: AppTheme.warning,
-                                    fontSize: 11.5,
-                                    fontWeight: FontWeight.w600,
-                                  ),
-                                ),
-                              ),
-                            ],
                           ),
                         ],
-                      ],
+                      ),
                     ),
-                  ),
-
+                  ],
                   const SizedBox(height: 16),
 
-                  // ── 2. Direct Browser / Device Sign-In App Icons (4 per row) ──
-                  Text(
-                    'Quick Sign-In Apps',
-                    style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: textSecondary),
-                  ),
-                  const SizedBox(height: 10),
+                  // ── Unified 4-Col AI App Grid (Connected/Selected first + Custom app tile) ──
                   GridView.builder(
                     key: const Key('cliAgents.appsGrid'),
                     shrinkWrap: true,
                     physics: const NeverScrollableScrollPhysics(),
-                    itemCount: directAppProviders.length,
+                    itemCount: orderedProviders.length + 1,
                     gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
                       crossAxisCount: 4,
                       mainAxisSpacing: 12,
@@ -546,14 +458,43 @@ class _CliAgentsManagerSheetState extends ConsumerState<CliAgentsManagerSheet> {
                       childAspectRatio: 0.84,
                     ),
                     itemBuilder: (_, idx) {
-                      final p = directAppProviders[idx];
-                      final acc = snap?.accountFor(p) ??
-                          VideoAgentAccount(
-                            provider: p,
-                            connected: false,
-                            status: 'DISCONNECTED',
-                            isDefault: false,
-                          );
+                      if (idx == orderedProviders.length) {
+                        return InkWell(
+                          key: const Key('cliAgents.customBtn'),
+                          onTap: _busy ? null : _openCustomSheet,
+                          borderRadius: BorderRadius.circular(16),
+                          child: Column(
+                            mainAxisAlignment: MainAxisAlignment.center,
+                            children: [
+                              Container(
+                                width: 52,
+                                height: 52,
+                                decoration: BoxDecoration(
+                                  color: surface,
+                                  borderRadius: BorderRadius.circular(14),
+                                  border: Border.all(color: border),
+                                ),
+                                child: Icon(Icons.tune_rounded, size: 24, color: textPrimary),
+                              ),
+                              const SizedBox(height: 5),
+                              Text(
+                                'Custom',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                textAlign: TextAlign.center,
+                                style: TextStyle(
+                                  fontSize: 11,
+                                  fontWeight: FontWeight.w600,
+                                  color: textSecondary,
+                                ),
+                              ),
+                            ],
+                          ),
+                        );
+                      }
+
+                      final p = orderedProviders[idx];
+                      final acc = accountFor(p);
                       final isSelected = widget.selectionMode && widget.selectedProvider == p;
                       final isExhausted = acc.connected && acc.isQuotaActivelyExhausted;
 
@@ -563,7 +504,11 @@ class _CliAgentsManagerSheetState extends ConsumerState<CliAgentsManagerSheet> {
                             ? null
                             : () {
                                 if (!acc.connected) {
-                                  _connectDirectApp(p);
+                                  if (p.isDefaultFreePool) {
+                                    _enableFreeTier(p);
+                                  } else {
+                                    _connectDirectApp(p);
+                                  }
                                 } else if (widget.selectionMode) {
                                   Navigator.of(context).pop(p);
                                 } else {
@@ -598,7 +543,7 @@ class _CliAgentsManagerSheetState extends ConsumerState<CliAgentsManagerSheet> {
                                     provider: p,
                                     size: 52,
                                     borderRadius: 14,
-                                    dimmed: !acc.connected,
+                                    dimmed: !acc.connected && !isSelected,
                                   ),
                                 ),
                                 Positioned(
@@ -606,7 +551,7 @@ class _CliAgentsManagerSheetState extends ConsumerState<CliAgentsManagerSheet> {
                                   top: -4,
                                   child: _buildStatusDot(
                                     connected: acc.connected,
-                                    isDefault: acc.isDefault,
+                                    isSelected: isSelected,
                                     isExhausted: isExhausted,
                                     bg: bg,
                                   ),
@@ -621,123 +566,14 @@ class _CliAgentsManagerSheetState extends ConsumerState<CliAgentsManagerSheet> {
                               textAlign: TextAlign.center,
                               style: TextStyle(
                                 fontSize: 11,
-                                fontWeight: acc.connected ? FontWeight.w700 : FontWeight.w500,
-                                color: acc.connected ? textPrimary : textSecondary,
+                                fontWeight: acc.connected || isSelected ? FontWeight.w700 : FontWeight.w500,
+                                color: acc.connected || isSelected ? textPrimary : textSecondary,
                               ),
                             ),
                           ],
                         ),
                       );
                     },
-                  ),
-
-                  // ── 3. Connected Custom Models (if user linked any API-key engines) ──
-                  if (connectedCustom.isNotEmpty) ...[
-                    const SizedBox(height: 12),
-                    Text(
-                      'Connected Custom Models',
-                      style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: textSecondary),
-                    ),
-                    const SizedBox(height: 8),
-                    Wrap(
-                      spacing: 12,
-                      runSpacing: 10,
-                      children: [
-                        for (final acc in connectedCustom)
-                          InkWell(
-                            key: Key('cliAgents.item.${acc.provider.apiValue}'),
-                            onTap: _busy
-                                ? null
-                                : () {
-                                    if (widget.selectionMode) {
-                                      Navigator.of(context).pop(acc.provider);
-                                    } else {
-                                      _openActionsSheet(acc);
-                                    }
-                                  },
-                            onLongPress: _busy ? null : () => _openActionsSheet(acc),
-                            borderRadius: BorderRadius.circular(14),
-                            child: Column(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                Stack(
-                                  clipBehavior: Clip.none,
-                                  children: [
-                                    Container(
-                                      decoration: BoxDecoration(
-                                        borderRadius: BorderRadius.circular(14),
-                                        border: Border.all(
-                                          color: acc.isQuotaActivelyExhausted
-                                              ? AppTheme.warning
-                                              : AppTheme.success.withValues(alpha: 0.65),
-                                          width: 1.5,
-                                        ),
-                                      ),
-                                      child: AiProviderLogo(
-                                        provider: acc.provider,
-                                        size: 46,
-                                        borderRadius: 13,
-                                      ),
-                                    ),
-                                    Positioned(
-                                      right: -4,
-                                      top: -4,
-                                      child: _buildStatusDot(
-                                        connected: true,
-                                        isDefault: acc.isDefault,
-                                        isExhausted: acc.isQuotaActivelyExhausted,
-                                        bg: bg,
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                                const SizedBox(height: 4),
-                                Text(
-                                  acc.provider.shortLabel,
-                                  style: TextStyle(
-                                    fontSize: 10.5,
-                                    fontWeight: FontWeight.w700,
-                                    color: textPrimary,
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ),
-                      ],
-                    ),
-                  ],
-
-                  const SizedBox(height: 16),
-
-                  // ── 4. Compact Bottom Controls: Small "Custom" Button + History ──
-                  Row(
-                    children: [
-                      OutlinedButton.icon(
-                        key: const Key('cliAgents.customBtn'),
-                        onPressed: _busy ? null : _openCustomSheet,
-                        icon: const Icon(Icons.add_rounded, size: 16),
-                        label: const Text('Custom', style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700)),
-                        style: OutlinedButton.styleFrom(
-                          foregroundColor: textPrimary,
-                          side: BorderSide(color: border),
-                          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
-                          minimumSize: const Size(0, 36),
-                          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(999)),
-                        ),
-                      ),
-                      const Spacer(),
-                      IconButton(
-                        key: const Key('cliAgents.historyBtn'),
-                        tooltip: 'Render History & Editing Styles',
-                        icon: Icon(Icons.history_rounded, color: textSecondary, size: 20),
-                        onPressed: () {
-                          Navigator.of(context).pop();
-                          Navigator.of(context).push(
-                            MaterialPageRoute(builder: (_) => const VideoAgentSettingsScreen()),
-                          );
-                        },
-                      ),
-                    ],
                   ),
                 ],
               ),

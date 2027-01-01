@@ -110,6 +110,7 @@ class BrandVoiceForm extends StatefulWidget {
     this.onUploadLogo,
     this.onLogoPicked,
     this.showBrandTypeSelector = true,
+    this.showOptionalIdentityFields = false,
   });
 
   final BrandVoice initial;
@@ -117,6 +118,7 @@ class BrandVoiceForm extends StatefulWidget {
   final VoidCallback? onUploadLogo;
   final ValueChanged<String?>? onLogoPicked;
   final bool showBrandTypeSelector;
+  final bool showOptionalIdentityFields;
 
   @override
   State<BrandVoiceForm> createState() => _BrandVoiceFormState();
@@ -124,6 +126,12 @@ class BrandVoiceForm extends StatefulWidget {
 
 class _BrandVoiceFormState extends State<BrandVoiceForm> {
   late List<String> _industries = splitList(widget.initial.industry ?? '');
+  late final _websiteCtl = TextEditingController(
+    text: (widget.initial.metadata['website'] ?? '').toString(),
+  );
+  late final _taglineCtl = TextEditingController(
+    text: (widget.initial.metadata['tagline'] ?? '').toString(),
+  );
   late final _mission = TextEditingController(text: widget.initial.mission ?? '');
   late List<String> _goalTags = splitList(widget.initial.primaryGoal ?? '');
   late List<String> _toneTags = splitList(widget.initial.tone);
@@ -147,6 +155,8 @@ class _BrandVoiceFormState extends State<BrandVoiceForm> {
 
   @override
   void dispose() {
+    _websiteCtl.dispose();
+    _taglineCtl.dispose();
     _mission.dispose();
     _audience.dispose();
     _restrictedCtl.dispose();
@@ -155,6 +165,22 @@ class _BrandVoiceFormState extends State<BrandVoiceForm> {
 
   void _emit() {
     final restrictedText = _restrictedCtl.text.trim();
+    final website = _websiteCtl.text.trim();
+    final tagline = _taglineCtl.text.trim();
+    final nextMeta = Map<String, dynamic>.from(widget.initial.metadata);
+    if (website.isEmpty) {
+      nextMeta.remove('website');
+    } else {
+      nextMeta['website'] = website;
+    }
+    if (tagline.isEmpty) {
+      nextMeta.remove('tagline');
+    } else {
+      nextMeta['tagline'] = tagline;
+    }
+    if (restrictedText.isNotEmpty) {
+      nextMeta['restrictedGuidelines'] = restrictedText;
+    }
     widget.onChanged(widget.initial.copyWith(
       industry: _industries.isEmpty ? null : _industries.join(', '),
       mission: _mission.text.trim().isEmpty ? null : _mission.text.trim(),
@@ -171,10 +197,7 @@ class _BrandVoiceFormState extends State<BrandVoiceForm> {
       secondaryColor: _secondaryColorHex,
       accentColor: _secondaryColorHex,
       contentLanguages: _contentLanguages,
-      metadata: {
-        ...widget.initial.metadata,
-        if (restrictedText.isNotEmpty) 'restrictedGuidelines': restrictedText,
-      },
+      metadata: nextMeta,
     ));
   }
 
@@ -582,6 +605,31 @@ class _BrandVoiceFormState extends State<BrandVoiceForm> {
               },
             ),
             const SizedBox(height: 8),
+            if (widget.showOptionalIdentityFields) ...[
+              TextField(
+                key: const Key('brand.websiteField'),
+                controller: _websiteCtl,
+                keyboardType: TextInputType.url,
+                style: const TextStyle(fontSize: 13),
+                onChanged: (_) => _emit(),
+                decoration: fieldDecoration('Website URL', hint: 'https://yourbrand.com').copyWith(
+                  isDense: true,
+                  contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                ),
+              ),
+              const SizedBox(height: 8),
+              TextField(
+                key: const Key('brand.taglineField'),
+                controller: _taglineCtl,
+                style: const TextStyle(fontSize: 13),
+                onChanged: (_) => _emit(),
+                decoration: fieldDecoration('Tagline', hint: 'One-line hook or promise').copyWith(
+                  isDense: true,
+                  contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                ),
+              ),
+              const SizedBox(height: 8),
+            ],
             _longFormField(
               key: const Key('brand.positioningField'),
               controller: _mission,

@@ -19,7 +19,6 @@ import '../../data/models/brand_voice.dart';
 import '../../data/models/project.dart';
 import '../../data/repositories/brand_catalog_repository.dart';
 import '../auth/auth_provider.dart';
-import '../video_agent/widgets/cli_agents_sheet.dart';
 import 'brand_input_widgets.dart';
 import 'brand_voice_form.dart';
 import 'project_provider.dart';
@@ -70,16 +69,13 @@ class ProjectCreationSheetFlow {
       _openStep1Context = null;
     }
     if (created != null && context.mounted) {
-      final setupCompleted = await ProjectSetupCompletionSheet.show(
+      await ProjectSetupCompletionSheet.show(
         context,
         ref,
         project: created,
         initialStep: 2,
         fromStep1Handoff: true,
       );
-      if (setupCompleted == true && context.mounted) {
-        await CliAgentsManagerSheet.showManager(context, projectId: created.id);
-      }
     }
     return created;
   }

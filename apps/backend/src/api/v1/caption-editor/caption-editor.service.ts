@@ -258,6 +258,129 @@ export function groupWordsIntoCaptionSegments(words: WordTimestamp[], maxWordsPe
 const CAPTION_STT_CACHE_TTL_SEC = 24 * 60 * 60;
 
 /**
+ * Computes acoustic non-silent speech islands (complement of silence intervals >= 80ms)
+ * and aligns STT word timestamps so leading pauses / Gemini offset drift never leave
+ * speakers talking before their captions appear.
+ */
+export function alignWordsToSpeechIslands<
+    T extends { startMs: number; endMs: number }
+>(
+    words: T[],
+    silences: Array<{ startMs: number; endMs: number }>,
+    durationMs: number,
+    provider?: string
+): T[] {
+    if (!Array.isArray(words) || words.length === 0) return words;
+    if (!Array.isArray(silences) || silences.length === 0) return words;
+
+    const totalMs = Math.max(
+        durationMs > 0 ? Math.round(durationMs) : 0,
+        words[words.length - 1].endMs,
+        ...silences.map((s) => Number(s.endMs) || 0)
+    );
+    if (totalMs <= 0) return words;
+
+    const sortedSilences = silences
+        .map((s) => ({
+            startMs: Math.max(0, Math.round(Number(s.startMs) || 0)),
+            endMs: Math.min(totalMs, Math.round(Number(s.endMs) || 0)),
+        }))
+        .filter((s) => s.endMs > s.startMs)
+        .sort((a, b) => a.startMs - b.startMs);
+
+    if (sortedSilences.length === 0) return words;
+
+    const islands: Array<{ startMs: number; endMs: number }> = [];
+    let cursor = 0;
+    for (const s of sortedSilences) {
+        if (s.startMs - cursor >= 80) {
+            islands.push({ startMs: cursor, endMs: s.startMs });
+        }
+        cursor = Math.max(cursor, s.endMs);
+    }
+    if (totalMs - cursor >= 80) {
+        islands.push({ startMs: cursor, endMs: totalMs });
+    }
+    if (islands.length === 0) return words;
+
+    const firstSpeechStart = islands[0].startMs;
+    const firstWordStart = words[0].startMs;
+    const globalDelta = firstWordStart - firstSpeechStart;
+    const isGemini = provider === 'gemini';
+
+    // Only adjust if model-estimated (Gemini) or first word disagrees with acoustic speech onset by >140ms
+    if (!isGemini && Math.abs(globalDelta) <= 140) {
+        return words;
+    }
+
+    // Group words into utterances separated by >= 360ms pause so each spoken phrase snaps to its speech island
+    const groups: T[][] = [];
+    let currentGroup: T[] = [];
+    for (let i = 0; i < words.length; i++) {
+        const w = words[i];
+        const prev = currentGroup.length > 0 ? currentGroup[currentGroup.length - 1] : null;
+        if (prev && w.startMs - prev.endMs >= 360) {
+            groups.push(currentGroup);
+            currentGroup = [];
+        }
+        currentGroup.push(w);
+    }
+    if (currentGroup.length > 0) groups.push(currentGroup);
+
+    const out: T[] = [];
+    let prevEndMs = 0;
+    let islandCursor = 0;
+
+    for (let gi = 0; gi < groups.length; gi++) {
+        const grp = groups[gi];
+        const grpStart = grp[0].startMs;
+        let shiftMs = 0;
+
+        if (groups.length === islands.length) {
+            const targetIsland = islands[gi];
+            const delta = grpStart - targetIsland.startMs;
+            if (isGemini || Math.abs(delta) > 140) {
+                shiftMs = -delta;
+            }
+        } else {
+            // Find closest acoustic speech island around this utterance (within ±1200ms)
+            let bestIdx = -1;
+            let bestDist = 1200;
+            for (let ii = islandCursor; ii < islands.length; ii++) {
+                const dist = Math.abs(grpStart - islands[ii].startMs);
+                if (dist < bestDist) {
+                    bestDist = dist;
+                    bestIdx = ii;
+                }
+            }
+            if (bestIdx >= 0) {
+                const delta = grpStart - islands[bestIdx].startMs;
+                if (Math.abs(delta) > 110 || (isGemini && Math.abs(delta) > 40)) {
+                    shiftMs = -delta;
+                }
+                islandCursor = bestIdx + 1;
+            } else if (gi === 0 && (Math.abs(globalDelta) > 140 || (isGemini && Math.abs(globalDelta) > 50))) {
+                shiftMs = -globalDelta;
+            }
+        }
+
+        for (const w of grp) {
+            const dur = Math.max(80, w.endMs - w.startMs);
+            const rawStart = Math.max(prevEndMs, Math.min(totalMs - 80, Math.round(w.startMs + shiftMs)));
+            const rawEnd = Math.min(totalMs, Math.max(rawStart + 80, rawStart + dur));
+            prevEndMs = rawEnd;
+            out.push({
+                ...w,
+                startMs: rawStart,
+                endMs: rawEnd,
+            });
+        }
+    }
+
+    return out;
+}
+
+/**
  * Audio-only STT + 24h Redis SHA-256 cache for Caption Editor:
  * receives only the 1-3 MB extracted M4A/WAV audio buffer from the phone (zero video upload!).
  */
@@ -273,6 +396,7 @@ export async function prepareCaptionEditorAudioBuffer(params: {
     titleCase?: boolean;
     showCurseWords?: boolean;
     maxWordsPerSegment?: number;
+    silences?: Array<{ startMs: number; endMs: number }>;
 }) {
     if (!params.audioBuffer || params.audioBuffer.length < 32) {
         throw new CaptionEditorError(400, 'AUDIO_REQUIRED', 'Uploaded audio file is empty.');
@@ -293,7 +417,7 @@ export async function prepareCaptionEditorAudioBuffer(params: {
     const maxWords = Math.min(4, Math.max(1, Number(params.maxWordsPerSegment || 4)));
 
     const audioSha = crypto.createHash('sha256').update(params.audioBuffer).digest('hex');
-    const cacheKey = `trimqa:cap:stt:v1:${audioSha}:${lang}:${scriptMode}:${cleanVoiceNoise ? 1 : 0}:${punctuation ? 1 : 0}:${titleCase ? 1 : 0}:${showCurseWords ? 1 : 0}:${maxWords}`;
+    const cacheKey = `trimqa:cap:stt:v2:${audioSha}:${lang}:${scriptMode}:${cleanVoiceNoise ? 1 : 0}:${punctuation ? 1 : 0}:${titleCase ? 1 : 0}:${showCurseWords ? 1 : 0}:${maxWords}`;
 
     if (redis && redis.status === 'ready') {
         try {
@@ -331,7 +455,13 @@ export async function prepareCaptionEditorAudioBuffer(params: {
         undefined,
         prompt
     );
-    const formattedWords = formatTranscriptionWords(stt.words || [], {
+    const alignedWords = alignWordsToSpeechIslands(
+        stt.words || [],
+        params.silences || [],
+        Math.max(0, Math.round(Number(params.durationMs || 0))),
+        stt.provider
+    );
+    const formattedWords = formatTranscriptionWords(alignedWords, {
         punctuation,
         titleCase,
         showCurseWords,
@@ -445,7 +575,13 @@ export async function prepareCaptionEditorClip(params: {
             undefined,
             prompt
         );
-        const formattedWords = formatTranscriptionWords(stt.words || [], {
+        const alignedWords = alignWordsToSpeechIslands(
+            stt.words || [],
+            silences,
+            probe.durationMs,
+            stt.provider
+        );
+        const formattedWords = formatTranscriptionWords(alignedWords, {
             punctuation: params.punctuation !== false,
             titleCase: params.titleCase === true,
             showCurseWords: params.showCurseWords !== false,

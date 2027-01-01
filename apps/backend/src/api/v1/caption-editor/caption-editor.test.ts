@@ -3,6 +3,7 @@ import { test } from 'node:test';
 import { CAPTION_TEMPLATES } from '@workspace/video-contracts';
 import {
     CaptionEditorError,
+    alignWordsToSpeechIslands,
     groupWordsIntoCaptionSegments,
     isOwnedCaptionMediaKey,
     parseSilenceDetectLog,
@@ -227,4 +228,24 @@ test('prepareCaptionEditorAudioBuffer rejects audio longer than 10 minutes (605_
             }),
         (err: any) => err instanceof CaptionEditorError && err.code === 'MEDIA_TOO_LONG' && err.statusCode === 400,
     );
+});
+
+test('alignWordsToSpeechIslands snaps delayed Gemini words onto acoustic speech onset', () => {
+    // Acoustic silence from 0..1200ms and 2600..3100ms -> speech starts at 1200ms and 3100ms
+    const silences = [
+        { startMs: 0, endMs: 1200 },
+        { startMs: 2600, endMs: 3100 },
+    ];
+    // Gemini estimated speech starting 700ms late at 1900ms and 3850ms
+    const delayed = [
+        { text: 'Hello', startMs: 1900, endMs: 2150 },
+        { text: 'creators', startMs: 2200, endMs: 2550 },
+        { text: 'watch', startMs: 3850, endMs: 4100 },
+        { text: 'this', startMs: 4150, endMs: 4400 },
+    ];
+    const aligned = alignWordsToSpeechIslands(delayed, silences, 5000, 'gemini');
+    assert.equal(aligned[0].startMs, 1200);
+    assert.equal(aligned[1].startMs, 1500);
+    assert.equal(aligned[2].startMs, 3100);
+    assert.equal(aligned[3].startMs, 3400);
 });

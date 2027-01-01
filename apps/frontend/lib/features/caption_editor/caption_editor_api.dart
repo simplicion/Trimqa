@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:dio/dio.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -72,6 +74,10 @@ class CaptionEditorApi {
       'titleCase': autoSettings.titleCase.toString(),
       'showCurseWords': autoSettings.showCurseWords.toString(),
       'maxWordsPerSegment': maxWordsPerSegment,
+      if (silences.isNotEmpty)
+        'silences': jsonEncode([
+          for (final s in silences) {'startMs': s.startMs, 'endMs': s.endMs},
+        ]),
     });
     final json = await _client.postForm('$_base/prepare-audio', form);
     final parsed = CaptionEditorPrepareResult.fromJson(Map<String, dynamic>.from(json));

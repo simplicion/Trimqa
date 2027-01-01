@@ -10,7 +10,6 @@ import '../../core/theme/app_theme.dart';
 import '../../core/util/audit_timestamps.dart';
 import '../../core/widgets/common.dart';
 import '../../core/widgets/platform_brand_icon.dart';
-import '../../core/widgets/radial_arc_fab.dart';
 import '../../core/widgets/universal_skeleton.dart';
 import '../../data/models/engagement_rule.dart';
 import '../../data/models/platform.dart';
@@ -74,7 +73,6 @@ class EngagementTab extends ConsumerStatefulWidget {
 class _EngagementTabState extends ConsumerState<EngagementTab> {
   final TextEditingController _searchCtl = TextEditingController();
   String _searchQuery = '';
-  bool _fabExpanded = false;
 
   Project get project => widget.project;
 
@@ -84,36 +82,14 @@ class _EngagementTabState extends ConsumerState<EngagementTab> {
     super.dispose();
   }
 
-  Future<void> _startExistingPostFlow(BuildContext context) async {
-    if (_fabExpanded) setState(() => _fabExpanded = false);
-    final ok = await guardPlanFeature(
-      context,
-      ref,
-      featureKey: 'engagement_existing_post',
-      title: 'Existing Post Automation Locked',
-      message:
-          'Automated replies & DMs on existing posts unlock on Creator (₹999/mo) and Pro (₹1,499/mo). Comment Funnel is already available on Starter.',
-    );
-    if (!ok || !context.mounted) return;
-    final accounts = ref.read(projectAccountsProvider(project.id)).valueOrNull ?? const <SocialAccount>[];
-    final picked = await pickExistingPostAcrossAccounts(context, accounts);
-    if (picked == null || !context.mounted) return;
-    _openRuleFormSheet(
-      context,
-      initialMode: AutomationCreationMode.existingPost,
-      initialAccountId: picked.account.id,
-      initialMedia: picked.media,
-    );
-  }
-
   void _openRuleFormSheet(
     BuildContext context, {
+    AutomationCreationMode? editingMode,
     EngagementRule? editing,
     AutomationCreationMode? initialMode,
     String? initialAccountId,
     AccountMediaItem? initialMedia,
   }) {
-    if (_fabExpanded) setState(() => _fabExpanded = false);
     showModalBottomSheet<void>(
       context: context,
       useRootNavigator: true,
@@ -123,7 +99,7 @@ class _EngagementTabState extends ConsumerState<EngagementTab> {
       builder: (_) => _EngagementRuleFormSheet(
         projectId: project.id,
         editing: editing,
-        initialMode: initialMode,
+        initialMode: editingMode ?? initialMode,
         initialAccountId: initialAccountId,
         initialMedia: initialMedia,
       ),
@@ -131,7 +107,6 @@ class _EngagementTabState extends ConsumerState<EngagementTab> {
   }
 
   void _openRuleDetailSheet(BuildContext context, EngagementRule rule) {
-    if (_fabExpanded) setState(() => _fabExpanded = false);
     showModalBottomSheet<void>(
       context: context,
       useRootNavigator: true,
@@ -157,14 +132,14 @@ class _EngagementTabState extends ConsumerState<EngagementTab> {
     return Scaffold(
       floatingActionButton: Padding(
         padding: const EdgeInsets.only(bottom: 72),
-        child: _ExpandableEngageFab(
-          isOpen: _fabExpanded,
-          onToggle: () => setState(() => _fabExpanded = !_fabExpanded),
-          onClose: () {
-            if (_fabExpanded) setState(() => _fabExpanded = false);
-          },
-          onExistingPost: () => _startExistingPostFlow(context),
-          onCommentFunnel: () => _openRuleFormSheet(context, initialMode: AutomationCreationMode.commentFunnel),
+        child: FloatingActionButton(
+          key: const Key('engagement.fab.main'),
+          heroTag: 'engagement.fab.main',
+          tooltip: 'Comment Funnel',
+          backgroundColor: AppTheme.primary,
+          foregroundColor: Colors.white,
+          onPressed: () => _openRuleFormSheet(context, initialMode: AutomationCreationMode.commentFunnel),
+          child: const Icon(Icons.add_rounded, size: 28),
         ),
       ),
       body: Stack(
@@ -290,7 +265,7 @@ class _EngagementTabState extends ConsumerState<EngagementTab> {
                         title: 'No Automations Yet',
                         message: 'Tap + to create an Existing Post or Comment Funnel automation.',
                         actionLabel: 'Create Automation',
-                        onAction: () => setState(() => _fabExpanded = true),
+                        onAction: () => _openRuleFormSheet(context, initialMode: AutomationCreationMode.commentFunnel),
                       );
                     }
                     final filtered = _searchQuery.isEmpty
@@ -337,14 +312,6 @@ class _EngagementTabState extends ConsumerState<EngagementTab> {
               ],
             ),
           ),
-          if (_fabExpanded)
-            Positioned.fill(
-              child: GestureDetector(
-                behavior: HitTestBehavior.opaque,
-                onTap: () => setState(() => _fabExpanded = false),
-                child: Container(color: Colors.black.withValues(alpha: 0.45)),
-              ),
-            ),
         ],
       ),
     );
@@ -881,52 +848,6 @@ class _RuleDetailSheet extends ConsumerWidget {
       );
 }
 
-class _ExpandableEngageFab extends StatelessWidget {
-  const _ExpandableEngageFab({
-    required this.isOpen,
-    required this.onToggle,
-    required this.onClose,
-    required this.onExistingPost,
-    required this.onCommentFunnel,
-  });
-
-  final bool isOpen;
-  final VoidCallback onToggle;
-  final VoidCallback onClose;
-  final VoidCallback onExistingPost;
-  final VoidCallback onCommentFunnel;
-
-  @override
-  Widget build(BuildContext context) {
-    return RadialArcFab(
-      mainButtonKey: const Key('engagement.fab.main'),
-      heroTag: 'engagement.fab.main',
-      open: isOpen,
-      onToggle: onToggle,
-      onClose: onClose,
-      closedTooltip: 'Create Automation',
-      openTooltip: 'Close options',
-      showLabels: false,
-      items: [
-        RadialArcFabItem(
-          key: const Key('engagement.fab.existingPost'),
-          icon: Icons.video_library_rounded,
-          color: AppTheme.primary,
-          tooltip: 'Existing Post',
-          onTap: onExistingPost,
-        ),
-        RadialArcFabItem(
-          key: const Key('engagement.fab.commentFunnel'),
-          icon: Icons.mark_chat_read_rounded,
-          color: AppTheme.accent,
-          tooltip: 'Comment Funnel',
-          onTap: onCommentFunnel,
-        ),
-      ],
-    );
-  }
-}
-
 class _EngagementRuleFormSheet extends ConsumerStatefulWidget {
   const _EngagementRuleFormSheet({
     required this.projectId,
@@ -947,7 +868,7 @@ class _EngagementRuleFormSheet extends ConsumerStatefulWidget {
 }
 
 class _EngagementRuleFormSheetState extends ConsumerState<_EngagementRuleFormSheet> {
-  late final AutomationCreationMode _mode = widget.initialMode ??
+  late AutomationCreationMode _mode = widget.initialMode ??
       (widget.editing?.triggerType == 'dm_inbound'
           ? AutomationCreationMode.dmKeyword
           : ((widget.editing?.platformMediaId != null || widget.editing?.postId != null)
@@ -1074,11 +995,7 @@ class _EngagementRuleFormSheetState extends ConsumerState<_EngagementRuleFormShe
 
   String _headerTitle() {
     if (_isEditing) return 'Edit Automation';
-    return switch (_mode) {
-      AutomationCreationMode.existingPost => 'Existing Post Funnel',
-      AutomationCreationMode.commentFunnel => 'Comment Funnel',
-      AutomationCreationMode.dmKeyword => 'DM Keyword Funnel',
-    };
+    return _mode == AutomationCreationMode.dmKeyword ? 'DM Keyword Funnel' : 'Comment Funnel';
   }
 
   Future<void> _submit(
@@ -1342,64 +1259,121 @@ class _EngagementRuleFormSheetState extends ConsumerState<_EngagementRuleFormShe
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  // 1. Where It Runs + compact Universal/Account dropdown right beside title
+                  if (!_isEditing && _mode != AutomationCreationMode.dmKeyword) ...[
+                    Padding(
+                      padding: const EdgeInsets.only(bottom: 10),
+                      child: SizedBox(
+                        width: double.infinity,
+                        child: SegmentedButton<AutomationCreationMode>(
+                          key: const Key('engagement.commentFunnelModeTabs'),
+                          style: SegmentedButton.styleFrom(
+                            visualDensity: VisualDensity.compact,
+                            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 0),
+                          ),
+                          segments: const [
+                            ButtonSegment(
+                              value: AutomationCreationMode.commentFunnel,
+                              icon: Icon(Icons.mark_chat_read_rounded, size: 15),
+                              label: Text('New Post', style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600)),
+                            ),
+                            ButtonSegment(
+                              value: AutomationCreationMode.existingPost,
+                              icon: Icon(Icons.video_library_rounded, size: 15),
+                              label: Text('Existing Post', style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600)),
+                            ),
+                          ],
+                          selected: {_mode},
+                          onSelectionChanged: (sel) async {
+                            final next = sel.first;
+                            if (next == _mode) return;
+                            if (next == AutomationCreationMode.existingPost) {
+                              final ok = await guardPlanFeature(
+                                context,
+                                ref,
+                                featureKey: 'engagement_existing_post',
+                                title: 'Existing Post Automation Locked',
+                                message:
+                                    'Automated replies & DMs on existing posts unlock on Creator (₹999/mo) and Pro (₹1,499/mo). Comment Funnel is already available on Starter.',
+                              );
+                              if (!ok || !mounted) return;
+                              setState(() {
+                                _mode = AutomationCreationMode.existingPost;
+                                _isUniversal = false;
+                              });
+                            } else {
+                              setState(() {
+                                _mode = AutomationCreationMode.commentFunnel;
+                                _isUniversal = true;
+                                _selectedMedia = null;
+                                _selectedPostId = null;
+                              });
+                            }
+                          },
+                        ),
+                      ),
+                    ),
+                  ],
+
+                  // 1. Where It Runs + compact Universal/Connected Channel dropdown right beside title
                   _buildSectionCard(
                     icon: Icons.tune_rounded,
-                    title: _mode == AutomationCreationMode.existingPost ? 'Target Post' : 'Where It Runs',
-                    headerTrailing: _mode == AutomationCreationMode.existingPost
-                        ? null
-                        : Container(
-                            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 2),
-                            decoration: BoxDecoration(
-                              color: AppTheme.surface,
-                              borderRadius: BorderRadius.circular(10),
-                              border: Border.all(color: AppTheme.border),
-                            ),
-                            child: DropdownButtonHideUnderline(
-                              child: DropdownButton<String>(
-                                key: const Key('engagement.scopeDropdown'),
-                                isDense: true,
-                                value: scopeDropdownValue,
-                                dropdownColor: AppTheme.surfaceElevated,
-                                style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: AppTheme.textPrimary),
-                                items: [
-                                  const DropdownMenuItem(
-                                    value: '__universal__',
-                                    child: Text('Universal'),
-                                  ),
-                                  for (final acc in eligibleAccounts)
-                                    DropdownMenuItem<String>(
-                                      value: acc.id,
-                                      child: Row(
-                                        mainAxisSize: MainAxisSize.min,
-                                        children: [
-                                          PlatformBrandIcon(platform: acc.platform, size: 13),
-                                          const SizedBox(width: 6),
-                                          ConstrainedBox(
-                                            constraints: const BoxConstraints(maxWidth: 110),
-                                            child: Text(
-                                              '@${acc.username?.isNotEmpty == true ? acc.username! : acc.accountName}',
-                                              overflow: TextOverflow.ellipsis,
-                                            ),
-                                          ),
-                                        ],
+                    title: _mode == AutomationCreationMode.existingPost ? 'Channel & Post' : 'Where It Runs',
+                    headerTrailing: Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 2),
+                      decoration: BoxDecoration(
+                        color: AppTheme.surface,
+                        borderRadius: BorderRadius.circular(10),
+                        border: Border.all(color: AppTheme.border),
+                      ),
+                      child: DropdownButtonHideUnderline(
+                        child: DropdownButton<String>(
+                          key: const Key('engagement.scopeDropdown'),
+                          isDense: true,
+                          value: _mode == AutomationCreationMode.existingPost
+                              ? (effectiveAccountId ?? (eligibleAccounts.isEmpty ? null : eligibleAccounts.first.id))
+                              : scopeDropdownValue,
+                          hint: const Text('Select channel', style: TextStyle(fontSize: 12)),
+                          dropdownColor: AppTheme.surfaceElevated,
+                          style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: AppTheme.textPrimary),
+                          items: [
+                            if (_mode != AutomationCreationMode.existingPost)
+                              const DropdownMenuItem(
+                                value: '__universal__',
+                                child: Text('Universal'),
+                              ),
+                            for (final acc in eligibleAccounts)
+                              DropdownMenuItem<String>(
+                                value: acc.id,
+                                child: Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    PlatformBrandIcon(platform: acc.platform, size: 13),
+                                    const SizedBox(width: 6),
+                                    ConstrainedBox(
+                                      constraints: const BoxConstraints(maxWidth: 110),
+                                      child: Text(
+                                        '@${acc.username?.isNotEmpty == true ? acc.username! : acc.accountName}',
+                                        overflow: TextOverflow.ellipsis,
                                       ),
                                     ),
-                                ],
-                                onChanged: (val) => setState(() {
-                                  if (val == null || val == '__universal__') {
-                                    _isUniversal = true;
-                                    _selectedMedia = null;
-                                    _selectedPostId = null;
-                                  } else {
-                                    _isUniversal = false;
-                                    _selectedAccountId = val;
-                                    _selectedMedia = null;
-                                  }
-                                }),
+                                  ],
+                                ),
                               ),
-                            ),
-                          ),
+                          ],
+                          onChanged: (val) => setState(() {
+                            if (val == null || val == '__universal__') {
+                              _isUniversal = true;
+                              _selectedMedia = null;
+                              _selectedPostId = null;
+                            } else {
+                              _isUniversal = false;
+                              _selectedAccountId = val;
+                              _selectedMedia = null;
+                            }
+                          }),
+                        ),
+                      ),
+                    ),
                     children: [
                       TextField(
                         controller: _nameCtl,

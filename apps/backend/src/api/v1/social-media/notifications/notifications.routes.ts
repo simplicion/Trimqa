@@ -217,7 +217,17 @@ export function createNotificationsRouter(dbOverride?: any) {
             if (!userId) return res.status(401).json({ success: false, code: 'UNAUTHORIZED', error: 'Authentication required.' });
             const projectId = typeof req.body?.projectId === 'string' ? req.body.projectId.trim() : '';
             const scopeWhere = buildNotificationScopeWhere(String(userId), projectId);
-            const result = await db().notification.deleteMany({ where: { ...scopeWhere, isRead: true } });
+            const ids = Array.isArray(req.body?.ids)
+                ? req.body.ids.map((v: any) => String(v || '').trim()).filter(Boolean)
+                : [];
+            const all = req.body?.all === true;
+            const whereClause =
+                ids.length > 0
+                    ? { ...scopeWhere, id: { in: ids } }
+                    : all
+                      ? scopeWhere
+                      : { ...scopeWhere, isRead: true };
+            const result = await db().notification.deleteMany({ where: whereClause });
             return res.json({ success: true, cleared: Number(result?.count ?? 0) });
         } catch (err: any) {
             console.error('[notifications.routes] clear failed:', err?.message || err);

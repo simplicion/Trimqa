@@ -140,7 +140,7 @@ void main() {
     expect(find.byKey(const Key('captionEditor.attachFromGallery')), findsOneWidget);
   });
 
-  testWidgets('CaptionEditorSheet 40/60 UI exposes all Auto checkboxes, 9:16 crop, 17 Color sliders, and Stock Audio/SFX', (tester) async {
+  testWidgets('CaptionEditorSheet streamlined UI exposes Captions (Theme + Edit Theme + Auto Preferences) and Color Controls (Light/Color/Details)', (tester) async {
     await tester.pumpWidget(
       ProviderScope(
         child: MaterialApp(
@@ -165,40 +165,69 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.byKey(const Key('captionEditor.fullScreen')), findsOneWidget);
-    expect(find.byKey(const Key('captionEditor.runPrepareButton')), findsOneWidget);
-    expect(find.byKey(const Key('captionEditor.recipe.clean_founder')), findsOneWidget);
+    // Clean 2-tab workspace only (Captions, Color Controls) — no Audio, Overlays, Clips, Text, or SafeZone button
+    expect(find.byKey(const Key('captionEditor.tab.0')), findsOneWidget);
+    expect(find.byKey(const Key('captionEditor.tab.1')), findsOneWidget);
+    expect(find.byKey(const Key('captionEditor.tab.2')), findsNothing);
+    expect(find.text('Audio & Overlay'), findsNothing);
+    expect(find.text('Shorts'), findsNothing);
+    expect(find.text('Import .SRT'), findsNothing);
+    expect(find.text('Dual Language'), findsNothing);
+    expect(find.text('1-Tap Look Recipes'), findsNothing);
+
+    // Captions tab: Theme card + Change + Edit Theme + Auto Preferences button
+    expect(find.byKey(const Key('captionEditor.themeCard')), findsOneWidget);
+    expect(find.byKey(const Key('captionEditor.openAll52Templates')), findsOneWidget);
+    expect(find.byKey(const Key('captionEditor.editThemeButton')), findsOneWidget);
+    expect(find.byKey(const Key('captionEditor.autoPreferencesButton')), findsOneWidget);
+
+    // Open Theme Picker -> selected theme pinned first with Selected badge
+    await tester.tap(find.byKey(const Key('captionEditor.openAll52Templates')));
+    await tester.pumpAndSettle();
+    expect(find.text('Selected'), findsOneWidget);
+    await tester.tapAt(const Offset(10, 10));
+    await tester.pumpAndSettle();
+
+    // Open Edit Theme sheet -> Font Family, Font Weight, Font Size; NO Upload Custom Font / Format / Case
+    await tester.tap(find.byKey(const Key('captionEditor.editThemeButton')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('captionEditor.editThemeSheet')), findsOneWidget);
+    expect(find.byKey(const Key('editTheme.fontFamily')), findsOneWidget);
+    expect(find.byKey(const Key('editTheme.fontWeight')), findsOneWidget);
+    expect(find.byKey(const Key('editTheme.fontSize')), findsOneWidget);
+    expect(find.textContaining('Upload'), findsNothing);
+    expect(find.textContaining('Spacing'), findsNothing);
+    await tester.tap(find.byKey(const Key('editTheme.apply')));
+    await tester.pumpAndSettle();
+
+    // Open Auto Preferences sheet -> all Auto checkboxes + Spoken Language; NO Punctuation / Title Case / Swear Words
+    await tester.tap(find.byKey(const Key('captionEditor.autoPreferencesButton')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('captionEditor.autoPreferencesSheet')), findsOneWidget);
+    expect(find.byKey(const Key('captionEditor.spokenLanguage')), findsOneWidget);
     expect(find.byKey(const Key('captionEditor.check.autoCaptions')), findsOneWidget);
+    expect(find.byKey(const Key('captionEditor.check.autoCutSilences')), findsOneWidget);
     expect(find.byKey(const Key('captionEditor.check.autoCutFillers')), findsOneWidget);
-    expect(find.byKey(const Key('captionEditor.check.stabilizeVideo')), findsOneWidget);
-    expect(find.byKey(const Key('captionEditor.check.autoReframe')), findsOneWidget);
-    expect(find.byKey(const Key('captionEditor.check.autoEmoji')), findsOneWidget);
-    expect(captionLookRecipes.length, 5);
-    final roundTripGrade = CaptionEditorColorGrade.fromEditIrFilter(
-      captionLookRecipes.first.colorGrade.toEditIrFilter(),
-    );
-    expect(roundTripGrade.contrast, closeTo(captionLookRecipes.first.colorGrade.contrast, 0.001));
-
-    // Switch to Clips tab -> verify 9:16 framing chips exist
-    await tester.tap(find.byKey(const Key('captionEditor.tab.2')));
+    expect(find.byKey(const Key('captionEditor.check.cleanVoiceNoise')), findsOneWidget);
+    expect(find.text('Punctuation'), findsNothing);
+    expect(find.text('Title Case'), findsNothing);
+    expect(find.text('Allow Swear Words'), findsNothing);
+    await tester.tap(find.text('Done'));
     await tester.pumpAndSettle();
-    expect(find.byKey(const Key('captionEditor.crop.fit')), findsOneWidget);
-    expect(find.byKey(const Key('captionEditor.crop.fill')), findsOneWidget);
-    expect(find.byKey(const Key('captionEditor.crop.focus')), findsOneWidget);
 
-    // Switch to Color tab -> 17 color controls + Save Look, zero HSL
-    await tester.tap(find.byKey(const Key('captionEditor.tab.4')));
+    // Switch to Color Controls tab -> Reset + Light / Color / Details only; zero Save Look / presets / HSL
+    await tester.tap(find.byKey(const Key('captionEditor.tab.1')));
     await tester.pumpAndSettle();
-    expect(find.text('17 Color Controls'), findsOneWidget);
-    expect(find.byKey(const Key('captionEditor.saveColorPreset')), findsOneWidget);
-    expect(find.text('Light (7)'), findsOneWidget);
-    expect(find.text('Color (4)'), findsOneWidget);
-    expect(find.text('Detail (5)'), findsOneWidget);
+    expect(find.byKey(const Key('captionEditor.colorReset')), findsOneWidget);
+    expect(find.byKey(const Key('captionEditor.colorSub.0')), findsOneWidget);
+    expect(find.byKey(const Key('captionEditor.colorSub.1')), findsOneWidget);
+    expect(find.byKey(const Key('captionEditor.colorSub.2')), findsOneWidget);
+    expect(find.text('Light'), findsOneWidget);
+    expect(find.text('Color'), findsOneWidget);
+    expect(find.text('Details'), findsOneWidget);
+    expect(find.text('Save Look'), findsNothing);
+    expect(find.text('Warm Film'), findsNothing);
+    expect(find.text('17 Color Controls'), findsNothing);
     expect(find.textContaining('HSL'), findsNothing);
-
-    // Switch to Audio & Overlay tab -> verify Stock Music & SFX
-    await tester.tap(find.byKey(const Key('captionEditor.tab.5')));
-    await tester.pumpAndSettle();
-    expect(find.text('Stock Music'), findsOneWidget);
-    expect(find.text('Add SFX Here'), findsOneWidget);
   });
 }

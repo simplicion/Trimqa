@@ -97,7 +97,7 @@ export async function enhanceAudioBuffer(
   const ext = path.extname(filename || "").toLowerCase() || ".m4a";
   const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), "trimqa-stt-"));
   const inPath = path.join(tmpDir, `in${ext}`);
-  const outPath = path.join(tmpDir, "enhanced.m4a");
+  const outPath = path.join(tmpDir, "enhanced.wav");
   try {
     await fs.writeFile(inPath, audio);
     const bin = options.ffmpegBin || process.env.FFMPEG_PATH || "ffmpeg";
@@ -111,15 +111,13 @@ export async function enhanceAudioBuffer(
         "-i",
         inPath,
         "-af",
-        "highpass=f=80,lowpass=f=8000,afftdn=nf=-25,loudnorm=I=-16:TP=-1.5:LRA=11",
+        "highpass=f=80,lowpass=f=8000,afftdn=nf=-25",
         "-ac",
         "1",
         "-ar",
         "16000",
         "-c:a",
-        "aac",
-        "-b:a",
-        "64k",
+        "pcm_s16le",
         outPath,
       ],
       { timeout: options.timeoutMs ?? 25_000 }
@@ -128,7 +126,7 @@ export async function enhanceAudioBuffer(
     if (outBuf.length < 256) {
       return { buffer: audio, filename, mimeType, enhanced: false };
     }
-    return { buffer: outBuf, filename: "enhanced.m4a", mimeType: "audio/mp4", enhanced: true };
+    return { buffer: outBuf, filename: "enhanced.wav", mimeType: "audio/wav", enhanced: true };
   } catch (err: any) {
     console.warn("[Transcribe] enhanceAudio skipped (passthrough):", err?.code || err?.message || err);
     return { buffer: audio, filename, mimeType, enhanced: false };
@@ -285,7 +283,7 @@ async function geminiTranscribe(key: string, c: SttCall): Promise<TranscriptionR
     ...(c.prompt ? [`Optional spelling/brand context (only use if heard in the audio): ${c.prompt}`] : []),
     `Return ONLY valid JSON with this exact shape:`,
     `{"language":"en","durationMs":0,"text":"full transcript","words":[{"text":"word","startMs":0,"endMs":300}]}`,
-    `Every spoken word must appear in order with best-estimate millisecond startMs and endMs timings.`,
+    `CRITICAL TIMING ACCURACY: Every spoken word must appear in order with millisecond startMs and endMs anchored strictly to the exact acoustic waveform onset when each vocal sound begins. Never delay startMs past the true speech onset or fold leading silence/breaths into early word boundaries.`,
   ].join("\n");
 
   const normMime = (() => {

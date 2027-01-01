@@ -224,35 +224,33 @@ void main() {
     expect(b.calls('GET', '$sm/brand-voice/p1').length, 2); // reloaded after save
   });
 
-  appTest('Brand consciousness: renders slim optional identity fields without removed clutter and PUTs update', (tester) async {
+  appTest('Brand Identity: removes Brand consciousness section and edits Project Name, Website URL & Tagline', (tester) async {
     final b = seededBackend()
-      ..json('PUT', '$sm/projects/:id/brand-consciousness', {'success': true, 'brand': brandConsciousnessJson()});
+      ..json('PUT', '$sm/projects/:id', {'success': true, 'project': {'id': 'p1', 'name': 'Acme Studio Renamed'}})
+      ..json('POST', '$sm/brand-voice/:projectId', {'success': true, 'profile': {'id': 'bv1', 'projectId': 'p1'}});
     await pumpApp(tester, b, location: '/projects/p1/brand');
-    final list = find.byType(Scrollable).first;
-    await tester.scrollUntilVisible(find.text('Brand consciousness'), 300, scrollable: list);
-    expect(find.text('Country code'), findsNothing);
-    expect(find.text('Background colour'), findsNothing);
-    expect(find.text('Target platforms'), findsNothing);
-    expect(find.text('Logo watermark on videos'), findsNothing);
-    expect(find.text('Content ideas'), findsNothing);
+    expect(find.text('Brand consciousness'), findsNothing);
+    expect(find.byKey(const Key('brand.projectNameField')), findsOneWidget);
 
-    await tapVisible(tester, find.widgetWithText(ChoiceChip, 'Creator'));
-    final tagline = find.widgetWithText(TextField, 'Tagline');
-    await tester.scrollUntilVisible(tagline, 200, scrollable: list);
+    await tester.enterText(find.byKey(const Key('brand.projectNameField')), 'Acme Studio Renamed');
+    await tester.pump();
+    final list = find.byType(Scrollable).first;
+    final website = find.byKey(const Key('brand.websiteField'));
+    await tester.scrollUntilVisible(website, 220, scrollable: list);
+    await tester.enterText(website, 'https://acme.studio');
+    final tagline = find.byKey(const Key('brand.taglineField'));
+    await tester.scrollUntilVisible(tagline, 180, scrollable: list);
     await tester.enterText(tagline, 'Cafe quality at home');
     await tester.pump();
-    final save = find.widgetWithText(ElevatedButton, 'Save brand consciousness');
-    await tester.ensureVisible(save);
-    await tester.drag(find.byType(Scrollable).first, const Offset(0, -400)); // collapse the outer header
-    await settle(tester, frames: 6);
-    await tester.tap(save);
+
+    await tapVisible(tester, find.widgetWithText(ElevatedButton, 'Save brand identity'));
     await settle(tester);
-    final body = b.last('PUT', '$sm/projects/p1/brand-consciousness')!.json;
-    expect(body['brandType'], 'creator');
-    expect(body['tagline'], 'Cafe quality at home');
-    expect(body.containsKey('country'), isFalse);
-    expect(body.containsKey('targetPlatforms'), isFalse);
-    expect(body.containsKey('logoUrl'), isFalse); // never touched from here
+
+    final renameBody = b.last('PUT', '$sm/projects/p1')!.json;
+    expect(renameBody['name'], 'Acme Studio Renamed');
+    final bvBody = b.last('POST', '$sm/brand-voice/p1')!.json;
+    expect((bvBody['metadata'] as Map)['website'], 'https://acme.studio');
+    expect((bvBody['metadata'] as Map)['tagline'], 'Cafe quality at home');
   });
 
   appTest('Brand: offline save is queued in the outbox', (tester) async {

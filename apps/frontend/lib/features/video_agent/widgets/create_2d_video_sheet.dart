@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:intl/intl.dart';
 import 'package:path_provider/path_provider.dart';
 
 import '../../../core/billing/plan_access_guard.dart';
@@ -12,6 +13,7 @@ import '../../../core/services/active_tasks_service.dart';
 import '../../../core/state/optimistic_ui.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../../core/widgets/common.dart';
+import '../../../data/models/content_calendar.dart';
 import '../../../data/models/vault_item.dart';
 import '../../library/library_asset_picker_sheet.dart';
 import '../../library/vault_provider.dart';
@@ -33,7 +35,32 @@ const String kDefaultVideoEnhancePrompt =
 const String _kDefaultVoiceVisualsPrompt =
     'Create crisp 2D animated visuals, kinetic typography captions, and motion cards synced accurately to my uploaded voiceover audio.';
 
-/// Composer bottom sheet for queuing a server-side 2D/3D animation video render.
+/// Canonical calendar piece content type classification: 'text' | 'carousel' | 'video'.
+String classifyCalendarPieceType(CalendarPiece piece) {
+  final t = piece.contentType.toLowerCase().trim();
+  if (t.contains('carousel') || t == 'slides') return 'carousel';
+  if (t.contains('reel') || t.contains('video') || t.contains('short') || t.contains('tiktok')) {
+    return 'video';
+  }
+  return 'text';
+}
+
+/// Optional Content Calendar batch scheduling payload passed into [Create2dVideoSheet]
+/// so AI Auto Post reuses the existing AI 2D/3D Studio sheet directly.
+class CalendarAutomationConfig {
+  const CalendarAutomationConfig({
+    required this.calendarId,
+    required this.pieces,
+    this.initialOverview,
+  });
+
+  final String calendarId;
+  final List<CalendarPiece> pieces;
+  final CalendarAutomationOverview? initialOverview;
+}
+
+/// Composer bottom sheet for queuing a server-side 2D/3D animation video render
+/// or scheduling AI Auto Post on selected Content Calendar pieces.
 class Create2dVideoSheet extends ConsumerStatefulWidget {
   const Create2dVideoSheet({
     super.key,
@@ -46,6 +73,7 @@ class Create2dVideoSheet extends ConsumerStatefulWidget {
     this.initialVoiceMode,
     this.initialDurationSec,
     this.initialInputMode,
+    this.calendarAutomation,
   });
 
   final VideoAgentAccountsSnapshot snapshot;
@@ -57,6 +85,7 @@ class Create2dVideoSheet extends ConsumerStatefulWidget {
   final String? initialVoiceMode;
   final int? initialDurationSec;
   final Create2dInputMode? initialInputMode;
+  final CalendarAutomationConfig? calendarAutomation;
 
   @visibleForTesting
   static Future<List<String>> Function(List<String> allowedExtensions)? testPickFilesOverride;
@@ -133,6 +162,42 @@ class _Create2dVideoSheetState extends ConsumerState<Create2dVideoSheet> {
   String? _error;
   VideoRenderJob? _activeJob;
   Timer? _pollTimer;
+
+  // Calendar Automation batch state (active only when widget.calendarAutomation != null)
+  int? _slideCount;
+  final _carouselNoteCtl = TextEditingController();
+  String _textToneNote = 'concise';
+  final _maxTextLengthCtl = TextEditingController();
+  TimeOfDay _postingTime = const TimeOfDay(hour: 18, minute: 0);
+  String _timezone = 'UTC';
+  String _delayedPolicy = 'auto_publish_when_ready';
+  bool _calendarTzInitialized = false;
+  bool _calendarDefaultsApplied = false;
+  bool _calendarAccountsInitialized = false;
+  final Set<String> _selectedAccountIds = {};
+
+  static const _commonTimezones = [
+    'UTC',
+    'Asia/Kolkata',
+    'America/New_York',
+    'America/Chicago',
+    'America/Los_Angeles',
+    'Europe/London',
+    'Europe/Berlin',
+    'Asia/Dubai',
+    'Asia/Singapore',
+    'Australia/Sydney',
+  ];
+
+  CalendarAutomationConfig? get _calCfg => widget.calendarAutomation;
+  bool get _isCalendarMode => _calCfg != null;
+  late final Set<String> _calTypes =
+      _calCfg?.pieces.map(classifyCalendarPieceType).toSet() ?? const <String>{};
+  bool get _calHasText => _calTypes.contains('text');
+  bool get _calHasCarousel => _calTypes.contains('carousel');
+  bool get _calHasVideo => _calTypes.contains('video');
+  String get _postingTimeFormatted =>
+      '${_postingTime.hour.toString().padLeft(2, '0')}:${_postingTime.minute.toString().padLeft(2, '0')}';
 
   void _refreshAttachmentsUi([VoidCallback? fn]) {
     if (!mounted) return;
@@ -233,6 +298,8 @@ class _Create2dVideoSheetState extends ConsumerState<Create2dVideoSheet> {
         (d) => d >= widget.initialDurationSec!,
         orElse: () => 180,
       );
+    } else if (_isCalendarMode) {
+      _durationSec = 60;
     }
     if (_stylePreset == '3d_studio' && hasPlanFeature(ref, 'video_3d')) {
       _studioType = '3d';
@@ -725,7 +792,207 @@ class _Create2dVideoSheetState extends ConsumerState<Create2dVideoSheet> {
     }
     _promptController.dispose();
     _voiceStyleController.dispose();
+    _carouselNoteCtl.dispose();
+    _maxTextLengthCtl.dispose();
     super.dispose();
+  }
+
+  void _initCalendarDefaults(
+    CalendarAutomationOverview? overview,
+    VideoAgentAccountsSnapshot? accountsSnap,
+    List<VideoAgentEditingStyle> styles,
+  ) {
+    final cfg = _calCfg;
+    if (cfg == null) return;
+    final visibleStyles = styles.where((s) => !s.name.toLowerCase().contains('dark cyan')).toList();
+    if (!_calendarTzInitialized && overview != null) {
+      _calendarTzInitialized = true;
+      _timezone = overview.defaultTimezone.isNotEmpty ? overview.defaultTimezone : 'UTC';
+      final firstExisting = cfg.pieces
+          .map((p) => overview.byPieceId[p.id])
+          .whereType<VideoCalendarAutomation>()
+          .firstOrNull;
+      if (firstExisting != null) {
+        final parts = firstExisting.postingTime.split(':');
+        if (parts.length == 2) {
+          final hh = int.tryParse(parts[0]) ?? 18;
+          final mm = int.tryParse(parts[1]) ?? 0;
+          _postingTime = TimeOfDay(hour: hh.clamp(0, 23), minute: mm.clamp(0, 59));
+        }
+        if (firstExisting.timezone.isNotEmpty) _timezone = firstExisting.timezone;
+        _aspectRatio = firstExisting.aspectRatio;
+        _durationSec = firstExisting.durationSec;
+        _voiceMode = firstExisting.voiceMode;
+        _voiceId = firstExisting.voiceId;
+        _delayedPolicy = firstExisting.delayedPolicy == 'notify_hold'
+            ? 'auto_publish_when_ready'
+            : firstExisting.delayedPolicy;
+        if (firstExisting.skillIds.isNotEmpty) _selectedSkillIds = {...firstExisting.skillIds};
+        if (firstExisting.provider != null) _selectedProvider = firstExisting.provider!;
+        if (firstExisting.styleId != null) {
+          final found = visibleStyles.where((s) => s.id == firstExisting.styleId).firstOrNull;
+          if (found != null) _selectedCustomStyle = found;
+        }
+      }
+    }
+
+    if (!_calendarDefaultsApplied && accountsSnap != null) {
+      _calendarDefaultsApplied = true;
+      if (accountsSnap.defaultProvider != null) {
+        _selectedProvider = accountsSnap.defaultProvider!;
+      }
+      if (_selectedCustomStyle == null && visibleStyles.isNotEmpty) {
+        final def = visibleStyles.where((s) => s.isDefault).firstOrNull;
+        if (def != null) _applyCustomStyle(def);
+      }
+    }
+
+    if (!_calendarAccountsInitialized && overview != null) {
+      _calendarAccountsInitialized = true;
+      final existingMap = cfg.pieces
+          .map((p) => overview.byPieceId[p.id])
+          .whereType<VideoCalendarAutomation>()
+          .firstOrNull;
+      if (existingMap != null && existingMap.socialAccountIds.isNotEmpty) {
+        for (final ch in overview.connectedAccounts) {
+          if (existingMap.socialAccountIds.values.contains(ch.id) && _isChannelSelectable(ch)) {
+            _selectedAccountIds.add(ch.id);
+          }
+        }
+      } else {
+        for (final ch in overview.connectedAccounts) {
+          if (_isChannelSelectable(ch)) {
+            _selectedAccountIds.add(ch.id);
+          }
+        }
+      }
+    }
+  }
+
+  bool _isChannelSelectable(ConnectedSocialChannel ch) {
+    if (ch.reauthRequired) return false;
+    return _calTypes.any((t) => ch.supportsKind(t));
+  }
+
+  String? _channelCompatibilityHint(ConnectedSocialChannel ch) {
+    if (ch.reauthRequired) return 'Reconnect account in Social Accounts before enabling.';
+    final supported = _calTypes.where((t) => ch.supportsKind(t)).toList();
+    final blocked = _calTypes.where((t) => !ch.supportsKind(t)).toList();
+    if (supported.isEmpty) {
+      return ch.ineligibilityReason(blocked.first) ?? 'Not supported for selected content type.';
+    }
+    if (blocked.isNotEmpty) {
+      return 'Receives ${supported.join(" & ")} only (${blocked.join(", ")} skipped automatically).';
+    }
+    return null;
+  }
+
+  Future<void> _pickPostingTime() async {
+    final picked = await showTimePicker(context: context, initialTime: _postingTime);
+    if (picked != null && mounted) {
+      setState(() => _postingTime = picked);
+    }
+  }
+
+  String _calendarSummaryText() {
+    final cfg = _calCfg;
+    if (cfg == null) return '';
+    final dates = cfg.pieces
+        .map((p) => p.dateScheduled)
+        .whereType<DateTime>()
+        .map((d) => DateTime(d.year, d.month, d.day))
+        .toSet()
+        .toList()
+      ..sort();
+    final fmt = DateFormat('MMM d');
+    final startEnd = dates.isEmpty
+        ? '${cfg.pieces.length} item(s)'
+        : dates.length == 1
+            ? fmt.format(dates.first)
+            : '${fmt.format(dates.first)} -> ${fmt.format(dates.last)} (${dates.length} dates)';
+    final counts = <String>[];
+    final textCount = cfg.pieces.where((p) => classifyCalendarPieceType(p) == 'text').length;
+    final carouselCount = cfg.pieces.where((p) => classifyCalendarPieceType(p) == 'carousel').length;
+    final videoCount = cfg.pieces.where((p) => classifyCalendarPieceType(p) == 'video').length;
+    if (textCount > 0) counts.add('$textCount Text');
+    if (carouselCount > 0) counts.add('$carouselCount Carousel');
+    if (videoCount > 0) counts.add('$videoCount Video');
+    return '$startEnd · ${cfg.pieces.length} items (${counts.join(', ')})';
+  }
+
+  Future<void> _saveCalendarAutomation() async {
+    final cfg = _calCfg;
+    if (cfg == null || _submitting) return;
+    final okPlan = await guardPlanFeature(
+      context,
+      ref,
+      featureKey: 'auto_post',
+      title: 'Calendar Auto-Posting Locked',
+      message:
+          'Automated calendar rendering & direct auto-posting unlock on Creator (₹999/mo) and Pro (₹1,499/mo).',
+    );
+    if (!okPlan || !mounted) return;
+    if (_selectedAccountIds.isEmpty) {
+      setState(() => _error = 'Select at least one compatible connected platform.');
+      return;
+    }
+    await ref.read(inFlightActionsProvider.notifier).runExclusive(
+      'calendar_auto:batch:${cfg.calendarId}',
+      () async {
+        if (mounted) {
+          setState(() {
+            _submitting = true;
+            _error = null;
+          });
+        }
+        final parsedMaxLen = int.tryParse(_maxTextLengthCtl.text.trim());
+        try {
+          await ref.read(videoAgentApiProvider).scheduleCalendarAi2dBatch(
+                calendarId: cfg.calendarId,
+                calendarPieceIds: cfg.pieces.map((p) => p.id).toList(),
+                provider: _calHasVideo ? _selectedProvider : null,
+                styleId: _selectedCustomStyle?.id,
+                skillIds: _selectedSkillIds.toList(),
+                voiceMode: _voiceMode,
+                voiceId: _voiceId,
+                aspectRatio: _aspectRatio,
+                durationSec: _durationSec ?? 60,
+                postingTime: _postingTimeFormatted,
+                timezone: _timezone,
+                socialAccountIds: _selectedAccountIds.toList(),
+                productionConfig: {
+                  'studioType': _studioType,
+                  'stylePreset': _stylePreset,
+                  'useBrandIdentity': _useBrandIdentity,
+                  'enhanceMedia': _enhanceMedia,
+                  'stabilizeVolume': _stabilizeVolume,
+                  'upscaleQuality': _upscaleQuality,
+                  'useStockImages': _useStockImages,
+                  'useBackgroundMusic': _useBackgroundMusic,
+                  'useSoundEffects': _useSoundEffects,
+                  'useVideoEffects': _useVideoEffects,
+                  if (_calHasCarousel && _slideCount != null) 'slideCount': _slideCount,
+                  if (_calHasCarousel && _carouselNoteCtl.text.trim().isNotEmpty)
+                    'designPrompt': _carouselNoteCtl.text.trim(),
+                  if (_calHasText) 'textTone': _textToneNote,
+                  if (_calHasText && parsedMaxLen != null && parsedMaxLen >= 40) 'maxTextLength': parsedMaxLen,
+                },
+                delayedPolicy: _delayedPolicy,
+              );
+          ref.invalidate(videoAgentCalendarAutomationsProvider(cfg.calendarId));
+          if (mounted) Navigator.of(context).pop(true);
+        } catch (e) {
+          if (mounted) {
+            final handled = await handlePlanLockError(context, ref, e);
+            if (!handled && mounted) {
+              setState(() => _error = e.toString().replaceFirst('Exception: ', ''));
+            }
+          }
+        } finally {
+          if (mounted) setState(() => _submitting = false);
+        }
+      },
+    );
   }
 
   void _startPolling(String jobId) {
@@ -1243,10 +1510,34 @@ class _Create2dVideoSheetState extends ConsumerState<Create2dVideoSheet> {
       Create2dInputMode.voice => 'Optional: leave blank and AI creates visuals & captions directly from your voiceover',
     };
 
+    final calOverview = _isCalendarMode
+        ? (ref.watch(videoAgentCalendarAutomationsProvider(_calCfg!.calendarId)).valueOrNull ??
+            _calCfg!.initialOverview)
+        : null;
+    final calAccountsSnap = _isCalendarMode ? ref.watch(videoAgentAccountsProvider).valueOrNull : null;
+    final calStyles = _isCalendarMode
+        ? (ref.watch(videoAgentStylesProvider).valueOrNull ?? const <VideoAgentEditingStyle>[])
+        : const <VideoAgentEditingStyle>[];
+    if (_isCalendarMode &&
+        calOverview != null &&
+        (!_calendarTzInitialized ||
+            !_calendarAccountsInitialized ||
+            (!_calendarDefaultsApplied && calAccountsSnap != null))) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        setState(() => _initCalendarDefaults(calOverview, calAccountsSnap, calStyles));
+      });
+    }
+    final calConnectedAccounts = calOverview?.connectedAccounts ?? const <ConnectedSocialChannel>[];
+    final calTzOptions = {
+      ..._commonTimezones,
+      if (_timezone.isNotEmpty) _timezone,
+    }.toList();
+
     final summaryParts = <String>[
       _activeStyleDisplayName(),
       _aspectRatio,
-      if (_inputMode == Create2dInputMode.script)
+      if (_inputMode == Create2dInputMode.script || _isCalendarMode)
         (_durationSec == null ? 'Auto' : '~${_durationSec}s'),
       _voiceModeSummaryLabel(),
       if (_enhanceMedia) (_upscaleQuality == 'uhd_2k' ? '2K' : '1080p'),
@@ -1280,9 +1571,21 @@ class _Create2dVideoSheetState extends ConsumerState<Create2dVideoSheet> {
               Icon(Icons.auto_awesome_motion_rounded, color: AppTheme.primary),
               const SizedBox(width: 10),
               Expanded(
-                child: Text(
-                  _studioType == '3d' ? 'AI 3D Studio' : 'AI 2D Studio',
-                  style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold, color: textPrimary),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      _isCalendarMode ? 'AI Auto Post' : (_studioType == '3d' ? 'AI 3D Studio' : 'AI 2D Studio'),
+                      style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold, color: textPrimary),
+                    ),
+                    if (_isCalendarMode)
+                      Text(
+                        _calendarSummaryText(),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(fontSize: 11.5, color: textSecondary),
+                      ),
+                  ],
                 ),
               ),
               Builder(builder: (_) {
@@ -1478,8 +1781,8 @@ class _Create2dVideoSheetState extends ConsumerState<Create2dVideoSheet> {
                     }),
                     const SizedBox(height: 12),
 
-                    // Primary Upload Area first for Video & Voice modes
-                    if (_inputMode != Create2dInputMode.script) ...[
+                    // Primary Upload Area first for Video & Voice modes (omitted in Calendar Automation mode)
+                    if (!_isCalendarMode && _inputMode != Create2dInputMode.script) ...[
                       _MediaSectionBlock(
                         inputMode: _inputMode,
                         pendingAttachments: _pendingAttachments,
@@ -1495,17 +1798,19 @@ class _Create2dVideoSheetState extends ConsumerState<Create2dVideoSheet> {
                       const SizedBox(height: 12),
                     ],
 
-                    TextField(
-                      key: const Key('videoAgent.promptField'),
-                      controller: _promptController,
-                      maxLines: _inputMode == Create2dInputMode.script ? 4 : (_inputMode == Create2dInputMode.voice ? 2 : 3),
-                      style: TextStyle(color: textPrimary, fontSize: 13.5),
-                      decoration: fieldDeco(promptLabel, hint: promptHint),
-                    ),
-                    const SizedBox(height: 12),
+                    if (!_isCalendarMode) ...[
+                      TextField(
+                        key: const Key('videoAgent.promptField'),
+                        controller: _promptController,
+                        maxLines: _inputMode == Create2dInputMode.script ? 4 : (_inputMode == Create2dInputMode.voice ? 2 : 3),
+                        style: TextStyle(color: textPrimary, fontSize: 13.5),
+                        decoration: fieldDeco(promptLabel, hint: promptHint),
+                      ),
+                      const SizedBox(height: 12),
+                    ],
 
                     // Extra media & reference files strip in Script mode
-                    if (_inputMode == Create2dInputMode.script) ...[
+                    if (!_isCalendarMode && _inputMode == Create2dInputMode.script) ...[
                       _MediaSectionBlock(
                         inputMode: _inputMode,
                         pendingAttachments: _pendingAttachments,
@@ -1616,6 +1921,226 @@ class _Create2dVideoSheetState extends ConsumerState<Create2dVideoSheet> {
                       ),
                     ),
 
+                    if (_isCalendarMode) ...[
+                      if (_calHasVideo) ...[
+                        const SizedBox(height: 10),
+                        Text('Video Settings', style: TextStyle(color: textPrimary, fontWeight: FontWeight.w600, fontSize: 13)),
+                        const SizedBox(height: 4),
+                        Text(
+                          'Configured via Advanced Settings above (${summaryParts.join(' · ')})',
+                          style: TextStyle(color: textSecondary, fontSize: 11.5),
+                        ),
+                      ],
+                      if (_calHasCarousel) ...[
+                        const SizedBox(height: 14),
+                        Text('Carousel Settings', style: TextStyle(color: textPrimary, fontWeight: FontWeight.w600, fontSize: 13)),
+                        const SizedBox(height: 8),
+                        Row(
+                          children: [
+                            Expanded(
+                              child: DropdownButtonFormField<int?>(
+                                initialValue: _slideCount,
+                                isExpanded: true,
+                                dropdownColor: surface,
+                                style: TextStyle(color: textPrimary, fontSize: 12.5),
+                                decoration: fieldDeco('Max Slides (Optional)'),
+                                items: const [
+                                  DropdownMenuItem<int?>(value: null, child: Text('Auto (Default)')),
+                                  DropdownMenuItem<int?>(value: 5, child: Text('5 Slides')),
+                                  DropdownMenuItem<int?>(value: 6, child: Text('6 Slides')),
+                                  DropdownMenuItem<int?>(value: 7, child: Text('7 Slides')),
+                                  DropdownMenuItem<int?>(value: 8, child: Text('8 Slides')),
+                                  DropdownMenuItem<int?>(value: 10, child: Text('10 Slides')),
+                                ],
+                                onChanged: (v) => setState(() => _slideCount = v),
+                              ),
+                            ),
+                            const SizedBox(width: 10),
+                            Expanded(
+                              flex: 2,
+                              child: TextField(
+                                controller: _carouselNoteCtl,
+                                style: TextStyle(color: textPrimary, fontSize: 12.5),
+                                decoration: fieldDeco('Visual Note (optional)'),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ],
+                      if (_calHasText) ...[
+                        const SizedBox(height: 14),
+                        Text('Text Post Settings', style: TextStyle(color: textPrimary, fontWeight: FontWeight.w600, fontSize: 13)),
+                        const SizedBox(height: 8),
+                        Row(
+                          children: [
+                            Expanded(
+                              flex: 2,
+                              child: DropdownButtonFormField<String>(
+                                initialValue: _textToneNote,
+                                isExpanded: true,
+                                dropdownColor: surface,
+                                style: TextStyle(color: textPrimary, fontSize: 12.5),
+                                decoration: fieldDeco('Writing Style'),
+                                items: const [
+                                  DropdownMenuItem(value: 'concise', child: Text('Concise (Default)')),
+                                  DropdownMenuItem(value: 'story', child: Text('Hook & Story')),
+                                  DropdownMenuItem(value: 'educational', child: Text('Step-by-Step')),
+                                ],
+                                onChanged: (v) => setState(() => _textToneNote = v ?? 'concise'),
+                              ),
+                            ),
+                            const SizedBox(width: 10),
+                            Expanded(
+                              child: TextField(
+                                controller: _maxTextLengthCtl,
+                                keyboardType: TextInputType.number,
+                                style: TextStyle(color: textPrimary, fontSize: 12.5),
+                                decoration: fieldDeco('Max Chars', hint: 'Auto'),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ],
+                      const SizedBox(height: 14),
+                      Text('Posting Schedule', style: TextStyle(color: textPrimary, fontWeight: FontWeight.w600, fontSize: 13)),
+                      const SizedBox(height: 8),
+                      Row(
+                        children: [
+                          Expanded(
+                            child: InkWell(
+                              key: const Key('aiAutoPost.postingTime'),
+                              onTap: _pickPostingTime,
+                              borderRadius: BorderRadius.circular(12),
+                              child: Container(
+                                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                                decoration: BoxDecoration(
+                                  color: surface,
+                                  borderRadius: BorderRadius.circular(12),
+                                  border: Border.all(color: border),
+                                ),
+                                child: Row(
+                                  children: [
+                                    Icon(Icons.schedule_rounded, size: 18, color: AppTheme.primary),
+                                    const SizedBox(width: 8),
+                                    Expanded(
+                                      child: Column(
+                                        crossAxisAlignment: CrossAxisAlignment.start,
+                                        children: [
+                                          Text('Posting Time', style: TextStyle(color: textSecondary, fontSize: 10.5)),
+                                          Text(
+                                            _postingTimeFormatted,
+                                            style: TextStyle(color: textPrimary, fontWeight: FontWeight.w700, fontSize: 13.5),
+                                          ),
+                                        ],
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ),
+                          ),
+                          const SizedBox(width: 10),
+                          Expanded(
+                            child: DropdownButtonFormField<String>(
+                              key: const Key('aiAutoPost.timezone'),
+                              initialValue: _timezone,
+                              isExpanded: true,
+                              dropdownColor: surface,
+                              style: TextStyle(color: textPrimary, fontSize: 12.5),
+                              decoration: fieldDeco('Timezone'),
+                              items: calTzOptions
+                                  .map((tz) => DropdownMenuItem(value: tz, child: Text(tz, overflow: TextOverflow.ellipsis)))
+                                  .toList(),
+                              onChanged: (v) {
+                                if (v != null) setState(() => _timezone = v);
+                              },
+                            ),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 14),
+                      Text('Platforms', style: TextStyle(color: textPrimary, fontWeight: FontWeight.w600, fontSize: 13)),
+                      const SizedBox(height: 6),
+                      if (calConnectedAccounts.isEmpty)
+                        Container(
+                          padding: const EdgeInsets.all(12),
+                          decoration: BoxDecoration(
+                            color: surface,
+                            borderRadius: BorderRadius.circular(12),
+                            border: Border.all(color: border),
+                          ),
+                          child: Text(
+                            'No active social accounts connected on this project yet.',
+                            style: TextStyle(color: textSecondary, fontSize: 12),
+                          ),
+                        )
+                      else
+                        Material(
+                          color: surface,
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(12),
+                            side: BorderSide(color: border),
+                          ),
+                          clipBehavior: Clip.antiAlias,
+                          child: Column(
+                            children: calConnectedAccounts.map((acc) {
+                              final selectable = _isChannelSelectable(acc);
+                              final hint = _channelCompatibilityHint(acc);
+                              final checked = selectable && _selectedAccountIds.contains(acc.id);
+                              return CheckboxListTile(
+                                value: checked,
+                                onChanged: !selectable
+                                    ? null
+                                    : (v) {
+                                        setState(() {
+                                          if (v == true) {
+                                            _selectedAccountIds.add(acc.id);
+                                          } else {
+                                            _selectedAccountIds.remove(acc.id);
+                                          }
+                                        });
+                                      },
+                                dense: true,
+                                activeColor: AppTheme.primary,
+                                checkColor: Colors.white,
+                                title: Row(
+                                  children: [
+                                    Text(
+                                      acc.platformTitle,
+                                      style: TextStyle(
+                                        color: selectable ? textPrimary : textSecondary,
+                                        fontWeight: FontWeight.w600,
+                                        fontSize: 13,
+                                      ),
+                                    ),
+                                    const SizedBox(width: 8),
+                                    Expanded(
+                                      child: Text(
+                                        acc.username != null && acc.username!.isNotEmpty
+                                            ? '@${acc.username}'
+                                            : acc.accountName,
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: TextStyle(color: textSecondary, fontSize: 12),
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                                subtitle: hint != null
+                                    ? Text(
+                                        hint,
+                                        style: TextStyle(
+                                          color: selectable ? AppTheme.primary : AppTheme.warning,
+                                          fontSize: 11,
+                                        ),
+                                      )
+                                    : null,
+                              );
+                            }).toList(),
+                          ),
+                        ),
+                    ],
+
                     if (_error != null) ...[
                       const SizedBox(height: 10),
                       Text(_error!, style: TextStyle(color: AppTheme.error, fontSize: 12)),
@@ -1631,10 +2156,13 @@ class _Create2dVideoSheetState extends ConsumerState<Create2dVideoSheet> {
               width: double.infinity,
               height: 50,
               child: ElevatedButton.icon(
-                onPressed: _submitting ? null : _submit,
-                icon: const Icon(Icons.cloud_upload_rounded),
+                key: _isCalendarMode ? const Key('aiAutoPost.setAutomationButton') : null,
+                onPressed: _submitting ? null : (_isCalendarMode ? _saveCalendarAutomation : _submit),
+                icon: Icon(_isCalendarMode ? Icons.auto_awesome_rounded : Icons.cloud_upload_rounded),
                 label: Text(
-                  _submitting ? 'Starting...' : 'Create Video',
+                  _isCalendarMode
+                      ? (_submitting ? 'Saving...' : 'Set Automation')
+                      : (_submitting ? 'Starting...' : 'Create Video'),
                   style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 15),
                 ),
                 style: ElevatedButton.styleFrom(

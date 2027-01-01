@@ -886,62 +886,39 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    TextField(
-                      onChanged: (v) => ref.read(vaultSearchQueryProvider.notifier).state = v,
-                      style: TextStyle(fontSize: 13.5, color: AppTheme.textPrimary),
-                      decoration: InputDecoration(
-                        isDense: true,
-                        hintText: 'Search clips, folders, scripts...',
-                        hintStyle: TextStyle(fontSize: 13.5, color: AppTheme.textMuted),
-                        prefixIcon: Icon(Icons.search_rounded, size: 19, color: AppTheme.textMuted),
-                        suffixIcon: search.isNotEmpty
-                            ? IconButton(
-                                icon: Icon(Icons.close_rounded, size: 18, color: AppTheme.textMuted),
-                                onPressed: () => ref.read(vaultSearchQueryProvider.notifier).state = '',
-                              )
-                            : null,
-                        contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
-                        filled: true,
-                        fillColor: AppTheme.surface,
-                        border: OutlineInputBorder(
-                          borderRadius: BorderRadius.circular(12),
-                          borderSide: BorderSide(color: AppTheme.border),
-                        ),
-                        enabledBorder: OutlineInputBorder(
-                          borderRadius: BorderRadius.circular(12),
-                          borderSide: BorderSide(color: AppTheme.border),
-                        ),
-                        focusedBorder: OutlineInputBorder(
-                          borderRadius: BorderRadius.circular(12),
-                          borderSide: BorderSide(color: AppTheme.primary),
-                        ),
-                      ),
-                    ),
-                    const SizedBox(height: 8),
                     Row(
                       crossAxisAlignment: CrossAxisAlignment.center,
                       children: [
                         Expanded(
-                          child: Container(
-                            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-                            decoration: BoxDecoration(
-                              color: AppTheme.surface,
-                              borderRadius: BorderRadius.circular(10),
-                              border: Border.all(color: AppTheme.borderSubtle),
-                            ),
-                            child: Row(
-                              children: [
-                                Icon(Icons.smartphone_rounded, size: 14, color: AppTheme.primary),
-                                const SizedBox(width: 6),
-                                Expanded(
-                                  child: Text(
-                                    'Device Library · Stored offline on phone',
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w600, color: AppTheme.textSecondary),
-                                  ),
-                                ),
-                              ],
+                          child: TextField(
+                            onChanged: (v) => ref.read(vaultSearchQueryProvider.notifier).state = v,
+                            style: TextStyle(fontSize: 13.5, color: AppTheme.textPrimary),
+                            decoration: InputDecoration(
+                              isDense: true,
+                              hintText: 'Search clips, folders, scripts...',
+                              hintStyle: TextStyle(fontSize: 13.5, color: AppTheme.textMuted),
+                              prefixIcon: Icon(Icons.search_rounded, size: 19, color: AppTheme.textMuted),
+                              suffixIcon: search.isNotEmpty
+                                  ? IconButton(
+                                      icon: Icon(Icons.close_rounded, size: 18, color: AppTheme.textMuted),
+                                      onPressed: () => ref.read(vaultSearchQueryProvider.notifier).state = '',
+                                    )
+                                  : null,
+                              contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
+                              filled: true,
+                              fillColor: AppTheme.surface,
+                              border: OutlineInputBorder(
+                                borderRadius: BorderRadius.circular(12),
+                                borderSide: BorderSide(color: AppTheme.border),
+                              ),
+                              enabledBorder: OutlineInputBorder(
+                                borderRadius: BorderRadius.circular(12),
+                                borderSide: BorderSide(color: AppTheme.border),
+                              ),
+                              focusedBorder: OutlineInputBorder(
+                                borderRadius: BorderRadius.circular(12),
+                                borderSide: BorderSide(color: AppTheme.primary),
+                              ),
                             ),
                           ),
                         ),

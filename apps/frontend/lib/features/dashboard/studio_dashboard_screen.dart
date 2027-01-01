@@ -897,11 +897,6 @@ class StudioDashboardScreen extends ConsumerWidget {
               tourActive: isTourShowing,
             ),
           );
-        } else {
-          final pendingCliProjectId = CliAgentsManagerSheet.consumePendingAutoPromptProjectId();
-          if (pendingCliProjectId != null && !isTourShowing) {
-            unawaited(CliAgentsManagerSheet.showManager(context, projectId: pendingCliProjectId));
-          }
         }
       });
     }
@@ -1055,74 +1050,9 @@ class _OverviewState extends ConsumerState<_Overview> {
                   ref.invalidate(projectDashboardProvider(project.id)),
             ),
             data: (d) {
-              final filteredAttention = d.attentionItems
-                  .where(
-                    (item) =>
-                        item.type != 'approval_required' &&
-                        item.type != 'overdue_task' &&
-                        item.type != 'unread_inbox' &&
-                        !item.type.toLowerCase().contains('approval') &&
-                        !item.type.toLowerCase().contains('overdue') &&
-                        !item.type.toLowerCase().contains('unread') &&
-                        !item.title.toLowerCase().contains('inquir'),
-                  )
-                  .toList();
-
               return Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  if (filteredAttention.isNotEmpty) ...[
-                    SectionHeader('Action required'),
-                    for (final item in filteredAttention)
-                      Padding(
-                        padding: EdgeInsets.only(bottom: 8),
-                        child: SectionCard(
-                          borderColor: item.priority == 'high'
-                              ? AppTheme.error.withValues(alpha: 0.5)
-                              : null,
-                          child: Row(
-                            children: [
-                              Icon(
-                                _attentionIcon(item.type),
-                                color: item.priority == 'high'
-                                    ? AppTheme.error
-                                    : AppTheme.warning,
-                              ),
-                              SizedBox(width: 12),
-                              Expanded(
-                                child: Column(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  children: [
-                                    Text(
-                                      item.title,
-                                      style: const TextStyle(
-                                        fontWeight: FontWeight.w600,
-                                      ),
-                                    ),
-                                    if (item.description != null &&
-                                        item.description!.trim().isNotEmpty)
-                                      Text(
-                                        item.description!,
-                                        style: Theme.of(context)
-                                            .textTheme
-                                            .bodyMedium,
-                                      ),
-                                  ],
-                                ),
-                              ),
-                              if (item.targetTab != null)
-                                TextButton(
-                                  onPressed: () => context.push(
-                                    '/projects/${project.id}/${item.targetTab}',
-                                  ),
-                                  child: Text('Resolve'),
-                                ),
-                            ],
-                          ),
-                        ),
-                      ),
-                  ],
-
                   Padding(
                     padding: const EdgeInsets.only(top: 10, bottom: 10),
                     child: Row(
@@ -1899,15 +1829,6 @@ class _OverviewState extends ConsumerState<_Overview> {
       ),
     );
   }
-
-  static IconData _attentionIcon(String type) => switch (type) {
-    'approval_required' => Icons.verified_rounded,
-    'publishing_failed' => Icons.report_rounded,
-    'overdue_task' => Icons.alarm_rounded,
-    'unread_inbox' => Icons.mark_chat_unread_rounded,
-    'reauth_needed' => Icons.link_off_rounded,
-    _ => Icons.info_rounded,
-  };
 }
 
 
