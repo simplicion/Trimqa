@@ -1,11 +1,15 @@
+import 'dart:io';
+
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:image_picker/image_picker.dart';
+import 'package:path_provider/path_provider.dart';
 
 import '../../core/billing/plan_access_guard.dart';
 import '../../core/media/social_media_image_prep.dart';
+import '../../core/native_engine/media_engine_service.dart';
 import '../../core/providers.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/util/json.dart';
@@ -592,38 +596,75 @@ class _ComposerFormState extends ConsumerState<_ComposerForm> {
   Future<PreparedSocialImage?> _uploadLocal(XFile file, {double? forceAspect}) async {
     setState(() => _uploadProgress = 0);
     PreparedSocialImage? prepared;
+    String? tempCompressedPath;
     String targetPath = file.path;
     String targetName = file.name;
     List<int>? bytes;
-    if (kIsWeb) {
-      bytes = await file.readAsBytes();
+    try {
+      if (kIsWeb) {
+        bytes = await file.readAsBytes();
+        if (!mounted) return null;
+      } else if (SocialMediaImagePrep.isImagePath(file.path)) {
+        prepared = await SocialMediaImagePrep.prepareForUpload(
+          file.path,
+          forceAspect: forceAspect,
+        );
+        targetPath = prepared.path;
+        targetName = targetPath.split(RegExp(r'[/\\]')).lastOrNull ?? file.name;
+      } else if (RegExp(r'\.(mp4|mov|m4v|webm|mkv|3gp)$', caseSensitive: false).hasMatch(file.path)) {
+        final srcFile = File(file.path);
+        const maxScheduleVideoBytes = 50 * 1024 * 1024;
+        if (await srcFile.exists() && await srcFile.length() > maxScheduleVideoBytes) {
+          final tmpDir = await getTemporaryDirectory();
+          final outPath = '${tmpDir.path}/trimqa_sched_${DateTime.now().microsecondsSinceEpoch}.mp4';
+          final comp = await MediaEngineService.compressVideoForUpload(
+            sourcePath: file.path,
+            destPath: outPath,
+            maxBytes: 48 * 1024 * 1024,
+            maxChunks: 1,
+            onProgress: (p) {
+              if (mounted) setState(() => _uploadProgress = (p * 0.45).clamp(0.0, 0.45));
+            },
+          );
+          if (comp.paths.isNotEmpty) {
+            tempCompressedPath = comp.paths.first;
+            targetPath = comp.paths.first;
+            targetName = targetName.replaceAll(RegExp(r'\.[^.]+$'), '.mp4');
+          }
+        }
+      }
       if (!mounted) return null;
-    } else if (SocialMediaImagePrep.isImagePath(file.path)) {
-      prepared = await SocialMediaImagePrep.prepareForUpload(
-        file.path,
-        forceAspect: forceAspect,
+      final url = await guarded(
+        context,
+        () => ref.read(socialApiProvider).uploadFile(
+          targetPath,
+          fileBytes: bytes,
+          filename: targetName,
+          onProgress: (s, t) {
+            if (mounted && t > 0) {
+              final uploadFrac = s / t;
+              final scaled = tempCompressedPath != null ? 0.45 + uploadFrac * 0.55 : uploadFrac;
+              setState(() => _uploadProgress = scaled.clamp(0.0, 1.0));
+            }
+          },
+        ),
       );
-      targetPath = prepared.path;
-      targetName = targetPath.split(RegExp(r'[/\\]')).lastOrNull ?? file.name;
+      if (!mounted) return null;
+      setState(() {
+        _uploadProgress = null;
+        if (url != null) _mediaUrls.add(url);
+      });
+      return prepared;
+    } finally {
+      if (tempCompressedPath != null) {
+        try {
+          await File(tempCompressedPath).delete();
+        } catch (_) {}
+      }
+      if (mounted && _uploadProgress != null) {
+        setState(() => _uploadProgress = null);
+      }
     }
-    if (!mounted) return null;
-    final url = await guarded(
-      context,
-      () => ref.read(socialApiProvider).uploadFile(
-        targetPath,
-        fileBytes: bytes,
-        filename: targetName,
-        onProgress: (s, t) {
-          if (mounted && t > 0) setState(() => _uploadProgress = s / t);
-        },
-      ),
-    );
-    if (!mounted) return null;
-    setState(() {
-      _uploadProgress = null;
-      if (url != null) _mediaUrls.add(url);
-    });
-    return prepared;
   }
 
   List<String> _restrictedHits(List<String> forbidden) {

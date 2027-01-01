@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { ensurePersistentWebpackCacheDir, resolveSandboxResourceProfile } from './sandbox-runner';
+import { ensurePersistentWebpackCacheDir, resolveSandboxResourceProfile, runIsolatedRenderJob, SandboxRenderError } from './sandbox-runner';
 
 test('resolveSandboxResourceProfile gives 2D jobs 2800m/2 CPUs and heavy 3D jobs 3800m/3 CPUs on 4-core 8GB nodes', () => {
     const p2d = resolveSandboxResourceProfile({
@@ -68,4 +68,21 @@ test('ensurePersistentWebpackCacheDir creates dir and prunes oldest entries abov
     } finally {
         fs.rmSync(tmp, { recursive: true, force: true });
     }
+});
+
+test('runIsolatedRenderJob blocks caption_editor jobs from entering the Cloud CLI Sandbox', async () => {
+    await assert.rejects(
+        () =>
+            runIsolatedRenderJob({
+                job: {
+                    id: 'j_cap_1',
+                    userId: 'u_1',
+                    provider: 'antigravity',
+                    prompt: 'caption edit',
+                    instructions: { jobType: 'caption_editor' },
+                } as any,
+                account: null,
+            }),
+        (err: unknown) => err instanceof SandboxRenderError && err.message.includes('CAPTION_EDITOR_ON_DEVICE_ONLY'),
+    );
 });

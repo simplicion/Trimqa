@@ -9,6 +9,7 @@ import 'package:go_router/go_router.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:uuid/uuid.dart';
 
+import '../../core/media/video_thumbnails.dart';
 import '../../core/native_engine/media_engine_service.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/widgets/common.dart';
@@ -167,6 +168,7 @@ class _SaveToFolderSheetState extends ConsumerState<SaveToFolderSheet> {
             resolvedDurMs = (await MediaEngineService.getVideoInfo(durable.path)).durationMs;
           } catch (_) {}
         }
+        await VideoThumbnails.frameFor(durable.path);
         await ref.read(vaultItemsProvider.notifier).addItem(
               folderId: folder?.id,
               name: itemTitle,

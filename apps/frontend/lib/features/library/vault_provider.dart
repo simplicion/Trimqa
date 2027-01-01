@@ -5,6 +5,7 @@ import 'package:dio/dio.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:uuid/uuid.dart';
+import '../../core/media/video_thumbnails.dart';
 import '../../core/network/api_exception.dart';
 import '../../core/network/social_api_client.dart';
 import '../../core/providers.dart';
@@ -1585,19 +1586,32 @@ class LibraryUrlDownloadsNotifier extends StateNotifier<List<LibraryUrlDownloadT
         return false;
       }
 
+      final storage = _ref.read(vaultStorageServiceProvider);
       final total = extracted.files.length;
       for (var i = 0; i < total; i++) {
         final f = extracted.files[i];
-        setProgress(80 + ((i + 1) * 18 ~/ total), 'Saving ${i + 1}/$total to Cloud Library...');
-        await _ref.read(vaultItemsProvider.notifier).addAndUploadCloudFile(
+        setProgress(80 + ((i + 1) * 18 ~/ total), 'Saving ${i + 1}/$total to Local Library...');
+        final itemId = const Uuid().v4().replaceAll('-', '').substring(0, 16);
+        final durable = await storage.persistLocalMediaFile(
+          sourcePath: f.localPath,
+          itemId: itemId,
+          folderId: folderId,
+          preferredFilename: f.filename,
+        );
+        if (f.type == VaultItemType.video) {
+          await VideoThumbnails.frameFor(durable.path);
+        }
+        await _ref.read(vaultItemsProvider.notifier).addItem(
               folderId: folderId,
-              filename: f.filename,
+              name: f.filename,
               type: f.type,
-              localPath: f.localPath,
-              sizeBytes: f.sizeBytes,
+              localPath: durable.path,
               mimeType: f.mimeType,
+              fileSizeBytes: durable.sizeBytes,
               durationMs: f.durationMs,
-              tags: const ['url-import', '1080p', 'cloud-library'],
+              compressionStatus: 'none',
+              tags: const ['url-import', 'local-only'],
+              syncToCloud: false,
             );
       }
 
@@ -1609,11 +1623,10 @@ class LibraryUrlDownloadsNotifier extends StateNotifier<List<LibraryUrlDownloadT
           .toList();
       _ref.read(activeTasksProvider.notifier).complete(
             'lib_url:$jobId',
-            stage: 'Downloaded & optimized 1080p media',
+            stage: 'Downloaded to Local Library',
             route: '/library',
           );
-      await _ref.read(vaultItemsProvider.notifier).refreshFromServer();
-      showGlobalSuccess('Downloaded & optimized media to Library');
+      showGlobalSuccess('Saved downloaded media to Local Library');
       await Future<void>.delayed(const Duration(seconds: 4));
       if (mounted) {
         state = state.where((t) => t.jobId != jobId).toList();

@@ -776,7 +776,7 @@ class _Create2dVideoSheetState extends ConsumerState<Create2dVideoSheet> {
     }
 
     // Open the centralized Library File Selector Bottom Sheet so users attach
-    // files stored/uploaded in their 2 GB Library without duplicate uploads.
+    // files stored locally in their Library and compress before R2 upload.
     final selected = await LibraryAssetPickerSheet.show(
       context,
       allowedTypes: {

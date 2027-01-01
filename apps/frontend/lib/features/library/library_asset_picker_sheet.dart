@@ -1,19 +1,20 @@
-import 'dart:async';
+import 'dart:io';
 
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
 
-import '../../core/providers.dart';
+import '../../core/media/video_thumbnails.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/widgets/common.dart';
 import '../../data/models/vault_item.dart';
 import 'vault_action_sheet.dart';
 import 'vault_provider.dart';
 
-/// Reusable modal bottom sheet allowing any feature (AI 2D Studio, Posts, Video Editor)
-/// to pick single or multiple cloud/local assets directly from the user's Library, search
-/// across folders, view the 2 GB quota bar, or upload new files straight into Library.
+/// Reusable modal bottom sheet allowing any feature (AI 2D Studio, Posts, Caption Editor)
+/// to pick single or multiple assets directly from the user's offline Library, search
+/// across folders, or import new media files straight into Library.
 class LibraryAssetPickerSheet extends ConsumerStatefulWidget {
   const LibraryAssetPickerSheet({
     super.key,
@@ -71,32 +72,6 @@ class _LibraryAssetPickerSheetState extends ConsumerState<LibraryAssetPickerShee
   String _typeFilter = 'all';
   final Set<String> _selectedIds = <String>{};
   bool _uploading = false;
-  Timer? _compressPollTimer;
-
-  @override
-  void initState() {
-    super.initState();
-    Future.microtask(() => ref.read(vaultItemsProvider.notifier).refreshFromServer());
-  }
-
-  @override
-  void dispose() {
-    _compressPollTimer?.cancel();
-    super.dispose();
-  }
-
-  void _syncCompressionPolling(List<VaultItem> items, bool online) {
-    final hasInFlight = online && items.any((i) => i.isUploading || i.isCompressing);
-    if (hasInFlight && _compressPollTimer == null) {
-      _compressPollTimer = Timer.periodic(const Duration(seconds: 4), (_) {
-        if (!mounted) return;
-        ref.read(vaultItemsProvider.notifier).refreshFromServer();
-      });
-    } else if (!hasInFlight && _compressPollTimer != null) {
-      _compressPollTimer?.cancel();
-      _compressPollTimer = null;
-    }
-  }
 
   String _fmtBytes(int bytes) {
     if (bytes <= 0) return '0 MB';
@@ -157,11 +132,6 @@ class _LibraryAssetPickerSheetState extends ConsumerState<LibraryAssetPickerShee
 
     final allFolders = ref.watch(vaultFoldersProvider).valueOrNull ?? const <VaultFolder>[];
     final allItems = ref.watch(vaultItemsProvider).valueOrNull ?? const <VaultItem>[];
-    final usage = ref.watch(libraryStorageUsageProvider);
-    final online = ref.watch(outboxProvider).online;
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) _syncCompressionPolling(allItems, online);
-    });
     final q = _search.trim().toLowerCase();
 
     final currentFolder = _currentFolderId == null
@@ -235,20 +205,20 @@ class _LibraryAssetPickerSheetState extends ConsumerState<LibraryAssetPickerShee
                       style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold, color: textPrimary),
                     ),
                     Text(
-                      '${_fmtBytes(usage.usedBytes)} / 2.00 GB Library used',
-                      style: TextStyle(fontSize: 11, color: usage.isFull ? AppTheme.error : textSecondary),
+                      'Saved offline on this device · ${allItems.length} items',
+                      style: TextStyle(fontSize: 11, color: textSecondary),
                     ),
                   ],
                 ),
               ),
               OutlinedButton.icon(
                 key: const Key('libraryPicker.uploadBtn'),
-                onPressed: _uploading || usage.isFull || !online ? null : _uploadNewToFolder,
+                onPressed: _uploading ? null : _uploadNewToFolder,
                 icon: _uploading
                     ? const SizedBox(width: 14, height: 14, child: CircularProgressIndicator(strokeWidth: 2))
-                    : const Icon(Icons.cloud_upload_outlined, size: 16),
+                    : const Icon(Icons.add_photo_alternate_rounded, size: 16),
                 label: Text(
-                  !online ? 'Offline' : (_uploading ? 'Uploading…' : 'Upload'),
+                  _uploading ? 'Saving…' : 'Import',
                   style: const TextStyle(fontSize: 12),
                 ),
                 style: OutlinedButton.styleFrom(
@@ -282,21 +252,6 @@ class _LibraryAssetPickerSheetState extends ConsumerState<LibraryAssetPickerShee
               ),
             ),
           ),
-          if (!online) ...[
-            const SizedBox(height: 8),
-            Container(
-              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
-              decoration: BoxDecoration(
-                color: AppTheme.warning.withValues(alpha: 0.12),
-                borderRadius: BorderRadius.circular(10),
-                border: Border.all(color: AppTheme.warning.withValues(alpha: 0.35)),
-              ),
-              child: Text(
-                'Internet unavailable — browsing saved offline Library items.',
-                style: TextStyle(fontSize: 11.5, color: textPrimary),
-              ),
-            ),
-          ],
           const SizedBox(height: 8),
           SingleChildScrollView(
             scrollDirection: Axis.horizontal,
@@ -333,9 +288,7 @@ class _LibraryAssetPickerSheetState extends ConsumerState<LibraryAssetPickerShee
                           Icon(Icons.folder_open_rounded, size: 38, color: textSecondary),
                           const SizedBox(height: 8),
                           Text(
-                            usage.isFull
-                                ? '2 GB storage is full — delete older files in Library to upload more.'
-                                : 'No matching files in this folder yet. Tap Upload to add media into Library.',
+                            'No matching files in this folder yet. Tap Import to add media into Library.',
                             textAlign: TextAlign.center,
                             style: TextStyle(fontSize: 13, color: textSecondary),
                           ),
@@ -367,17 +320,33 @@ class _LibraryAssetPickerSheetState extends ConsumerState<LibraryAssetPickerShee
                       for (final item in visibleItems)
                         Builder(
                           builder: (_) {
-                            final canSelect = !item.isFailed;
+                            final missingLocal = !kIsWeb &&
+                                item.type != VaultItemType.note &&
+                                !item.hasCloudCopy &&
+                                !item.isUploading &&
+                                !item.isCompressing &&
+                                !item.isFailed &&
+                                (item.localPath == null ||
+                                    item.localPath!.isEmpty ||
+                                    !File(item.localPath!).existsSync());
+                            final canSelect = !item.isFailed && !missingLocal;
                             final checked = canSelect && _selectedIds.contains(item.id);
-                            final statusText = item.isUploading
-                                ? 'Uploading · Use now'
-                                : item.isCompressing
-                                    ? 'Optimizing in background · Use now'
-                                    : item.isFailed
-                                        ? 'Failed'
-                                        : item.isCloudReady
-                                            ? 'Processed · ${item.formatBadgeLabel}'
-                                            : 'On Device';
+                            final statusText = missingLocal
+                                ? 'Stored on original device only'
+                                : item.isUploading
+                                    ? 'Uploading · Use now'
+                                    : item.isCompressing
+                                        ? 'Optimizing in background · Use now'
+                                        : item.isFailed
+                                            ? 'Failed'
+                                            : item.hasCloudCopy
+                                                ? 'Cloud · ${item.formatBadgeLabel}'
+                                                : 'On Device';
+                            final hasLocalImg = !kIsWeb &&
+                                item.type == VaultItemType.image &&
+                                item.localPath != null &&
+                                item.localPath!.isNotEmpty &&
+                                File(item.localPath!).existsSync();
                             final hasPreviewThumb = item.type == VaultItemType.image &&
                                 item.r2Url != null &&
                                 item.r2Url!.isNotEmpty;
@@ -394,13 +363,14 @@ class _LibraryAssetPickerSheetState extends ConsumerState<LibraryAssetPickerShee
                                   border: Border.all(
                                     color: checked
                                         ? AppTheme.primary
-                                        : (item.isCompressing ? AppTheme.warning.withValues(alpha: 0.5) : border),
+                                        : (missingLocal ? AppTheme.warning.withValues(alpha: 0.5) : border),
                                   ),
                                 ),
-                                child: item.isCompressing
-                                    ? const Padding(
-                                        padding: EdgeInsets.all(10),
-                                        child: CircularProgressIndicator(strokeWidth: 2),
+                                child: hasLocalImg
+                                    ? Image.file(
+                                        File(item.localPath!),
+                                        fit: BoxFit.cover,
+                                        errorBuilder: (_, _, _) => Icon(_iconFor(item), color: textSecondary, size: 19),
                                       )
                                     : hasPreviewThumb
                                         ? Image.network(
@@ -412,11 +382,22 @@ class _LibraryAssetPickerSheetState extends ConsumerState<LibraryAssetPickerShee
                                               size: 19,
                                             ),
                                           )
-                                        : Icon(
-                                            _iconFor(item),
-                                            color: canSelect ? (checked ? AppTheme.primary : textSecondary) : textSecondary.withValues(alpha: 0.45),
-                                            size: 19,
-                                          ),
+                                        : (item.type == VaultItemType.video && !missingLocal && item.localPath != null && VideoThumbnails.isLocalVideo(item.localPath))
+                                            ? FutureBuilder<String?>(
+                                                future: VideoThumbnails.frameFor(item.localPath!),
+                                                builder: (_, snap) {
+                                                  final tp = snap.data;
+                                                  if (tp != null && File(tp).existsSync()) {
+                                                    return Image.file(File(tp), fit: BoxFit.cover);
+                                                  }
+                                                  return Icon(_iconFor(item), color: canSelect ? (checked ? AppTheme.primary : textSecondary) : textSecondary.withValues(alpha: 0.45), size: 19);
+                                                },
+                                              )
+                                            : Icon(
+                                                missingLocal ? Icons.phonelink_erase_rounded : _iconFor(item),
+                                                color: canSelect ? (checked ? AppTheme.primary : textSecondary) : textSecondary.withValues(alpha: 0.45),
+                                                size: 19,
+                                              ),
                               ),
                               title: Text(
                                 item.name,
@@ -429,14 +410,14 @@ class _LibraryAssetPickerSheetState extends ConsumerState<LibraryAssetPickerShee
                                 ),
                               ),
                               subtitle: Text(
-                                '${item.formattedSizeWithSavings.isNotEmpty ? item.formattedSizeWithSavings : "Note"} · $statusText',
+                                '${item.fileSizeBytes > 0 ? _fmtBytes(item.fileSizeBytes) : (item.type == VaultItemType.note ? "Note" : "0 MB")} · $statusText',
                                 maxLines: 1,
                                 overflow: TextOverflow.ellipsis,
                                 style: TextStyle(
                                   fontSize: 11.5,
                                   color: item.isFailed
                                       ? AppTheme.error
-                                      : item.isCompressing
+                                      : missingLocal
                                           ? AppTheme.warning
                                           : textSecondary,
                                 ),
@@ -447,13 +428,22 @@ class _LibraryAssetPickerSheetState extends ConsumerState<LibraryAssetPickerShee
                                       size: 18,
                                       color: AppTheme.error,
                                     )
-                                  : Icon(
-                                      checked
-                                          ? (widget.multiSelect ? Icons.check_box_rounded : Icons.radio_button_checked)
-                                          : (widget.multiSelect ? Icons.check_box_outline_blank_rounded : Icons.radio_button_off),
-                                      color: checked ? AppTheme.primary : textSecondary,
-                                    ),
+                                  : missingLocal
+                                      ? Icon(Icons.phonelink_erase_rounded, size: 18, color: AppTheme.warning)
+                                      : Icon(
+                                          checked
+                                              ? (widget.multiSelect ? Icons.check_box_rounded : Icons.radio_button_checked)
+                                              : (widget.multiSelect ? Icons.check_box_outline_blank_rounded : Icons.radio_button_off),
+                                          color: checked ? AppTheme.primary : textSecondary,
+                                        ),
                               onTap: () {
+                                if (missingLocal) {
+                                  showInfo(
+                                    context,
+                                    '"${item.name}" is stored on the original device only and is unavailable here.',
+                                  );
+                                  return;
+                                }
                                 if (!canSelect) {
                                   showInfo(
                                     context,

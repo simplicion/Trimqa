@@ -835,6 +835,33 @@ void main() {
     expect(find.byKey(const Key('library.sheet.uploadCloud')), findsNothing);
     expect(find.text('On device only'), findsOneWidget);
   });
+
+  testWidgets('LibraryAssetPickerSheet badges missing cross-device local clips and omits 2 GB meter', (tester) async {
+    final missingClip = VaultItem(
+      id: 'clip_missing_1',
+      name: 'Old_Phone_Clip.mp4',
+      type: VaultItemType.video,
+      localPath: '/nonexistent/path/old_clip.mp4',
+      fileSizeBytes: 8 * 1024 * 1024,
+      tags: const ['local-only'],
+    );
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          vaultFoldersProvider.overrideWith(() => _FakeFoldersNotifier(const [])),
+          vaultItemsProvider.overrideWith(() => _FakeItemsNotifier([missingClip])),
+        ],
+        child: MaterialApp(
+          theme: AppTheme.darkTheme,
+          home: const Scaffold(body: LibraryAssetPickerSheet()),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.textContaining('2.00 GB'), findsNothing);
+    expect(find.textContaining('Stored on original device only'), findsOneWidget);
+  });
 }
 
 class _FakeFoldersNotifier extends VaultFoldersNotifier {

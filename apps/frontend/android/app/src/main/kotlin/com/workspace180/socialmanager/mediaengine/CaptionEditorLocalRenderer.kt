@@ -14,6 +14,8 @@ import androidx.media3.common.Effect
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MimeTypes
 import androidx.media3.common.audio.AudioProcessor
+import androidx.media3.common.audio.ChannelMixingAudioProcessor
+import androidx.media3.common.audio.ChannelMixingMatrix
 import androidx.media3.common.audio.SonicAudioProcessor
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.effect.CanvasOverlay
@@ -35,11 +37,15 @@ import androidx.media3.transformer.VideoEncoderSettings
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
+import java.net.HttpURLConnection
+import java.net.URL
+import java.security.MessageDigest
 import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.pow
 import kotlin.math.roundToInt
+import kotlin.math.sin
 
 /**
  * Pure on-device Kalakar-style Caption Editor exporter using AndroidX Media3 Transformer.
@@ -72,6 +78,53 @@ object CaptionEditorLocalRenderer {
     )
 
     private data class SilenceWindow(val startMs: Long, val endMs: Long)
+
+    private fun resolveAudioFile(context: Context, rawUrlOrPath: String?): File? {
+        val raw = rawUrlOrPath?.trim() ?: return null
+        if (raw.isEmpty()) return null
+        if (raw.startsWith("file://")) {
+            val f = File(Uri.parse(raw).path ?: return null)
+            return if (f.exists() && f.length() > 0) f else null
+        }
+        if (!raw.startsWith("http://") && !raw.startsWith("https://")) {
+            val f = File(raw)
+            return if (f.exists() && f.length() > 0) f else null
+        }
+        return runCatching {
+            val digest = MessageDigest.getInstance("SHA-256").digest(raw.toByteArray()).joinToString("") { "%02x".format(it) }.take(20)
+            val ext = raw.substringBefore('?').substringAfterLast('.', "mp3").lowercase().let {
+                if (it in setOf("mp3", "m4a", "aac", "wav", "ogg")) it else "mp3"
+            }
+            val cacheDir = File(context.cacheDir, "trimqa_audio_cache").apply { mkdirs() }
+            val cached = File(cacheDir, "$digest.$ext")
+            if (cached.exists() && cached.length() > 256) return@runCatching cached
+            val tmp = File(cacheDir, "$digest.tmp")
+            val conn = (URL(raw).openConnection() as HttpURLConnection).apply {
+                connectTimeout = 15_000
+                readTimeout = 30_000
+                instanceFollowRedirects = true
+            }
+            conn.inputStream.use { inp -> tmp.outputStream().use { out -> inp.copyTo(out) } }
+            if (tmp.length() > 256) {
+                tmp.renameTo(cached)
+                cached
+            } else {
+                tmp.delete()
+                null
+            }
+        }.getOrNull()
+    }
+
+    private fun gainProcessorForDb(gainDb: Double): ChannelMixingAudioProcessor {
+        val gain = 10.0.pow(gainDb.coerceIn(-40.0, 6.0) / 20.0).toFloat()
+        return ChannelMixingAudioProcessor().apply {
+            for (ch in 1..8) {
+                val m = FloatArray(ch * ch)
+                for (i in 0 until ch) m[i * ch + i] = gain
+                putChannelMixingMatrix(ChannelMixingMatrix(ch, ch, m))
+            }
+        }
+    }
 
     private fun parseColorSafe(raw: String?, fallback: Int): Int {
         if (raw.isNullOrBlank()) return fallback
@@ -478,15 +531,22 @@ object CaptionEditorLocalRenderer {
                     for ((idx, ws) in line.withIndex()) {
                         val wordW = fillPaint.measureText(ws.word)
                         val isActive = tMs in ws.startMs..ws.endMs
-                        val scale = if (isActive) 1.10f else 1.0f
+                        val popProgress = if (isActive) ((tMs - ws.startMs).coerceIn(0L, 95L) / 95f) else 0f
+                        val scale = if (isActive) 1.0f + 0.14f * sin(popProgress * Math.PI * 0.72).toFloat() else 1.0f
                         canvas.save()
                         val wordCx = x + wordW / 2f
                         canvas.scale(scale, scale, wordCx, baselineY - fSize * 0.35f)
                         if (strokeWidthPx > 0.2f) {
                             canvas.drawText(ws.word, x, baselineY, strokePaint)
                         }
+                        if (isActive) {
+                            fillPaint.setShadowLayer(12f * sf, 0f, 0f, activeWordColor)
+                        } else {
+                            fillPaint.clearShadowLayer()
+                        }
                         fillPaint.color = if (isActive) activeWordColor else baseTextColor
                         canvas.drawText(ws.word, x, baselineY, fillPaint)
+                        fillPaint.clearShadowLayer()
                         canvas.restore()
                         x += wordW + if (idx < line.size - 1) spaceW else 0f
                     }
@@ -576,9 +636,12 @@ object CaptionEditorLocalRenderer {
             }
         }
 
-        val composition = Composition.Builder(
-            listOf(EditedMediaItemSequence.withAudioAndVideoFrom(editedItems))
-        ).build()
+        val audioSpec = spec.optJSONObject("audio")
+        val bgmSource = audioSpec?.optString("bgmUrl", "")?.takeIf { it.isNotBlank() && it != "null" }
+        val bgmVolDb = audioSpec?.optDouble("bgmVolumeDb", -18.0) ?: -18.0
+        val duckBehindSpeech = audioSpec?.optBoolean("bgmDuckBehindSpeech", true) ?: true
+        val effectiveBgmDb = if (duckBehindSpeech) bgmVolDb - 5.0 else bgmVolDb
+        val sfxArr = audioSpec?.optJSONArray("sfx")
 
         val outFile = File(destPath)
         outFile.parentFile?.mkdirs()
@@ -607,40 +670,97 @@ object CaptionEditorLocalRenderer {
             }
         }
 
-        transformer = Transformer.Builder(context)
-            .setVideoMimeType(MimeTypes.VIDEO_H264)
-            .setAudioMimeType(MimeTypes.AUDIO_AAC)
-            .setEncoderFactory(encoderFactory)
-            .addListener(object : Transformer.Listener {
-                override fun onCompleted(comp: Composition, res: ExportResult) {
-                    finished = true
-                    mainHandler.removeCallbacks(poll)
-                    onProgress(1.0)
-                    val outInfo = runCatching { MediaTools.getVideoInfo(outFile.absolutePath) }.getOrNull()
-                    val durMs = ((outInfo?.get("durationMs") as? Number)?.toLong() ?: res.durationMs)
-                    onDone(
-                        Result.success(
-                            mapOf(
-                                "outputPath" to outFile.absolutePath,
-                                "sizeBytes" to outFile.length(),
-                                "durationMs" to durMs,
-                                "width" to outW,
-                                "height" to outH,
-                            )
-                        )
+        // Resolve/download remote BGM & SFX audio off the main thread before starting Transformer.
+        Thread {
+            try {
+                val sequences = ArrayList<EditedMediaItemSequence>()
+                sequences.add(EditedMediaItemSequence.withAudioAndVideoFrom(editedItems))
+
+                val bgmFile = resolveAudioFile(context, bgmSource)
+                if (bgmFile != null) {
+                    val bgmItem = EditedMediaItem.Builder(MediaItem.fromUri(Uri.fromFile(bgmFile)))
+                        .setRemoveVideo(true)
+                        .setEffects(Effects(listOf(gainProcessorForDb(effectiveBgmDb)), emptyList()))
+                        .build()
+                    sequences.add(
+                        EditedMediaItemSequence.withAudioFrom(listOf(bgmItem))
+                            .buildUpon()
+                            .setIsLooping(true)
+                            .build()
                     )
                 }
 
-                override fun onError(comp: Composition, res: ExportResult, err: ExportException) {
-                    finished = true
-                    mainHandler.removeCallbacks(poll)
-                    outFile.delete()
-                    onDone(Result.failure(MediaEngineError("CAPTION_EXPORT_FAILED", err.message ?: "Local caption export failed")))
+                if (sfxArr != null && sfxArr.length() > 0) {
+                    val sfxBuilder = EditedMediaItemSequence.Builder(setOf(androidx.media3.common.C.TRACK_TYPE_AUDIO))
+                    var cursorMs = 0L
+                    val sfxEvents = (0 until sfxArr.length())
+                        .mapNotNull { sfxArr.optJSONObject(it) }
+                        .sortedBy { it.optLong("atMs", 0L) }
+                    var addedSfx = false
+                    for (se in sfxEvents) {
+                        val sFile = resolveAudioFile(context, se.optString("url", "")) ?: continue
+                        val atMs = remapTimestampMs(max(0L, se.optLong("atMs", 0L)), primaryCuts)
+                        val gapMs = max(0L, atMs - cursorMs)
+                        if (gapMs > 0L) sfxBuilder.addGap(gapMs * 1000L)
+                        val sInfo = runCatching { MediaTools.getVideoInfo(sFile.absolutePath) }.getOrNull()
+                        val sDurMs = ((sInfo?.get("durationMs") as? Number)?.toLong() ?: 800L).coerceAtLeast(100L)
+                        val volDb = se.optDouble("volumeDb", -6.0)
+                        sfxBuilder.addItem(
+                            EditedMediaItem.Builder(MediaItem.fromUri(Uri.fromFile(sFile)))
+                                .setRemoveVideo(true)
+                                .setEffects(Effects(listOf(gainProcessorForDb(volDb)), emptyList()))
+                                .build()
+                        )
+                        cursorMs = atMs + sDurMs
+                        addedSfx = true
+                    }
+                    if (addedSfx) sequences.add(sfxBuilder.build())
                 }
-            })
-            .build()
 
-        transformer.start(composition, outFile.absolutePath)
-        mainHandler.postDelayed(poll, 250L)
+                val composition = Composition.Builder(sequences).build()
+                mainHandler.post {
+                    transformer = Transformer.Builder(context)
+                        .setVideoMimeType(MimeTypes.VIDEO_H264)
+                        .setAudioMimeType(MimeTypes.AUDIO_AAC)
+                        .setEncoderFactory(encoderFactory)
+                        .addListener(object : Transformer.Listener {
+                            override fun onCompleted(comp: Composition, res: ExportResult) {
+                                finished = true
+                                mainHandler.removeCallbacks(poll)
+                                onProgress(1.0)
+                                val outInfo = runCatching { MediaTools.getVideoInfo(outFile.absolutePath) }.getOrNull()
+                                val durMs = ((outInfo?.get("durationMs") as? Number)?.toLong() ?: res.durationMs)
+                                onDone(
+                                    Result.success(
+                                        mapOf(
+                                            "outputPath" to outFile.absolutePath,
+                                            "sizeBytes" to outFile.length(),
+                                            "durationMs" to durMs,
+                                            "width" to outW,
+                                            "height" to outH,
+                                        )
+                                    )
+                                )
+                            }
+
+                            override fun onError(comp: Composition, res: ExportResult, err: ExportException) {
+                                finished = true
+                                mainHandler.removeCallbacks(poll)
+                                outFile.delete()
+                                onDone(Result.failure(MediaEngineError("CAPTION_EXPORT_FAILED", err.message ?: "Local caption export failed")))
+                            }
+                        })
+                        .build()
+
+                    transformer.start(composition, outFile.absolutePath)
+                    mainHandler.postDelayed(poll, 250L)
+                }
+            } catch (t: Throwable) {
+                mainHandler.post {
+                    outFile.delete()
+                    onDone(Result.failure(MediaEngineError("CAPTION_EXPORT_FAILED", t.message ?: "Local caption export failed")))
+                }
+            }
+        }.start()
     }
 }

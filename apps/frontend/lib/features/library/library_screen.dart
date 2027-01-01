@@ -399,10 +399,17 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
     final isVideo = item.type == VaultItemType.video;
     final isAudio = item.type == VaultItemType.audio;
     final isImage = item.type == VaultItemType.image;
+    final isMissingLocal = !kIsWeb &&
+        !isNote &&
+        !item.hasCloudCopy &&
+        !item.isUploading &&
+        !item.isCompressing &&
+        !item.isFailed &&
+        (item.localPath == null || item.localPath!.isEmpty || !File(item.localPath!).existsSync());
     final isReady = item.isProcessedReady;
-    final canPreview = item.canPreviewImmediately;
-    final canEditNow = !item.isFailed;
-    final canShareNow = item.canShareImmediately || VaultItemsNotifier.activeUploadFor(item.id) != null;
+    final canPreview = item.canPreviewImmediately && !isMissingLocal;
+    final canEditNow = !item.isFailed && !isMissingLocal;
+    final canShareNow = !isMissingLocal && (item.canShareImmediately || VaultItemsNotifier.activeUploadFor(item.id) != null);
 
     await AppBottomSheet.show<void>(
       context: context,
@@ -460,7 +467,9 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
               title: Text(isImage ? 'Preview Image' : 'Play / Preview'),
               subtitle: item.isFailed
                   ? Text('Processing failed', style: TextStyle(fontSize: 11, color: AppTheme.error))
-                  : !canPreview
+                  : isMissingLocal
+                      ? Text('Stored on original device only', style: TextStyle(fontSize: 11, color: AppTheme.warning))
+                      : !canPreview
                       ? Text('Preparing preview…', style: TextStyle(fontSize: 11, color: AppTheme.warning))
                       : Text(
                           !isReady
@@ -487,7 +496,9 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
               title: const Text('Edit in Studio'),
               subtitle: item.isFailed
                   ? Text('Unavailable (processing failed)', style: TextStyle(fontSize: 11, color: AppTheme.error))
-                  : item.isUploading
+                  : isMissingLocal
+                      ? Text('Stored on original device only', style: TextStyle(fontSize: 11, color: AppTheme.warning))
+                      : item.isUploading
                       ? Text(
                           'Start immediately · Uploads & optimizes in background',
                           style: TextStyle(fontSize: 11, color: AppTheme.textSecondary),
@@ -2076,17 +2087,26 @@ class _VaultItemTile extends StatelessWidget {
     final sizeLabel = formattedSavings.isNotEmpty
         ? formattedSavings
         : (isNote ? '${(item.noteContent?.length ?? 0)} chars' : '0 B');
-    final statusSuffix = item.isUploading
-        ? ' · Uploading${uploadProgress != null ? " ${(uploadProgress! * 100).round()}%" : "…"}'
-        : item.isCompressing
-            ? ' · Compressing…'
-            : item.isFailed
-                ? ' · Failed'
-                : item.isCloudReady
-                    ? ' · ${item.formatBadgeLabel}'
-                    : item.needsCloudUpload
-                        ? ' · On device'
-                        : '';
+    final isMissingLocal = !kIsWeb &&
+        !isNote &&
+        !item.hasCloudCopy &&
+        !item.isUploading &&
+        !item.isCompressing &&
+        !item.isFailed &&
+        (item.localPath == null || item.localPath!.isEmpty || !File(item.localPath!).existsSync());
+    final statusSuffix = isMissingLocal
+        ? ' · Stored on original device only'
+        : item.isUploading
+            ? ' · Uploading${uploadProgress != null ? " ${(uploadProgress! * 100).round()}%" : "…"}'
+            : item.isCompressing
+                ? ' · Compressing…'
+                : item.isFailed
+                    ? ' · Failed'
+                    : item.isCloudReady
+                        ? ' · ${item.formatBadgeLabel}'
+                        : item.needsCloudUpload
+                            ? ' · On device'
+                            : '';
 
     return Material(
       color: selected ? AppTheme.primary.withValues(alpha: 0.08) : AppTheme.surface,
@@ -2151,7 +2171,7 @@ class _VaultItemTile extends StatelessWidget {
                             fontSize: 11.5,
                             color: item.isFailed
                                 ? AppTheme.error
-                                : item.isCompressing
+                                : (item.isCompressing || isMissingLocal)
                                     ? AppTheme.warning
                                     : AppTheme.textMuted,
                           ),
