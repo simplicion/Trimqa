@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart'
     show defaultTargetPlatform, kIsWeb, TargetPlatform;
 import 'package:flutter/material.dart';
 import 'package:universal_html/html.dart' as html;
+import 'package:url_launcher/url_launcher.dart';
 import 'package:webview_flutter/webview_flutter.dart';
 
 import '../theme/app_theme.dart';
@@ -122,6 +123,33 @@ class OneEightyPayOptions {
 /// - Zero external browser redirection: users stay seamlessly inside the application
 class OneEightyPay {
   OneEightyPay._();
+
+  /// Returns true for UPI / wallet schemes that must open an external payment app instead of cancelling the sheet.
+  static bool isExternalPaymentScheme(String rawUrl) {
+    final lower = rawUrl.trim().toLowerCase();
+    final colonIdx = lower.indexOf(':');
+    if (colonIdx <= 0) return false;
+    final scheme = lower.substring(0, colonIdx);
+    const upiSchemes = {
+      'upi',
+      'tez',
+      'gpay',
+      'phonepe',
+      'paytmmp',
+      'bhim',
+      'credpay',
+      'mobikwik',
+      'freecharge',
+      'amazonpay',
+      'whatsapp',
+      'intent',
+    };
+    if (!upiSchemes.contains(scheme)) return false;
+    if (scheme == 'intent' && (lower.contains('workspace180') || lower.contains('180social'))) {
+      return false;
+    }
+    return true;
+  }
 
   /// Resolves the checkout URI, ensuring `ux_mode=bottom_sheet` and local Android host mapping.
   static Uri resolveCheckoutUri(Uri original, {String? returnUrl}) {
@@ -681,8 +709,14 @@ class _OneEightyPayModalSheetState extends State<_OneEightyPayModalSheet> {
             onNavigationRequest: (req) {
               final url = req.url;
 
+              // ─── External UPI / Wallet AutoPay Mandate App Launch ───
+              if (OneEightyPay.isExternalPaymentScheme(url)) {
+                unawaited(_launchExternalPaymentApp(url));
+                return NavigationDecision.prevent;
+              }
+
               // ─── Deep-Link & App Scheme Callback Interception ─────────
-              // Intercept custom app schemes (e.g. socialstudio://, workspace180://)
+              // Intercept Trimqa return schemes (e.g. workspace180://, 180social://, socialstudio://, one80://)
               if (!url.startsWith('http://') && !url.startsWith('https://')) {
                 _handleCustomSchemeCallback(url);
                 return NavigationDecision.prevent;
@@ -699,6 +733,29 @@ class _OneEightyPayModalSheetState extends State<_OneEightyPayModalSheet> {
         )
         ..loadRequest(widget.initialUrl);
     }
+  }
+
+  Future<void> _launchExternalPaymentApp(String rawUrl) async {
+    try {
+      var target = Uri.tryParse(rawUrl);
+      if (rawUrl.toLowerCase().startsWith('intent://') && rawUrl.contains('#Intent;')) {
+        // Convert Android Chrome intent://...;scheme=upi;... into upi://... when direct intent scheme isn't handled
+        final schemeMatch = RegExp(r';scheme=([a-zA-Z0-9+.-]+)').firstMatch(rawUrl);
+        if (schemeMatch != null) {
+          final parsedScheme = schemeMatch.group(1)!;
+          final body = rawUrl.substring('intent://'.length, rawUrl.indexOf('#Intent;'));
+          target = Uri.tryParse('$parsedScheme://$body') ?? target;
+        }
+      }
+      if (target != null) {
+        final launched = await launchUrl(target, mode: LaunchMode.externalApplication);
+        if (!launched && mounted) {
+          ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+            const SnackBar(content: Text('No UPI app found to complete AutoPay. Try another UPI ID or card.')),
+          );
+        }
+      }
+    } catch (_) {}
   }
 
   bool _checkUrlForCompletion(String url) {

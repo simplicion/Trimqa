@@ -153,28 +153,8 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen> {
             bio: _bio.text.trim(),
             onboardingCompleted: true,
           );
-      // AppRouter redirects automatically to /home (or /locked if unpaid)
-    } catch (e) {
-      if (mounted) setState(() => _error = errorText(e));
-    } finally {
-      if (mounted) setState(() => _saving = false);
-    }
-  }
-
-  Future<void> _skipProjectCreation() async {
-    setState(() {
-      _saving = true;
-      _error = null;
-    });
-    try {
-      await ref.read(sessionProvider.notifier).completeProfileOnboarding(
-            name: _name.text.trim(),
-            username: _username.text.trim(),
-            phone: _phone.text.trim(),
-            country: _country.text.trim(),
-            bio: _bio.text.trim(),
-            onboardingCompleted: true,
-          );
+      // Immediately re-sync billing state so GoRouter redirects unpaid new projects straight to Subscription Screen (/locked).
+      await ref.read(sessionProvider.notifier).refreshEntitlement();
     } catch (e) {
       if (mounted) setState(() => _error = errorText(e));
     } finally {
@@ -193,14 +173,6 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen> {
                 onPressed: _saving ? null : () => setState(() => _step = 0),
               )
             : null,
-        actions: [
-          if (_step == 1)
-            TextButton(
-              key: const Key('onboarding.skipProject'),
-              onPressed: _saving ? null : _skipProjectCreation,
-              child: const Text('Skip'),
-            ),
-        ],
       ),
       body: SafeArea(
         child: _step == 0
@@ -337,7 +309,7 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen> {
                         ),
                         child: _saving
                             ? const SizedBox(width: 20, height: 20, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
-                            : const Text('Finish Setup & Enter Studio', style: TextStyle(fontWeight: FontWeight.w700)),
+                            : const Text('Create Project & Continue', style: TextStyle(fontWeight: FontWeight.w700)),
                       ),
                     ),
                   ],

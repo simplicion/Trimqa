@@ -1,7 +1,7 @@
 import crypto from 'crypto';
 import { prisma, cacheDel, getOrSetCacheJson } from '@workspace/db';
 
-export const FREE_TRIAL_DAYS = 1;
+export const FREE_TRIAL_DAYS = 2;
 export const FREE_TRIAL_DURATION_MS = FREE_TRIAL_DAYS * 24 * 60 * 60 * 1000;
 
 export async function createFreeTrialWelcomeNotification(
@@ -16,8 +16,8 @@ export async function createFreeTrialWelcomeNotification(
                 userId,
                 projectId: null,
                 type: 'trial_active',
-                title: '1-Day Free Trial Active',
-                message: 'Your 1-day free trial is now active on Trimqa.',
+                title: '48-Hour Trial Active',
+                message: 'Your 48-hour (2-day) trial is now active on Trimqa.',
                 link: '/billing',
                 isRead: false,
             },

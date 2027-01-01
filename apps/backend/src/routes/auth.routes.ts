@@ -481,7 +481,7 @@ router.post('/google', async (req: Request, res: Response) => {
             emailVerifiedAt: new Date(),
             updateProfile: true,
             createIfMissing: true,
-            grantNewAccountTrial: true,
+            grantNewAccountTrial: false,
         });
 
         const userObj = canonical || {

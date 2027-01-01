@@ -246,11 +246,11 @@ test('AutoPay Edge #1: Subscription-ID-only automatic renewal webhooks (₹499/�
                 billingMetadata: {},
             });
 
-            // 1) User chooses plan -> pays ₹1 today (1-day trial)
+            // 1) User chooses plan -> pays ₹1 today (48-hour / 2-day trial)
             const co = await SocialBillingService.createCheckout(uid, email, { planId });
             assert.equal(co.amount, 1);
             assert.equal(co.recurringAmount, TRIMQA_PLAN_CATALOG[planId].priceInr);
-            assert.equal(co.trialDays, 1);
+            assert.equal(co.trialDays, 2);
 
             const sess = h.remoteSessions.get(co.sessionId)!;
             sess.status = 'completed';
@@ -435,15 +435,25 @@ test('AutoPay Edge #3: Payment failed preserves PAST_DUE lock, HTTP webhook rout
         });
         assert.equal(zeroRes.status >= 400, true);
 
-        // 3) Real subscription.payment_failed webhook + expired window -> strictly locked with lockReason: 'paymentFailed' & subscriptionStatus: 'PAST_DUE'
+        // 3) Real subscription.payment_failed webhook (insufficient_funds) -> immediately locks EVEN before trial window ends!
+        const insufficientBody = JSON.stringify({
+            type: 'subscription.payment_failed',
+            data: { subscriptionId: ver.subscriptionId, reason: 'insufficient_funds' },
+        });
         const okFailRes = await fetch(`${base}/api/v1/social-media/billing/webhook`, {
             method: 'POST',
-            headers: { 'Content-Type': 'application/json', ...h.signWebhook(failBody) },
-            body: failBody,
+            headers: { 'Content-Type': 'application/json', ...h.signWebhook(insufficientBody) },
+            body: insufficientBody,
         });
         assert.equal(okFailRes.status, 200);
 
-        // Expire current window so PAST_DUE locks access
+        const immediatePastDueSt = await SocialBillingService.getBillingStatus(uid, email);
+        assert.equal(immediatePastDueSt.canAccess, false);
+        assert.equal(immediatePastDueSt.subscriptionStatus, 'PAST_DUE');
+        assert.equal(immediatePastDueSt.lockReason, 'paymentFailed');
+        assert.match(immediatePastDueSt.message || '', /insufficient balance/i);
+
+        // Also remains locked after expiry window
         const rec = h.users.get(uid);
         rec.billingMetadata.creatorPass.expiresAt = new Date(Date.now() - 10_000).toISOString();
         const pastDueSt = await SocialBillingService.getBillingStatus(uid, email);

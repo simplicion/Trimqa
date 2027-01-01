@@ -32,8 +32,8 @@ export async function requireActiveSubscriptionOrPass(req: Request, res: Respons
                 code: 'SUBSCRIPTION_EXPIRED',
                 subscriptionExpired: true,
                 error: 'Active subscription or daily pass required.',
-                lockReason: 'subscriptionExpired',
-                message: billing.message || 'Your creator pass or subscription has expired. Slide to recharge or subscribe to unlock access.',
+                lockReason: billing.lockReason || 'subscriptionExpired',
+                message: billing.message || 'Your creator pass or subscription has expired. Choose a plan to unlock access.',
                 billingStatus: billing,
             });
         }

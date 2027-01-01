@@ -467,7 +467,7 @@ test('Direct Auth E2E: Google Sign-Up browser OAuth & native ID token -> setup-p
             assert.equal(retJson.needsPasswordSetup, false);
             assert.equal(retJson.needsOnboarding, false);
 
-            // 7. Native Google ID token sign-up also sets needsPasswordSetup & needsOnboarding
+            // 7. Native Google ID token sign-up also sets needsPasswordSetup & needsOnboarding AND pending_plan (no free trial bypass)
             const nativeRes = await origFetch(`${base}/api/auth/google`, {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
@@ -478,6 +478,9 @@ test('Direct Auth E2E: Google Sign-Up browser OAuth & native ID token -> setup-p
             assert.equal(nativeJson.user.email, 'native.google@trimqa.app');
             assert.equal(nativeJson.needsPasswordSetup, true);
             assert.equal(nativeJson.needsOnboarding, true);
+            const nativeDbUser = fakeDb.users.get('native.google@trimqa.app');
+            assert.equal(nativeDbUser?.subscriptionStatus, 'pending_plan');
+            assert.equal(nativeDbUser?.trialEndDate, null);
             void hashPassword;
             void jwt;
         });

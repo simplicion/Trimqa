@@ -76,6 +76,12 @@ void main() {
             'needsOnboarding': needsOnboarding,
           },
         });
+      })
+      ..on('POST', '$sm/projects', (req) {
+        return FakeResponse.json({
+          'success': true,
+          'project': projectJson(id: 'proj_email_1', name: req.json['name']?.toString() ?? 'Riya Creator Studio'),
+        }, status: 201);
       });
 
     await pumpApp(tester, b, store: const {});
@@ -111,9 +117,11 @@ void main() {
     await tester.tap(find.byKey(const Key('onboarding.continueProfile')));
     await settle(tester);
 
-    // Onboarding Step 2: Skip first project -> lands on Home
-    expect(find.byKey(const Key('onboarding.skipProject')), findsOneWidget);
-    await tester.tap(find.byKey(const Key('onboarding.skipProject')));
+    // Onboarding Step 2: Mandatory first project (no Skip button) -> lands on Home
+    expect(find.byKey(const Key('onboarding.skipProject')), findsNothing);
+    await tester.enterText(find.byKey(const Key('onboarding.projectName')), 'Riya Creator Studio');
+    await _fillMinimalBrandDna(tester);
+    await tapVisible(tester, find.byKey(const Key('onboarding.finishProject')));
     await settle(tester);
 
     expect(find.byType(StudioDashboardScreen), findsOneWidget);
@@ -179,6 +187,12 @@ void main() {
             'needsOnboarding': needsOnboarding,
           },
         });
+      })
+      ..on('POST', '$sm/projects', (req) {
+        return FakeResponse.json({
+          'success': true,
+          'project': projectJson(id: 'proj_g_1', name: req.json['name']?.toString() ?? 'Google Studio'),
+        }, status: 201);
       });
 
     // Simulate returning from Google OAuth browser callback via deep link /oauth-callback?googleAuthCode=g_code_1
@@ -199,7 +213,9 @@ void main() {
     await tester.ensureVisible(find.byKey(const Key('onboarding.continueProfile')));
     await tester.tap(find.byKey(const Key('onboarding.continueProfile')));
     await settle(tester);
-    await tester.tap(find.byKey(const Key('onboarding.skipProject')));
+    await tester.enterText(find.byKey(const Key('onboarding.projectName')), 'Google Studio');
+    await _fillMinimalBrandDna(tester);
+    await tapVisible(tester, find.byKey(const Key('onboarding.finishProject')));
     await settle(tester);
 
     expect(find.byType(StudioDashboardScreen), findsOneWidget);
@@ -325,7 +341,8 @@ void main() {
     await settle(tester);
 
     await tester.enterText(find.byKey(const Key('onboarding.projectName')), 'Launch Brand');
-    await tester.tap(find.byKey(const Key('onboarding.skipProject')));
+    await _fillMinimalBrandDna(tester);
+    await tapVisible(tester, find.byKey(const Key('onboarding.finishProject')));
     await settle(tester);
 
     // Now that onboarding is done and plan is unpaid, routes cleanly to the 3-plan horizontal Paywall
@@ -517,4 +534,57 @@ void main() {
       isTrue,
     );
   });
+}
+
+Future<void> _fillMinimalBrandDna(WidgetTester tester) async {
+  final industry = find.byKey(const Key('brand.industryDropdown'));
+  await tester.ensureVisible(industry);
+  await settle(tester);
+  await tester.tap(industry);
+  await settle(tester);
+  if (find.byType(CheckboxListTile).evaluate().isNotEmpty) {
+    await tester.tap(find.byType(CheckboxListTile).first);
+    await settle(tester);
+    await tester.tap(find.widgetWithText(OutlinedButton, 'Done'));
+    await settle(tester);
+  }
+
+  await tester.enterText(
+    find.byKey(const Key('brand.positioningField')),
+    'We help solo SaaS founders turn customer conversations into high-retention educational videos every week consistently.',
+  );
+  await settle(tester);
+
+  await tapVisible(tester, find.byKey(const Key('brand.goalField')));
+  await settle(tester);
+  await tester.tap(find.byType(CheckboxListTile).first);
+  await settle(tester);
+  await tester.tap(find.widgetWithText(OutlinedButton, 'Done'));
+  await settle(tester);
+
+  await tapVisible(tester, find.byKey(const Key('brand.toneField')));
+  await settle(tester);
+  await tester.tap(find.byType(CheckboxListTile).first);
+  await settle(tester);
+  await tester.tap(find.widgetWithText(OutlinedButton, 'Done'));
+  await settle(tester);
+
+  await tester.enterText(
+    find.byKey(const Key('brand.audienceField')),
+    'Bootstrapped SaaS founders, creator-led marketers, and tech educators growing repeatable organic audiences daily.',
+  );
+  await settle(tester);
+
+  await tapVisible(tester, find.byKey(const Key('brand.pillarsField')));
+  await settle(tester);
+  await tester.tap(find.byType(CheckboxListTile).first);
+  await settle(tester);
+  await tester.tap(find.widgetWithText(OutlinedButton, 'Done'));
+  await settle(tester);
+
+  await tester.enterText(
+    find.byKey(const Key('brand.restrictedField')),
+    'No misleading claims or fake countdown timers',
+  );
+  await settle(tester);
 }

@@ -318,7 +318,7 @@ test('E2E + Race Simulation: New User Onboarding -> Pre-Payment Gate -> 180 Pay 
             });
             assert.equal(gatedBeforePay.status, 403);
 
-            // 4. Create ₹1 AutoPay 1-day trial checkout session for Pro (₹1,499/mo recurring)
+            // 4. Create ₹1 AutoPay 48-hour trial checkout session for Pro (₹1,499/mo recurring)
             const coRes = await origFetch(`${base}/api/v1/social-media/billing/checkout`, {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
@@ -328,7 +328,7 @@ test('E2E + Race Simulation: New User Onboarding -> Pre-Payment Gate -> 180 Pay 
             const coJson: any = await coRes.json();
             assert.equal(coJson.amount, 1);
             assert.equal(coJson.recurringAmount, 1499);
-            assert.equal(coJson.trialDays, 1);
+            assert.equal(coJson.trialDays, 2);
             assert.equal(coJson.currency, 'INR');
             const sid = coJson.sessionId;
             assert.ok(sid);
@@ -343,7 +343,7 @@ test('E2E + Race Simulation: New User Onboarding -> Pre-Payment Gate -> 180 Pay 
                     subscriptionId: 'sub_e2e_1',
                     status: 'TRIALING',
                     amount: 1,
-                    metadata: { userId: c1.user.id, userEmail: 'founder@trimqa.app', type: 'monthly', days: 1, trialDays: 1, setupAmount: 1, recurringAmount: 1499, planId: 'pro_1500' },
+                    metadata: { userId: c1.user.id, userEmail: 'founder@trimqa.app', type: 'monthly', days: 2, trialDays: 2, setupAmount: 1, recurringAmount: 1499, planId: 'pro_1500' },
                 },
             });
             const trialWhSig = crypto.createHmac('sha256', 'test_webhook_secret_180').update(trialWhBody).digest('hex');

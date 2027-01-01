@@ -171,14 +171,19 @@ function safeJsLiteral(raw: unknown): string {
  * In-app HTML checkout modal loaded in Flutter WebView or Web iframe.
  */
 router.get('/pay-modal', (req: Request, res: Response) => {
-    const { session_id, type, planId, days, amount, returnUrl, checkoutKind } = req.query;
+    const { session_id, type, planId, days, amount, recurringAmount, trialDays, returnUrl, checkoutKind } = req.query;
     const isExtraCheckout =
         checkoutKind === 'extra_projects' ||
         checkoutKind === 'new_extra_slot' ||
         checkoutKind === 'base_and_extra';
     const isMonthly = type === 'monthly' || isExtraCheckout;
-    const safeDays = Math.min(Math.max(Number.parseInt(String(days || '1'), 10) || 1, 1), 3650);
+    const safeDays = Math.min(Math.max(Number.parseInt(String(days || '2'), 10) || 2, 1), 3650);
+    const parsedTrialDays = Number.parseInt(String(trialDays || '0'), 10) || 0;
     const defaultPlanAmount = planId === 'starter_500' ? '499' : planId === 'creator_1000' ? '999' : '1499';
+    const parsedRecurring = Number.parseFloat(String(recurringAmount || ''));
+    const safeRecurringAmount = Number.isFinite(parsedRecurring) && parsedRecurring > 0 && parsedRecurring <= 100000
+        ? String(Math.round(parsedRecurring))
+        : defaultPlanAmount;
     const parsedAmount = Number.parseFloat(String(amount || ''));
     const safeAmount = Number.isFinite(parsedAmount) && parsedAmount > 0 && parsedAmount <= 100000
         ? String(Math.round(parsedAmount))
@@ -287,7 +292,7 @@ router.get('/pay-modal', (req: Request, res: Response) => {
       <li>Autonomous Autopilot Content Swarm</li>
       <li>AI Video Director & Kinetic Auto-Captions</li>
       <li>Multi-Platform Direct Publishing</li>
-      <li>${isMonthly ? '30 Days Full Access' : `Exact ${safeDays * 24} Hours Active Access`}</li>
+      <li>${parsedTrialDays > 0 ? `48-Hour Trial (${parsedTrialDays * 24}h) · AutoPay ₹${escapeHtml(safeRecurringAmount)}/mo after trial` : (isMonthly ? '30 Days Full Access' : `Exact ${safeDays * 24} Hours Active Access`)}</li>
     </ul>
     <button class="btn" id="confirmBtn" onclick="completePayment()">Confirm & Unlock Access</button>
     <div class="footer">🔒 Encrypted 256-bit Sovereign Payment Gateway</div>

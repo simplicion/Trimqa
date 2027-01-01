@@ -243,7 +243,7 @@ Future<bool> startPlanCheckout(
     if (verified && context.mounted) {
       final refreshedBilling = ref.read(sessionProvider).valueOrNull?.entitlement.creatorBilling;
       final successMsg = (refreshedBilling?.isTrial == true || checkout.trialDays > 0)
-          ? '1-Day Free Trial Active! Your Trimqa access is now unlocked.'
+          ? '48-Hour Trial Active! Your Trimqa access is now unlocked.'
           : 'Plan activated! New features and limits are now active.';
       showSuccess(context, successMsg);
     }

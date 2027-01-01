@@ -180,7 +180,7 @@ test('getBillingStatus auto-reconciles pending 180 Pay sessions from server', as
     }
 });
 
-test('createCheckout converts >= 28 days to ₹1,499 Pro monthly plan and creates ₹1 AutoPay 1-day trial for eligible new users', async () => {
+test('createCheckout converts >= 28 days to ₹1,499 Pro monthly plan and creates ₹1 AutoPay 48-hour trial for eligible new users', async () => {
     const dbStub = stubUserDb();
     const origFetch = globalThis.fetch;
     const origNodeEnv = process.env.NODE_ENV;
@@ -193,13 +193,13 @@ test('createCheckout converts >= 28 days to ₹1,499 Pro monthly plan and create
     delete process.env['180_CLIENT_SECRET'];
 
     try {
-        // Brand-new eligible user gets 1-day trial for ₹1 with AutoPay recurring amount set per tier
+        // Brand-new eligible user gets 48-hour (2-day) trial for ₹1 with AutoPay recurring amount set per tier
         const co = await SocialBillingService.createCheckout('user_1', 'u@example.com', {
             type: 'recharge',
             days: 30,
         });
         assert.equal(co.type, 'monthly');
-        assert.equal(co.trialDays, 1);
+        assert.equal(co.trialDays, 2);
         assert.equal(co.setupAmount, 1);
         assert.equal(co.amount, 1);
         assert.equal(co.recurringAmount, 1499);
@@ -1247,12 +1247,12 @@ test('180 Pay AutoPay lifecycle: ₹1 trial session + timestamped X-180-Signatur
         });
         assert.equal(co.amount, 1);
         assert.equal(co.recurringAmount, 999);
-        assert.equal(co.trialDays, 1);
+        assert.equal(co.trialDays, 2);
         assert.equal(co.setupAmount, 1);
         assert.equal(capturedRequests[0].body.mode, 'subscription');
         assert.equal(capturedRequests[0].body.planId, 'trimqa_pro_monthly');
         assert.equal(capturedRequests[0].body.billingInterval, 'MONTHLY');
-        assert.equal(capturedRequests[0].body.trialDays, 1);
+        assert.equal(capturedRequests[0].body.trialDays, 2);
         assert.equal(capturedRequests[0].body.setupAmount, 1);
         assert.equal(capturedRequests[0].body.recurringAmount, 999);
 
@@ -1260,7 +1260,7 @@ test('180 Pay AutoPay lifecycle: ₹1 trial session + timestamped X-180-Signatur
             crypto.createHmac('sha256', 'csec_autopay_secret').update(`${ts}.${bodyStr}`).digest('hex');
 
         // 2) Webhook subscription.activated (TRIALING, ₹1) via timestamped X-180-Signature
-        const nextBill = new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString();
+        const nextBill = new Date(Date.now() + 48 * 60 * 60 * 1000).toISOString();
         const actBody = JSON.stringify({
             type: 'subscription.activated',
             data: {
@@ -1270,7 +1270,7 @@ test('180 Pay AutoPay lifecycle: ₹1 trial session + timestamped X-180-Signatur
                 status: 'TRIALING',
                 amount: 1,
                 nextBillingDate: nextBill,
-                metadata: { userId: 'user_1', planId: 'creator_1000', trialDays: 1, setupAmount: 1, recurringAmount: 999 },
+                metadata: { userId: 'user_1', planId: 'creator_1000', trialDays: 2, setupAmount: 1, recurringAmount: 999 },
             },
         });
         await SocialBillingService.handleWebhook(Buffer.from(actBody), {

@@ -174,9 +174,9 @@ class SessionController extends AsyncNotifier<Session?> {
       final label = billing.trialEndDate != null && rem != null
           ? CreatorBillingStatus.formatCompactRemaining(rem)
           : (billing.remainingLabel ?? '${billing.trialDaysRemaining}d left');
-      final title = '1-Day Free Trial Active ($label)';
+      final title = '48-Hour Trial Active ($label)';
       final msg = billing.message ??
-          '1-Day Free Trial Active ($label).';
+          '48-Hour Trial Active ($label).';
       final existingIdx = current.indexWhere((n) => n.id == 'local_trial_active');
       final hasServerTrial = current.any((n) => n.type == 'trial_active' && n.id != 'local_trial_active');
       if (!hasServerTrial) {

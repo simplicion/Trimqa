@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:social_studio_mobile/core/payment/one_eighty_pay.dart';
 import 'package:social_studio_mobile/features/auth/auth_provider.dart';
 import 'package:social_studio_mobile/features/auth/onboarding_screen.dart';
 import 'package:social_studio_mobile/features/common/feature_lock_view.dart';
@@ -27,7 +28,7 @@ void main() {
       'hasUsedTrial': false,
       'lockReason': 'planSelectionRequired',
       'subscriptionStatus': 'PENDING_PLAN',
-      'message': 'Choose Starter (₹499), Creator (₹999), or Pro (₹1,499) to start your 1-day trial for ₹1.',
+      'message': 'Choose Starter (₹499), Creator (₹999), or Pro (₹1,499) to start your 48-hour trial for ₹1.',
     };
 
     final b = seededBackend()
@@ -150,21 +151,21 @@ void main() {
     expect(projectCreated, isTrue);
     expect(find.byType(FeatureLockView), findsOneWidget);
     expect(find.text('Trimqa'), findsOneWidget);
-    expect(find.text('1-Day Trial · ₹1'), findsNWidgets(3));
+    expect(find.text('Start 48h Trial · ₹1'), findsNWidgets(3));
     expect(find.textContaining('automatically deducted'), findsNothing);
 
-    // 3. Simulate AutoPay verified (TRIALING) -> refreshes into Home Dashboard
+    // 3. Simulate AutoPay verified (TRIALING, 48h) -> refreshes into Home Dashboard
     billingState = {
       'canAccess': true,
       'isTrial': true,
-      'trialDaysRemaining': 1,
+      'trialDaysRemaining': 2,
       'hasActiveSubscription': false,
       'hasActivePass': false,
-      'passDaysRemaining': 1,
+      'passDaysRemaining': 2,
       'planId': 'creator_1000',
       'autoPayEnabled': true,
       'subscriptionStatus': 'TRIALING',
-      'nextBillingDate': DateTime.now().add(const Duration(days: 1)).toUtc().toIso8601String(),
+      'nextBillingDate': DateTime.now().add(const Duration(hours: 48)).toUtc().toIso8601String(),
       'nextBillingAmountInr': 999,
       'hasUsedTrial': true,
     };
@@ -193,7 +194,19 @@ void main() {
 
     expect(find.byType(FeatureLockView), findsOneWidget);
     expect(find.text('AutoPay Renewal Failed'), findsOneWidget);
-    expect(find.text('1-Day Trial · ₹1'), findsNothing);
+    expect(find.byKey(const Key('lock.paymentFailedBanner')), findsOneWidget);
+    expect(find.text('Start 48h Trial · ₹1'), findsNothing);
     expect(find.text('Choose Creator · ₹999'), findsOneWidget);
+  });
+
+  test('OneEightyPay distinguishes UPI/wallet AutoPay launch schemes from app return callbacks', () {
+    expect(OneEightyPay.isExternalPaymentScheme('upi://pay?pa=merchant@icici&am=1.00'), isTrue);
+    expect(OneEightyPay.isExternalPaymentScheme('tez://upi/mandate?tr=123'), isTrue);
+    expect(OneEightyPay.isExternalPaymentScheme('phonepe://mandate?id=123'), isTrue);
+    expect(OneEightyPay.isExternalPaymentScheme('paytmmp://pay?pa=test'), isTrue);
+    expect(OneEightyPay.isExternalPaymentScheme('intent://pay?pa=abc#Intent;scheme=upi;end'), isTrue);
+    expect(OneEightyPay.isExternalPaymentScheme('workspace180://oauth/callback?status=success'), isFalse);
+    expect(OneEightyPay.isExternalPaymentScheme('180social://oauth-callback?status=success'), isFalse);
+    expect(OneEightyPay.isExternalPaymentScheme('https://pay.vaishora.com/checkout/sess_1'), isFalse);
   });
 }

@@ -43,7 +43,7 @@ void main() {
 
     // 1. Celebration modal shown on first entry
     expect(find.byType(ConfettiCelebrationModal), findsOneWidget);
-    expect(find.text('Your 1-Day Trial is Active!'), findsOneWidget);
+    expect(find.text('Your 48-Hour Trial is Active!'), findsOneWidget);
     expect(find.byKey(const Key('welcome.claimTrialBtn')), findsOneWidget);
 
     // 2. Claim -> starts Step 1 of 6

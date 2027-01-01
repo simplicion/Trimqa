@@ -106,7 +106,7 @@ class _ConfettiCelebrationModalState extends State<ConfettiCelebrationModal>
                             border: Border.all(color: AppTheme.success.withValues(alpha: 0.35)),
                           ),
                           child: Text(
-                            '1-DAY FREE TRIAL ACTIVE',
+                            '48-HOUR TRIAL ACTIVE',
                             style: TextStyle(
                               fontSize: 10.5,
                               fontWeight: FontWeight.w800,
@@ -117,7 +117,7 @@ class _ConfettiCelebrationModalState extends State<ConfettiCelebrationModal>
                         ),
                         const SizedBox(height: 12),
                         Text(
-                          'Your ${widget.trialDaysRemaining}-Day Trial is Active!',
+                          'Your 48-Hour Trial is Active!',
                           textAlign: TextAlign.center,
                           style: const TextStyle(
                             fontSize: 21,

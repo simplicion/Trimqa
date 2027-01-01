@@ -176,7 +176,7 @@ export const TRIAL_VIDEO_QUOTA = 2;
 
 export const TRIAL_PLAN_RULES = {
     id: 'trial' as const,
-    name: '1-Day AutoPay Trial',
+    name: '48-Hour AutoPay Trial',
     includedProjects: 1,
     baseVideosPerMonth: TRIAL_VIDEO_QUOTA,
     videosPerExtraProject: 0,

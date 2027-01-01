@@ -363,7 +363,7 @@ class _FeatureLockViewState extends ConsumerState<FeatureLockView> with WidgetsB
     final bool hasAccountIssue = ent?.lockReason == LockReason.accountSuspended || ent?.lockReason == LockReason.adminDisabled;
 
     final String statusHeadline = isTrialActive
-        ? '1-Day Free Trial Active'
+        ? '48-Hour Trial Active'
         : hasActivePlan
             ? (billing?.cancelAtPeriodEnd == true
                 ? 'Plan Cancelled'
@@ -380,7 +380,7 @@ class _FeatureLockViewState extends ConsumerState<FeatureLockView> with WidgetsB
         : (billing?.cancelAtPeriodEnd == true && billing?.subscriptionEndDate != null
             ? 'Access ends ${_formatDate(billing!.subscriptionEndDate!)}.'
             : (isPastDue
-                ? (billing?.message ?? 'Choose a plan below to update AutoPay.')
+                ? ''
                 : (hasAccountIssue ? defaultBody : '')));
 
     final canPop = !isLocked && Navigator.of(context).canPop();
@@ -510,6 +510,33 @@ class _FeatureLockViewState extends ConsumerState<FeatureLockView> with WidgetsB
                         ),
                         textAlign: TextAlign.center,
                       ),
+                    ),
+                  ),
+                ],
+
+                if (isPastDue) ...[
+                  const SizedBox(height: 12),
+                  Container(
+                    key: const Key('lock.paymentFailedBanner'),
+                    padding: const EdgeInsets.all(12),
+                    decoration: BoxDecoration(
+                      color: AppTheme.error.withValues(alpha: 0.12),
+                      borderRadius: BorderRadius.circular(12),
+                      border: Border.all(color: AppTheme.error.withValues(alpha: 0.45)),
+                    ),
+                    child: Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Icon(Icons.error_outline_rounded, size: 18, color: AppTheme.error),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: Text(
+                            billing?.message ??
+                                'AutoPay renewal failed due to insufficient balance or a declined mandate. Complete payment below to unlock Trimqa.',
+                            style: TextStyle(fontSize: 12.5, color: AppTheme.textPrimary, fontWeight: FontWeight.w600, height: 1.35),
+                          ),
+                        ),
+                      ],
                     ),
                   ),
                 ],
@@ -711,8 +738,8 @@ class _FeatureLockViewState extends ConsumerState<FeatureLockView> with WidgetsB
     final effectiveId = billing.effectivePlanId;
     final activeSpec = kTrimqaPlans.where((p) => p.id == effectiveId).firstOrNull;
     final planLabel = activeSpec != null
-        ? '${isTrial ? '1-Day Trial' : 'Monthly Plan'} · ${activeSpec.name} (₹${formatInrPrice(activeSpec.priceInr)}/mo)'
-        : (billing.hasActiveSubscription ? 'Monthly Plan' : '1-Day Free Trial');
+        ? '${isTrial ? '48-Hour Trial' : 'Monthly Plan'} · ${activeSpec.name} (₹${formatInrPrice(activeSpec.priceInr)}/mo)'
+        : (billing.hasActiveSubscription ? 'Monthly Plan' : '48-Hour Trial');
     final priceTag = activeSpec != null
         ? '₹${formatInrPrice(activeSpec.priceInr)} / mo'
         : '${billing.passDaysRemaining} day${billing.passDaysRemaining == 1 ? '' : 's'} left';
@@ -738,7 +765,7 @@ class _FeatureLockViewState extends ConsumerState<FeatureLockView> with WidgetsB
                   border: Border.all(color: accentColor.withValues(alpha: 0.45)),
                 ),
                 child: Text(
-                  isCancelled ? 'CANCELLED' : (isTrial ? '1-DAY TRIAL' : 'CURRENT PLAN'),
+                  isCancelled ? 'CANCELLED' : (isTrial ? '48-HOUR TRIAL' : 'CURRENT PLAN'),
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: TextStyle(color: accentColor, fontSize: 10.5, fontWeight: FontWeight.w800, letterSpacing: 0.8),
@@ -866,7 +893,7 @@ class _FeatureLockViewState extends ConsumerState<FeatureLockView> with WidgetsB
                 : isLowerTier
                     ? 'Switch · ₹$priceStr/mo'
                     : showTrialCta
-                        ? '1-Day Trial · ₹1'
+                        ? 'Start 48h Trial · ₹1'
                         : 'Choose ${plan.name} · ₹$priceStr';
 
     return Container(
@@ -1006,7 +1033,19 @@ class _FeatureLockViewState extends ConsumerState<FeatureLockView> with WidgetsB
               ),
             ),
           const Spacer(),
-          const SizedBox(height: 12),
+          if (showTrialCta && !isCurrentPlan) ...[
+            const SizedBox(height: 10),
+            Text(
+              'Pay ₹1 today for 48h trial · ₹$priceStr/mo AutoPay after',
+              textAlign: TextAlign.center,
+              style: TextStyle(
+                fontSize: 11,
+                fontWeight: FontWeight.w600,
+                color: AppTheme.textSecondary,
+              ),
+            ),
+          ],
+          const SizedBox(height: 10),
           FilledButton(
             key: Key('lock.planCta.${plan.id}'),
             onPressed: buttonDisabled ? null : () => _handlePlanCheckout(plan.id),
