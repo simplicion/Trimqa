@@ -5,7 +5,6 @@ import 'package:social_studio_mobile/features/common/feature_lock_view.dart';
 import 'package:social_studio_mobile/features/dashboard/studio_dashboard_screen.dart';
 import 'package:social_studio_mobile/features/library/library_screen.dart';
 import 'package:social_studio_mobile/features/shell/extra_routes.dart';
-import 'package:social_studio_mobile/features/auto_clipper/auto_clipper_sheet.dart';
 import 'package:social_studio_mobile/features/studio/studio_screen.dart';
 import 'package:social_studio_mobile/features/workspace/project_workspace_screen.dart';
 
@@ -83,7 +82,7 @@ void main() {
     expectNoRoutingError();
   });
 
-  appTest('Studio tab radial + FAB reveals icon-only tools & auto-collapses when switching tabs', (tester) async {
+  appTest('Studio tab radial + FAB reveals Studio tools & auto-collapses when switching tabs', (tester) async {
     await pumpApp(tester, seededBackend());
     await tester.tap(find.descendant(of: find.byKey(const Key('appShell.floatingNavBar')), matching: find.byTooltip('Studio')));
     await settle(tester);
@@ -95,25 +94,8 @@ void main() {
     expect(find.byKey(const Key('studio.fab.ai2d')), findsOneWidget);
     expect(find.byKey(const Key('studio.fab.shortsCaptions')), findsOneWidget);
     expect(find.byKey(const Key('studio.fab.videoEditor')), findsNothing);
-    expect(find.byKey(const Key('studio.fab.autoClipper')), findsOneWidget);
-    expect(find.text('Shoot'), findsNothing);
-    expect(find.text('AI Studio'), findsNothing);
-    expect(find.text('Captions'), findsNothing);
-    expect(find.text('Editor'), findsNothing);
-    expect(find.text('Clipper'), findsNothing);
-    expect(find.text('Coming Soon'), findsNWidgets(2));
-
-    await tester.tap(find.byKey(const Key('studio.fab.autoClipper')));
-    await settle(tester);
-    expect(find.text('Auto-Clipper is coming soon.'), findsOneWidget);
-
-    ScaffoldMessenger.of(tester.element(find.byType(StudioScreen))).hideCurrentSnackBar();
-    await settle(tester);
-    await tester.tap(find.byKey(const Key('studio.fabPlus')));
-    await settle(tester);
-    await tester.tap(find.byKey(const Key('studio.fab.shortsCaptions')));
-    await settle(tester);
-    expect(find.text('Shorts Captions is coming soon.'), findsOneWidget);
+    expect(find.byKey(const Key('studio.fab.autoClipper')), findsNothing);
+    expect(find.text('Coming Soon'), findsNothing);
 
     // Switching away to Library and back to Studio automatically collapses Studio radial FAB
     await tester.tap(find.descendant(of: find.byKey(const Key('appShell.floatingNavBar')), matching: find.byTooltip('Library')));
@@ -210,7 +192,7 @@ void main() {
     expect(find.byKey(const Key('engagement.viewLeads')), findsOneWidget);
   });
 
-  appTest('Auto Clipper section unlocks on Creator/Pro and locks on Starter', (tester) async {
+  appTest('Shared Content route unlocks on Creator/Pro and renders on workspace', (tester) async {
     final creatorBackend = seededBackend()
       ..json('GET', '$sm/billing/status', {
         'success': true,
@@ -221,29 +203,12 @@ void main() {
         'entitlements': {
           'planId': 'creator_1000',
           'includedProjects': 1,
-          'allowedFeatures': ['auto_clipper', 'video_2d', 'video_3d'],
+          'allowedFeatures': ['shared_content', 'video_2d', 'video_3d'],
         },
       });
-    await pumpApp(tester, creatorBackend, location: '/projects/p1/auto_clipper');
-    expect(find.byType(AutoClipperStudioSheet), findsOneWidget);
-
-    final starterBackend = seededBackend()
-      ..json('GET', '$sm/billing/status', {
-        'success': true,
-        'canAccess': true,
-        'isTrial': false,
-        'planId': 'starter_500',
-        'hasActiveSubscription': true,
-        'entitlements': {
-          'planId': 'starter_500',
-          'includedProjects': 1,
-          'allowedFeatures': ['video_2d', 'shorts_caption_editing'],
-        },
-      });
-    await pumpApp(tester, starterBackend, location: '/projects/p1/auto_clipper');
-    expect(find.byType(AutoClipperStudioSheet), findsNothing);
-    expect(find.text('Auto-Clipper Locked'), findsOneWidget);
-    expect(find.text('Upgrade Plan'), findsOneWidget);
+    await pumpApp(tester, creatorBackend, location: '/projects/p1/shared_content');
+    expect(find.byType(ProjectWorkspaceScreen), findsOneWidget);
+    expectNoRoutingError();
   });
 
   appTest('bottom navigation bar is floating, icons-only, rounded capsule with full-slot sliding active pill', (tester) async {

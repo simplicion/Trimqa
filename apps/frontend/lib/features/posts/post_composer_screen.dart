@@ -500,7 +500,7 @@ class _ComposerFormState extends ConsumerState<_ComposerForm> {
                   child: Icon(Icons.folder_copy_rounded, color: AppTheme.success),
                 ),
                 title: const Text('Select from Library', style: TextStyle(fontWeight: FontWeight.w600, fontSize: 14)),
-                subtitle: const Text('Attach pre-optimized photos & videos from your 2 GB Library', style: TextStyle(fontSize: 12)),
+                subtitle: const Text('Attach photos & videos from your local Library', style: TextStyle(fontSize: 12)),
                 trailing: const Icon(Icons.chevron_right_rounded, color: Colors.white38),
                 onTap: () async {
                   Navigator.pop(sheetCtx);

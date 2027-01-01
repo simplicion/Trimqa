@@ -295,7 +295,7 @@ void main() {
         'entitlements': {
           'planId': 'pro_1500',
           'includedProjects': 2,
-          'allowedFeatures': ['extra_projects', 'video_3d', 'auto_clipper', 'auto_post', 'autopilot', 'shared_content'],
+          'allowedFeatures': ['extra_projects', 'video_3d', 'auto_post', 'autopilot', 'shared_content'],
         },
       })
       ..json('GET', '$sm/projects', {

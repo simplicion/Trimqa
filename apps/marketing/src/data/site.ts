@@ -42,7 +42,7 @@ export const SITE = {
         videos: '45 AI Videos / mo (≤ 3m 00s)',
         revisions: '3 revisions / video',
         platforms: 'All platforms unlimited',
-        summary: '2D + 3D Videos, Shared Content, Auto-Clipper, Direct Auto-Post & Autopilot',
+        summary: '2D + 3D Videos, Shared Content, Direct Auto-Post & Autopilot',
       },
       {
         id: 'pro_1500',

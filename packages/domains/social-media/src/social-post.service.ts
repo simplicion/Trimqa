@@ -9,6 +9,11 @@ import { PlatformMediaGuard, MediaValidationResult } from './media-platform-guar
 import { getProjectBrandConsciousness } from './brand-consciousness';
 import { findDuplicateCaptions, hasSubstantiveChange, parseScheduledFor, sanitizePostUpdate } from './post-guards';
 import { StudioLibraryService } from './studio-library.service';
+import {
+    cleanupScheduledPostMediaOnDelete,
+    cleanupSupersededScheduledMedia,
+    pinScheduledPostMedia,
+} from './publishing/scheduled-media-lifecycle';
 
 export interface PostVariantInput {
     platform: 'instagram' | 'facebook' | 'linkedin' | 'youtube' | string;
@@ -102,19 +107,21 @@ export class SocialPostService {
             }
         });
 
+        const pinnedPost = await pinScheduledPostMedia(prisma as any, post, post?.variants).catch(() => post);
+
         if (data.calendarPieceId) {
             await (prisma as any).calendarContentPiece.updateMany({
                 where: pieceScope(data.calendarPieceId, userId),
                 data: {
                     rawMediaUrls: data.rawMediaUrls || [],
-                    finalVideoUrl: data.finalVideoUrl,
-                    thumbnailUrl: data.thumbnailUrl,
-                    status: data.finalVideoUrl ? 'ready' : 'in_progress'
+                    finalVideoUrl: pinnedPost.finalVideoUrl,
+                    thumbnailUrl: pinnedPost.thumbnailUrl,
+                    status: pinnedPost.finalVideoUrl ? 'ready' : 'in_progress'
                 }
             }).catch(() => null);
         }
 
-        return post;
+        return pinnedPost;
     }
 
     static async getPost(id: string) {
@@ -242,8 +249,13 @@ export class SocialPostService {
         updatePayload.history = [...currentHistory, newHistoryEntry];
 
         await db.socialPost.updateMany({ where: { id, userId }, data: updatePayload });
-        const updated = await db.socialPost.findFirst({ where: { id, userId } });
-        const variants = await db.socialPostVariant.findMany({ where: { postId: id }, take: 50 });
+        let updated = await db.socialPost.findFirst({ where: { id, userId } });
+        let variants = await db.socialPostVariant.findMany({ where: { postId: id }, take: 50 });
+        if (updated) {
+            updated = await pinScheduledPostMedia(db, updated, variants).catch(() => updated);
+            variants = await db.socialPostVariant.findMany({ where: { postId: id }, take: 50 });
+            await cleanupSupersededScheduledMedia(db, existing, existingVariants, updated, variants).catch(() => {});
+        }
         return { ...updated, variants, reapprovalRequired: false };
     }
 
@@ -273,6 +285,7 @@ export class SocialPostService {
         }
 
         await db.socialPost.deleteMany({ where: { id, userId } });
+        await cleanupScheduledPostMediaOnDelete(db, [existing]).catch(() => {});
         return { id, deleted: true };
     }
 
@@ -286,7 +299,7 @@ export class SocialPostService {
         const db = getDb();
         const rows = await db.socialPost.findMany({
             where: { id: { in: uniqueIds }, userId },
-            select: { id: true, status: true },
+            select: { id: true, userId: true, status: true, finalVideoUrl: true, thumbnailUrl: true, mediaUrls: true },
         });
         if (!rows.length) throw notFound('Posts');
 
@@ -316,6 +329,7 @@ export class SocialPostService {
                 }
             }
             await db.socialPost.deleteMany({ where: { id: { in: deletableIds }, userId } });
+            await cleanupScheduledPostMediaOnDelete(db, deletable).catch(() => {});
         }
 
         return {

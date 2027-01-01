@@ -85,7 +85,8 @@ void main() {
 
     expect(find.byKey(const Key('studio.fab.ai2d')), findsOneWidget);
     expect(find.byKey(const Key('studio.fab.videoEditor')), findsNothing);
-    expect(find.byKey(const Key('studio.fab.autoClipper')), findsOneWidget);
+    expect(find.byKey(const Key('studio.fab.autoClipper')), findsNothing);
+    expect(find.byKey(const Key('studio.fab.shortsCaptions')), findsOneWidget);
     await tester.tap(find.byKey(const Key('studio.fab.ai2d')));
     await settle(tester);
 

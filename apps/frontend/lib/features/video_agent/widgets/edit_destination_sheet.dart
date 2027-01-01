@@ -2,8 +2,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/theme/app_theme.dart';
-import '../../../core/widgets/common.dart';
 import '../../../data/models/vault_item.dart';
+import '../../caption_editor/caption_editor_sheet.dart';
 import '../providers/video_agent_providers.dart';
 import 'create_2d_video_sheet.dart' show Create2dInputMode;
 
@@ -79,14 +79,14 @@ Future<void> showEditDestinationSheet(
           const SizedBox(height: 16),
           _EditorChoiceCard(
             icon: Icons.closed_caption_rounded,
-            accent: textSecondary,
+            accent: AppTheme.primary,
             surfaceColor: cardBg,
             borderColor: border,
-            textPrimary: textSecondary,
+            textPrimary: textPrimary,
             textSecondary: textSecondary,
             title: 'Shorts Caption & Template Editor',
-            subtitle: '52 templates, 1-click Whisper captions, noise clean & green-screen export',
-            comingSoon: true,
+            subtitle: '52 Kalakar styles, word-synced captions, color sliders & instant local export',
+            comingSoon: false,
             onTap: () => Navigator.of(ctx).pop('shorts_caption'),
           ),
           const SizedBox(height: 10),
@@ -122,7 +122,13 @@ Future<void> showEditDestinationSheet(
   if (!context.mounted || choice == null) return;
 
   if (choice == 'shorts_caption') {
-    showInfo(context, 'Shorts Captions is coming soon.');
+    await CaptionEditorSheet.show(
+      context,
+      ref: ref,
+      initialLibraryItems: initialLibraryItems,
+      localVideoPath: localVideoPath,
+      projectId: projectId,
+    );
     return;
   }
 

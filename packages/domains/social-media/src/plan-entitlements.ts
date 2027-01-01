@@ -7,7 +7,6 @@ export type PlanFeatureKey =
     | 'video_2d'
     | 'video_3d'
     | 'shorts_caption_editing'
-    | 'auto_clipper'
     | 'auto_post'
     | 'autopilot'
     | 'content_automation'
@@ -62,7 +61,6 @@ export const CREATOR_AND_PRO_ALLOWED_FEATURES: ReadonlySet<PlanFeatureKey> = new
     'video_2d',
     'video_3d',
     'shorts_caption_editing',
-    'auto_clipper',
     'auto_post',
     'autopilot',
     'content_automation',
@@ -283,7 +281,6 @@ const FEATURE_LABELS: Record<PlanFeatureKey, { title: string; message: string }>
     video_2d: { title: '2D AI Video Studio', message: '2D AI video creation requires an active Trimqa plan.' },
     video_3d: { title: '3D AI Videos', message: '3D AI videos (Three.js, Blender & PBR scenes) unlock on Creator (₹999/mo) and Pro (₹1,499/mo).' },
     shorts_caption_editing: { title: 'Shorts Caption Editing', message: 'Shorts Caption Editing requires an active Trimqa plan.' },
-    auto_clipper: { title: 'Auto-Clipper', message: 'AI Auto-Clipper unlocks on Creator (₹999/mo) and Pro (₹1,499/mo).' },
     auto_post: { title: 'Direct Auto-Posting & Scheduling', message: 'Direct Auto-Posting and scheduled queues unlock on Creator (₹999/mo) and Pro (₹1,499/mo).' },
     autopilot: { title: 'Autopilot Swarm', message: 'Autonomous Autopilot campaigns unlock on Creator (₹999/mo) and Pro (₹1,499/mo).' },
     content_automation: { title: 'Daily Content Automation', message: 'Automated daily carousel & text posting unlocks on Creator (₹999/mo) and Pro (₹1,499/mo).' },

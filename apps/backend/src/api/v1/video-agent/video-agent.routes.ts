@@ -1062,7 +1062,7 @@ router.post('/jobs', async (req: AuthenticatedRequest, res: Response) => {
             throw new VideoAgentError(
                 400,
                 'MEDIA_TOO_LONG',
-                'AI Video Studio supports videos up to 3 minutes (180s). Use Auto-Clipper or Caption Editor for videos up to 10 minutes.',
+                'AI Video Studio supports videos up to 3 minutes (180s). Use Shorts Caption Editor for videos up to 10 minutes.',
             );
         }
         const effectiveDurationSec =

@@ -10,16 +10,14 @@ import 'package:social_studio_mobile/features/shared_content/carousel_slide_rend
 import 'package:social_studio_mobile/features/shared_content/shared_content_models.dart';
 import 'package:social_studio_mobile/features/shared_content/shared_content_popup.dart';
 import 'package:social_studio_mobile/features/shared_content/shared_content_screen.dart';
-import 'package:social_studio_mobile/features/auto_clipper/auto_clipper_sheet.dart';
 
 void main() {
-  test('ProjectSection puts Auto Clipper & Shared Content on Home without separate Publishing box', () {
+  test('ProjectSection puts Shared Content on Home without retired Auto Clipper, Auto Keeper, or Publishing', () {
     final labels = ProjectSection.all.map((s) => s.label).toList();
     expect(labels.contains('Auto Keeper'), isFalse);
-    expect(labels.contains('Auto Clipper'), isTrue);
+    expect(labels.contains('Auto Clipper'), isFalse);
     expect(labels.contains('Shared Content'), isTrue);
     expect(labels.contains('Publishing'), isFalse);
-    expect(labels.indexOf('Shared Content'), labels.indexOf('Auto Clipper') + 1);
   });
 
   test('CarouselDesignSpec provides 20 distinct presets and SharedContentOutput parses R2 renderedSlides sorted', () {
@@ -343,16 +341,6 @@ void main() {
     expect(find.text('Shared Video Ready'), findsOneWidget);
     expect(find.text('Instant Share Ready Reel'), findsOneWidget);
     expect(find.byKey(const Key('sharedPopup.openDetail')), findsOneWidget);
-  });
-
-  testWidgets('AutoClipperComingSoonView renders COMING SOON state', (tester) async {
-    await tester.pumpWidget(
-      const MaterialApp(
-        home: Scaffold(body: AutoClipperComingSoonView()),
-      ),
-    );
-    expect(find.text('COMING SOON'), findsOneWidget);
-    expect(find.text('Auto Clipper'), findsOneWidget);
   });
 
   testWidgets('SharedContentDetailSheet locks repurpose actions until status is ready', (tester) async {

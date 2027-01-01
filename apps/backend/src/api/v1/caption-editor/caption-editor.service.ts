@@ -13,6 +13,7 @@ import {
     materializeHlsToMp4,
     streamFileToR2,
 } from '../../../services/storage/r2-storage';
+import { redis } from '../../../config/redis';
 import {
     AUTO_LANGUAGE,
     buildTranscriptionPrompt,
@@ -215,6 +216,7 @@ export interface CaptionSegment {
 export function groupWordsIntoCaptionSegments(words: WordTimestamp[], maxWordsPerSegment = 4): CaptionSegment[] {
     const segments: CaptionSegment[] = [];
     if (!Array.isArray(words) || words.length === 0) return segments;
+    const cappedMaxWords = Math.min(4, Math.max(1, Math.round(maxWordsPerSegment || 4)));
     let buf: WordTimestamp[] = [];
     const flush = () => {
         if (buf.length === 0) return;
@@ -223,12 +225,12 @@ export function groupWordsIntoCaptionSegments(words: WordTimestamp[], maxWordsPe
         segments.push({
             id: `seg_${segments.length}`,
             startMs: first.startMs,
-            endMs: Math.max(first.startMs + 120, last.endMs),
+            endMs: Math.max(first.startMs + 140, last.endMs),
             text: buf.map((w) => w.text).join(' ').trim(),
             words: buf.map((w) => ({
                 word: w.text,
                 startMs: w.startMs,
-                endMs: w.endMs,
+                endMs: Math.max(w.startMs + 140, w.endMs),
                 ...(w.speaker ? { speaker: w.speaker } : {}),
             })),
         });
@@ -240,7 +242,8 @@ export function groupWordsIntoCaptionSegments(words: WordTimestamp[], maxWordsPe
         const prev = buf.length > 0 ? buf[buf.length - 1] : null;
         const gapMs = prev ? w.startMs - prev.endMs : 0;
         const speakerChanged = Boolean(prev?.speaker && w.speaker && prev.speaker !== w.speaker);
-        if (buf.length >= maxWordsPerSegment || gapMs > 650 || speakerChanged) {
+        const projectedChars = buf.reduce((acc, x) => acc + x.text.length + 1, 0) + w.text.length;
+        if (buf.length >= cappedMaxWords || projectedChars > 28 || gapMs > 650 || speakerChanged) {
             flush();
         }
         buf.push(w);
@@ -250,6 +253,101 @@ export function groupWordsIntoCaptionSegments(words: WordTimestamp[], maxWordsPe
     }
     flush();
     return segments;
+}
+
+const CAPTION_STT_CACHE_TTL_SEC = 24 * 60 * 60;
+
+/**
+ * Audio-only STT + 24h Redis SHA-256 cache for Caption Editor:
+ * receives only the 1-3 MB extracted M4A/WAV audio buffer from the phone (zero video upload!).
+ */
+export async function prepareCaptionEditorAudioBuffer(params: {
+    audioBuffer: Buffer;
+    filename: string;
+    mimeType: string;
+    durationMs?: number;
+    language?: string;
+    scriptMode?: string;
+    cleanVoiceNoise?: boolean;
+    punctuation?: boolean;
+    titleCase?: boolean;
+    showCurseWords?: boolean;
+    maxWordsPerSegment?: number;
+}) {
+    if (!params.audioBuffer || params.audioBuffer.length < 32) {
+        throw new CaptionEditorError(400, 'AUDIO_REQUIRED', 'Uploaded audio file is empty.');
+    }
+    const lang = normalizeRequestLanguage(params.language ?? AUTO_LANGUAGE);
+    const scriptMode = normalizeScriptMode(params.scriptMode);
+    const cleanVoiceNoise = params.cleanVoiceNoise !== false;
+    const punctuation = params.punctuation !== false;
+    const titleCase = params.titleCase === true;
+    const showCurseWords = params.showCurseWords !== false;
+    const maxWords = Math.min(4, Math.max(1, Number(params.maxWordsPerSegment || 4)));
+
+    const audioSha = crypto.createHash('sha256').update(params.audioBuffer).digest('hex');
+    const cacheKey = `trimqa:cap:stt:v1:${audioSha}:${lang}:${scriptMode}:${cleanVoiceNoise ? 1 : 0}:${punctuation ? 1 : 0}:${titleCase ? 1 : 0}:${showCurseWords ? 1 : 0}:${maxWords}`;
+
+    if (redis && redis.status === 'ready') {
+        try {
+            const cachedRaw = await redis.get(cacheKey);
+            if (cachedRaw) {
+                const parsed = JSON.parse(cachedRaw);
+                if (parsed && Array.isArray(parsed.segments)) {
+                    return { ...parsed, cacheHit: true };
+                }
+            }
+        } catch {}
+    }
+
+    const enhRes = cleanVoiceNoise
+        ? await enhanceAudioBuffer(params.audioBuffer, params.filename || 'audio.m4a', params.mimeType || 'audio/mp4').catch(() => ({
+              buffer: params.audioBuffer,
+              filename: params.filename || 'audio.m4a',
+              mimeType: params.mimeType || 'audio/mp4',
+              enhanced: false,
+          }))
+        : {
+              buffer: params.audioBuffer,
+              filename: params.filename || 'audio.m4a',
+              mimeType: params.mimeType || 'audio/mp4',
+              enhanced: false,
+          };
+
+    const prompt = buildTranscriptionPrompt(undefined, scriptMode);
+    const stt = await transcribeAudioBuffer(
+        enhRes.buffer,
+        enhRes.filename,
+        enhRes.mimeType,
+        lang,
+        fetch,
+        undefined,
+        prompt
+    );
+    const formattedWords = formatTranscriptionWords(stt.words || [], {
+        punctuation,
+        titleCase,
+        showCurseWords,
+    });
+    const segments = groupWordsIntoCaptionSegments(formattedWords, maxWords);
+    const payload = {
+        durationMs: Math.max(0, Math.round(Number(params.durationMs || 0))),
+        hasAudio: true,
+        language: stt.language || lang,
+        words: formattedWords.map((w) => ({
+            word: w.text,
+            startMs: w.startMs,
+            endMs: Math.max(w.startMs + 140, w.endMs),
+            ...(w.speaker ? { speaker: w.speaker } : {}),
+        })),
+        segments,
+        cacheHit: false,
+    };
+
+    if (redis && redis.status === 'ready') {
+        await redis.set(cacheKey, JSON.stringify(payload), 'EX', CAPTION_STT_CACHE_TTL_SEC).catch(() => {});
+    }
+    return payload;
 }
 
 export async function prepareCaptionEditorClip(params: {

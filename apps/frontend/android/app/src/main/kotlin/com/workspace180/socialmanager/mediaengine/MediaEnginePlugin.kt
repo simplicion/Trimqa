@@ -13,7 +13,7 @@ import java.util.concurrent.Executors
 
 /**
  * Flutter bridge for on-device media inspection, upload compression, muxing, thumbnails,
- * and AutoClipper foreground task notifications.
+ * and foreground task notifications.
  */
 @UnstableApi
 class MediaEnginePlugin : FlutterPlugin, MethodChannel.MethodCallHandler, EventChannel.StreamHandler {
@@ -192,14 +192,14 @@ class MediaEnginePlugin : FlutterPlugin, MethodChannel.MethodCallHandler, EventC
                     background(result) { MediaTools.countVideoFrames(src) }
                 }
                 "showTaskProgress" -> {
-                    val title = call.argument<String>("title") ?: "Auto Keeper"
+                    val title = call.argument<String>("title") ?: "Trimqa Studio"
                     val text = call.argument<String>("text") ?: "Processing video..."
                     val progress = call.argument<Number>("progress")?.toInt() ?: 0
                     RenderForegroundService.showTaskProgress(context, title, text, progress)
                     result.success(null)
                 }
                 "notifyTaskComplete" -> {
-                    val title = call.argument<String>("title") ?: "Auto Keeper"
+                    val title = call.argument<String>("title") ?: "Trimqa Studio"
                     val text = call.argument<String>("text") ?: "Finished"
                     val isError = call.argument<Boolean>("isError") ?: false
                     RenderForegroundService.notifyTaskComplete(context, title, text, isError)
@@ -211,6 +211,42 @@ class MediaEnginePlugin : FlutterPlugin, MethodChannel.MethodCallHandler, EventC
                     val destPath = call.req<String>("destPath")
                     val useWebm = call.argument<Boolean>("useWebm") ?: false
                     background(result) { MediaTools.muxAudioAndVideo(videoPath, audioPath, destPath, useWebm) }
+                }
+                "exportCaptionEditorLocal" -> {
+                    val specJson = call.req<String>("specJson")
+                    val destPath = call.req<String>("destPath")
+                    val jobId = call.argument<String>("jobId") ?: "caption_local"
+                    main.post {
+                        try {
+                            CaptionEditorLocalRenderer.export(
+                                context = context,
+                                specJson = specJson,
+                                destPath = destPath,
+                                onProgress = { p ->
+                                    main.post {
+                                        eventSink?.success(
+                                            mapOf(
+                                                "jobId" to jobId,
+                                                "kind" to "caption_export",
+                                                "state" to "progress",
+                                                "progress" to p,
+                                            )
+                                        )
+                                    }
+                                },
+                                onDone = { r ->
+                                    main.post {
+                                        r.fold(
+                                            { result.success(it) },
+                                            { e -> result.error((e as? MediaEngineError)?.code ?: "CAPTION_EXPORT_FAILED", e.message, null) },
+                                        )
+                                    }
+                                },
+                            )
+                        } catch (e: Exception) {
+                            result.error((e as? MediaEngineError)?.code ?: "CAPTION_EXPORT_FAILED", e.message ?: e.toString(), null)
+                        }
+                    }
                 }
                 else -> result.notImplemented()
             }

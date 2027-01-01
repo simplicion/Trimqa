@@ -42,13 +42,15 @@ async function purgeR2KeysAndPrefixes(keys: string[], prefixes: string[] = []) {
     ]);
 }
 
-router.get('/storage', async (req: Request, res: Response) => {
-    try {
-        const usage = await StudioLibraryService.getStorageUsage(getUserId(req));
-        res.json({ success: true, ...usage });
-    } catch (error: any) {
-        sendRouteError(res, error, 'library');
-    }
+router.get('/storage', async (_req: Request, res: Response) => {
+    res.json({
+        success: true,
+        mode: 'local_only',
+        quotaBytes: 0,
+        usedBytes: 0,
+        remainingBytes: 0,
+        assetCount: 0,
+    });
 });
 
 router.post('/import-url', async (req: Request, res: Response) => {
@@ -91,114 +93,20 @@ router.get('/import-url/:jobId', async (req: Request, res: Response) => {
     }
 });
 
-router.post('/uploads/multipart/start', async (req: Request, res: Response) => {
-    try {
-        const userId = getUserId(req);
-        if (!isR2Configured()) {
-            throw new SocialDomainError('STORAGE_UNAVAILABLE', 503, 'Cloud library storage is temporarily unavailable.');
-        }
-        const b = req.body || {};
-        const projectId = await resolveHttpProjectScope(req, userId, { fromBody: true, requiredIfUserHasProjects: true });
-        const sizeBytes = Number(b.sizeBytes || 0);
-        const requestedChunk = Number(b.partSizeBytes || MULTIPART_CHUNK_BYTES);
-        const partSizeBytes = Math.min(
-            64 * 1024 * 1024,
-            Math.max(5 * 1024 * 1024, Number.isFinite(requestedChunk) ? Math.round(requestedChunk) : MULTIPART_CHUNK_BYTES),
-        );
-
-        const reserved = await StudioLibraryService.reserveCloudUpload(userId, {
-            assetId: b.assetId ? String(b.assetId) : undefined,
-            projectId,
-            folderId: b.folderId ? String(b.folderId) : null,
-            name: b.name ? String(b.name) : undefined,
-            filename: String(b.filename || ''),
-            mimeType: b.mimeType ? String(b.mimeType) : undefined,
-            sizeBytes,
-            durationMs: b.durationMs != null ? Number(b.durationMs) : 0,
-            deviceId: b.deviceId ? String(b.deviceId) : null,
-            pieceId: b.pieceId ? String(b.pieceId) : null,
-            takeIndex: b.takeIndex != null ? Number(b.takeIndex) : null,
-            tags: Array.isArray(b.tags) ? b.tags : undefined,
-        });
-
-        const partCount = Math.max(1, Math.ceil(sizeBytes / partSizeBytes));
-        const init = await initR2MultipartUpload(reserved.rawR2Key, reserved.mimeType);
-        const parts = Array.from({ length: partCount }, (_, idx) =>
-            createR2PresignedPartUrl(init.key, init.uploadId, idx + 1, 3600),
-        );
-        const putFallback = createR2PresignedPutUrl(init.key, 3600);
-
-        res.status(201).json({
-            success: true,
-            asset: reserved.asset,
-            key: init.key,
-            uploadId: init.uploadId,
-            partSizeBytes,
-            parts,
-            putUrl: putFallback.uploadUrl,
-            storage: reserved.usage,
-        });
-    } catch (error: any) {
-        sendRouteError(res, error, 'library');
-    }
+router.post('/uploads/multipart/start', async (_req: Request, res: Response) => {
+    res.status(410).json({
+        success: false,
+        code: 'CLOUD_LIBRARY_RETIRED',
+        message: 'Library files stay local on your device. Upload directly when submitting an AI Studio render or scheduling a post.',
+    });
 });
 
-router.post('/uploads/multipart/complete', async (req: Request, res: Response) => {
-    try {
-        const userId = getUserId(req);
-        if (!isR2Configured()) {
-            throw new SocialDomainError('STORAGE_UNAVAILABLE', 503, 'Cloud library storage is temporarily unavailable.');
-        }
-        const b = req.body || {};
-        const assetId = String(b.assetId || '').trim();
-        const key = String(b.key || '').trim();
-        const uploadId = String(b.uploadId || '').trim();
-        if (!key.startsWith(`library-raw/${userId}/`) || key.includes('..')) {
-            throw new SocialDomainError('FORBIDDEN', 403, 'Invalid library storage key.');
-        }
-        const rawParts = Array.isArray(b.parts) ? (b.parts as Array<{ partNumber?: unknown; etag?: unknown }>) : [];
-        const parts = rawParts
-            .map((p) => ({ partNumber: Number(p?.partNumber || 0), etag: String(p?.etag || '').trim() }))
-            .filter((p) => Number.isFinite(p.partNumber) && p.partNumber >= 1 && p.etag.length > 0);
-
-        let publicUrl = getR2PublicUrl(key);
-        if (uploadId && parts.length > 0) {
-            const out = await completeR2MultipartUpload(key, uploadId, parts);
-            publicUrl = out.publicUrl;
-        }
-        const head = await headR2Object(key).catch(() => null);
-        if (!head) {
-            throw new SocialDomainError('UPLOAD_NOT_FOUND', 404, 'Uploaded file was not found in cloud storage.');
-        }
-        const projectId = await resolveHttpProjectScope(req, userId, { fromBody: true });
-        let done: Awaited<ReturnType<typeof StudioLibraryService.markCloudUploadComplete>>;
-        try {
-            done = await StudioLibraryService.markCloudUploadComplete(userId, {
-                assetId,
-                rawKey: key,
-                publicUrl,
-                sizeBytes: b.sizeBytes != null ? Number(b.sizeBytes) : undefined,
-                verifiedSizeBytes: head.sizeBytes,
-                ...(projectId ? { projectId } : {}),
-            });
-        } catch (err) {
-            // If user lied about sizeBytes and exceeded file/account quota, delete the oversized R2 object immediately
-            if (err instanceof SocialDomainError && (err.statusCode === 413 || err.code === 'FILE_TOO_LARGE' || err.code === 'STORAGE_QUOTA_EXCEEDED')) {
-                await deleteObjectFromR2(key).catch(() => {});
-            }
-            throw err;
-        }
-        if (
-            (done.asset?.compressionStatus === 'media_queued' || done.asset?.compressionStatus === 'queued') &&
-            redis &&
-            redis.status === 'ready'
-        ) {
-            await redis.lpush(LIBRARY_PROCESS_QUEUE_KEY, assetId).catch(() => {});
-        }
-        res.json({ success: true, asset: done.asset, storage: done.usage });
-    } catch (error: any) {
-        sendRouteError(res, error, 'library');
-    }
+router.post('/uploads/multipart/complete', async (_req: Request, res: Response) => {
+    res.status(410).json({
+        success: false,
+        code: 'CLOUD_LIBRARY_RETIRED',
+        message: 'Library files stay local on your device. Upload directly when submitting an AI Studio render or scheduling a post.',
+    });
 });
 
 router.post('/uploads/multipart/abort', async (req: Request, res: Response) => {

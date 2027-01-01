@@ -312,16 +312,7 @@ sync_pm2_worker_app() {
 EXPECTED_RENDER_ENTRY="services/render-worker/src/index.ts"
 [ -f "${APP_DIR}/services/render-worker/dist/index.cjs" ] && EXPECTED_RENDER_ENTRY="services/render-worker/dist/index.cjs"
 sync_pm2_worker_app "180socialstudio-render-worker" "${EXPECTED_RENDER_ENTRY}"
-
-if grep -qE '^ENABLE_MEDIA_WORKER="?true"?' "${APP_DIR}/apps/backend/.env" 2>/dev/null; then
-  EXPECTED_MEDIA_ENTRY="apps/backend/src/workers/media-worker.ts"
-  [ -f "${APP_DIR}/apps/backend/dist/media-worker.cjs" ] && EXPECTED_MEDIA_ENTRY="apps/backend/dist/media-worker.cjs"
-  sync_pm2_worker_app "180socialstudio-media-worker" "${EXPECTED_MEDIA_ENTRY}"
-  if pm2 jlist 2>/dev/null | grep -q '"name":"180socialstudio-media-worker"' && pm2 jlist 2>/dev/null | node -e 'const s=JSON.parse(require("fs").readFileSync(0,"utf8")); const p=s.find(x=>x.name==="180socialstudio-media-worker"); process.exit(p&&p.pm2_env&&p.pm2_env.status==="errored"?0:1)' 2>/dev/null; then
-    echo "NOTE: 180socialstudio-media-worker is errored; last stderr lines:"
-    pm2 logs 180socialstudio-media-worker --err --lines 15 --nostream || true
-  fi
-fi
+pm2 delete 180socialstudio-media-worker 2>/dev/null || true
 PM2_BIN=$(command -v pm2 || echo /usr/bin/pm2)
 sudo env PATH="$PATH:/usr/local/bin:/usr/bin" "${PM2_BIN}" startup systemd -u "${USER}" --hp "${HOME}" >/dev/null 2>&1 || true
 pm2 save

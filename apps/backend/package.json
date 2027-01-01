@@ -7,7 +7,7 @@
         "start": "node dist/server.cjs",
         "start:tsx": "tsx src/server.ts",
         "dev": "tsx watch src/server.ts",
-        "build": "node ../../scripts/build-prod.mjs backend-server media-worker"
+        "build": "node ../../scripts/build-prod.mjs backend-server"
     },
     "dependencies": {
         "@aws-sdk/client-auto-scaling": "^3.750.0",

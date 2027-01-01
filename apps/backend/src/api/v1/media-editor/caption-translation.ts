@@ -1,4 +1,6 @@
+import crypto from "node:crypto";
 import type { Request, Response } from "express";
+import { redis } from "../../../config/redis";
 import {
   MAX_TRANSLATE_CAPTIONS,
   MAX_CAPTION_CHARS,
@@ -58,6 +60,25 @@ export async function translateCaptionsHandler(req: Request, res: Response) {
   const body = parseTranslateCaptionsBody(req.body);
   if ("error" in body) return res.status(400).json({ success: false, error: "INVALID_REQUEST", message: body.error });
 
+  const cachePayload = JSON.stringify({
+    targetLanguage: body.targetLanguage,
+    script: body.script,
+    captions: body.captions.map((c) => ({ id: c.id, text: c.text })),
+  });
+  const trHash = crypto.createHash("sha256").update(cachePayload).digest("hex");
+  const trCacheKey = `trimqa:cap:tr:v1:${trHash}`;
+  if (redis && redis.status === "ready") {
+    try {
+      const hit = await redis.get(trCacheKey);
+      if (hit) {
+        const parsed = JSON.parse(hit);
+        if (parsed?.data?.captions) {
+          return res.status(200).json({ ...parsed, cacheHit: true });
+        }
+      }
+    } catch {}
+  }
+
   let client: { generate: (prompt: string, options?: any) => Promise<string> } | null = null;
   try {
     const { AICompanyConfigService, AIProviderService } = require("@workspace/ai");
@@ -91,14 +112,18 @@ export async function translateCaptionsHandler(req: Request, res: Response) {
 
   try {
     const lines = await translateCaptionLines(body.captions.map((c) => c.text), body.targetLanguage, body.script, (p) => client!.generate(p));
-    return res.status(200).json({
+    const responseBody = {
       success: true,
       data: {
         targetLanguage: body.targetLanguage,
         script: body.script,
         captions: body.captions.map((c, i) => ({ id: c.id, text: lines[i] })),
       },
-    });
+    };
+    if (redis && redis.status === "ready") {
+      await redis.set(trCacheKey, JSON.stringify(responseBody), "EX", 24 * 60 * 60).catch(() => {});
+    }
+    return res.status(200).json(responseBody);
   } catch (err: any) {
     // Provider responses and internal errors are logged, never echoed to the client.
     console.error("[CaptionTranslate]", err?.message || err);

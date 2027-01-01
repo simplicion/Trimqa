@@ -1,18 +1,19 @@
 import { Router, Response } from 'express';
+import multer from 'multer';
 import { AuthenticatedRequest } from '../../../middleware/auth';
-import {
-    releaseVideoRenderQuotaOnSetupFailure,
-    requirePlanFeature,
-    reserveVideoRenderQuota,
-} from '../../../middleware/plan-feature-guard';
+import { requirePlanFeature } from '../../../middleware/plan-feature-guard';
 import { translateCaptionsHandler } from '../media-editor/caption-translation';
 import {
     CaptionEditorError,
-    createCaptionEditorRenderJob,
     extractAudioFromOwnedClip,
+    prepareCaptionEditorAudioBuffer,
     prepareCaptionEditorClip,
-    validateCaptionEditorRenderBody,
 } from './caption-editor.service';
+
+const audioOnlyUpload = multer({
+    storage: multer.memoryStorage(),
+    limits: { fileSize: 25 * 1024 * 1024 },
+}).single('audio');
 
 const router: Router = Router();
 
@@ -47,6 +48,42 @@ function handleError(res: Response, err: any) {
         message: 'Could not process your caption editor request. Please retry.',
     });
 }
+
+/**
+ * Primary Caption Editor AI STT route: uploads ONLY 1-3 MB extracted audio from the user's phone
+ * (zero video upload to cloud or R2) with 24h Redis SHA-256 caching.
+ */
+router.post(
+    '/prepare-audio',
+    requirePlanFeature('shorts_caption_editing'),
+    audioOnlyUpload,
+    async (req: AuthenticatedRequest, res: Response) => {
+        try {
+            requireUser(req);
+            const file = (req as any).file;
+            if (!file?.buffer) {
+                throw new CaptionEditorError(400, 'AUDIO_REQUIRED', 'Upload extracted audio file as multipart field "audio".');
+            }
+            const b = req.body || {};
+            const result = await prepareCaptionEditorAudioBuffer({
+                audioBuffer: file.buffer,
+                filename: String(file.originalname || 'audio.m4a'),
+                mimeType: String(file.mimetype || 'audio/mp4'),
+                durationMs: b.durationMs != null ? Number(b.durationMs) : 0,
+                language: b.language,
+                scriptMode: b.scriptMode,
+                cleanVoiceNoise: b.cleanVoiceNoise !== 'false' && b.cleanVoiceNoise !== false,
+                punctuation: b.punctuation !== 'false' && b.punctuation !== false,
+                titleCase: b.titleCase === 'true' || b.titleCase === true,
+                showCurseWords: b.showCurseWords !== 'false' && b.showCurseWords !== false,
+                maxWordsPerSegment: b.maxWordsPerSegment != null ? Number(b.maxWordsPerSegment) : 4,
+            });
+            return res.status(200).json({ success: true, ...result });
+        } catch (err) {
+            return handleError(res, err);
+        }
+    }
+);
 
 router.post(
     '/prepare',
@@ -142,30 +179,12 @@ router.post(
 router.post(
     '/render',
     requirePlanFeature('shorts_caption_editing'),
-    async (req: AuthenticatedRequest, res: Response) => {
-        let reservation: { reserved: boolean; cycleKey: string } | null = null;
-        try {
-            const userId = requireUser(req);
-            const projectId = typeof req.body?.projectId === 'string' ? req.body.projectId.trim() || null : null;
-            const validated = await validateCaptionEditorRenderBody(userId, req.body);
-
-            reservation = await reserveVideoRenderQuota(req, {
-                is3d: false,
-                durationSec: validated.durationSec,
-            });
-
-            const job = await createCaptionEditorRenderJob({
-                userId,
-                projectId,
-                payload: validated,
-            });
-            return res.status(201).json({ success: true, job });
-        } catch (err) {
-            if (reservation?.reserved && req.user?.id) {
-                await releaseVideoRenderQuotaOnSetupFailure(req.user.id, reservation.cycleKey).catch(() => {});
-            }
-            return handleError(res, err);
-        }
+    async (_req: AuthenticatedRequest, res: Response) => {
+        return res.status(410).json({
+            success: false,
+            error: 'CAPTION_EDITOR_ON_DEVICE_ONLY',
+            message: 'Shorts Caption Editor renders directly on your device with zero cloud upload or render queue.',
+        });
     }
 );
 

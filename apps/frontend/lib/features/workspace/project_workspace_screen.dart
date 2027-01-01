@@ -17,7 +17,6 @@ import 'accounts_tab.dart';
 import 'brand_tab.dart';
 import 'content_tab.dart';
 import 'engagement_tab.dart';
-import '../auto_clipper/auto_clipper_sheet.dart';
 import '../shared_content/shared_content_screen.dart';
 
 /// `/projects/:id/:tab`: one section of a project's workspace (web `/social-projects/:id?tab=`).
@@ -134,13 +133,6 @@ class ProjectWorkspaceScreen extends ConsumerWidget {
     'engagement' => EngagementTab(project: d.project),
     'brand' => BrandTab(project: d.project),
     'accounts' => AccountsTab(project: d.project),
-    'auto_clipper' => hasPlanFeature(ref, 'auto_clipper')
-        ? AutoClipperStudioSheet(projectId: d.project.id)
-        : _PlanLockedTabCard(
-            featureKey: 'auto_clipper',
-            title: 'Auto-Clipper Locked',
-            message: 'Auto-Clipper unlocks on Creator (₹999/mo) and Pro (₹1,499/mo).',
-          ),
     'shared_content' => hasPlanFeature(ref, 'shared_content')
         ? SharedContentTab(projectId: d.project.id)
         : _PlanLockedTabCard(

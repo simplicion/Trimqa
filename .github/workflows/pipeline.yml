@@ -425,7 +425,7 @@ jobs:
               services/trend-worker/.venv/bin/pip install --quiet "youtube-transcript-api>=0.6.3,<2" || echo "::warning::trend-worker pip update failed"
             fi
 
-            pm2 delete 180socialstudio-diarize-worker 180socialstudio-align-worker 2>/dev/null || true
+            pm2 delete 180socialstudio-diarize-worker 180socialstudio-align-worker 180socialstudio-media-worker 2>/dev/null || true
             sync_pm2_app() {
               local APP_NAME="$1"
               local EXPECTED_SUFFIX="$2"
@@ -448,13 +448,6 @@ jobs:
             BACKEND_ENTRY="apps/backend/src/server.ts"
             [ -f "apps/backend/dist/server.cjs" ] && BACKEND_ENTRY="apps/backend/dist/server.cjs"
             sync_pm2_app "180socialstudio-backend" "$BACKEND_ENTRY"
-            if grep -q '^ENABLE_MEDIA_WORKER=false' apps/backend/.env 2>/dev/null || grep -q '^ENABLE_MEDIA_WORKER="false"' apps/backend/.env 2>/dev/null; then
-              pm2 delete 180socialstudio-media-worker 2>/dev/null || true
-            elif [ -f "apps/backend/dist/media-worker.cjs" ] || [ -f "apps/backend/src/workers/media-worker.ts" ]; then
-              MEDIA_ENTRY="apps/backend/src/workers/media-worker.ts"
-              [ -f "apps/backend/dist/media-worker.cjs" ] && MEDIA_ENTRY="apps/backend/dist/media-worker.cjs"
-              sync_pm2_app "180socialstudio-media-worker" "$MEDIA_ENTRY"
-            fi
             [ -f "services/trend-worker/.venv/bin/uvicorn" ] && (pm2 startOrReload ecosystem.config.cjs --only 180socialstudio-trend-worker || echo "::warning::trend-worker reload failed")
             if command -v docker >/dev/null 2>&1 && docker info >/dev/null 2>&1 && { [ -f "services/render-worker/dist/index.cjs" ] || [ -f "services/render-worker/src/index.ts" ]; }; then
               RENDER_ENTRY="services/render-worker/src/index.ts"

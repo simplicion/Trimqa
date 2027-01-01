@@ -221,6 +221,31 @@ class MediaEngineService {
     }
   }
 
+  static Future<Map<String, dynamic>> exportCaptionEditorLocal({
+    required Map<String, dynamic> spec,
+    required String destPath,
+    String jobId = 'caption_local',
+    void Function(double progress)? onProgress,
+  }) async {
+    StreamSubscription<dynamic>? sub;
+    if (onProgress != null) {
+      sub = _events.receiveBroadcastStream().listen((raw) {
+        if (raw is Map && raw['jobId'] == jobId && raw['state'] == 'progress') {
+          onProgress(((raw['progress'] as num?)?.toDouble() ?? 0.0).clamp(0.0, 1.0));
+        }
+      }, onError: (_) {});
+    }
+    try {
+      return await _invokeMap('exportCaptionEditorLocal', {
+        'specJson': jsonEncode(spec),
+        'destPath': destPath,
+        'jobId': jobId,
+      });
+    } finally {
+      await sub?.cancel();
+    }
+  }
+
   static Future<Map<String, dynamic>> _invokeMap(String method, Map<String, dynamic> args) async {
     final r = await _invoke<Map<Object?, Object?>>(method, args);
     if (r == null) throw MediaEngineException('NATIVE_ERROR', '$method returned no result');

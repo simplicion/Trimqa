@@ -5,7 +5,6 @@ import 'package:social_studio_mobile/core/widgets/platform_brand_icon.dart';
 import 'package:social_studio_mobile/features/library/save_to_folder_sheet.dart';
 import 'package:social_studio_mobile/features/library/vault_provider.dart';
 import 'package:social_studio_mobile/features/manager/manager_copilot_sheet.dart';
-import 'package:social_studio_mobile/features/auto_clipper/auto_clipper_sheet.dart';
 import 'package:social_studio_mobile/features/trend_lab/draft_post_sheet.dart';
 import 'package:social_studio_mobile/features/trend_lab/trend_lab_sheet.dart';
 
@@ -34,43 +33,6 @@ void main() {
     await settle(tester);
     expect(find.byType(ManagerCopilotSheet), findsOneWidget);
     expect(find.byIcon(Icons.psychology_rounded), findsNothing);
-  });
-
-  appTest('V3 Phase 2: Auto Clipper section unlocks on Creator/Pro and locks on Starter', (tester) async {
-    final creatorBackend = seededBackend()
-      ..json('GET', '$sm/billing/status', {
-        'success': true,
-        'canAccess': true,
-        'isTrial': false,
-        'planId': 'creator_1000',
-        'hasActiveSubscription': true,
-        'entitlements': {
-          'planId': 'creator_1000',
-          'includedProjects': 1,
-          'allowedFeatures': ['auto_clipper', 'video_2d', 'video_3d'],
-        },
-      });
-    await pumpApp(tester, creatorBackend, location: '/projects/p1/auto_clipper');
-
-    expect(find.text('Auto Clipper'), findsWidgets);
-    expect(find.byType(AutoClipperStudioSheet), findsOneWidget);
-
-    final starterBackend = seededBackend()
-      ..json('GET', '$sm/billing/status', {
-        'success': true,
-        'canAccess': true,
-        'isTrial': false,
-        'planId': 'starter_500',
-        'hasActiveSubscription': true,
-        'entitlements': {
-          'planId': 'starter_500',
-          'includedProjects': 1,
-          'allowedFeatures': ['video_2d', 'shorts_caption_editing'],
-        },
-      });
-    await pumpApp(tester, starterBackend, location: '/projects/p1/auto_clipper');
-    expect(find.text('Auto-Clipper Locked'), findsOneWidget);
-    expect(find.byType(AutoClipperStudioSheet), findsNothing);
   });
 
   appTest('Phase 3: Engagement replaces Inbox Reply All & Conversation deep-link shows AI toggle beside input', (tester) async {

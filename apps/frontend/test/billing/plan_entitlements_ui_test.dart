@@ -141,11 +141,11 @@ void main() {
                       starterResult = await guardPlanFeature(
                         context,
                         ref,
-                        featureKey: 'auto_clipper',
-                        title: 'Auto-Clipper Locked',
+                        featureKey: 'shared_content',
+                        title: 'Shared Content Locked',
                       );
                     },
-                    child: const Text('Trigger Clipper'),
+                    child: const Text('Trigger Locked'),
                   ),
                 ),
               );
@@ -156,9 +156,9 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    await tester.tap(find.text('Trigger Clipper'));
+    await tester.tap(find.text('Trigger Locked'));
     await tester.pumpAndSettle();
-    expect(find.text('Auto-Clipper Locked'), findsOneWidget);
+    expect(find.text('Shared Content Locked'), findsOneWidget);
     expect(find.text('Creator · ₹999/mo'), findsNothing); // Verify plan card labels render cleanly
     expect(find.text('₹999/mo'), findsOneWidget);
     expect(find.text('₹1,499/mo'), findsOneWidget);

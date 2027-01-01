@@ -1,3 +1,4 @@
+import 'package:dio/dio.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/network/api_client.dart';
@@ -52,6 +53,39 @@ class CaptionEditorApi {
   final ApiClient _client;
 
   static const _base = '/api/v1/caption-editor';
+
+  /// Uploads ONLY the extracted 1-3 MB audio file (never raw video) to generate word-level Whisper STT.
+  Future<CaptionEditorPrepareResult> prepareAudioFile({
+    required String audioPath,
+    required CaptionEditorAutoSettings autoSettings,
+    int durationMs = 0,
+    int maxWordsPerSegment = 4,
+    List<CaptionEditorSilenceRange> silences = const [],
+  }) async {
+    final form = FormData.fromMap({
+      'audio': await MultipartFile.fromFile(audioPath, filename: 'speech.m4a'),
+      'durationMs': durationMs,
+      'language': autoSettings.language,
+      'scriptMode': autoSettings.scriptMode,
+      'cleanVoiceNoise': autoSettings.cleanVoiceNoise.toString(),
+      'punctuation': autoSettings.punctuation.toString(),
+      'titleCase': autoSettings.titleCase.toString(),
+      'showCurseWords': autoSettings.showCurseWords.toString(),
+      'maxWordsPerSegment': maxWordsPerSegment,
+    });
+    final json = await _client.postForm('$_base/prepare-audio', form);
+    final parsed = CaptionEditorPrepareResult.fromJson(Map<String, dynamic>.from(json));
+    return CaptionEditorPrepareResult(
+      durationMs: parsed.durationMs > 0 ? parsed.durationMs : durationMs,
+      width: parsed.width,
+      height: parsed.height,
+      hasAudio: parsed.hasAudio,
+      language: parsed.language,
+      silences: parsed.silences.isNotEmpty ? parsed.silences : silences,
+      words: parsed.words,
+      segments: parsed.segments,
+    );
+  }
 
   Future<CaptionEditorPrepareResult> prepareClip({
     required String r2Key,

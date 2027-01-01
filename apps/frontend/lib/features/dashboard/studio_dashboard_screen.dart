@@ -51,7 +51,6 @@ class ProjectSection {
   final IconData icon;
 
   static const all = [
-    ProjectSection('auto_clipper', 'Auto Clipper', Icons.movie_filter_rounded),
     ProjectSection('shared_content', 'Shared Content', Icons.share_rounded),
   ];
 

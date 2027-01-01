@@ -1,6 +1,5 @@
 import { ProductionRenderQueue } from "../concurrency/render-queue";
 import { UnifiedFiltergraphCompiler } from "../unified-filtergraph";
-import { AutoClipperService } from "../ingest/auto-clipper";
 import * as fs from "fs";
 import * as path from "path";
 import * as os from "os";
@@ -143,49 +142,6 @@ async function runProductionConcurrencyStressSuite() {
     console.log("✓ Single-Pass Unified Filtergraph with Sidechain Ducking verified 100%!");
   } finally {
     try { fs.unlinkSync(dummyBgmPath); } catch {}
-  }
-
-  // -------------------------------------------------------------------------
-  // TEST 3: Auto-Clipper Pipeline Verification
-  // -------------------------------------------------------------------------
-  console.log("\n-> [TEST 3] Testing Long-Form Auto-Clipper Logic & 9:16 Shorts Generation...");
-
-  // Create a 16kHz WAV sample
-  const sampleWav = path.join(os.tmpdir(), `autoclip_sample_${Date.now()}.wav`);
-  const numSamples = 16000 * 5; // 5 seconds
-  const pcmBuf = Buffer.alloc(44 + numSamples * 2);
-  pcmBuf.write("RIFF", 0);
-  pcmBuf.writeUInt32LE(36 + numSamples * 2, 4);
-  pcmBuf.write("WAVE", 8);
-  pcmBuf.write("fmt ", 12);
-  pcmBuf.writeUInt32LE(16, 16);
-  pcmBuf.writeUInt16LE(1, 20);
-  pcmBuf.writeUInt16LE(1, 22);
-  pcmBuf.writeUInt32LE(16000, 24);
-  pcmBuf.writeUInt32LE(32000, 28);
-  pcmBuf.writeUInt16LE(2, 32);
-  pcmBuf.writeUInt16LE(16, 34);
-  pcmBuf.write("data", 36);
-  pcmBuf.writeUInt32LE(numSamples * 2, 40);
-  fs.writeFileSync(sampleWav, pcmBuf);
-
-  try {
-    const clipResult = await AutoClipperService.autoClip(sampleWav, {
-      maxShorts: 2,
-      targetShortDurationSec: 2,
-    });
-
-    console.log(`AutoClipper processed audio: Source "${clipResult.sourceTitle}", Shorts count: ${clipResult.shorts.length}`);
-    clipResult.shorts.forEach((s) => {
-      console.log(`  - [${s.shortId}] "${s.title}" (${s.startSec}s -> ${s.endSec}s)`);
-    });
-
-    if (clipResult.shorts.length === 0) {
-      throw new Error("AutoClipper produced 0 shorts");
-    }
-    console.log("✓ AutoClipper successfully sliced high-retention vertical short segments!");
-  } finally {
-    try { fs.unlinkSync(sampleWav); } catch {}
   }
 
   console.log("\n===============================================================================");

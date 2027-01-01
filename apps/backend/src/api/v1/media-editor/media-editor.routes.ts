@@ -3,11 +3,11 @@ import { AICompanyConfigService } from "@workspace/ai";
 import { requireNativeDevice } from "../desktop/desktop-device";
 import { audioUpload, transcribeHandler } from "./media-transcription";
 import { translateCaptionsHandler } from "./caption-translation";
-import { ingestMetadataHandler, ingestDownloadHandler, ingestAutoClipHandler, queueJobStatusHandler, ingestUploadHandler, videoUploadMiddleware } from "./media-ingest.routes";
+import { ingestMetadataHandler, ingestDownloadHandler, queueJobStatusHandler, ingestUploadHandler, videoUploadMiddleware } from "./media-ingest.routes";
 
 const router: Router = Router();
 
-// Mobile: word-level STT for captions & AutoClipper.
+// Mobile: word-level STT for Shorts Caption Editor.
 router.post("/transcribe", requireNativeDevice, audioUpload, transcribeHandler);
 // Caption text translation (dual language subtitles).
 router.post("/captions/translate", requireNativeDevice, translateCaptionsHandler);
@@ -340,7 +340,6 @@ router.get("/ai-status", async (req, res) => {
 router.get("/ingest/metadata", ingestMetadataHandler);
 router.post("/ingest/download", ingestDownloadHandler);
 router.post("/ingest/upload", videoUploadMiddleware, ingestUploadHandler);
-router.post("/ingest/auto-clip", ingestAutoClipHandler);
 router.get("/ingest/jobs/:jobId", queueJobStatusHandler);
 
 export default router;

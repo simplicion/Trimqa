@@ -281,13 +281,13 @@ void main() {
     expect(find.textContaining('Video · MP4'), findsOneWidget);
   });
 
-  test('validateLibraryCandidateLimits enforces 300 MB hard ceiling and VaultItem.isProcessedReady gates workspace', () async {
+  test('validateLibraryCandidateLimits enforces 500 MB local ceiling and VaultItem.isProcessedReady gates workspace', () async {
     final overLimit = await validateLibraryCandidateLimits(
       name: 'huge_4k_vlog.mov',
       type: VaultItemType.video,
-      sizeBytes: 315 * 1024 * 1024,
+      sizeBytes: 515 * 1024 * 1024,
     );
-    expect(overLimit.error, contains('300 MB'));
+    expect(overLimit.error, contains('500 MB'));
 
     final okLimit = await validateLibraryCandidateLimits(
       name: 'clean_reel.mp4',
@@ -781,7 +781,7 @@ void main() {
     expect(find.text('Add to Library'), findsNothing);
   });
 
-  testWidgets('Folder view shows Upload to Cloud banner & per-item cloud upload trigger for local-only clips', (tester) async {
+  testWidgets('Folder view keeps clips local-only without retired Cloud Upload triggers', (tester) async {
     final folder = VaultFolder(id: 'f_tp', name: 'Teleprompter Clips');
     final localClip = VaultItem(
       id: 'clip_local_1',
@@ -794,23 +794,17 @@ void main() {
       compressionStatus: 'none',
       tags: const ['take-1', 'teleprompter', 'local-only'],
     );
-    final cloudReadyClip = VaultItem(
-      id: 'clip_cloud_1',
+    final savedClip = VaultItem(
+      id: 'clip_local_2',
       folderId: 'f_tp',
       name: 'Clip 2 (00:20)',
       type: VaultItemType.video,
       localPath: '/data/user/0/app/clips/take_2.mp4',
-      r2Key: 'library-media/u1/clip_cloud_1/hls/master.m3u8',
-      r2Url: 'https://r2.example/clip_cloud_1/master.m3u8',
-      hlsMasterKey: 'library-media/u1/clip_cloud_1/hls/master.m3u8',
-      hlsMasterUrl: 'https://r2.example/clip_cloud_1/master.m3u8',
-      compressionStatus: 'ready',
-      rawSizeBytes: 14 * 1024 * 1024,
-      compressedSizeBytes: 5 * 1024 * 1024,
+      compressionStatus: 'none',
       fileSizeBytes: 5 * 1024 * 1024,
     );
 
-    final fakeItems = _FakeItemsNotifier([localClip, cloudReadyClip]);
+    final fakeItems = _FakeItemsNotifier([localClip, savedClip]);
     await tester.pumpWidget(
       ProviderScope(
         overrides: [
@@ -829,28 +823,17 @@ void main() {
     await tester.tap(find.text('Teleprompter Clips'));
     await tester.pumpAndSettle();
 
-    // Folder header & banner show 1 local-only clip ready for cloud upload
-    expect(find.byKey(const Key('library.folder.uploadAllCloud')), findsOneWidget);
-    expect(find.byKey(const Key('library.folder.localCloudBanner')), findsOneWidget);
-    expect(find.byKey(const Key('library.folder.uploadBannerBtn')), findsOneWidget);
-    expect(find.text('1 clip saved locally on device'), findsOneWidget);
+    // Retired Cloud Upload & HLS banners/buttons are completely gone
+    expect(find.byKey(const Key('library.folder.uploadAllCloud')), findsNothing);
+    expect(find.byKey(const Key('library.folder.localCloudBanner')), findsNothing);
+    expect(find.byKey(const Key('library.folder.uploadBannerBtn')), findsNothing);
+    expect(find.byKey(const Key('library.item.uploadCloud.clip_local_1')), findsNothing);
 
-    // Local clip has per-item Cloud Upload button; already-uploaded cloud clip does not
-    expect(find.byKey(const Key('library.item.uploadCloud.clip_local_1')), findsOneWidget);
-    expect(find.byKey(const Key('library.item.uploadCloud.clip_cloud_1')), findsNothing);
-
-    // Tapping item shows "Upload to Cloud" sheet option & local-only summary
+    // Tapping item opens actions sheet showing "On device only" without Cloud Upload option
     await tester.tap(find.text('Clip 1 (00:14)'));
     await tester.pumpAndSettle();
-    expect(find.byKey(const Key('library.sheet.uploadCloud')), findsOneWidget);
+    expect(find.byKey(const Key('library.sheet.uploadCloud')), findsNothing);
     expect(find.text('On device only'), findsOneWidget);
-
-    // Tapping Upload to Cloud inside sheet triggers uploadLocalItemToCloud with clip_local_1
-    await tester.tap(find.byKey(const Key('library.sheet.uploadCloud')));
-    await tester.pump();
-    await tester.pump(const Duration(milliseconds: 200));
-    expect(fakeItems.uploadedItemIds, ['clip_local_1']);
-    expect(find.textContaining('Compressing…'), findsOneWidget);
   });
 }
 

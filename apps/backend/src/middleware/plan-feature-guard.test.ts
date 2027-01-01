@@ -45,7 +45,7 @@ test('PLAN_CATALOG enforces exact projects, video quotas (+35/extra slot), durat
     assert.equal(calculateMonthlyVideoQuota('trial', 0), 2);
 });
 
-test('hasPlanFeature locks Starter from 3D, Auto-Clipper, Auto-Post, Shared Content, Existing Post DM & Trend Draft/Identity while unlocking Creator/Pro', () => {
+test('hasPlanFeature locks Starter from 3D, Auto-Post, Shared Content, Existing Post DM & Trend Draft/Identity while unlocking Creator/Pro', () => {
     // Starter unlocked
     for (const f of [
         'video_2d',
@@ -63,7 +63,6 @@ test('hasPlanFeature locks Starter from 3D, Auto-Clipper, Auto-Post, Shared Cont
     // Starter locked -> Creator/Pro unlocked
     for (const f of [
         'video_3d',
-        'auto_clipper',
         'auto_post',
         'autopilot',
         'content_automation',

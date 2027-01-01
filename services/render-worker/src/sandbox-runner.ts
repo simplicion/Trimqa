@@ -872,6 +872,11 @@ function startHostGeminiTtsProxy(socketPath: string): Promise<{ close: () => Pro
 export async function runIsolatedRenderJob(input: RunRenderJobInput): Promise<RunRenderJobOutput> {
     const { job, account } = input;
     const isDeterministicCaptionJob = isCaptionEditorInstructions(job.instructions);
+    if (isDeterministicCaptionJob) {
+        throw new SandboxRenderError(
+            'CAPTION_EDITOR_ON_DEVICE_ONLY: Shorts Caption Editor exports directly on the user device and is not routed to the Cloud CLI Sandbox.',
+        );
+    }
 
     // Strict ownership enforcement (defense in depth)
     if (account && (job.userId !== account.userId || (!isDeterministicCaptionJob && job.provider !== account.provider))) {

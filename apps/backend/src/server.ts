@@ -21,7 +21,16 @@ import authRoutes from './routes/auth.routes';
 import { idempotencyMiddleware } from './middleware/idempotency';
 import filesRoutes from './routes/files.routes';
 import os from 'os';
-import { isR2Configured, materializeHlsToMp4, streamFileToR2, uploadBufferToR2 } from './services/storage/r2-storage';
+import {
+    copyObjectInR2,
+    deleteObjectFromR2,
+    deletePrefixFromR2,
+    extractR2KeyFromUrl,
+    isR2Configured,
+    materializeHlsToMp4,
+    streamFileToR2,
+    uploadBufferToR2,
+} from './services/storage/r2-storage';
 import { prisma } from '@workspace/db';
 import { redis } from './config/redis';
 
@@ -141,6 +150,7 @@ try {
         setPublishMediaReader,
         setPublishHlsVideoMaterializer,
         setAutomationAssetStore,
+        setScheduledMediaStore,
     } = require('@workspace/social-media');
     const storeBytes = async (key: string, body: Buffer, contentType: string) => {
         if (isR2Configured()) {
@@ -174,6 +184,16 @@ try {
         }
     });
     setAutomationAssetStore({ put: storeBytes });
+    if (isR2Configured()) {
+        setScheduledMediaStore({
+            extractKey: extractR2KeyFromUrl,
+            copyToKey: copyObjectInR2,
+            deleteKey: deleteObjectFromR2,
+            deletePrefix: async (prefix: string) => {
+                await deletePrefixFromR2(prefix);
+            },
+        });
+    }
     setPublishMediaReader(async (url: string) => {
         const m = /\/uploads\/([^/?#]+)$/.exec(String(url || ''));
         if (!m) return null;

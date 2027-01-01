@@ -19,7 +19,6 @@ import { checkWorkerResources, reportWorkerHeartbeat } from './health-check';
 import { startAuthSessionWorker } from './auth-sessions';
 import { startCharacterGenerationWorker } from './character-generator';
 import { startCarouselWorker } from './carousel-worker';
-import { startLibraryCompressionWorker } from './library-compressor';
 import { parseWorkerQuotaError } from './quota-parser';
 import { getProviderDisplayName, providerPriorityRank } from './adapters/types';
 
@@ -937,11 +936,6 @@ async function main() {
     const authInterval = startAuthSessionWorker(prisma);
     const characterGenInterval = startCharacterGenerationWorker(prisma);
     const carouselInterval = startCarouselWorker(prisma);
-    // Dedicated media-worker on API host owns Library transcoding & HLS chunking; opt-in here only via env flag.
-    const libraryCompInterval =
-        process.env.ENABLE_RENDER_WORKER_MEDIA_COMPRESS === 'true'
-            ? startLibraryCompressionWorker(prisma)
-            : null;
 
     const runHealthCheck = async () => {
         const snap = await checkWorkerResources(activeJobs, MAX_CONCURRENCY).catch(() => null);
@@ -976,7 +970,6 @@ async function main() {
         clearInterval(authInterval);
         clearInterval(characterGenInterval);
         clearInterval(carouselInterval);
-        if (libraryCompInterval) clearInterval(libraryCompInterval);
         clearInterval(healthInterval);
         clearInterval(presenceInterval);
 

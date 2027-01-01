@@ -89,7 +89,7 @@ const List<TrimqaPlanSpec> kTrimqaPlans = [
       '45 AI Videos / mo (2D, 3D & Captions, max 3 min)',
       'Unlimited Content Calendars · 3 Revisions per video',
       'All Social Platforms Connected on 1 Brand Project',
-      'Shared Content, Auto-Clipper, Direct Auto-Post & Autopilot',
+      'Shared Content, Direct Auto-Post & Autopilot',
       'Existing Post Auto-DM, Full Trend Lab · Extra projects ₹650',
     ],
   ),
@@ -183,7 +183,6 @@ String _titleForCodeOrFeature(String? code, String? feature) {
   if (code == 'PLAN_REVISION_LIMIT_REACHED') return 'Revision Limit Reached';
   return switch (feature) {
     'video_3d' => '3D AI Videos Locked',
-    'auto_clipper' => 'Auto-Clipper Locked',
     'auto_post' => 'Auto-Posting & Schedule Locked',
     'autopilot' || 'content_automation' => 'Automations Locked',
     'shared_content' => 'Shared Content Locked',

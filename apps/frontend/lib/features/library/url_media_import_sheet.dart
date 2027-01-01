@@ -89,7 +89,7 @@ class _UrlMediaImportSheetState extends ConsumerState<UrlMediaImportSheet> {
         Navigator.pop(context);
         showInfo(
           context,
-          'Downloading in background — we will optimize, save to R2, and notify you when ready.',
+          'Downloading in background directly to your device Library.',
         );
       }
     } catch (e) {

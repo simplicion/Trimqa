@@ -22,9 +22,6 @@ const tsxImport = `--import ${path.join(__dirname, 'node_modules/tsx/dist/loader
 const backendDist = path.join(__dirname, 'apps/backend/dist/server.cjs');
 const useBackendDist = fs.existsSync(backendDist);
 
-const mediaDist = path.join(__dirname, 'apps/backend/dist/media-worker.cjs');
-const useMediaDist = fs.existsSync(mediaDist);
-
 const renderDist = path.join(__dirname, 'services/render-worker/dist/index.cjs');
 const useRenderDist = fs.existsSync(renderDist);
 
@@ -68,49 +65,6 @@ module.exports = {
           'SEARXNG_URL', 'TREND_WORKER_SEARCH', 'TREND_WORKER_BROWSER', 'PLAYWRIGHT_BROWSERS_PATH'),
       },
     },
-    // Dedicated always-on media processor & dual-tier HLS + URL-import worker.
-    ...(be.ENABLE_MEDIA_WORKER !== 'false' && fs.existsSync(path.join(__dirname, 'apps/backend/src/workers/media-worker.ts'))
-      ? [{
-          name: '180socialstudio-media-worker',
-          script: useMediaDist ? 'apps/backend/dist/media-worker.cjs' : 'apps/backend/src/workers/media-worker.ts',
-          interpreter: 'node',
-          node_args: useMediaDist ? '--max-old-space-size=512' : `--max-old-space-size=512 ${tsxImport}`,
-          cwd: __dirname,
-          exec_mode: 'fork',
-          instances: 1,
-          autorestart: true,
-          watch: false,
-          max_memory_restart: '750M',
-          env: {
-            NODE_ENV: 'production',
-            PRISMA_CONNECTION_LIMIT: be.MEDIA_PRISMA_CONNECTION_LIMIT || '3',
-            MEDIA_WORKER_CONCURRENCY: be.MEDIA_WORKER_CONCURRENCY || '1',
-            MEDIA_CHUNK_CONCURRENCY: be.MEDIA_CHUNK_CONCURRENCY || '2',
-            ...pick(
-              'DATABASE_URL',
-              'REDIS_URL',
-              'STORAGE_PROVIDER',
-              'FFMPEG_PATH',
-              'BACKEND_INTERNAL_URL',
-              'FIREBASE_PROJECT_ID',
-              'FIREBASE_CLIENT_EMAIL',
-              'FIREBASE_PRIVATE_KEY',
-              'FIREBASE_SERVICE_ACCOUNT_JSON',
-              'R2_ENDPOINT',
-              'R2_BUCKET_NAME',
-              'R2_ACCESS_KEY',
-              'R2_SECRET_KEY',
-              'R2_PUBLIC_URL',
-              'REELS_CDN_URL',
-              'CLOUDFLARE_R2_ENDPOINT',
-              'CLOUDFLARE_R2_BUCKET_NAME',
-              'CLOUDFLARE_R2_ACCESS_KEY_ID',
-              'CLOUDFLARE_R2_SECRET_ACCESS_KEY',
-              'CLOUDFLARE_R2_PUBLIC_URL',
-            ),
-          },
-        }]
-      : []),
     // Isolated 2D/3D video render worker (enabled when VIDEO_AGENT_VAULT_KEY is set on the host).
     ...(be.VIDEO_AGENT_VAULT_KEY && fs.existsSync(path.join(__dirname, 'services/render-worker/src/index.ts'))
       ? [{

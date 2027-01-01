@@ -12,15 +12,15 @@ import 'package:share_plus/share_plus.dart';
 import 'package:video_player/video_player.dart';
 
 import '../../core/billing/plan_access_guard.dart';
+import '../../core/media/gallery_saver.dart';
 import '../../core/native_engine/caption_v2.dart';
 import '../../core/native_engine/color_grade.dart';
-import '../../core/native_engine/edit_ir.dart';
-import '../../core/services/active_tasks_service.dart';
+import '../../core/native_engine/media_engine_service.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/widgets/common.dart';
 import '../../data/models/vault_item.dart';
 import '../library/library_asset_picker_sheet.dart';
-import '../library/vault_provider.dart';
+import '../library/save_to_folder_sheet.dart';
 import '../captions/adjustment_presets_store.dart';
 import '../captions/caption_catalog.dart';
 import '../captions/caption_customize_sheet.dart';
@@ -32,7 +32,6 @@ import '../captions/caption_v2_painter.dart';
 import '../captions/text_templates.dart';
 import '../captions/remote_caption_catalog_service.dart';
 import '../captions/safe_zone_guide.dart';
-import '../video_agent/providers/video_agent_providers.dart';
 import 'caption_editor_api.dart';
 import 'caption_editor_models.dart';
 
@@ -194,7 +193,6 @@ class _CaptionEditorSheetState extends ConsumerState<CaptionEditorSheet> with Ti
   int _colorSubTab = 0;
   List<SavedAdjustmentPreset> _savedColorPresets = const [];
   String? _activeRecipeId;
-  bool _isUploading = false;
   bool _isPreparing = false;
   bool _isExporting = false;
   String? _statusMessage;
@@ -337,53 +335,27 @@ class _CaptionEditorSheetState extends ConsumerState<CaptionEditorSheet> with Ti
 
   Future<void> _bootstrapClips() async {
     await _initPreviewPlayer();
-    await _ensureAllClipsUploaded();
-    if (_clips.isNotEmpty && (_clips.first.r2Key?.isNotEmpty ?? false) && _segments.isEmpty) {
+    if (_clips.isNotEmpty && _segments.isEmpty) {
       await _runPrepare();
     }
   }
 
-  Future<void> _ensureAllClipsUploaded() async {
-    if (_isUploading) return;
-    final needsUpload = [
-      for (var i = 0; i < _clips.length; i++)
-        if ((_clips[i].r2Key == null || _clips[i].r2Key!.isEmpty) &&
-            _clips[i].localPath != null &&
-            _clips[i].localPath!.isNotEmpty)
-          i,
-    ];
-    if (needsUpload.isEmpty) return;
-    setState(() {
-      _isUploading = true;
-      _statusMessage = 'Uploading clip(s) to cloud workspace...';
-      _errorMessage = null;
-    });
-    try {
-      final api = ref.read(videoAgentApiProvider);
-      for (final idx in needsUpload) {
-        final clip = _clips[idx];
-        final up = await api.uploadAttachment(
-          filePath: clip.localPath!,
-          filename: clip.filename,
-        );
-        if (!mounted) return;
-        _clips[idx] = clip.copyWith(
-          r2Key: up.key,
-          r2Url: up.url,
-          mimeType: up.mimeType,
-          sizeBytes: up.sizeBytes,
-        );
-      }
-    } catch (e) {
-      if (mounted) setState(() => _errorMessage = 'Upload issue: ${errorText(e)}');
-    } finally {
-      if (mounted) {
-        setState(() {
-          _isUploading = false;
-          _statusMessage = null;
-        });
-      }
+  Future<String?> _ensureLocalClipPath(int index) async {
+    final clip = _clips[index];
+    if (clip.localPath != null && clip.localPath!.isNotEmpty && await File(clip.localPath!).exists()) {
+      return clip.localPath!;
     }
+    final remote = clip.r2Url?.trim();
+    if (remote != null && remote.isNotEmpty) {
+      final tmpDir = await getTemporaryDirectory();
+      final dest = '${tmpDir.path}/ce_clip_${clip.id}_${DateTime.now().microsecondsSinceEpoch}.mp4';
+      await Dio().download(remote, dest);
+      if (mounted) {
+        _clips[index] = clip.copyWith(localPath: dest);
+      }
+      return dest;
+    }
+    return null;
   }
 
   Future<void> _attachFromLibrary() async {
@@ -397,27 +369,21 @@ class _CaptionEditorSheetState extends ConsumerState<CaptionEditorSheet> with Ti
     if (picked == null || picked.isEmpty || !mounted) return;
 
     setState(() {
-      _isUploading = true;
-      _statusMessage = 'Preparing Library clip(s)...';
+      _statusMessage = 'Loading Library clip(s)...';
       _errorMessage = null;
     });
     try {
-      final vault = ref.read(vaultItemsProvider.notifier);
       for (final item in picked) {
-        var ready = item;
-        if ((ready.r2Key == null || ready.r2Key!.isEmpty) && !ready.isFailed) {
-          ready = await vault.waitUntilCloudKeyReady(ready.id);
-        }
-        if (!mounted) return;
         _clips.add(
           CaptionEditorClip(
-            id: ready.id,
-            filename: ready.name,
-            mimeType: ready.mimeType ?? 'video/mp4',
-            localPath: ready.localPath,
-            r2Key: ready.r2Key,
-            r2Url: ready.r2Url,
-            sizeBytes: ready.fileSizeBytes,
+            id: item.id,
+            filename: item.name,
+            mimeType: item.mimeType ?? 'video/mp4',
+            localPath: item.localPath,
+            r2Key: item.r2Key,
+            r2Url: item.r2Url,
+            sizeBytes: item.fileSizeBytes,
+            durationMs: item.durationMs > 0 ? item.durationMs : 15000,
           ),
         );
       }
@@ -425,12 +391,7 @@ class _CaptionEditorSheetState extends ConsumerState<CaptionEditorSheet> with Ti
     } catch (e) {
       if (mounted) setState(() => _errorMessage = errorText(e));
     } finally {
-      if (mounted) {
-        setState(() {
-          _isUploading = false;
-          _statusMessage = null;
-        });
-      }
+      if (mounted) setState(() => _statusMessage = null);
     }
   }
 
@@ -452,38 +413,85 @@ class _CaptionEditorSheetState extends ConsumerState<CaptionEditorSheet> with Ti
 
   Future<void> _runPrepare() async {
     if (_clips.isEmpty || _isPreparing) return;
-    await _ensureAllClipsUploaded();
-    final firstKey = _clips.first.r2Key ?? _clips.first.r2Url ?? '';
-    if (firstKey.isEmpty) {
-      setState(() => _errorMessage = 'Please upload your video first.');
-      return;
-    }
     setState(() {
       _isPreparing = true;
-      _statusMessage = 'Scanning silences & word-syncing captions...';
+      _statusMessage = 'Extracting audio & scanning silences locally...';
       _errorMessage = null;
     });
+    String? tempAudioPath;
     try {
       final api = ref.read(captionEditorApiProvider);
-      final prep = await api.prepareClip(
-        r2Key: firstKey,
-        autoSettings: _auto,
-        maxWordsPerSegment: _captionOverrides.maxWords ?? 4,
-      );
-      if (!mounted) return;
-      setState(() {
-        if (prep.durationMs > 0) {
-          _clips[0] = _clips[0].copyWith(durationMs: prep.durationMs);
+      final localPath = await _ensureLocalClipPath(0);
+      if (localPath != null) {
+        final tmpDir = await getTemporaryDirectory();
+        tempAudioPath = '${tmpDir.path}/ce_stt_${DateTime.now().microsecondsSinceEpoch}.m4a';
+        final extracted = await MediaEngineService.extractAudio(
+          sourcePath: localPath,
+          destPath: tempAudioPath,
+          format: SttAudioFormat.m4a,
+        );
+        final rawSilences = await MediaEngineService.detectSilences(
+          sourcePath: localPath,
+          minSilenceMs: 450,
+          thresholdDb: -34.0,
+        ).catchError((_) => const <({int startMs, int endMs})>[]);
+        final silences = [
+          for (final s in rawSilences)
+            CaptionEditorSilenceRange(
+              startMs: s.startMs,
+              endMs: s.endMs,
+              durationMs: (s.endMs - s.startMs).clamp(0, 600000),
+            ),
+        ];
+        if (!mounted) return;
+        setState(() => _statusMessage = 'Transcribing words with Whisper AI (audio-only)...');
+        final prep = await api.prepareAudioFile(
+          audioPath: extracted.path,
+          autoSettings: _auto,
+          durationMs: extracted.durationMs > 0 ? extracted.durationMs : _clips[0].durationMs,
+          maxWordsPerSegment: _captionOverrides.maxWords ?? 4,
+          silences: silences,
+        );
+        if (!mounted) return;
+        setState(() {
+          if (prep.durationMs > 0) {
+            _clips[0] = _clips[0].copyWith(durationMs: prep.durationMs);
+          }
+          _silences = prep.silences;
+          _words = prep.words;
+          _segments = prep.segments;
+          _statusMessage =
+              '${prep.words.length} words · ${prep.segments.length} lines · ${prep.silences.length} silence(s)';
+        });
+      } else {
+        final firstKey = _clips.first.r2Key ?? _clips.first.r2Url ?? '';
+        if (firstKey.isEmpty) {
+          setState(() => _errorMessage = 'Please select a local video clip.');
+          return;
         }
-        _silences = prep.silences;
-        _words = prep.words;
-        _segments = prep.segments;
-        _statusMessage =
-            '${prep.words.length} words · ${prep.segments.length} lines · ${prep.silences.length} silence(s)';
-      });
+        final prep = await api.prepareClip(
+          r2Key: firstKey,
+          autoSettings: _auto,
+          maxWordsPerSegment: _captionOverrides.maxWords ?? 4,
+        );
+        if (!mounted) return;
+        setState(() {
+          if (prep.durationMs > 0) {
+            _clips[0] = _clips[0].copyWith(durationMs: prep.durationMs);
+          }
+          _silences = prep.silences;
+          _words = prep.words;
+          _segments = prep.segments;
+          _statusMessage =
+              '${prep.words.length} words · ${prep.segments.length} lines · ${prep.silences.length} silence(s)';
+        });
+      }
     } catch (e) {
       if (mounted) setState(() => _errorMessage = errorText(e));
     } finally {
+      if (tempAudioPath != null) {
+        unawaited(File(tempAudioPath).delete().catchError((_) => File(tempAudioPath!)));
+      }
       if (mounted) setState(() => _isPreparing = false);
     }
   }
@@ -566,31 +574,29 @@ class _CaptionEditorSheetState extends ConsumerState<CaptionEditorSheet> with Ti
   }
 
   Future<void> _extractAudioOnly(String format) async {
-    await _ensureAllClipsUploaded();
-    final key = _clips.firstOrNull?.r2Key ?? '';
-    if (key.isEmpty || !mounted) return;
+    final localPath = _clips.isNotEmpty ? await _ensureLocalClipPath(0) : null;
+    if (localPath == null || !mounted) {
+      if (mounted) showError(context, 'Attach a local video clip first.');
+      return;
+    }
     setState(() {
       _isPreparing = true;
-      _statusMessage = 'Extracting ${format.toUpperCase()} audio...';
+      _statusMessage = 'Extracting ${format == 'wav' ? 'WAV' : 'M4A'} audio locally...';
     });
     try {
-      final res = await ref.read(captionEditorApiProvider).extractAudio(
-            r2Key: key,
-            format: format,
-            masterAudio: _auto.levelVolume,
-          );
+      final dir = await getTemporaryDirectory();
+      final ext = format == 'wav' ? 'wav' : 'm4a';
+      final dest = '${dir.path}/trimqa_audio_${DateTime.now().millisecondsSinceEpoch}.$ext';
+      final out = await MediaEngineService.extractAudio(
+        sourcePath: localPath,
+        destPath: dest,
+        format: format == 'wav' ? SttAudioFormat.wav : SttAudioFormat.m4a,
+      );
       if (!mounted) return;
-      final url = res['url']?.toString() ?? '';
-      setState(() => _statusMessage = 'Extracted ${format.toUpperCase()} ready');
-      if (url.isNotEmpty) {
-        final dir = await getTemporaryDirectory();
-        final file = File('${dir.path}/trimqa_audio_${DateTime.now().millisecondsSinceEpoch}.$format');
-        await Dio().download(url, file.path);
-        if (!mounted) return;
-        await SharePlus.instance.share(
-          ShareParams(files: [XFile(file.path)], text: 'Extracted audio (${format.toUpperCase()})'),
-        );
-      }
+      setState(() => _statusMessage = 'Extracted ${ext.toUpperCase()} ready on device');
+      await SharePlus.instance.share(
+        ShareParams(files: [XFile(out.path)], text: 'Extracted audio (${ext.toUpperCase()})'),
+      );
     } catch (e) {
       if (mounted) showError(context, errorText(e));
     } finally {
@@ -726,9 +732,8 @@ class _CaptionEditorSheetState extends ConsumerState<CaptionEditorSheet> with Ti
   }
 
   Future<void> _openExportSheet() async {
-    await _ensureAllClipsUploaded();
-    if (_clips.any((c) => c.r2Key == null || c.r2Key!.isEmpty)) {
-      if (mounted) showError(context, 'Still waiting on clip upload before exporting.');
+    if (_clips.isEmpty) {
+      if (mounted) showError(context, 'Attach a video clip first before exporting.');
       return;
     }
     if (!mounted) return;
@@ -752,7 +757,7 @@ class _CaptionEditorSheetState extends ConsumerState<CaptionEditorSheet> with Ti
                 ),
               ),
               const SizedBox(height: 14),
-              const Text('Export Shorts Render', style: TextStyle(fontSize: 17, fontWeight: FontWeight.w700)),
+              const Text('Export Captioned Video', style: TextStyle(fontSize: 17, fontWeight: FontWeight.w700)),
               const SizedBox(height: 4),
               Container(
                 width: double.infinity,
@@ -763,7 +768,7 @@ class _CaptionEditorSheetState extends ConsumerState<CaptionEditorSheet> with Ti
                   borderRadius: BorderRadius.circular(10),
                 ),
                 child: Text(
-                  'Subtitles Bundle: .SRT + .VTT + .ASS · ${_segments.length} line(s) · Language: ${_auto.language == 'auto' ? 'Auto' : _auto.language}',
+                  'Processed locally on your device (₹0 server wait) · ${_segments.length} caption line(s)',
                   style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w600),
                 ),
               ),
@@ -825,30 +830,13 @@ class _CaptionEditorSheetState extends ConsumerState<CaptionEditorSheet> with Ti
                   ),
                 ],
               ),
-              const SizedBox(height: 12),
-              const Text('Also Bundle Audio File', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600)),
-              const SizedBox(height: 6),
-              Wrap(
-                spacing: 8,
-                children: [
-                  for (final fmt in [null, 'mp3', 'wav', 'm4a'])
-                    ChoiceChip(
-                      label: Text(fmt == null ? 'None' : fmt.toUpperCase()),
-                      selected: _extractAudioFormat == fmt,
-                      onSelected: (_) {
-                        setState(() => _extractAudioFormat = fmt);
-                        setModalState(() {});
-                      },
-                    ),
-                ],
-              ),
               const SizedBox(height: 18),
               SizedBox(
                 width: double.infinity,
                 child: FilledButton.icon(
                   onPressed: () => Navigator.pop(ctx, true),
-                  icon: const Icon(Icons.rocket_launch_rounded, size: 18),
-                  label: const Text('Render in Background'),
+                  icon: const Icon(Icons.bolt_rounded, size: 18),
+                  label: const Text('Export on Device (Instant)'),
                 ),
               ),
             ],
@@ -858,9 +846,35 @@ class _CaptionEditorSheetState extends ConsumerState<CaptionEditorSheet> with Ti
     );
     if (confirmed != true || !mounted) return;
 
-    setState(() => _isExporting = true);
+    setState(() {
+      _isExporting = true;
+      _statusMessage = 'Exporting video locally on device...';
+      _errorMessage = null;
+    });
     try {
-      final projectId = widget.projectId ?? ref.read(activeVideoAgentProjectIdProvider);
+      for (var i = 0; i < _clips.length; i++) {
+        final local = await _ensureLocalClipPath(i);
+        if (local == null) {
+          throw StateError('Clip "${_clips[i].filename}" is missing its local file.');
+        }
+      }
+      final tpl = CaptionCatalog.byId(_captionTemplateId) ?? CaptionCatalog.templates.first;
+      final applied = CaptionTemplateApply.applyToSpec(
+        tpl.styleV2,
+        _captionOverrides,
+        editable: tpl.editable,
+        sizeRange: tpl.sizeRangePx,
+      ).spec;
+      final paint = (applied['paint'] as Map?) ?? const {};
+      final fill = (paint['fill'] as Map?) ?? const {};
+      final bg = (paint['background'] as Map?) ?? const {};
+      final wordsCfg = (applied['words'] as Map?) ?? const {};
+      final activeCfg = (wordsCfg['active'] as Map?) ?? const {};
+      final strokes = (paint['strokes'] as List?) ?? const [];
+      final firstStroke = strokes.isNotEmpty && strokes.first is Map ? strokes.first as Map : const {};
+      final typo = (applied['typography'] as Map?) ?? const {};
+      final layout = (applied['layout'] as Map?) ?? const {};
+
       final spec = CaptionEditorRenderSpec(
         clips: _clips,
         autoSettings: _auto,
@@ -878,32 +892,132 @@ class _CaptionEditorSheetState extends ConsumerState<CaptionEditorSheet> with Ti
         upscaleQuality: _upscaleQuality,
         extractAudioFormat: _extractAudioFormat,
       );
-      final job = await ref.read(captionEditorApiProvider).submitRender(
-            spec: spec,
-            projectId: projectId,
-          );
-      ref.read(activeTasksProvider.notifier).upsert(
-            ActiveTaskItem(
-              id: 'video:${job.id}',
-              kind: 'video_export',
-              projectId: projectId,
-              title: 'Shorts Caption Export',
-              stage: job.progressMessage ?? 'Queued for render...',
-              progress: 8,
-              status: ActiveTaskStatus.running,
-              updatedAt: DateTime.now(),
-              route: '/studio',
-            ),
-          );
-      ref.invalidate(videoRenderJobsProvider);
+      final payload = spec.toRequestPayload(projectId: widget.projectId);
+      payload['clips'] = [
+        for (final c in _clips)
+          {
+            ...c.toJson(),
+            'localPath': c.localPath,
+          },
+      ];
+      payload['silences'] = [
+        for (final s in _silences) {'startMs': s.startMs, 'endMs': s.endMs},
+      ];
+      payload['resolvedStyle'] = {
+        'textColor': fill['color'] ?? fill['top'] ?? '#FFFFFF',
+        'activeColor': activeCfg['color'] ?? '#FACC15',
+        'strokeColor': firstStroke['color'] ?? '#09090B',
+        'strokeWidthPx': firstStroke['widthPx'] ?? 6.0,
+        'bgColor': bg['color'] ?? '#09090B',
+        'bgOpacity': bg['opacity'] ?? 0.35,
+        'sizePx': typo['sizePx'] ?? 58.0,
+        'case': typo['case'] ?? 'none',
+        'positionPreset': layout['position'] ?? 'lower-third',
+      };
+
+      final docs = await getApplicationDocumentsDirectory();
+      final outPath = '${docs.path}/trimqa_exports/caption_export_${DateTime.now().millisecondsSinceEpoch}.mp4';
+      final result = await MediaEngineService.exportCaptionEditorLocal(
+        spec: payload,
+        destPath: outPath,
+        onProgress: (p) {
+          if (mounted) {
+            setState(() => _statusMessage = 'Exporting locally ${(p * 100).round()}%...');
+          }
+        },
+      );
+      final finalOut = result['outputPath']?.toString() ?? outPath;
+      final durMs = (result['durationMs'] as num?)?.toInt() ?? spec.totalDurationMs;
       if (!mounted) return;
-      Navigator.of(context).pop();
-      showGlobalSuccess('Shorts Caption render queued — tracking live in Studio.');
+      setState(() => _statusMessage = 'Export complete!');
+      await _showLocalExportDoneSheet(outputPath: finalOut, durationMs: durMs);
     } catch (e) {
       if (mounted) showError(context, errorText(e));
     } finally {
-      if (mounted) setState(() => _isExporting = false);
+      if (mounted) {
+        setState(() {
+          _isExporting = false;
+          _statusMessage = null;
+        });
+      }
     }
+  }
+
+  Future<void> _showLocalExportDoneSheet({
+    required String outputPath,
+    required int durationMs,
+  }) async {
+    final baseName = _clips.firstOrNull?.filename.replaceAll(RegExp(r'\.[^.]+$'), '') ?? 'Caption Edit';
+    await showModalBottomSheet<void>(
+      context: context,
+      useRootNavigator: true,
+      backgroundColor: AppTheme.surface,
+      shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(20))),
+      builder: (ctx) => Padding(
+        padding: EdgeInsets.fromLTRB(20, 14, 20, MediaQuery.of(ctx).padding.bottom + 24),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            const Center(child: AppSheetGrabHandle()),
+            const SizedBox(height: 12),
+            Row(
+              children: [
+                Icon(Icons.check_circle_rounded, color: AppTheme.success, size: 24),
+                const SizedBox(width: 8),
+                const Expanded(
+                  child: Text('Video Ready on Device', style: TextStyle(fontSize: 17, fontWeight: FontWeight.w700)),
+                ),
+              ],
+            ),
+            const SizedBox(height: 6),
+            Text(
+              'Choose where to save your finished captioned Reel:',
+              style: TextStyle(fontSize: 12.5, color: AppTheme.textSecondary),
+            ),
+            const SizedBox(height: 16),
+            FilledButton.icon(
+              onPressed: () async {
+                Navigator.pop(ctx);
+                await SaveToFolderSheet.showVideo(
+                  context,
+                  defaultTitle: '$baseName (Captioned)',
+                  localVideoPath: outputPath,
+                  durationMs: durationMs,
+                  tags: const ['caption-editor', 'local-only'],
+                );
+              },
+              icon: const Icon(Icons.create_new_folder_rounded, size: 18),
+              label: const Text('Save to Library Folder'),
+            ),
+            const SizedBox(height: 8),
+            OutlinedButton.icon(
+              onPressed: () async {
+                Navigator.pop(ctx);
+                final saved = await GallerySaver.saveVideo(outputPath);
+                if (mounted) {
+                  if (saved) {
+                    showSuccess(context, 'Saved to Phone Gallery');
+                  } else {
+                    showError(context, 'Could not save to Phone Gallery.');
+                  }
+                }
+              },
+              icon: const Icon(Icons.photo_library_rounded, size: 18),
+              label: const Text('Save to Phone Gallery'),
+            ),
+            const SizedBox(height: 8),
+            OutlinedButton.icon(
+              onPressed: () async {
+                await SharePlus.instance.share(ShareParams(files: [XFile(outputPath)]));
+              },
+              icon: const Icon(Icons.share_rounded, size: 18),
+              label: const Text('Share Video'),
+            ),
+          ],
+        ),
+      ),
+    );
   }
 
   Future<void> _openCaptionTemplatesPicker() async {
@@ -1216,7 +1330,7 @@ class _CaptionEditorSheetState extends ConsumerState<CaptionEditorSheet> with Ti
                     const SizedBox(width: 6),
                     FilledButton.icon(
                       key: const Key('captionEditor.exportButton'),
-                      onPressed: (_isExporting || _isUploading) ? null : _openExportSheet,
+                      onPressed: (_isExporting || _isPreparing) ? null : _openExportSheet,
                       icon: _isExporting
                           ? const SizedBox(width: 14, height: 14, child: CircularProgressIndicator(strokeWidth: 2))
                           : const Icon(Icons.download_rounded, size: 16),
@@ -1511,8 +1625,8 @@ class _CaptionEditorSheetState extends ConsumerState<CaptionEditorSheet> with Ti
         return Container(
           color: const Color(0xFF111114),
           alignment: Alignment.center,
-          child: Icon(
-            _isUploading ? Icons.cloud_upload_rounded : Icons.play_circle_outline_rounded,
+          child: const Icon(
+            Icons.play_circle_outline_rounded,
             color: Colors.white54,
             size: 40,
           ),

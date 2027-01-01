@@ -14,6 +14,7 @@ import '../../../core/services/install_referrer_service.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../../core/util/audit_timestamps.dart';
 import '../../../core/widgets/common.dart';
+import '../../library/save_to_folder_sheet.dart';
 import '../models/video_agent_models.dart';
 import '../providers/video_agent_providers.dart';
 import 'revise_video_sheet.dart';
@@ -228,6 +229,32 @@ class _VideoRenderPlayerScreenState extends ConsumerState<VideoRenderPlayerScree
       context,
       widget.job.copyWith(socialTitle: _prefetchedTitle, socialCaption: _prefetchedCaption),
       ref: ref,
+    );
+  }
+
+  Future<void> _saveToLibrary() async {
+    if (_busy) return;
+    final token = await ref.read(tokenStoreProvider).accessToken;
+    final dlState = VideoDownloadManager.states.value[widget.job.id];
+    final localCached = dlState?.status == 'completed' ? dlState?.savedPath : null;
+    final fallbackProxy = '${AppConfig.apiBaseUrl}/api/v1/video-agent/jobs/${widget.job.id}/media';
+    final remoteUrl = (widget.job.outputVideoUrl != null && widget.job.outputVideoUrl!.isNotEmpty)
+        ? widget.job.outputVideoUrl!
+        : fallbackProxy;
+    if (!mounted) return;
+    final rawTitle = (_prefetchedTitle != null && _prefetchedTitle!.trim().isNotEmpty)
+        ? _prefetchedTitle!.trim()
+        : widget.job.cleanFirstLineTitle;
+    await SaveToFolderSheet.showVideo(
+      context,
+      defaultTitle: rawTitle.isEmpty ? 'Trimqa Video' : rawTitle,
+      localVideoPath: localCached,
+      remoteVideoUrl: remoteUrl,
+      videoAuthToken: remoteUrl == fallbackProxy ? token : null,
+      durationMs: (_controller?.value.duration.inMilliseconds ?? 0) > 0
+          ? _controller!.value.duration.inMilliseconds
+          : (widget.job.durationMs ?? 0),
+      tags: const ['studio-render', 'local-only'],
     );
   }
 
@@ -716,7 +743,22 @@ class _VideoRenderPlayerScreenState extends ConsumerState<VideoRenderPlayerScree
                                       },
                                     ),
                                   ),
-                                  const SizedBox(width: 8),
+                                  const SizedBox(width: 6),
+                                  OutlinedButton.icon(
+                                    key: const Key('player.saveLibraryBtn'),
+                                    onPressed: _busy ? null : _saveToLibrary,
+                                    icon: const Icon(Icons.create_new_folder_outlined, size: 17),
+                                    label: const Text('Library', maxLines: 1, softWrap: false),
+                                    style: OutlinedButton.styleFrom(
+                                      foregroundColor: Colors.white,
+                                      side: const BorderSide(color: Colors.white30),
+                                      backgroundColor: Colors.white.withValues(alpha: 0.08),
+                                      minimumSize: const Size(0, 42),
+                                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                                    ),
+                                  ),
+                                  const SizedBox(width: 6),
                                   Expanded(
                                     child: ElevatedButton.icon(
                                       key: const Key('player.postBtn'),
@@ -735,7 +777,22 @@ class _VideoRenderPlayerScreenState extends ConsumerState<VideoRenderPlayerScree
                                       ),
                                     ),
                                   ),
-                                  const SizedBox(width: 8),
+                                  const SizedBox(width: 6),
+                                  OutlinedButton.icon(
+                                    key: const Key('player.saveLibraryBtn'),
+                                    onPressed: _busy ? null : _saveToLibrary,
+                                    icon: const Icon(Icons.create_new_folder_outlined, size: 17),
+                                    label: const Text('Library', maxLines: 1, softWrap: false),
+                                    style: OutlinedButton.styleFrom(
+                                      foregroundColor: Colors.white,
+                                      side: const BorderSide(color: Colors.white30),
+                                      backgroundColor: Colors.white.withValues(alpha: 0.08),
+                                      minimumSize: const Size(0, 42),
+                                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                                    ),
+                                  ),
+                                  const SizedBox(width: 6),
                                   Expanded(
                                     child: ElevatedButton.icon(
                                       onPressed: _busy ? null : _revise,

@@ -11,9 +11,10 @@ import '../posts/post_providers.dart';
 import '../projects/project_provider.dart';
 import '../video_agent/providers/video_agent_providers.dart';
 import '../video_agent/widgets/render_jobs_section.dart';
+import '../caption_editor/caption_editor_sheet.dart';
 import '../capture/teleprompter_setup_sheet.dart';
 
-/// Studio tab: creation hub for Auto Clipper, Shorts Captions, Teleprompter, AI 2D Motion Studio, and pending posts.
+/// Studio tab: creation hub for Shorts Captions, Teleprompter, AI 2D Motion Studio, and pending posts.
 class StudioScreen extends ConsumerStatefulWidget {
   const StudioScreen({super.key});
 
@@ -29,9 +30,6 @@ class _StudioScreenState extends ConsumerState<StudioScreen> {
     ref.watch(themeModeProvider);
     final projectId = ref.watch(activeProjectProvider).valueOrNull?.id;
     final posts = projectId == null ? null : ref.watch(projectPostsProvider(PostQuery(projectId: projectId)));
-    final isLight = AppTheme.isLightOf(context);
-    final mutedBubble = isLight ? const Color(0xFFE4E4E7) : const Color(0xFF27272A);
-    final mutedIcon = isLight ? const Color(0xFF52525B) : const Color(0xFFA1A1AA);
 
     return Scaffold(
       appBar: workspaceAppBar(context, ref),
@@ -50,29 +48,13 @@ class _StudioScreenState extends ConsumerState<StudioScreen> {
                 showLabels: true,
                 items: [
                   RadialArcFabItem(
-                    key: const Key('studio.fab.autoClipper'),
-                    icon: Icons.movie_filter_rounded,
-                    color: mutedBubble,
-                    iconColor: mutedIcon,
-                    label: 'Coming Soon',
-                    tooltip: 'Auto-Clipper (Coming Soon)',
-                    muted: true,
-                    onTap: () {
-                      setState(() => _fabOpen = false);
-                      showInfo(context, 'Auto-Clipper is coming soon.');
-                    },
-                  ),
-                  RadialArcFabItem(
                     key: const Key('studio.fab.shortsCaptions'),
                     icon: Icons.closed_caption_rounded,
-                    color: mutedBubble,
-                    iconColor: mutedIcon,
-                    label: 'Coming Soon',
-                    tooltip: 'Captions (Coming Soon)',
-                    muted: true,
+                    color: AppTheme.primary,
+                    tooltip: 'Captions',
                     onTap: () {
                       setState(() => _fabOpen = false);
-                      showInfo(context, 'Shorts Captions is coming soon.');
+                      CaptionEditorSheet.show(context, ref: ref, projectId: projectId);
                     },
                   ),
                   RadialArcFabItem(

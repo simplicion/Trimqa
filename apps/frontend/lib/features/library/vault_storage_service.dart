@@ -1,8 +1,40 @@
 import 'dart:convert';
+import 'dart:io';
+import 'package:path_provider/path_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../../data/models/vault_item.dart';
 
 class VaultStorageService {
+  /// Copies any transient picker/temp/downloaded media file into durable app storage
+  /// (`<appDocuments>/trimqa_library/<folderId|root>/<id>_<name>`) so files stay intact locally
+  /// without cloud storage or OS cache eviction.
+  Future<({String path, int sizeBytes})> persistLocalMediaFile({
+    required String sourcePath,
+    required String itemId,
+    String? folderId,
+    String? preferredFilename,
+  }) async {
+    final src = File(sourcePath);
+    if (!await src.exists()) {
+      throw FileSystemException('Source file does not exist', sourcePath);
+    }
+    final docs = await getApplicationDocumentsDirectory();
+    final folderSeg = (folderId ?? 'root').replaceAll(RegExp(r'[^A-Za-z0-9_-]'), '_');
+    final dir = Directory('${docs.path}/trimqa_library/$folderSeg');
+    if (!await dir.exists()) {
+      await dir.create(recursive: true);
+    }
+    final rawName = (preferredFilename ?? sourcePath.split(RegExp(r'[/\\]')).last).trim();
+    final safeName = rawName.replaceAll(RegExp(r'[^A-Za-z0-9._-]'), '_');
+    final cleanName = safeName.isEmpty ? 'media.mp4' : safeName;
+    final dest = File('${dir.path}/${itemId}_$cleanName');
+    if (src.absolute.path != dest.absolute.path) {
+      await src.copy(dest.path);
+    }
+    final sizeBytes = await dest.length();
+    return (path: dest.path, sizeBytes: sizeBytes);
+  }
+
   String _folderKey(String? userId, String? projectId) =>
       '180_vault_folders_${userId ?? 'global'}_${projectId ?? 'global'}_v3';
   String _itemsKey(String? userId, String? projectId) =>

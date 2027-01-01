@@ -20,6 +20,7 @@ import { ProjectPausedBillingError, assertProjectActiveForBilling } from '../pro
 import { getDb, guessMime, isPdfUrl, isVideoUrl, timing } from './http';
 import { dispatchSocialNotification } from '../notifications/notification-dispatcher';
 import { hasPublishMediaUploader, normalizePublishInputMedia, convertCarouselImagesToShortMp4 } from './social-media-normalizer';
+import { cleanupScheduledPostMediaOnTerminalPublish } from './scheduled-media-lifecycle';
 import { finishPublishProgress, startPublishProgress, updateVariantProgress } from './publish-progress';
 import { SocialTokenVault } from './token-vault';
 import { PrismaAgentEventStore, createAgentRunEmitter } from '@workspace/ai/agent-runs';
@@ -740,6 +741,7 @@ export class PublishDispatcher {
         }
         if (ok.length && !post.publishedAt) data.publishedAt = new Date(timing.now());
         const updated = await db.socialPost.update({ where: { id: postId }, data });
+        await cleanupScheduledPostMediaOnTerminalPublish(db, updated, status, variants).catch(() => {});
 
         // Scheduled publishing runs unattended: a final failure (no retry left) must reach a person with the reason.
         if (!note && opts.trigger === 'scheduler' && !retryAt && (status === 'failed' || status === 'partially_published')) {

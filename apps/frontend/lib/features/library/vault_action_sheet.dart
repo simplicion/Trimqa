@@ -5,18 +5,17 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:image_picker/image_picker.dart';
+import 'package:uuid/uuid.dart';
 
 import '../../core/native_engine/media_engine_service.dart';
-import '../../core/network/api_exception.dart';
-import '../../core/providers.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/widgets/common.dart';
 import '../../data/models/vault_item.dart';
 import 'url_media_import_sheet.dart';
 import 'vault_provider.dart';
 
-const int kMaxLibraryUploadBytes = 300 * 1024 * 1024; // 300 MB hard ceiling
-const int kMaxLibraryMediaDurationMs = 305 * 1000; // 5 minutes (+5s tolerance)
+const int kMaxLibraryUploadBytes = 500 * 1024 * 1024; // 500 MB local library ceiling
+const int kMaxLibraryMediaDurationMs = 605 * 1000; // 10 minutes (+5s tolerance)
 
 Future<({String? error, int durationMs})> validateLibraryCandidateLimits({
   required String name,
@@ -26,7 +25,7 @@ Future<({String? error, int durationMs})> validateLibraryCandidateLimits({
 }) async {
   if (sizeBytes > kMaxLibraryUploadBytes) {
     return (
-      error: '"$name" is ${VaultItem.formatBytes(sizeBytes)} — max accepted file size is 300 MB.',
+      error: '"$name" is ${VaultItem.formatBytes(sizeBytes)} — max accepted file size is 500 MB.',
       durationMs: 0,
     );
   }
@@ -41,7 +40,7 @@ Future<({String? error, int durationMs})> validateLibraryCandidateLimits({
         final mins = durationMs ~/ 60000;
         final secs = (durationMs % 60000) ~/ 1000;
         return (
-          error: '"$name" is ${mins}m ${secs}s — max supported duration is 5 minutes.',
+          error: '"$name" is ${mins}m ${secs}s — max supported duration is 10 minutes.',
           durationMs: durationMs,
         );
       }
@@ -168,8 +167,7 @@ class _ActionTile extends StatelessWidget {
   }
 }
 
-/// Unified file importer: accepts videos, photos, audios, and documents in one picker,
-/// automatically detects each file's type, displays exact counts, and uploads to R2 compression.
+/// Unified file importer: copies videos, photos, audios, and documents locally into app Library storage.
 Future<List<VaultItem>> importAllFilesToLibrary(
   BuildContext context,
   WidgetRef ref, {
@@ -189,7 +187,7 @@ Future<List<VaultItem>> importAllFilesToLibrary(
 
     final targetFolderId = folderId ?? ref.read(activeFolderIdProvider);
     final itemsNotifier = ref.read(vaultItemsProvider.notifier);
-    final online = ref.read(outboxProvider).online;
+    final storage = ref.read(vaultStorageServiceProvider);
     final seenPickedKeys = <String>{};
     final uniquePicked = <PlatformFile>[];
     final uniqueLengths = <int>[];
@@ -224,10 +222,6 @@ Future<List<VaultItem>> importAllFilesToLibrary(
     var summary = LibraryImportDetectionSummary.fromTypes(detectedTypes, completed: 0, active: true);
     ref.read(libraryImportBatchProvider.notifier).state = summary;
 
-    if (context.mounted) {
-      showInfo(context, 'Detected ${summary.breakdownLabel}');
-    }
-
     final added = <VaultItem>[];
     final failedNames = <String>[];
     for (var i = 0; i < uniquePicked.length; i++) {
@@ -235,37 +229,31 @@ Future<List<VaultItem>> importAllFilesToLibrary(
       final type = detectedTypes[i];
       final durationMs = uniqueDurations[i];
       try {
-        final length = uniqueLengths[i];
-        final path = file.path;
-        if (path != null && path.isNotEmpty && length > 0 && online) {
-          final uploaded = await itemsNotifier.addAndUploadCloudFile(
+        var localPath = file.path;
+        var length = uniqueLengths[i];
+        if (localPath != null && localPath.isNotEmpty) {
+          final durable = await storage.persistLocalMediaFile(
+            sourcePath: localPath,
+            itemId: const Uuid().v4().replaceAll('-', '').substring(0, 16),
             folderId: targetFolderId,
-            filename: file.name,
-            type: type,
-            localPath: path,
-            sizeBytes: length,
-            durationMs: durationMs,
-            mimeType: _mimeFromFilename(file.name, type),
-            tags: [type.name, 'cloud-library'],
+            preferredFilename: file.name,
           );
-          added.add(uploaded);
-        } else {
-          final item = await itemsNotifier.addItem(
-            folderId: targetFolderId,
-            name: file.name,
-            type: type,
-            localPath: path,
-            fileSizeBytes: length,
-            tags: [type.name, 'offline-saved'],
-          );
-          added.add(item);
+          localPath = durable.path;
+          length = durable.sizeBytes;
         }
-      } on ApiException catch (e) {
-        if (e.statusCode == 413 && context.mounted) {
-          _showStorageFullPrompt(context);
-          break;
-        }
-        failedNames.add(file.name);
+        final item = await itemsNotifier.addItem(
+          folderId: targetFolderId,
+          name: file.name,
+          type: type,
+          localPath: localPath,
+          mimeType: _mimeFromFilename(file.name, type),
+          fileSizeBytes: length,
+          durationMs: durationMs,
+          compressionStatus: 'none',
+          tags: [type.name, 'local-only'],
+          syncToCloud: false,
+        );
+        added.add(item);
       } catch (_) {
         failedNames.add(file.name);
       }
@@ -280,12 +268,7 @@ Future<List<VaultItem>> importAllFilesToLibrary(
     ref.read(libraryImportBatchProvider.notifier).state = null;
     if (added.isNotEmpty && context.mounted) {
       final addedSummary = LibraryImportDetectionSummary.fromTypes([for (final a in added) a.type]);
-      showSuccess(
-        context,
-        online
-            ? 'Imported ${addedSummary.breakdownLabel} to cloud Library'
-            : 'Saved ${addedSummary.breakdownLabel} offline',
-      );
+      showSuccess(context, 'Saved ${addedSummary.breakdownLabel} locally on device');
     }
     if (failedNames.isNotEmpty && context.mounted) {
       showError(
@@ -301,7 +284,7 @@ Future<List<VaultItem>> importAllFilesToLibrary(
   }
 }
 
-/// Prompts to pick one or more audio/voice files and uploads them to Library's 2 GB R2 cloud.
+/// Prompts to pick audio files and stores them locally inside the Library folder.
 Future<List<VaultItem>> importAudioToLibrary(
   BuildContext context,
   WidgetRef ref, {
@@ -316,12 +299,12 @@ Future<List<VaultItem>> importAudioToLibrary(
 
     final targetFolderId = folderId ?? ref.read(activeFolderIdProvider);
     final itemsNotifier = ref.read(vaultItemsProvider.notifier);
-    final online = ref.read(outboxProvider).online;
+    final storage = ref.read(vaultStorageServiceProvider);
     final added = <VaultItem>[];
 
     for (final file in result) {
-      final length = await file.length() ?? 0;
-      final path = file.path;
+      var length = await file.length() ?? 0;
+      var path = file.path;
       final check = await validateLibraryCandidateLimits(
         name: file.name,
         type: VaultItemType.audio,
@@ -332,46 +315,33 @@ Future<List<VaultItem>> importAudioToLibrary(
         if (context.mounted) showError(context, check.error!);
         continue;
       }
-      if (path != null && path.isNotEmpty && length > 0 && online) {
-        try {
-          final uploaded = await itemsNotifier.addAndUploadCloudFile(
-            folderId: targetFolderId,
-            filename: file.name,
-            type: VaultItemType.audio,
-            localPath: path,
-            sizeBytes: length,
-            durationMs: check.durationMs,
-            mimeType: _mimeFromFilename(file.name, VaultItemType.audio),
-            tags: ['audio', 'cloud-library'],
-          );
-          added.add(uploaded);
-        } on ApiException catch (e) {
-          if (e.statusCode == 413 && context.mounted) {
-            _showStorageFullPrompt(context);
-            break;
-          }
-          rethrow;
-        }
-      } else {
-        final item = await itemsNotifier.addItem(
+      if (path != null && path.isNotEmpty) {
+        final durable = await storage.persistLocalMediaFile(
+          sourcePath: path,
+          itemId: const Uuid().v4().replaceAll('-', '').substring(0, 16),
           folderId: targetFolderId,
-          name: file.name,
-          type: VaultItemType.audio,
-          localPath: path,
-          fileSizeBytes: length,
-          tags: ['audio', 'offline-saved'],
+          preferredFilename: file.name,
         );
-        added.add(item);
+        path = durable.path;
+        length = durable.sizeBytes;
       }
+      final item = await itemsNotifier.addItem(
+        folderId: targetFolderId,
+        name: file.name,
+        type: VaultItemType.audio,
+        localPath: path,
+        mimeType: _mimeFromFilename(file.name, VaultItemType.audio),
+        fileSizeBytes: length,
+        durationMs: check.durationMs,
+        compressionStatus: 'none',
+        tags: ['audio', 'local-only'],
+        syncToCloud: false,
+      );
+      added.add(item);
     }
 
     if (added.isNotEmpty && context.mounted) {
-      showSuccess(
-        context,
-        online
-            ? 'Uploaded ${added.length} audio file${added.length > 1 ? 's' : ''} to cloud Library'
-            : 'Saved ${added.length} audio file${added.length > 1 ? 's' : ''} offline',
-      );
+      showSuccess(context, 'Saved ${added.length} audio file${added.length > 1 ? 's' : ''} locally');
     }
     return added;
   } catch (e) {
@@ -402,24 +372,7 @@ String _mimeFromFilename(String name, VaultItemType type) {
   };
 }
 
-void _showStorageFullPrompt(BuildContext context) {
-  showDialog<void>(
-    context: context,
-    useRootNavigator: true,
-    builder: (ctx) => AlertDialog(
-      title: const Text('2 GB Library Storage Full'),
-      content: const Text(
-        'Your Trimqa Library has reached its 2 GB cloud storage limit. Delete some older videos or files from Library to free space before uploading more.',
-      ),
-      actions: [
-        TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('OK')),
-      ],
-    ),
-  );
-}
-
-/// Prompts to pick one or more videos/photos/audio and uploads them via Library's 2 GB R2 cloud pipeline
-/// (using Android Foreground Service so closing the app or locking the screen keeps the upload alive).
+/// Prompts to pick videos/photos/audio and stores them locally inside the Library folder.
 Future<List<VaultItem>> importVideosToLibrary(
   BuildContext context,
   WidgetRef ref, {
@@ -430,7 +383,7 @@ Future<List<VaultItem>> importVideosToLibrary(
   try {
     final targetFolderId = folderId ?? ref.read(activeFolderIdProvider);
     final itemsNotifier = ref.read(vaultItemsProvider.notifier);
-    final online = ref.read(outboxProvider).online;
+    final storage = ref.read(vaultStorageServiceProvider);
     final added = <VaultItem>[];
 
     final seenBatchKeys = <String>{};
@@ -449,10 +402,10 @@ Future<List<VaultItem>> importVideosToLibrary(
                 : const {'png', 'jpg', 'jpeg', 'webp', 'gif', 'svg'}.contains(ext)
                     ? VaultItemType.image
                     : VaultItemType.document;
-        final length = await file.length() ?? 0;
+        var length = await file.length() ?? 0;
         final dedupKey = '${file.name}|$length|${file.path ?? ''}';
         if (!seenBatchKeys.add(dedupKey)) continue;
-        final path = file.path;
+        var path = file.path;
         final check = await validateLibraryCandidateLimits(
           name: file.name,
           type: type,
@@ -463,38 +416,29 @@ Future<List<VaultItem>> importVideosToLibrary(
           if (context.mounted) showError(context, check.error!);
           continue;
         }
-        if (path != null && path.isNotEmpty && length > 0 && online) {
-          try {
-            final uploaded = await itemsNotifier.addAndUploadCloudFile(
-              folderId: targetFolderId,
-              filename: file.name,
-              type: type,
-              localPath: path,
-              sizeBytes: length,
-              durationMs: check.durationMs,
-              mimeType: _mimeFromFilename(file.name, type),
-              tags: [type.name, 'cloud-library'],
-            );
-            added.add(uploaded);
-          } on ApiException catch (e) {
-            if (e.statusCode == 413 && context.mounted) {
-              _showStorageFullPrompt(context);
-              break;
-            }
-            rethrow;
-          }
-        } else {
-          final item = await itemsNotifier.addItem(
+        if (path != null && path.isNotEmpty) {
+          final durable = await storage.persistLocalMediaFile(
+            sourcePath: path,
+            itemId: const Uuid().v4().replaceAll('-', '').substring(0, 16),
             folderId: targetFolderId,
-            name: file.name,
-            type: type,
-            localPath: path,
-            fileSizeBytes: length,
-            durationMs: check.durationMs,
-            tags: [type.name, 'offline-saved'],
+            preferredFilename: file.name,
           );
-          added.add(item);
+          path = durable.path;
+          length = durable.sizeBytes;
         }
+        final item = await itemsNotifier.addItem(
+          folderId: targetFolderId,
+          name: file.name,
+          type: type,
+          localPath: path,
+          mimeType: _mimeFromFilename(file.name, type),
+          fileSizeBytes: length,
+          durationMs: check.durationMs,
+          compressionStatus: 'none',
+          tags: [type.name, 'local-only'],
+          syncToCloud: false,
+        );
+        added.add(item);
       }
     } else {
       final picker = ImagePicker();
@@ -511,7 +455,7 @@ Future<List<VaultItem>> importVideosToLibrary(
             lower.endsWith('.m4v') ||
             file.mimeType?.startsWith('video/') == true;
         final type = isVideo ? VaultItemType.video : VaultItemType.image;
-        final length = await file.length();
+        var length = await file.length();
         final dedupKey = '${file.name}|$length|${file.path}';
         if (!seenBatchKeys.add(dedupKey)) continue;
         final check = await validateLibraryCandidateLimits(
@@ -524,49 +468,33 @@ Future<List<VaultItem>> importVideosToLibrary(
           if (context.mounted) showError(context, check.error!);
           continue;
         }
-
-        if (online) {
-          try {
-            final uploaded = await itemsNotifier.addAndUploadCloudFile(
-              folderId: targetFolderId,
-              filename: file.name,
-              type: type,
-              localPath: file.path,
-              sizeBytes: length,
-              durationMs: check.durationMs,
-              mimeType: file.mimeType ?? _mimeFromFilename(file.name, type),
-              tags: [isVideo ? 'video' : 'photo', 'cloud-library'],
-            );
-            added.add(uploaded);
-          } on ApiException catch (e) {
-            if (e.statusCode == 413 && context.mounted) {
-              _showStorageFullPrompt(context);
-              break;
-            }
-            rethrow;
-          }
-        } else {
-          final item = await itemsNotifier.addItem(
-            folderId: targetFolderId,
-            name: file.name,
-            type: type,
-            localPath: file.path,
-            fileSizeBytes: length,
-            durationMs: check.durationMs,
-            tags: [isVideo ? 'video' : 'photo', 'offline-saved'],
-          );
-          added.add(item);
-        }
+        var localPath = file.path;
+        final durable = await storage.persistLocalMediaFile(
+          sourcePath: localPath,
+          itemId: const Uuid().v4().replaceAll('-', '').substring(0, 16),
+          folderId: targetFolderId,
+          preferredFilename: file.name,
+        );
+        localPath = durable.path;
+        length = durable.sizeBytes;
+        final item = await itemsNotifier.addItem(
+          folderId: targetFolderId,
+          name: file.name,
+          type: type,
+          localPath: localPath,
+          mimeType: file.mimeType ?? _mimeFromFilename(file.name, type),
+          fileSizeBytes: length,
+          durationMs: check.durationMs,
+          compressionStatus: 'none',
+          tags: [isVideo ? 'video' : 'photo', 'local-only'],
+          syncToCloud: false,
+        );
+        added.add(item);
       }
     }
 
     if (added.isNotEmpty && context.mounted) {
-      showSuccess(
-        context,
-        online
-            ? 'Uploaded ${added.length} file${added.length > 1 ? 's' : ''} to cloud Library (optimizing in background)'
-            : 'Saved ${added.length} file${added.length > 1 ? 's' : ''} offline (Internet unavailable for cloud sync)',
-      );
+      showSuccess(context, 'Saved ${added.length} file${added.length > 1 ? 's' : ''} locally in Library');
     }
     return added;
   } catch (e) {

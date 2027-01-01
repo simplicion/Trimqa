@@ -6,6 +6,7 @@ import {
     groupWordsIntoCaptionSegments,
     isOwnedCaptionMediaKey,
     parseSilenceDetectLog,
+    prepareCaptionEditorAudioBuffer,
     sanitizeColorGrade,
     validateCaptionEditorRenderBody,
 } from './caption-editor.service';
@@ -151,4 +152,58 @@ test('validateCaptionEditorRenderBody validates 52 templates, sandbox toggles, o
             }),
         (err: any) => err instanceof CaptionEditorError && err.code === 'INVALID_BGM_URL'
     );
+});
+
+test('groupWordsIntoCaptionSegments enforces <=4 words / 28 chars & >=140ms word highlight window', () => {
+    const segs = groupWordsIntoCaptionSegments([
+        { text: 'Welcome', startMs: 0, endMs: 40 },
+        { text: 'creators', startMs: 80, endMs: 120 },
+        { text: 'to', startMs: 130, endMs: 150 },
+        { text: 'Trimqa', startMs: 160, endMs: 200 },
+        { text: 'Studio', startMs: 210, endMs: 500 },
+    ], 4);
+    assert.equal(segs.length, 2);
+    assert.equal(segs[0].words.length, 4);
+    assert.ok(segs[0].words[0].endMs >= segs[0].words[0].startMs + 140);
+    assert.equal(segs[1].words[0].word, 'Studio');
+
+    assert.rejects(
+        () => prepareCaptionEditorAudioBuffer({ audioBuffer: Buffer.alloc(4), filename: 'e.m4a', mimeType: 'audio/mp4' }),
+        (err: any) => err instanceof CaptionEditorError && err.code === 'AUDIO_REQUIRED',
+    );
+});
+
+test('POST /caption-editor/render returns 410 CAPTION_EDITOR_ON_DEVICE_ONLY (never sends video to Cloud CLI Sandbox)', async () => {
+    const express = (await import('express')).default;
+    const http = await import('node:http');
+    const captionEditorRoutes = (await import('./caption-editor.routes')).default;
+
+    const app = express();
+    app.use(express.json());
+    app.use(
+        '/api/v1/caption-editor',
+        (req: any, _res: any, next: any) => {
+            req.user = { id: 'u_test_1' };
+            next();
+        },
+        captionEditorRoutes,
+    );
+
+    const server = await new Promise<import('node:http').Server>((resolve) => {
+        const s = http.createServer(app);
+        s.listen(0, '127.0.0.1', () => resolve(s));
+    });
+    try {
+        const addr = server.address() as import('node:net').AddressInfo;
+        const res = await fetch(`http://127.0.0.1:${addr.port}/api/v1/caption-editor/render`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ clips: [{ key: 'library-media/u_test_1/c1/clip.mp4' }] }),
+        });
+        assert.equal(res.status, 410);
+        const json: any = await res.json();
+        assert.equal(json.error, 'CAPTION_EDITOR_ON_DEVICE_ONLY');
+    } finally {
+        await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
 });

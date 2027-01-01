@@ -84,11 +84,6 @@ const TARGETS = [
         outfile: path.join(ROOT, 'apps/backend/dist/server.cjs'),
     },
     {
-        name: 'media-worker',
-        entry: path.join(ROOT, 'apps/backend/src/workers/media-worker.ts'),
-        outfile: path.join(ROOT, 'apps/backend/dist/media-worker.cjs'),
-    },
-    {
         name: 'render-worker',
         entry: path.join(ROOT, 'services/render-worker/src/index.ts'),
         outfile: path.join(ROOT, 'services/render-worker/dist/index.cjs'),

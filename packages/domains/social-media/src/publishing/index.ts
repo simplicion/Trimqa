@@ -9,5 +9,6 @@ export * from './publish-progress';
 export * from './publish-dispatcher';
 export * from './social-media-normalizer';
 export * from './scheduler';
+export * from './scheduled-media-lifecycle';
 export * from './webhooks.service';
 

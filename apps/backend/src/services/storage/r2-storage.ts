@@ -10,6 +10,7 @@ import { spawn } from 'child_process';
 import {
     AbortMultipartUploadCommand,
     CompleteMultipartUploadCommand,
+    CopyObjectCommand,
     CreateMultipartUploadCommand,
     DeleteObjectCommand,
     DeleteObjectsCommand,
@@ -313,6 +314,47 @@ export async function abortR2MultipartUpload(key: string, uploadId: string): Pro
             UploadId: uploadId,
         })
     );
+}
+
+export function extractR2KeyFromUrl(urlOrKey: string): string | null {
+    const raw = String(urlOrKey || '').trim();
+    if (!raw) return null;
+    if (!/^https?:\/\//i.test(raw)) return cleanKey(raw) || null;
+    const base = publicBaseUrl();
+    if (base && raw.startsWith(`${base}/`)) {
+        return cleanKey(raw.slice(base.length + 1)) || null;
+    }
+    const cfg = readR2Config();
+    if (cfg) {
+        const endpointPrefix = `${cfg.endpoint.replace(/\/+$/, '')}/${cfg.bucket}/`;
+        if (raw.startsWith(endpointPrefix)) {
+            return cleanKey(raw.slice(endpointPrefix.length)) || null;
+        }
+    }
+    try {
+        return cleanKey(new URL(raw).pathname) || null;
+    } catch {
+        return null;
+    }
+}
+
+export async function copyObjectInR2(sourceUrlOrKey: string, destKey: string): Promise<string> {
+    const { client, bucket } = getR2Client();
+    const srcKey = extractR2KeyFromUrl(sourceUrlOrKey);
+    const cleanDest = cleanKey(destKey);
+    if (!srcKey || !cleanDest) {
+        throw new Error('Invalid R2 copy source or destination key.');
+    }
+    if (srcKey === cleanDest) return getR2PublicUrl(cleanDest);
+    const copySource = `${bucket}/${srcKey.split('/').map(encodeURIComponent).join('/')}`;
+    await client.send(
+        new CopyObjectCommand({
+            Bucket: bucket,
+            CopySource: copySource,
+            Key: cleanDest,
+        }),
+    );
+    return getR2PublicUrl(cleanDest);
 }
 
 export async function deleteObjectFromR2(urlOrKey: string): Promise<void> {
