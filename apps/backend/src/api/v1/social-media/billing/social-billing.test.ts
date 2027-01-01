@@ -69,7 +69,42 @@ test('createCheckout calls 180 Core /api/v1/checkout/sessions when credentials e
         assert.equal(capturedBody.mode, 'subscription');
         assert.equal(res.sessionId, 'cs_live_12345');
         assert.equal(res.provider, '180_pay');
-        assert.match(res.checkoutUrl, /^https:\/\/pay\.vaishora\.com\/checkout\/cs_live_12345\?/);
+        assert.equal(res.checkoutUrl, 'https://pay.vaishora.com/checkout/cs_live_12345');
+    } finally {
+        globalThis.fetch = origFetch;
+        process.env['180_CLIENT_ID'] = origId;
+        process.env['180_CLIENT_SECRET'] = origSecret;
+        dbStub.restore();
+    }
+});
+
+test('createCheckout upgrades stale profile.180core.cloud checkoutUrl directly to pay.vaishora.com without custom query params', async () => {
+    const dbStub = stubUserDb();
+    const origFetch = globalThis.fetch;
+    const origId = process.env['180_CLIENT_ID'];
+    const origSecret = process.env['180_CLIENT_SECRET'];
+
+    process.env['180_CLIENT_ID'] = 'test_client_id';
+    process.env['180_CLIENT_SECRET'] = 'test_client_secret';
+
+    globalThis.fetch = (async () =>
+        new Response(
+            JSON.stringify({
+                success: true,
+                sessionId: 'sess_legacy_host_1',
+                checkoutUrl: 'https://profile.180core.cloud/checkout/sess_legacy_host_1',
+                status: 'pending',
+            }),
+            { status: 200, headers: { 'Content-Type': 'application/json' } }
+        )) as any;
+
+    try {
+        const res = await SocialBillingService.createCheckout('user_1', 'u@example.com', {
+            type: 'monthly',
+            planId: 'starter_500',
+            returnUrl: '180social://oauth-callback',
+        });
+        assert.equal(res.checkoutUrl, 'https://pay.vaishora.com/checkout/sess_legacy_host_1');
     } finally {
         globalThis.fetch = origFetch;
         process.env['180_CLIENT_ID'] = origId;

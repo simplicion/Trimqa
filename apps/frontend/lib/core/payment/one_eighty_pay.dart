@@ -151,7 +151,8 @@ class OneEightyPay {
     return true;
   }
 
-  /// Resolves the checkout URI, ensuring `ux_mode=bottom_sheet` and local Android host mapping.
+  /// Resolves the checkout URI directly for 180 Pay without adding custom query overrides.
+  /// Handles Android emulator localhost mapping and upgrades legacy `profile.180core.cloud` checkout links to `pay.vaishora.com`.
   static Uri resolveCheckoutUri(Uri original, {String? returnUrl}) {
     var uri = original;
     if (!kIsWeb && defaultTargetPlatform == TargetPlatform.android) {
@@ -159,17 +160,10 @@ class OneEightyPay {
         uri = uri.replace(host: '10.0.2.2');
       }
     }
-    final qp = Map<String, String>.from(uri.queryParameters);
-    if (!qp.containsKey('ux_mode')) {
-      qp['ux_mode'] = 'bottom_sheet';
+    if (uri.host == 'profile.180core.cloud' || uri.host == '180core.cloud') {
+      uri = uri.replace(host: 'pay.vaishora.com');
     }
-    if (!qp.containsKey('app')) {
-      qp['app'] = 'pay';
-    }
-    if (returnUrl != null && !qp.containsKey('returnUrl')) {
-      qp['returnUrl'] = returnUrl;
-    }
-    return uri.replace(queryParameters: qp);
+    return uri;
   }
 
   /// Opens the 180 Pay bottom sheet in-app.

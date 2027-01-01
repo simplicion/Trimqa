@@ -1519,21 +1519,29 @@ export class SocialBillingService {
                             }
                         } catch (_) {}
 
-                        const params = new URLSearchParams({
-                            amount: String(amount),
-                            currency: 'INR',
-                            title,
-                            client_id: clientId,
-                            returnUrl,
-                            ux_mode: 'bottom_sheet',
-                            app: 'pay',
-                        });
-                        const checkoutUrl =
+                        const remoteRawUrl =
                             remoteData.checkoutUrl ||
                             remoteData.url ||
                             remoteData.session?.checkoutUrl ||
-                            remoteData.data?.checkoutUrl ||
-                            `${payPortalUrl}/checkout/${encodeURIComponent(remoteSessionId)}?${params.toString()}`;
+                            remoteData.data?.checkoutUrl;
+                        const canonicalBase = `${payPortalUrl}/checkout/${encodeURIComponent(remoteSessionId)}`;
+                        let checkoutUrl = canonicalBase;
+                        if (typeof remoteRawUrl === 'string' && remoteRawUrl.trim().length > 0) {
+                            try {
+                                const parsed = new URL(remoteRawUrl);
+                                const targetPortal = new URL(payPortalUrl);
+                                // api.180core.cloud may return profile.180core.cloud which uses legacy Razorpay order_id instead of subscription_id.
+                                // Route directly to 180 Pay's canonical portal (pay.vaishora.com) without custom query overrides.
+                                if (parsed.hostname === 'profile.180core.cloud' || parsed.hostname === '180core.cloud') {
+                                    parsed.protocol = targetPortal.protocol;
+                                    parsed.hostname = targetPortal.hostname;
+                                    parsed.port = targetPortal.port;
+                                }
+                                checkoutUrl = parsed.toString();
+                            } catch {
+                                checkoutUrl = canonicalBase;
+                            }
+                        }
 
                         return {
                             checkoutUrl,

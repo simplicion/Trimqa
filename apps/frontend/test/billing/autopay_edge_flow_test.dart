@@ -208,5 +208,14 @@ void main() {
     expect(OneEightyPay.isExternalPaymentScheme('workspace180://oauth/callback?status=success'), isFalse);
     expect(OneEightyPay.isExternalPaymentScheme('180social://oauth-callback?status=success'), isFalse);
     expect(OneEightyPay.isExternalPaymentScheme('https://pay.vaishora.com/checkout/sess_1'), isFalse);
+
+    expect(
+      OneEightyPay.resolveCheckoutUri(Uri.parse('https://profile.180core.cloud/checkout/sess_1')).toString(),
+      'https://pay.vaishora.com/checkout/sess_1',
+    );
+    expect(
+      OneEightyPay.resolveCheckoutUri(Uri.parse('https://pay.vaishora.com/checkout/sess_1'), returnUrl: '180social://oauth-callback').toString(),
+      'https://pay.vaishora.com/checkout/sess_1',
+    );
   });
 }
