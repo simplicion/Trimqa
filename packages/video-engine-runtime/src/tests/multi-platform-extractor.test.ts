@@ -120,15 +120,16 @@ async function runTests() {
     assert.equal(tw?.platform, "x");
     assert.equal(tw?.candidates[0]?.url, "https://video.twimg.com/hd.mp4");
 
-    // 8. TikTok rehydration extraction
+    // 8. TikTok rehydration extraction + Set-Cookie forwarding
     globalThis.fetch = (async () =>
       new Response(
         `<script id="__UNIVERSAL_DATA_FOR_REHYDRATION__">{"__DEFAULT_SCOPE__":{"webapp.video-detail":{"itemInfo":{"itemStruct":{"desc":"TikTok clip","video":{"downloadAddr":"https://v16.tiktokcdn.com/clip.mp4"}}}}}}</script>`,
-        { status: 200 },
+        { status: 200, headers: { "set-cookie": "tt_chain_token=abc123; Path=/; HttpOnly" } },
       )) as any;
     const tt = await extractTikTokPublicMedia("https://www.tiktok.com/@creator/video/7270204570503056672");
     assert.equal(tt?.platform, "tiktok");
     assert.equal(tt?.candidates[0]?.url, "https://v16.tiktokcdn.com/clip.mp4");
+    assert.equal(tt?.candidates[0]?.headers?.Cookie, "tt_chain_token=abc123");
 
     // 9. Threads SSR crawler extraction ignores static.cdninstagram.com/rsrc.php chrome loop
     globalThis.fetch = (async () =>

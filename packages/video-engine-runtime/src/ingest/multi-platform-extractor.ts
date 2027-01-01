@@ -46,9 +46,14 @@ function isLikelyStaticBrandLogo(url: string): boolean {
   );
 }
 
-async function safeFetchText(url: string, headers: Record<string, string> = {}, timeoutMs = 12_000): Promise<{ status: number; text: string; finalUrl: string } | null> {
+async function safeFetchText(
+  url: string,
+  headers: Record<string, string> = {},
+  timeoutMs = 12_000,
+): Promise<{ status: number; text: string; finalUrl: string; cookieHeader?: string } | null> {
   try {
     let current = url;
+    const cookies: string[] = [];
     for (let hop = 0; hop < 4; hop++) {
       await assertSafePublicUrl(current);
       const resp = await fetch(current, {
@@ -57,17 +62,29 @@ async function safeFetchText(url: string, headers: Record<string, string> = {}, 
         headers: {
           "User-Agent": DESKTOP_UA,
           "Accept-Language": "en-US,en;q=0.9",
+          ...(cookies.length > 0 ? { Cookie: cookies.join("; ") } : {}),
           ...headers,
         },
         signal: AbortSignal.timeout(timeoutMs),
       });
+      const setCookies =
+        typeof resp.headers.getSetCookie === "function" ? resp.headers.getSetCookie() : [];
+      for (const rawCookie of setCookies) {
+        const pair = rawCookie.split(";")[0]?.trim();
+        if (pair && !cookies.includes(pair)) cookies.push(pair);
+      }
       const loc = resp.headers.get("location");
       if (resp.status >= 300 && resp.status < 400 && loc) {
         current = new URL(loc, current).toString();
         continue;
       }
       const text = await resp.text();
-      return { status: resp.status, text: text.slice(0, 1500 * 1024), finalUrl: current };
+      return {
+        status: resp.status,
+        text: text.slice(0, 1500 * 1024),
+        finalUrl: current,
+        ...(cookies.length > 0 ? { cookieHeader: cookies.join("; ") } : {}),
+      };
     }
     return null;
   } catch {
@@ -373,7 +390,11 @@ export async function extractTikTokPublicMedia(targetUrl: string): Promise<Platf
         type: "video",
         ext: ".mp4",
         title,
-        headers: { Referer: "https://www.tiktok.com/", "User-Agent": DESKTOP_UA },
+        headers: {
+          Referer: "https://www.tiktok.com/",
+          "User-Agent": DESKTOP_UA,
+          ...(page.cookieHeader ? { Cookie: page.cookieHeader } : {}),
+        },
       });
     }
     const imgs = item?.imagePost?.images;

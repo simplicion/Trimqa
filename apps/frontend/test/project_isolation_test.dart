@@ -104,6 +104,7 @@ void main() {
       ProviderScope(
         overrides: [
           activeProjectProvider.overrideWith((ref) => AsyncValue.data(ref.watch(activeProjState))),
+          projectDashboardProvider.overrideWith((ref, projectId) async => ProjectDashboard.fromJson(const {})),
           serverNotificationsProvider.overrideWith((ref) => [
                 ServerNotificationItem(
                   id: 'n_projA',

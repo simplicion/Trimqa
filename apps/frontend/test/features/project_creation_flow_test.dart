@@ -214,7 +214,7 @@ void main() {
 
     final step3Save = b.last('POST', '$sm/brand-voice/p_new')!.json;
     expect(step3Save['completeSetup'], true);
-    expect(step3Save['forbiddenWords'], ['No clickbait hooks, fake urgency, or competitor name-calling']);
+    expect(step3Save['forbiddenWords'], ['No clickbait hooks', 'fake urgency', 'or competitor name-calling']);
     expect(find.byType(ProjectSetupCompletionSheet), findsNothing);
     expect(find.text('Nova Labs'), findsWidgets);
   });
