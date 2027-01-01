@@ -649,4 +649,26 @@ test('WorkerAutoscalerService.wakeForRenderDemand wakes stopped worker instantly
     });
     assert.equal(res3.woken, false);
     assert.equal(res3.state, 'stopping');
+
+    // IncorrectSpotRequestState (marked-for-stop settling) returns spot_settling cleanly without throwing
+    currentState = 'stopped';
+    const settlingAdapters = {
+        ...adapters,
+        ec2: {
+            ...adapters.ec2,
+            async startInstances() {
+                const e: any = new Error("You can't start the Spot Instance because it is marked-for-stop.");
+                e.name = 'IncorrectSpotRequestState';
+                throw e;
+            },
+        },
+    };
+    const res4 = await WorkerAutoscalerService.wakeForRenderDemand('video_render_enqueue', {
+        config: SCALE_TO_ZERO_CONFIG,
+        adapters: settlingAdapters,
+        nowMs: PEAK_NOW_MS + 3000,
+        redisClient: redis,
+    });
+    assert.equal(res4.woken, false);
+    assert.equal(res4.state, 'spot_settling');
 });

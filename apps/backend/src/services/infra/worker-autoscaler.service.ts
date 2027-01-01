@@ -729,7 +729,20 @@ export class WorkerAutoscalerService {
                 return { woken: false, state, reason: `unwakeable_state:${state}` };
             } catch (err: any) {
                 const msg = String(err?.message || err);
+                const code = String(err?.name || err?.Code || '');
                 this.memoryState.lastError = msg;
+                if (/IncorrectSpotRequestState|marked-for-stop/i.test(`${code} ${msg}`)) {
+                    // Persistent Spot requests stay in `marked-for-stop` briefly (~1-2 min) after EC2 stop.
+                    if (!this.pendingWakeRetryTimer && !deps?.adapters) {
+                        this.pendingWakeRetryTimer = setTimeout(() => {
+                            this.pendingWakeRetryTimer = null;
+                            void this.wakeForRenderDemand(`${triggerSource}_spot_retry`).catch(() => {});
+                        }, 15_000);
+                        this.pendingWakeRetryTimer.unref?.();
+                    }
+                    console.warn(`[worker-autoscaler] Spot request still settling (${triggerSource}); scheduled 15s retry.`);
+                    return { woken: false, state: 'spot_settling', reason: 'scheduled_retry_spot_marked_for_stop' };
+                }
                 console.warn(`[worker-autoscaler] Instant wake failed (${triggerSource}): ${msg}`);
                 return { woken: false, state: 'error', reason: msg };
             }
@@ -992,7 +1005,7 @@ export class WorkerAutoscalerService {
             } catch (awsErr: any) {
                 const msg = String(awsErr?.message || awsErr);
                 this.memoryState.lastError = msg;
-                if (/MaxSpotInstanceCountExceeded|VcpuLimitExceeded|InsufficientInstanceCapacity|Quota/i.test(msg)) {
+                if (/MaxSpotInstanceCountExceeded|VcpuLimitExceeded|InsufficientInstanceCapacity/i.test(msg)) {
                     this.memoryState.quotaBackoffUntilMs = nowMs + 10 * 60_000;
                 }
                 console.warn(`[worker-autoscaler] AWS action failed (${decision.reason}): ${msg}`);
