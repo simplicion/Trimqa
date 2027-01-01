@@ -743,3 +743,31 @@ test('2-Worker Stop/Start pool: jobs 1-4 wake Render #1 only; 5th job wakes Rend
     assert.deepEqual(pScaleIn.actions.stopWorkerIds, ['i-r2']);
     assert.equal(pScaleIn.actions.stopStandby, true);
 });
+
+test('Scale-to-zero boot grace: freshly launched worker (launchTimeMs 20s ago) is NEVER auto-stopped before idleCooldownMinutes', () => {
+    const r1JustBooted = {
+        instanceId: 'i-r1',
+        hostname: 'ip-r1',
+        state: 'running' as const,
+        busy: false,
+        busyReason: null,
+        idleSinceMs: PEAK_NOW_MS - 20 * 60_000, // even if an old idle timestamp leaked
+        launchTimeMs: PEAK_NOW_MS - 20_000, // launched 20s ago
+    };
+    const plan = evaluateWorkerScalingPlan(
+        baseInput({
+            nowMs: PEAK_NOW_MS,
+            queuedRenders: 0,
+            runningRenders: 0,
+            lastScaleUpAtMs: 0,
+            lastScaleDownAtMs: 0,
+            standbyInstance: r1JustBooted,
+            renderWorkers: [r1JustBooted],
+            asgState: null,
+        }),
+        { ...TWO_RENDER_POOL_CONFIG, renderWorkerInstanceIds: ['i-r1'], maxTotalWorkers: 1 },
+    );
+    assert.deepEqual(plan.actions.stopWorkerIds, []);
+    assert.equal(plan.actions.stopStandby, false);
+    assert.equal(plan.deferredReason, 'standby_idle_cooldown_pending');
+});

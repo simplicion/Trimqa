@@ -50,6 +50,7 @@ export interface StandbyWorkerState {
     busy: boolean;
     busyReason: string | null;
     idleSinceMs: number | null;
+    launchTimeMs?: number | null;
 }
 
 export interface AsgWorkerInstanceState {
@@ -413,12 +414,17 @@ export function evaluateWorkerScalingPlan(
                 deferredReason = deferredReason || `standby_busy:${w.busyReason || 'active_job'}`;
                 continue;
             }
+            const recentlyBooted =
+                typeof w.launchTimeMs === 'number' &&
+                Number.isFinite(w.launchTimeMs) &&
+                w.launchTimeMs > idleCutoffMs;
             const workerIdleEnough =
-                (w.idleSinceMs !== null && w.idleSinceMs <= idleCutoffMs) ||
-                (!hasAlwaysOnAnchor &&
-                    w.idleSinceMs === null &&
-                    input.lastScaleUpAtMs > 0 &&
-                    input.lastScaleUpAtMs <= idleCutoffMs);
+                !recentlyBooted &&
+                ((w.idleSinceMs !== null && w.idleSinceMs <= idleCutoffMs) ||
+                    (!hasAlwaysOnAnchor &&
+                        w.idleSinceMs === null &&
+                        input.lastScaleUpAtMs > 0 &&
+                        input.lastScaleUpAtMs <= idleCutoffMs));
             if (!workerIdleEnough) {
                 deferredReason = deferredReason || 'standby_idle_cooldown_pending';
                 continue;
@@ -472,7 +478,7 @@ export interface AutoscalerPersistedState {
 
 export interface AutoscalerAwsAdapters {
     ec2: {
-        describeInstances(instanceIds: string[]): Promise<Array<{ instanceId: string; state: string; privateDnsName?: string; privateIp?: string; tags?: Record<string, string> }>>;
+        describeInstances(instanceIds: string[]): Promise<Array<{ instanceId: string; state: string; privateDnsName?: string; privateIp?: string; launchTimeMs?: number | null; tags?: Record<string, string> }>>;
         startInstances(instanceIds: string[]): Promise<void>;
         stopInstances(instanceIds: string[]): Promise<void>;
     };
@@ -492,7 +498,7 @@ function createRealAwsAdapters(region: string): AutoscalerAwsAdapters {
                 const clean = instanceIds.filter(Boolean);
                 if (clean.length === 0) return [];
                 const res = await ec2.send(new DescribeInstancesCommand({ InstanceIds: clean }));
-                const out: Array<{ instanceId: string; state: string; privateDnsName?: string; privateIp?: string; tags?: Record<string, string> }> = [];
+                const out: Array<{ instanceId: string; state: string; privateDnsName?: string; privateIp?: string; launchTimeMs?: number | null; tags?: Record<string, string> }> = [];
                 for (const r of res.Reservations || []) {
                     for (const inst of r.Instances || []) {
                         if (!inst.InstanceId) continue;
@@ -505,6 +511,7 @@ function createRealAwsAdapters(region: string): AutoscalerAwsAdapters {
                             state: String(inst.State?.Name || 'unknown'),
                             privateDnsName: inst.PrivateDnsName,
                             privateIp: inst.PrivateIpAddress,
+                            launchTimeMs: inst.LaunchTime ? new Date(inst.LaunchTime).getTime() : null,
                             tags,
                         });
                     }
@@ -986,11 +993,22 @@ export class WorkerAutoscalerService {
             const resolveNodeBusy = (
                 instanceId: string,
                 fallbackHostname: string | null,
+                launchTimeMs: number | null = null,
             ): { busy: boolean; reason: string | null; hostname: string | null; idleSinceMs: number | null } => {
                 const byId = presence.renderByInstanceId.get(instanceId);
                 const host = byId?.hostname || fallbackHostname || null;
-                const renderSnap = byId || (host ? presence.renderByHost.get(host) : undefined);
-                const mediaSnap = host ? presence.mediaByHost.get(host) : undefined;
+                const rawRenderSnap = byId || (host ? presence.renderByHost.get(host) : undefined);
+                const rawMediaSnap = host ? presence.mediaByHost.get(host) : undefined;
+                const renderSnap =
+                    rawRenderSnap &&
+                    (launchTimeMs === null || !rawRenderSnap.updatedAtMs || rawRenderSnap.updatedAtMs >= launchTimeMs)
+                        ? rawRenderSnap
+                        : undefined;
+                const mediaSnap =
+                    rawMediaSnap &&
+                    (launchTimeMs === null || !rawMediaSnap.updatedAtMs || rawMediaSnap.updatedAtMs >= launchTimeMs)
+                        ? rawMediaSnap
+                        : undefined;
 
                 if (host && runningWorkerHosts.has(host)) {
                     return { busy: true, reason: 'db_running_render', hostname: host, idleSinceMs: null };
@@ -1036,7 +1054,8 @@ export class WorkerAutoscalerService {
                 const s = describedById.get(wid);
                 if (!s) continue;
                 const derivedHost = s.privateDnsName ? s.privateDnsName.split('.')[0] : null;
-                const info = resolveNodeBusy(s.instanceId, derivedHost);
+                const launchTimeMs = typeof s.launchTimeMs === 'number' ? s.launchTimeMs : null;
+                const info = resolveNodeBusy(s.instanceId, derivedHost, launchTimeMs);
                 const state = (['running', 'stopped', 'pending', 'stopping', 'terminated'].includes(s.state)
                     ? s.state
                     : 'unknown') as StandbyWorkerState['state'];
@@ -1047,6 +1066,7 @@ export class WorkerAutoscalerService {
                     busy: info.busy,
                     busyReason: info.reason,
                     idleSinceMs: info.idleSinceMs,
+                    launchTimeMs,
                 });
             }
             // If secondary DB demand exists (carousel/character/auth) and Render #1 isn't yet marked busy in Redis, protect Render #1
