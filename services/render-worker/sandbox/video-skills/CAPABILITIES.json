@@ -1,6 +1,6 @@
 {
-  "generatedAt": "2026-12-31T21:19:55.043Z",
-  "totalSkills": 57,
+  "generatedAt": "2027-01-01T00:57:06.664Z",
+  "totalSkills": 56,
   "baseSkills": [
     "base-deterministic-frames",
     "base-beat-sheet",
@@ -103,8 +103,8 @@
       "id": "threejs_r3f_postprocessing",
       "name": "Three.js + R3F v8 + Drei v9 + N8AO/Postprocessing",
       "commandOrPackage": "three + @react-three/fiber + @react-three/drei + @react-three/postprocessing + n8ao + /workspace/project/src/lib/threeStage.ts",
-      "whenToUse": "Photoreal 3D worlds, displacement cliffs/dunes, fractal trees, alpha-masked foliage, PBR roughness/normal maps, planar mirror water + caustics, SSS flags, Fresnel rims, volumetric fog/fire, and studio bloom.",
-      "guardrail": "Init WebGL inside React useLayoutEffect; keep N8AO halfRes + aoSamples=8 for headless Chromium swangle CPU speed.",
+      "whenToUse": "Photoreal 3D worlds, dispersion ocean + wave heave, 3D noise/clouds/lightning sky, height haze, triplanar weathering, GPU particle swarms, displacement cliffs, fractal trees, SSS/Fresnel, filmic S-curve grading & studio bloom.",
+      "guardrail": "Init WebGL inside React useLayoutEffect; call recommendRenderQuality() and keep subSamples=1 + N8AO halfRes on CPU swangle.",
       "recommendedSkills": [
         "3d-pbr-cinematic-engine",
         "3d-world-realism-shaders",
@@ -209,7 +209,7 @@
       "id": "gl_html_renderer",
       "name": "Standalone Three.js HTML Frame Renderer",
       "commandOrPackage": "/usr/local/bin/gl-html-render",
-      "whenToUse": "Pure static index.html Three.js scenes exposing window.frame(t) with preview stills and optional libass SRT captions.",
+      "whenToUse": "Pure static index.html Three.js scenes exposing window.frame(t), audio-less seamless loops (--duration), --preview auto contact sheets, --check-loop parity, GLSL diagnostics, and optional libass SRT captions.",
       "guardrail": "Keep /opt/3d-assets/lib local inside scene folder with zero external network requests.",
       "recommendedSkills": [
         "webgl-html-frame-renderer"
@@ -234,27 +234,6 @@
       "guardrail": "Prefer enhancedPath from MANIFEST.json. Respect enhanceMedia=false when user disables auto-enhance.",
       "recommendedSkills": [
         "media-upscale-voice-beauty"
-      ]
-    },
-    {
-      "id": "cut_retakes",
-      "name": "Filler Word & Stutter Retake Remover",
-      "commandOrPackage": "/usr/local/bin/cut-retakes",
-      "whenToUse": "Remove spoken hesitation fillers ('um', 'uh', 'erm') and duplicate false-start retakes using Whisper word timestamps.",
-      "guardrail": "Always preserve 180ms speech boundaries so words are never clipped mid-syllable.",
-      "recommendedSkills": [
-        "reel-silence-trim"
-      ]
-    },
-    {
-      "id": "ffmpeg_visual_fx",
-      "name": "FFmpeg & Remotion Visual FX, Beat Zoom & Censor Recipes",
-      "commandOrPackage": "./lib/HyperFrameCards.tsx (BeatZoomEffect + 6 SVG cards) + /opt/video-skills/ffmpeg-visual-fx.md",
-      "whenToUse": "Film grain, vignette, VHS/chromatic glitch, handheld camera shake, speed ramps, privacy blur masks, and vocal-beat punch zooms.",
-      "guardrail": "Keep BeatZoomEffect tied to useCurrentFrame() and apply censor masks cleanly with boxblur coordinates inside bounds.",
-      "recommendedSkills": [
-        "ffmpeg-visual-fx",
-        "hyperframes-callout-cards"
       ]
     }
   ]

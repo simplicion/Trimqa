@@ -1,5 +1,27 @@
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
+
+export {
+  hash32,
+  fbm3D,
+  createSplineCurve,
+  recommendRenderQuality,
+  createTileableNoise3DTexture,
+  buildDispersionWaveSpectrum,
+  createProceduralOcean,
+  createAtmosphericSkyAndHaze,
+  weatherMaterial,
+  createLoopingParticleSwarm,
+  createFilmicFinishPass,
+  type SplineKeyframe,
+  type OceanWaveTerm,
+  type ProceduralOceanOptions,
+  type AtmosphericSkyOptions,
+  type WeatherMaterialOptions,
+  type ParticleSwarmOptions,
+  type FilmicFinishOptions,
+} from './threeCinematicFx';
+
 import { Reflector } from 'three/examples/jsm/objects/Reflector.js';
 import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js';
 import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
