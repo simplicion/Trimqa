@@ -228,7 +228,7 @@ OVERLAY_EOF
   fi
 
   sudo docker run --rm --entrypoint /bin/sh "${STAGING_IMAGE}" -c \
-    'node --version && ffmpeg -version >/dev/null && test -x /usr/local/bin/run-job.sh && test -x /usr/local/bin/tts-generate && test -x /usr/local/bin/render-final && test -x /usr/local/bin/cut-retakes && /usr/local/bin/cut-retakes --help >/dev/null && tail -n 1 /usr/local/bin/cut-retakes | grep -Fq "@" && test -f /opt/video-tools/CAPABILITIES.json'
+    'node --version && ffmpeg -version >/dev/null && test -x /usr/local/bin/run-job.sh && test -x /usr/local/bin/tts-generate && test -x /usr/local/bin/render-final && test -x /usr/local/bin/cut-retakes && /usr/local/bin/cut-retakes --help >/dev/null && tail -n 1 /usr/local/bin/cut-retakes | grep -Fq "@" && test -f /opt/template-remotion/src/lib/threeCinematicFx.ts && test -f /opt/video-tools/CAPABILITIES.json'
 
   sudo docker tag "${STAGING_IMAGE}" "${SANDBOX_IMAGE}"
   if [ -n "${RENDER_SANDBOX_ECR_URI:-}" ] && command -v aws >/dev/null 2>&1; then

@@ -129,20 +129,32 @@ def build_preview_sheet(frame_paths, out_sheet: Path):
         return
     cols = max(1, math.ceil(math.sqrt(len(frame_paths) * 1.4)))
     rows = math.ceil(len(frame_paths) / cols)
+    tile_w = 480
+    tile_h = 270
+    try:
+        meta0 = probe(frame_paths[0])
+        v0 = next(s for s in meta0["streams"] if s["codec_type"] == "video")
+        iw, ih = max(1, int(v0["width"])), max(1, int(v0["height"]))
+        tile_h = max(2, int(round((tile_w * ih / iw) / 2.0) * 2))
+    except Exception:
+        pass
     inputs = []
     filters = []
     layouts = []
     for i, fp in enumerate(frame_paths):
         inputs.extend(["-i", str(fp)])
-        filters.append(f"[{i}:v]scale=480:-2[s{i}]")
-        layouts.append(f"{(i % cols) * 480}_{(i // cols) * 360}")
+        filters.append(
+            f"[{i}:v]scale={tile_w}:{tile_h}:force_original_aspect_ratio=decrease,"
+            f"pad={tile_w}:{tile_h}:(ow-iw)/2:(oh-ih)/2:color=black[s{i}]"
+        )
+        layouts.append(f"{(i % cols) * tile_w}_{(i // cols) * tile_h}")
     filter_complex = ";".join(filters) + ";" + "".join(f"[s{i}]" for i in range(len(frame_paths))) + f"xstack=inputs={len(frame_paths)}:fill=black:layout={'|'.join(layouts)}"
     res = subprocess.run(
         ["ffmpeg", "-y", "-nostdin", "-v", "error", *inputs, "-filter_complex", filter_complex, "-frames:v", "1", "-q:v", "2", str(out_sheet)],
         check=False,
     )
     if res.returncode == 0:
-        print(f"[gl-html-render] contact_sheet={out_sheet} ({cols}x{rows})", flush=True)
+        print(f"[gl-html-render] contact_sheet={out_sheet} ({cols}x{rows}, {tile_w}x{tile_h})", flush=True)
 
 
 def run():

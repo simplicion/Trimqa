@@ -60,3 +60,4 @@ Explore and `cat /opt/video-skills/<slug>.md` whenever the user prompt calls for
 | `kinetic-carousel-reels` | `reel_engine` | auto/opt | Swipeable horizontal slide cards, 3-2-1 circular countdown rings, strike-through reframes & interactive Comment CTA boxes. |
 | `audio-pacing-sfx-mastering` | `audio_voice` | auto/opt | Deterministic word timing (align-words), silence compression (tighten-pauses), voice checks (voice-check), and riser/whoosh/ambience mixing (mix-audio) over /opt/sfx-library. |
 | `visual-qa-and-contact-sheet` | `visuals_seo` | auto/opt | Automated post-render frame/cut/audio verification (verify-final), style/motion QA scoring (qa-score), storyboard labeling (board-sheet) & script pacing check (script-check). |
+| `ffmpeg-visual-fx` | `visuals_seo` | auto/opt | Audio beat-pulse zoom (BeatZoomEffect), privacy region censor boxblur, film grain, vignette, chromatic glitch, handheld camera shake & speed ramps. |

@@ -531,4 +531,30 @@ test('AI Tool Decider routes blocky RBX stories, engineering cutaways, GL-HTML s
     assert.equal(optOut.selectedTools.includes('rbx_story_engine'), false);
     assert.equal(optOut.selectedTools.includes('engineering_cutaway_3d'), false);
     assert.equal(optOut.selectedTools.includes('gl_html_renderer'), false);
+
+    // Scenic 3D ocean/lighthouse/storm + audio-less HTML loop routing and run-job.sh sync verification
+    const oceanPlan = buildDeterministicToolPlan({
+        prompt: 'A lonely lighthouse on a stormy sea with a paper boat riding ocean swells and lightning at night',
+        inputMode: 'script',
+    });
+    assert.equal(oceanPlan.archetype, 'cinematic_3d_physics');
+    assert.ok(oceanPlan.selectedTools.includes('threejs_r3f_postprocessing'));
+    assert.ok(oceanPlan.skillSlugs.includes('3d-pbr-cinematic-engine'));
+    assert.ok(oceanPlan.skillSlugs.includes('3d-world-realism-shaders'));
+    assert.ok(oceanPlan.skillSlugs.includes('3d-cinematic-lookdev'));
+
+    const audioLessHtmlPlan = buildDeterministicToolPlan({
+        prompt: 'Create an audio-less Three.js loop of a glowing lighthouse in fog',
+        inputMode: 'script',
+    });
+    assert.ok(audioLessHtmlPlan.selectedTools.includes('gl_html_renderer'));
+    assert.ok(audioLessHtmlPlan.skillSlugs.includes('webgl-html-frame-renderer'));
+
+    const repoRoot = findRepoRoot();
+    const runJobSh = fs.readFileSync(path.join(repoRoot, 'services', 'render-worker', 'sandbox', 'run-job.sh'), 'utf8');
+    assert.ok(runJobSh.includes('threeCinematicFx.ts'), 'run-job.sh must copy threeCinematicFx.ts alongside threeStage.ts on resumed/revised jobs');
+    assert.ok(
+        fs.existsSync(path.join(repoRoot, 'services', 'render-worker', 'sandbox', 'template-remotion', 'src', 'lib', 'threeCinematicFx.ts')),
+        'threeCinematicFx.ts must exist in template-remotion/src/lib'
+    );
 });

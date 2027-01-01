@@ -919,15 +919,35 @@ export const BUILT_IN_VIDEO_SKILLS: BuiltInVideoSkill[] = [
             '- `/usr/local/bin/board-sheet` & `/usr/local/bin/script-check`: Generates labeled storyboard grids and verifies viral Shorts script word count & sentence rhythm.',
         ].join('\n'),
     },
+    {
+        slug: 'ffmpeg-visual-fx',
+        name: 'FFmpeg & Remotion Visual FX, Beat Zoom & Censor Recipes',
+        category: 'visuals_seo',
+        source: 'video_editing',
+        isBase: false,
+        description: 'Audio beat-pulse zoom (BeatZoomEffect), privacy region censor boxblur, film grain, vignette, chromatic glitch, handheld camera shake & speed ramps.',
+        tags: ['ffmpeg', 'vfx', 'glitch', 'grain', 'vignette', 'speed-ramp', 'beat-zoom', 'censor-blur'],
+        instructionsMd: [
+            '# FFmpeg & Remotion Visual FX Recipes (Migrated from Pro Video FX Engine)',
+            '- **Audio Beat-Pulse Zoom (`BeatZoomEffect`)**: Import `<BeatZoomEffect beatTimestampsSec={peaks} />` from `/workspace/project/src/lib/HyperFrameCards.tsx` to punch scale (`1.0 -> 1.055`) over vocal/music peaks deterministically using `useCurrentFrame()`.',
+            '- **Region Censor / Privacy Blur (`delogo` / `boxblur`)**: Mask sensitive text/faces on `B-roll` with `-filter_complex "[0:v]crop=W:H:X:Y,boxblur=16[b];[0:v][b]overlay=X:Y"`.',
+            '- **Cinematography FX Filter Library**:',
+            '  - Film grain: `-vf "noise=alls=8:allf=t+u"`',
+            '  - Warm vignette + halation: `-vf "vignette=angle=PI/3.2,eq=contrast=1.06"`',
+            '  - Chromatic VHS glitch pulse: `-vf "rgbashift=rh=-3:bh=3:enable=\'between(t,2.0,2.25)\'"`',
+            '  - Handheld camera micro-shake: `-vf "crop=iw*0.95:ih*0.95:(iw*0.025)+sin(t*18)*4:(ih*0.025)+cos(t*14)*4,scale=1080:1920"`',
+            '  - Speed ramp highlight: `-vf "setpts=\'if(between(T,1.0,2.5),0.5*PTS,PTS)\'"`',
+        ].join('\n'),
+    },
 ];
 
 const AUTO_BLOCKY_HINT_RE = /\b(roblox|blocky|rbx|rule world|warning world|storyworld|blocky 3d)\b/i;
 const AUTO_ENGINEERING_HINT_RE = /\b(cutaway|cross[- ]?section|engineering|mechanism|pipe|pipes|flow arrows?|drop[- ]?in|turbine|valve|generator|hydraulics?|pump|sailor\.glb|rigged human)\b/i;
-const AUTO_GL_HTML_HINT_RE = /\b(gl-html|window\.frame|standalone three\.?js|static html three)\b/i;
+const AUTO_GL_HTML_HINT_RE = /\b(gl-html|window\.frame|standalone three\.?js|static html three|audio[- ]?less(?: three\.?js)? loop|headless three\.?js|three\.?js html)\b/i;
 const AUTO_AUDIO_QA_HINT_RE = /\b(tighten pauses|align[- ]?words|mix[- ]?audio|sfx[- ]?library|qa[- ]?score|verify[- ]?final|urdu|roman urdu|word[- ]?synced)\b/i;
 
 
-const AUTO_3D_HINT_RE = /\b(3d|three\.?js|webgl|monolith|pbr|water shader|instancing|shadow map|bloom|voxel|isometric 3d|3d object|jungle|cabin|desert|mad max|boulder|cliff|fractal tree|displacement|caustics|subsurface|fresnel|volumetric|ambient occlusion|n8ao|roughness|normal map|planar reflection|flow map|r3f|react three fiber|drei|realistic world|hdri|motion blur|color grad|procedural noise|lookdev)\b/i;
+const AUTO_3D_HINT_RE = /\b(3d|three\.?js|webgl|monolith|pbr|water shader|instancing|shadow map|bloom|voxel|isometric 3d|3d object|jungle|cabin|desert|mad max|boulder|cliff|fractal tree|displacement|caustics|subsurface|fresnel|volumetric|ambient occlusion|n8ao|roughness|normal map|planar reflection|flow map|r3f|react three fiber|drei|realistic world|hdri|motion blur|color grad|procedural noise|lookdev|dispersion ocean|weathering|particle swarm|filmic|lighthouse|stormy sea|ocean wave|paper boat|seamless 3d)\b/i;
 const AUTO_RAPIER_HINT_RE = /\b(physics|rapier|gravity|collision|rigid ?body|domino|bounce|ragdoll|suspension|simulate|falling objects?)\b/i;
 const AUTO_MANIM_HINT_RE = /\b(manim|equation|calculus|theorem|formula|integral|derivative|matrix|vector proof|coordinate plot|3blue1brown|math animation|geometry proof)\b/i;
 const AUTO_LOTTIE_HINT_RE = /\b(lottie|framer motion|micro[- ]?animation|animated icon|lottie json)\b/i;
@@ -1118,6 +1138,22 @@ export const SANDBOX_TOOL_CAPABILITIES: ToolCapabilityEntry[] = [
         whenToUse: 'Automatic source quality inspection, 48kHz DeepFilterNet3 background noise removal, adaptive beauty contrast/lighting, and 1080p/2K upscaling (when enhanceMedia !== false).',
         guardrail: 'Prefer enhancedPath from MANIFEST.json. Respect enhanceMedia=false when user disables auto-enhance.',
         recommendedSkills: ['media-upscale-voice-beauty'],
+    },
+    {
+        id: 'cut_retakes',
+        name: 'Filler Word & Stutter Retake Remover',
+        commandOrPackage: '/usr/local/bin/cut-retakes',
+        whenToUse: "Remove spoken hesitation fillers ('um', 'uh', 'erm') and duplicate false-start retakes using Whisper word timestamps.",
+        guardrail: 'Always preserve 180ms speech boundaries so words are never clipped mid-syllable.',
+        recommendedSkills: ['reel-silence-trim'],
+    },
+    {
+        id: 'ffmpeg_visual_fx',
+        name: 'FFmpeg & Remotion Visual FX, Beat Zoom & Censor Recipes',
+        commandOrPackage: './lib/HyperFrameCards.tsx (BeatZoomEffect + 6 SVG cards) + /opt/video-skills/ffmpeg-visual-fx.md',
+        whenToUse: 'Film grain, vignette, VHS/chromatic glitch, handheld camera shake, speed ramps, privacy blur masks, and vocal-beat punch zooms.',
+        guardrail: 'Keep BeatZoomEffect tied to useCurrentFrame() and apply censor masks cleanly with boxblur coordinates inside bounds.',
+        recommendedSkills: ['ffmpeg-visual-fx', 'hyperframes-callout-cards'],
     },
 ];
 

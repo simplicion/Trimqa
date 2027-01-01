@@ -105,7 +105,7 @@ export function classifyVideoArchetype(input: VideoToolDeciderInput): VideoArche
         }
         if (
             input.stylePreset === '3d_studio' ||
-            /\b(3d|three\.?js|webgl|rapier|physics|domino|collision|blender|\.glb|gltf|custom 3d model|3d product|jet engine|rocket|drone|smartphone|mechanical watch|robot arm|human heart|anatomy|architecture|jungle|cabin|desert|waterfall|ocean|n8ao|caustics|pbr|hdri|volumetric|ambient occlusion|motion blur|color grad|normal map|roughness|roblox|blocky|rbx|rule world|warning world|cutaway|cross[- ]?section|turbine|sailor\.glb|gl-html|window\.frame)\b/i.test(prompt)
+            /\b(3d|three\.?js|webgl|rapier|physics|domino|collision|blender|\.glb|gltf|custom 3d model|3d product|jet engine|rocket|drone|smartphone|mechanical watch|robot arm|human heart|anatomy|architecture|jungle|cabin|desert|waterfall|ocean|n8ao|caustics|pbr|hdri|volumetric|ambient occlusion|motion blur|color grad|normal map|roughness|roblox|blocky|rbx|rule world|warning world|cutaway|cross[- ]?section|turbine|sailor\.glb|gl-html|window\.frame|lighthouse|stormy sea|paper boat|dispersion ocean|particle swarm|seamless 3d)\b/i.test(prompt)
         ) {
             return 'cinematic_3d_physics';
         }
@@ -163,7 +163,7 @@ export function buildDeterministicToolPlan(input: VideoToolDeciderInput): VideoT
         if (/\b(cutaway|cross[- ]?section|engineering|mechanism|pipe|pipes|flow arrows?|drop[- ]?in|turbine|valve|sailor\.glb|rigged human)\b/i.test(prompt)) {
             toolSet.add('engineering_cutaway_3d');
         }
-        if (/\b(gl-html|window\.frame|standalone three\.?js|static html three)\b/i.test(prompt)) {
+        if (/\b(gl-html|window\.frame|standalone three\.?js|static html three|audio[- ]?less(?: three\.?js)? loop|headless three\.?js|three\.?js html)\b/i.test(prompt)) {
             toolSet.add('gl_html_renderer');
         }
         if (/\b(blender|cycles|eevee|\.glb|gltf|custom 3d model|3d product|jet engine|rocket|drone|smartphone|mechanical watch|robot arm|human heart|anatomy|architecture)\b/i.test(prompt)) {

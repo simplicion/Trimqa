@@ -1,7 +1,7 @@
 ---
 slug: ffmpeg-visual-fx
 name: FFmpeg & Remotion Visual FX, Beat Zoom & Censor Recipes
-category: video_fx
+category: visuals_seo
 isBase: false
 tags: ffmpeg, vfx, glitch, grain, vignette, speed-ramp, beat-zoom, censor-blur
 ---
