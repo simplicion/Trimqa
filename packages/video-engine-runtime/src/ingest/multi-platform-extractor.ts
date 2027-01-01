@@ -201,7 +201,11 @@ export async function extractInstagramEmbedMedia(targetUrl: string): Promise<Pla
       }
     }
 
-    if (candidates.length === 0) {
+    if (candidates.some((c) => c.type === "video")) {
+      return { platform: "instagram", title, candidates };
+    }
+
+    if (!isReel && candidates.length === 0) {
       for (const im of html.matchAll(/"display_url"\s*:\s*"([^"]+)"/g)) {
         const u = decodeJsonEscapedUrl(im[1]);
         if (u.startsWith("http") && !isLikelyStaticBrandLogo(u) && !seen.has(u)) {
@@ -218,10 +222,9 @@ export async function extractInstagramEmbedMedia(targetUrl: string): Promise<Pla
         }
       }
     }
-
-    if (candidates.length > 0) {
-      return { platform: "instagram", title, candidates };
-    }
+  }
+  if (candidates.length > 0 && (!isReel || candidates.some((c) => c.type === "video"))) {
+    return { platform: "instagram", title, candidates };
   }
   return null;
 }

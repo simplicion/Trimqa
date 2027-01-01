@@ -734,20 +734,33 @@ export class LibraryUrlImportService {
         await assertSafePublicUrl(resolvedUrl);
 
         // 1) Direct downloadable file URL (mp4/mov/webm/mp3/m4a/wav/png/jpg/webp)
+        // Note: Google Cloud Storage / S3 signed URLs often return 403/405 to HEAD while GET (Range: bytes=0-0) succeeds.
         try {
             const parsedDirect = new URL(resolvedUrl);
             const pathExt = path.extname(parsedDirect.pathname).toLowerCase();
             const directVideoExt = ['.mp4', '.mov', '.webm', '.mkv', '.m4v'].includes(pathExt);
             const directAudioExt = ['.mp3', '.m4a', '.wav', '.aac', '.ogg', '.flac'].includes(pathExt);
             const directImageExt = ['.png', '.jpg', '.jpeg', '.webp', '.gif'].includes(pathExt);
-            const head = await fetchWithSafeRedirects(resolvedUrl, {
+            let probeResp = await fetchWithSafeRedirects(resolvedUrl, {
                 method: 'HEAD',
                 headers: { 'User-Agent': 'Mozilla/5.0 (compatible; TrimqaBot/1.0)' },
                 timeoutMs: 6_000,
             });
-            const ct = String(head.headers.get('content-type') || '').toLowerCase();
+            if (!probeResp.ok) {
+                await probeResp.body?.cancel().catch(() => {});
+                probeResp = await fetchWithSafeRedirects(resolvedUrl, {
+                    method: 'GET',
+                    headers: {
+                        'User-Agent': 'Mozilla/5.0 (compatible; TrimqaBot/1.0)',
+                        Range: 'bytes=0-0',
+                    },
+                    timeoutMs: 6_000,
+                });
+            }
+            const ct = String(probeResp.headers.get('content-type') || '').toLowerCase();
+            await probeResp.body?.cancel().catch(() => {});
             const isMediaMime = ct.startsWith('video/') || ct.startsWith('audio/') || ct.startsWith('image/');
-            if (head.ok && (isMediaMime || directVideoExt || directAudioExt || directImageExt)) {
+            if (probeResp.ok && (isMediaMime || directVideoExt || directAudioExt || directImageExt)) {
                 const mediaType: 'video' | 'audio' | 'image' =
                     ct.startsWith('image/') || (!isMediaMime && directImageExt)
                         ? 'image'
@@ -766,7 +779,7 @@ export class LibraryUrlImportService {
                                 url: resolvedUrl,
                                 type: mediaType,
                                 ext,
-                                mime: ct || (mediaType === 'audio' ? 'audio/mp4' : mediaType === 'image' ? 'image/jpeg' : 'video/mp4'),
+                                mime: ct.split(';')[0] || (mediaType === 'audio' ? 'audio/mp4' : mediaType === 'image' ? 'image/jpeg' : 'video/mp4'),
                                 title,
                             },
                         ],

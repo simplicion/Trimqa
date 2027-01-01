@@ -729,7 +729,7 @@ class DeviceUrlMediaExtractor {
         for (final m in RegExp(r'<video[^>]+src="([^"]+)"', caseSensitive: false).allMatches(html)) {
           addCandidate(m.group(1)!, 'video', 'mp4', 'video/mp4');
         }
-        if (mediaList.isEmpty && !extractAudio) {
+        if (mediaList.isEmpty && !extractAudio && !isReel) {
           for (final m in RegExp(r'"display_url"\s*:\s*"([^"]+)"').allMatches(html)) {
             addCandidate(m.group(1)!, 'image', 'jpg', 'image/jpeg');
           }
@@ -1039,7 +1039,18 @@ class DeviceUrlMediaExtractor {
     try {
       final head = await dio.head<void>(url);
       contentType = head.headers.value('content-type')?.toLowerCase();
-    } catch (_) {}
+    } catch (_) {
+      try {
+        final probe = await dio.get<List<int>>(
+          url,
+          options: Options(
+            responseType: ResponseType.bytes,
+            headers: const {'Range': 'bytes=0-0'},
+          ),
+        );
+        contentType = probe.headers.value('content-type')?.toLowerCase();
+      } catch (_) {}
+    }
 
     final isVideoExt = RegExp(r'\.(mp4|mov|webm|mkv|m4v)$').hasMatch(pathLower);
     final isAudioExt = RegExp(r'\.(mp3|m4a|wav|aac|ogg|flac)$').hasMatch(pathLower);

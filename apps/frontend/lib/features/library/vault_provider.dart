@@ -1,10 +1,13 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:dio/dio.dart';
 import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:uuid/uuid.dart';
+import '../../core/config/app_config.dart';
 import '../../core/media/video_thumbnails.dart';
 import '../../core/network/api_exception.dart';
 import '../../core/network/social_api_client.dart';
@@ -366,8 +369,15 @@ class VaultItemsNotifier extends AsyncNotifier<List<VaultItem>> {
     if (_disposed || gen != _syncGen) return items;
     final reconciled = await _reconcilePersistedNativeUploads(items, uid, pid, storage: storage);
     if (_disposed || gen != _syncGen) return reconciled;
-    unawaited(_syncInBackground(
+    final withBgUrlImports = await _reconcileCompletedBackgroundUrlDownloads(
       reconciled,
+      uid,
+      pid,
+      storage: storage,
+    );
+    if (_disposed || gen != _syncGen) return withBgUrlImports;
+    unawaited(_syncInBackground(
+      withBgUrlImports,
       gen: gen,
       storage: storage,
       sync: sync,
@@ -376,7 +386,7 @@ class VaultItemsNotifier extends AsyncNotifier<List<VaultItem>> {
       userId: uid,
       projectId: pid,
     ));
-    return reconciled;
+    return withBgUrlImports;
   }
 
   Future<List<VaultItem>> _reconcilePersistedNativeUploads(
@@ -414,6 +424,74 @@ class VaultItemsNotifier extends AsyncNotifier<List<VaultItem>> {
     if (changed) {
       await (storage ?? _storage).saveItems(out, userId: uid, projectId: pid);
     }
+    return out;
+  }
+
+  /// Imports items finished by Android's `LibraryUrlDownloadService` while Trimqa was backgrounded or killed.
+  Future<void> ingestBackgroundUrlDownloads() async {
+    final uid = _currentUserId;
+    final pid = _currentProjectId;
+    final current = state.valueOrNull ?? await _storage.loadItems(userId: uid, projectId: pid);
+    final updated = await _reconcileCompletedBackgroundUrlDownloads(current, uid, pid, storage: _storage);
+    if (!_disposed && updated.length != current.length) {
+      state = AsyncData(updated);
+    }
+  }
+
+  Future<List<VaultItem>> _reconcileCompletedBackgroundUrlDownloads(
+    List<VaultItem> items,
+    String? uid,
+    String? pid, {
+    VaultStorageService? storage,
+  }) async {
+    if (kIsWeb || !Platform.isAndroid) return items;
+    List<dynamic>? completedRaw;
+    try {
+      const ch = MethodChannel('com.workspace180.socialmanager/device');
+      completedRaw = await ch.invokeListMethod<dynamic>('consumeCompletedBackgroundUrlImports', {
+        'userId': uid,
+        'projectId': pid,
+      });
+    } on MissingPluginException {
+      return items;
+    } catch (_) {
+      return items;
+    }
+    if (completedRaw == null || completedRaw.isEmpty) return items;
+
+    final existingIds = items.map((e) => e.id).toSet();
+    final appended = <VaultItem>[];
+    for (final entry in completedRaw) {
+      if (entry is! Map) continue;
+      final m = Map<String, dynamic>.from(entry);
+      final id = m['id']?.toString() ?? '';
+      if (id.isEmpty || existingIds.contains(id)) continue;
+      existingIds.add(id);
+      final typeStr = m['type']?.toString() ?? 'video';
+      final localPath = m['localPath']?.toString();
+      if (typeStr == 'video' && localPath != null && localPath.isNotEmpty) {
+        try {
+          await VideoThumbnails.frameFor(localPath);
+        } catch (_) {}
+      }
+      appended.add(
+        VaultItem(
+          id: id,
+          folderId: m['folderId']?.toString(),
+          name: m['name']?.toString() ?? 'Imported Media',
+          type: VaultItemType.fromString(typeStr),
+          localPath: localPath,
+          mimeType: m['mimeType']?.toString(),
+          fileSizeBytes: (m['fileSizeBytes'] as num?)?.toInt() ?? 0,
+          durationMs: (m['durationMs'] as num?)?.toInt() ?? 0,
+          compressionStatus: 'none',
+          tags: (m['tags'] as List?)?.map((e) => e.toString()).toList() ?? const ['url-import', 'local-only'],
+        ),
+      );
+    }
+    if (appended.isEmpty) return items;
+    final out = [...appended, ...items];
+    await (storage ?? _storage).saveItems(out, userId: uid, projectId: pid);
     return out;
   }
 
@@ -1400,15 +1478,153 @@ final libraryUrlDownloadsProvider =
 );
 
 class LibraryUrlDownloadsNotifier extends StateNotifier<List<LibraryUrlDownloadTask>> {
-  LibraryUrlDownloadsNotifier(this._ref) : super(const []);
+  LibraryUrlDownloadsNotifier(this._ref) : super(const []) {
+    if (!kIsWeb && Platform.isAndroid) {
+      unawaited(_restoreActiveAndroidJobs());
+    }
+  }
   final Ref _ref;
   final Set<String> _polling = <String>{};
+  static const _deviceChannel = MethodChannel('com.workspace180.socialmanager/device');
+  static const _urlEventChannel = EventChannel('com.workspace180.socialmanager/library_url_downloads');
+  StreamSubscription<dynamic>? _androidEventSub;
+
+  @override
+  void dispose() {
+    _androidEventSub?.cancel();
+    super.dispose();
+  }
+
+  void _ensureAndroidListener() {
+    if (_androidEventSub != null || kIsWeb || !Platform.isAndroid) return;
+    try {
+      _androidEventSub = _urlEventChannel.receiveBroadcastStream().listen(
+        (event) {
+          if (event is! Map || !mounted) return;
+          final jobId = event['jobId']?.toString() ?? '';
+          if (jobId.isEmpty) return;
+          final status = event['status']?.toString() ?? 'downloading';
+          final progress = (event['progress'] as num?)?.toInt() ?? 10;
+          final stage = event['stage']?.toString() ?? 'Downloading...';
+          final extractAudio = event['extractAudio'] == true;
+          final err = event['error']?.toString();
+
+          final exists = state.any((t) => t.jobId == jobId);
+          if (exists) {
+            state = state
+                .map((t) => t.jobId == jobId
+                    ? t.copyWith(status: status, progress: progress, stage: stage, error: err)
+                    : t)
+                .toList();
+          } else if (status == 'downloading') {
+            state = [
+              LibraryUrlDownloadTask(
+                jobId: jobId,
+                url: event['url']?.toString() ?? '',
+                status: status,
+                progress: progress,
+                stage: stage,
+                folderId: event['folderId']?.toString(),
+                extractAudio: extractAudio,
+                error: err,
+              ),
+              ...state,
+            ].take(8).toList();
+          }
+
+          if (status == 'completed') {
+            _ref.read(activeTasksProvider.notifier).complete(
+                  'lib_url:$jobId',
+                  stage: stage,
+                  route: '/library',
+                );
+            unawaited(_ref.read(vaultItemsProvider.notifier).ingestBackgroundUrlDownloads());
+            showGlobalSuccess(extractAudio ? 'Extracted audio saved to Library' : 'Downloaded media saved to Library');
+            Future<void>.delayed(const Duration(seconds: 4), () {
+              if (mounted) state = state.where((t) => t.jobId != jobId).toList();
+            });
+          } else if (status == 'failed') {
+            final msg = err ?? 'Could not download media from this link.';
+            _ref.read(activeTasksProvider.notifier).fail('lib_url:$jobId', msg);
+            showGlobalError(msg);
+            Future<void>.delayed(const Duration(seconds: 6), () {
+              if (mounted) state = state.where((t) => t.jobId != jobId).toList();
+            });
+          } else {
+            _ref.read(activeTasksProvider.notifier).upsert(
+                  ActiveTaskItem(
+                    id: 'lib_url:$jobId',
+                    kind: 'library_upload',
+                    projectId: _ref.read(activeProjectProvider).valueOrNull?.id,
+                    title: extractAudio ? 'URL Audio Import' : 'URL Media Import',
+                    stage: stage,
+                    progress: progress.clamp(5, 99),
+                    status: ActiveTaskStatus.running,
+                    updatedAt: DateTime.now(),
+                    route: '/library',
+                  ),
+                  notify: false,
+                );
+          }
+        },
+        onError: (_) {},
+      );
+    } on MissingPluginException {
+      // Headless widget tests without native Android channels fall through cleanly.
+    } catch (_) {}
+  }
+
+  Future<void> _restoreActiveAndroidJobs() async {
+    try {
+      _ensureAndroidListener();
+      final active = await _deviceChannel.invokeListMethod<dynamic>('getActiveBackgroundUrlDownloads');
+      if (active != null && active.isNotEmpty && mounted) {
+        final restored = <LibraryUrlDownloadTask>[];
+        for (final raw in active) {
+          if (raw is! Map) continue;
+          final jid = raw['jobId']?.toString() ?? '';
+          if (jid.isEmpty) continue;
+          final task = LibraryUrlDownloadTask(
+            jobId: jid,
+            url: raw['url']?.toString() ?? '',
+            status: raw['status']?.toString() ?? 'downloading',
+            progress: (raw['progress'] as num?)?.toInt() ?? 15,
+            stage: raw['stage']?.toString() ?? 'Downloading in background...',
+            folderId: raw['folderId']?.toString(),
+            extractAudio: raw['extractAudio'] == true,
+          );
+          restored.add(task);
+          _ref.read(activeTasksProvider.notifier).upsert(
+                ActiveTaskItem(
+                  id: 'lib_url:$jid',
+                  kind: 'library_upload',
+                  projectId: _ref.read(activeProjectProvider).valueOrNull?.id,
+                  title: task.extractAudio ? 'URL Audio Import' : 'URL Media Import',
+                  stage: task.stage,
+                  progress: task.progress,
+                  status: ActiveTaskStatus.running,
+                  updatedAt: DateTime.now(),
+                  route: '/library',
+                ),
+                notify: false,
+              );
+        }
+        if (restored.isNotEmpty && mounted) {
+          state = [...restored, ...state.where((t) => !restored.any((r) => r.jobId == t.jobId))].take(8).toList();
+        }
+      }
+      await _ref.read(vaultItemsProvider.notifier).ingestBackgroundUrlDownloads();
+    } on MissingPluginException {
+      // Ignored in tests
+    } catch (_) {}
+  }
 
   Future<void> startDownload({
     required String url,
     String? folderId,
     bool extractAudio = false,
   }) async {
+    final userId = _ref.read(sessionProvider).valueOrNull?.user.id;
     final projectId = _ref.read(activeProjectProvider).valueOrNull?.id;
     final jobId = 'url_${DateTime.now().millisecondsSinceEpoch}';
     final initialTask = LibraryUrlDownloadTask(
@@ -1416,7 +1632,7 @@ class LibraryUrlDownloadsNotifier extends StateNotifier<List<LibraryUrlDownloadT
       url: url,
       status: 'downloading',
       progress: 12,
-      stage: kIsWeb ? 'Starting cloud import...' : 'Extracting media on your device...',
+      stage: kIsWeb ? 'Starting cloud import...' : 'Downloading in background...',
       folderId: folderId,
       extractAudio: extractAudio,
     );
@@ -1435,6 +1651,27 @@ class LibraryUrlDownloadsNotifier extends StateNotifier<List<LibraryUrlDownloadT
             route: '/library',
           ),
         );
+
+    if (!kIsWeb && Platform.isAndroid) {
+      try {
+        _ensureAndroidListener();
+        final authToken = await _ref.read(tokenStoreProvider).accessToken;
+        final specJson = jsonEncode({
+          'jobId': jobId,
+          'url': url,
+          'userId': userId,
+          'projectId': projectId,
+          'folderId': folderId,
+          'extractAudio': extractAudio,
+          'apiBaseUrl': AppConfig.apiBaseUrl,
+          'authToken': authToken ?? '',
+        });
+        await _deviceChannel.invokeMethod<bool>('startBackgroundUrlDownload', {'specJson': specJson});
+        return;
+      } on MissingPluginException {
+        // Fallback to Dart extractor in widget tests or environments without Android Service
+      }
+    }
 
     if (!kIsWeb) {
       unawaited(_runDeviceFirstDownload(

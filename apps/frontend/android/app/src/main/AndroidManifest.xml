@@ -122,6 +122,10 @@
             android:name="com.workspace180.socialmanager.MediaUploadService"
             android:exported="false"
             android:foregroundServiceType="dataSync" />
+        <service
+            android:name="com.workspace180.socialmanager.LibraryUrlDownloadService"
+            android:exported="false"
+            android:foregroundServiceType="dataSync" />
 
         <!-- Direct File Sharing Provider for Native App Handoff -->
         <provider

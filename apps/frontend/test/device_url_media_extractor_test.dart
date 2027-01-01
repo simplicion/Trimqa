@@ -136,6 +136,38 @@ void main() {
         await fakeTemp.delete(recursive: true).catchError((_) => fakeTemp);
       }
     });
+
+    test('startBackgroundUrlDownload MethodChannel contract serializes job spec cleanly', () async {
+      final calls = <MethodCall>[];
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger.setMockMethodCallHandler(
+        const MethodChannel('com.workspace180.socialmanager/device'),
+        (call) async {
+          calls.add(call);
+          if (call.method == 'startBackgroundUrlDownload') return true;
+          if (call.method == 'consumeCompletedBackgroundUrlImports') return const <dynamic>[];
+          return null;
+        },
+      );
+      try {
+        const ch = MethodChannel('com.workspace180.socialmanager/device');
+        final ok = await ch.invokeMethod<bool>('startBackgroundUrlDownload', {
+          'specJson': jsonEncode({
+            'jobId': 'url_test_bg_1',
+            'url': 'https://www.youtube.com/shorts/HMs_b25bDbg',
+            'extractAudio': true,
+          }),
+        });
+        expect(ok, isTrue);
+        expect(calls.single.method, 'startBackgroundUrlDownload');
+        final decoded = jsonDecode((calls.single.arguments as Map)['specJson'] as String) as Map;
+        expect(decoded['extractAudio'], isTrue);
+      } finally {
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger.setMockMethodCallHandler(
+          const MethodChannel('com.workspace180.socialmanager/device'),
+          null,
+        );
+      }
+    });
   });
 }
 

@@ -160,6 +160,16 @@ class MainActivity : FlutterActivity() {
                     MediaUploadService.attachEventSink(null)
                 }
             })
+        EventChannel(flutterEngine.dartExecutor.binaryMessenger, "com.workspace180.socialmanager/library_url_downloads")
+            .setStreamHandler(object : EventChannel.StreamHandler {
+                override fun onListen(arguments: Any?, events: EventChannel.EventSink) {
+                    LibraryUrlDownloadService.attachEventSink(events)
+                }
+
+                override fun onCancel(arguments: Any?) {
+                    LibraryUrlDownloadService.attachEventSink(null)
+                }
+            })
 
         // Stable install key for device-slot reuse after a reinstall. ANDROID_ID (API 26+) is scoped to this app's
         // signing key + user + device and survives uninstall/reinstall; the server stores it only hashed per user.
@@ -220,6 +230,27 @@ class MainActivity : FlutterActivity() {
                     "getPendingJobBatchStatus" -> {
                         val batchId = call.argument<String>("batchId").orEmpty()
                         result.success(MediaUploadService.getPendingJobBatchStatus(applicationContext, batchId))
+                    }
+                    "startBackgroundUrlDownload" -> {
+                        val specJson = call.argument<String>("specJson").orEmpty()
+                        if (specJson.isBlank()) {
+                            result.error("INVALID_ARGS", "specJson is required", null)
+                            return@setMethodCallHandler
+                        }
+                        LibraryUrlDownloadService.startDownload(applicationContext, specJson)
+                        result.success(true)
+                    }
+                    "getBackgroundUrlDownloadStatus" -> {
+                        val jobId = call.argument<String>("jobId").orEmpty()
+                        result.success(LibraryUrlDownloadService.getSnapshot(applicationContext, jobId))
+                    }
+                    "getActiveBackgroundUrlDownloads" -> {
+                        result.success(LibraryUrlDownloadService.getActiveSnapshots(applicationContext))
+                    }
+                    "consumeCompletedBackgroundUrlImports" -> {
+                        val userId = call.argument<String>("userId")
+                        val projectId = call.argument<String>("projectId")
+                        result.success(LibraryUrlDownloadService.consumeCompletedItems(applicationContext, userId, projectId))
                     }
                     "isNetworkConnected" -> {
                         result.success(checkDeviceNetworkConnected())
