@@ -253,7 +253,7 @@ class _ReviseVideoSheetState extends ConsumerState<ReviseVideoSheet> {
       );
       if (!ok3d || !mounted) return;
     }
-    final maxDur = billing?.effectiveMaxDurationSec ?? 300;
+    final maxDur = billing?.effectiveMaxDurationSec ?? 180;
     if (_inputMode == Create2dInputMode.script && _durationSec != null && _durationSec! > maxDur) {
       await showPlanUpgradeBottomSheet(
         context,

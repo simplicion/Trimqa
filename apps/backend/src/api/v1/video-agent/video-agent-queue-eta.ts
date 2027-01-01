@@ -1,3 +1,4 @@
+import { redis } from '../../../config/redis';
 import { WorkerAutoscalerService } from '../../../services/infra/worker-autoscaler.service';
 
 export type RenderJobModeKey = '2d' | '3d' | 'caption_editor';
@@ -23,6 +24,7 @@ const DEFAULT_BASELINES: ModeDurationBaselines = {
 };
 
 const RUNNING_STATUSES = ['PREPARING_SANDBOX', 'PLANNING', 'GENERATING_SCENES', 'RENDERING', 'UPLOADING'];
+const ETA_BASELINE_REDIS_KEY = 'trimqa:va:eta_baselines:v1';
 
 let baselineCache: { values: ModeDurationBaselines; expiresAtMs: number } | null = null;
 
@@ -68,6 +70,18 @@ export async function getHistoricalModeBaselines(
     if (baselineCache && nowMs < baselineCache.expiresAtMs) {
         return baselineCache.values;
     }
+    if (redis && redis.status === 'ready') {
+        try {
+            const raw = await redis.get(ETA_BASELINE_REDIS_KEY);
+            if (raw) {
+                const parsed = JSON.parse(raw) as ModeDurationBaselines;
+                if (parsed && typeof parsed['2d'] === 'number') {
+                    baselineCache = { values: parsed, expiresAtMs: nowMs + 60_000 };
+                    return parsed;
+                }
+            }
+        } catch {}
+    }
     const samples: Record<RenderJobModeKey, number[]> = { '2d': [], '3d': [], caption_editor: [] };
     try {
         const recent: Array<{ startedAt?: Date | string | null; completedAt?: Date | string | null; instructions?: unknown; prompt?: string | null }> =
@@ -91,6 +105,9 @@ export async function getHistoricalModeBaselines(
         caption_editor: Math.min(180, Math.max(30, Math.round(median(samples.caption_editor) ?? DEFAULT_BASELINES.caption_editor))),
     };
     baselineCache = { values, expiresAtMs: nowMs + 60_000 };
+    if (redis && redis.status === 'ready') {
+        void redis.set(ETA_BASELINE_REDIS_KEY, JSON.stringify(values), 'EX', 60).catch(() => {});
+    }
     return values;
 }
 
@@ -106,13 +123,21 @@ export function simulateQueueEtas(params: {
     baselines: ModeDurationBaselines;
     totalSlots: number;
     wakeDelaySec?: number;
+    wakingSlotsCount?: number;
 }): Map<string, LiveQueueEtaEntry> {
     const out = new Map<string, LiveQueueEtaEntry>();
     if (params.queuedJobs.length === 0) return out;
 
     const k = Math.max(1, Math.floor(params.totalSlots || 4));
     const wakeDelaySec = Math.max(0, Number(params.wakeDelaySec || 0));
-    const slotFinishSec: number[] = Array.from({ length: k }, () => wakeDelaySec);
+    const wakingSlots =
+        params.wakingSlotsCount != null
+            ? Math.max(0, Math.min(k, Math.floor(params.wakingSlotsCount)))
+            : wakeDelaySec > 0
+              ? k
+              : 0;
+    const warmSlots = Math.max(0, k - wakingSlots);
+    const slotFinishSec: number[] = Array.from({ length: k }, (_, idx) => (idx < warmSlots ? 0 : wakeDelaySec));
 
     // Seed earliest slots with currently RUNNING jobs' remaining time.
     for (let i = 0; i < Math.min(k, params.runningJobs.length); i++) {
@@ -135,8 +160,15 @@ export function simulateQueueEtas(params: {
         const ins = j.instructions && typeof j.instructions === 'object' ? (j.instructions as Record<string, any>) : {};
         if (String(ins.jobType || '') === 'caption_editor' && Number(ins.durationSec || 60) <= 90) return 0;
         const attempts = Number(j.attemptCount || 0);
-        const planId = String(ins?.billingSnapshot?.planId || '');
-        if (attempts === 0 && (planId === 'pro_1500' || planId === 'creator_1000')) return 1;
+        const planId = String(ins?.billingSnapshot?.planId || '').toLowerCase();
+        const planTier = String(ins?.billingSnapshot?.planTier || '').toUpperCase();
+        if (
+            attempts === 0 &&
+            (['pro_1500', 'creator_1000', 'trial', 'pro', 'creator', 'scale'].includes(planId) ||
+                ['PRO', 'SCALE', 'CREATOR', 'TRIAL'].includes(planTier))
+        ) {
+            return 1;
+        }
         if (attempts === 0) return 2;
         return 3;
     };
@@ -196,7 +228,7 @@ export async function computeLiveQueueEtasForDb(
                     where: { status: 'QUEUED' },
                     select: { id: true, queuedAt: true, attemptCount: true, instructions: true, prompt: true },
                     orderBy: [{ queuedAt: 'asc' }, { id: 'asc' }],
-                    take: 250,
+                    take: 1000,
                 })
                 .catch(() => []) ?? [],
             getHistoricalModeBaselines(db, nowMs),
@@ -204,6 +236,7 @@ export async function computeLiveQueueEtasForDb(
                 configuredWorkers: 1,
                 slotsPerWorker: 4,
                 totalCapacitySlots: 4,
+                wakingSlotsCount: 0,
                 anyActiveNodeWaking: false,
             })),
         ]);
@@ -215,6 +248,7 @@ export async function computeLiveQueueEtasForDb(
             baselines,
             totalSlots: Math.max(1, poolStatus.totalCapacitySlots || 4),
             wakeDelaySec: poolStatus.anyActiveNodeWaking ? 35 : 0,
+            wakingSlotsCount: (poolStatus as any).wakingSlotsCount,
         });
     } catch {
         return new Map();

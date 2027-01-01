@@ -5,6 +5,7 @@ import { toCreativeBrand } from '../src/creative/brand';
 import { assertSafeMediaUrl } from '../src/publishing/http';
 import { LinkedInPublisher } from '../src/adapters/linkedin.adapter';
 import { computeNextAutomationSlot, ContentAutomationConfigSchema } from '../src/automation/content-automation.schema';
+import { resolveBaseAccessWindow } from '../src/project-billing-entitlement';
 
 test('P0-05: getProjectBrandConsciousness preserves metadata non-enumerably for carousel contentLanguages', async () => {
     const fakeDb: any = {
@@ -72,4 +73,24 @@ test('P1-01: computeNextAutomationSlot advances by wall-clock calendar date acro
     assert.equal(slot.dateStr, '2026-03-08');
     assert.equal(slot.time, '09:00');
     assert.equal(slot.scheduledFor, '2026-03-08T13:00:00.000Z');
+});
+
+test('resolveBaseAccessWindow blocks PAST_DUE and HALTED subscriptions even before expiresAt', () => {
+    const futureIso = new Date(Date.now() + 7 * 86_400_000).toISOString();
+    const pastDue = resolveBaseAccessWindow({
+        billingMetadata: { creatorPass: { planId: 'creator_1000', status: 'PAST_DUE', expiresAt: futureIso } },
+    });
+    assert.equal(pastDue.canAccess, false);
+    assert.equal(pastDue.planId, null);
+
+    const halted = resolveBaseAccessWindow({
+        billingMetadata: { creatorPass: { planId: 'pro_1500', status: 'HALTED', expiresAt: futureIso } },
+    });
+    assert.equal(halted.canAccess, false);
+
+    const canceledActive = resolveBaseAccessWindow({
+        billingMetadata: { creatorPass: { planId: 'pro_1500', status: 'CANCELLED', expiresAt: futureIso } },
+    });
+    assert.equal(canceledActive.canAccess, true);
+    assert.equal(canceledActive.planId, 'pro_1500');
 });

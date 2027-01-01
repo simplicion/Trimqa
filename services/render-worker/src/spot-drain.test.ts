@@ -170,3 +170,51 @@ test('requeueInterruptedJobsForDrain transitions active jobs back to QUEUED with
     assert.equal(rows.get('job_done_2').status, 'COMPLETED');
     assert.deepEqual(mockRedis.lists.get('trimqa:video_agent:render_queue'), ['job_running_1']);
 });
+
+test('requeueInterruptedJobsForDrain sets resumeCheckpoint:true when Stage-2 bundle or >=48% progress exists', async () => {
+    const rows = new Map<string, any>([
+        [
+            'job_ckpt',
+            {
+                id: 'job_ckpt',
+                status: 'RENDERING',
+                workerId: 'ip-1-99',
+                progressPercent: 62,
+                sourceBundleKey: 'video-agent/u1/job_ckpt/source.tar.gz',
+                instructions: { aspectRatio: '9:16' },
+            },
+        ],
+    ]);
+    const mockDb = {
+        videoRenderJob: {
+            async findUnique({ where }: any) {
+                return rows.get(where.id) || null;
+            },
+            async update({ where, data }: any) {
+                const row = rows.get(where.id);
+                if (!row) return null;
+                Object.assign(row, data);
+                return row;
+            },
+            async updateMany({ where, data }: any) {
+                const row = rows.get(where.id);
+                if (!row || !where.status.in.includes(row.status)) return { count: 0 };
+                Object.assign(row, data);
+                return { count: 1 };
+            },
+        },
+    };
+    const mockRedis = makeMockRedis();
+
+    const count = await requeueInterruptedJobsForDrain({
+        db: mockDb,
+        activeJobIds: ['job_ckpt'],
+        runningStatuses: ['PREPARING_SANDBOX', 'PLANNING', 'GENERATING_SCENES', 'RENDERING', 'UPLOADING'],
+        redis: mockRedis,
+        queueKey: 'trimqa:video_agent:render_queue',
+    });
+
+    assert.equal(count, 1);
+    assert.equal(rows.get('job_ckpt').status, 'QUEUED');
+    assert.equal(rows.get('job_ckpt').instructions.resumeCheckpoint, true);
+});

@@ -228,10 +228,10 @@ class _Create2dVideoSheetState extends ConsumerState<Create2dVideoSheet> {
     }
 
     if (widget.initialDurationSec != null) {
-      const allowed = [15, 30, 60, 90, 120, 180, 300];
+      const allowed = [15, 30, 60, 90, 120, 180];
       _durationSec = allowed.firstWhere(
         (d) => d >= widget.initialDurationSec!,
-        orElse: () => 300,
+        orElse: () => 180,
       );
     }
     if (_stylePreset == '3d_studio' && hasPlanFeature(ref, 'video_3d')) {
@@ -1073,7 +1073,7 @@ class _Create2dVideoSheetState extends ConsumerState<Create2dVideoSheet> {
       );
       return;
     }
-    final maxDur = billing?.effectiveMaxDurationSec ?? 300;
+    final maxDur = billing?.effectiveMaxDurationSec ?? 180;
     if (_inputMode == Create2dInputMode.script && _durationSec != null && _durationSec! > maxDur) {
       await showPlanUpgradeBottomSheet(
         context,

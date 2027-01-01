@@ -1372,7 +1372,7 @@ export class SocialBillingService {
                     feature: 'extra_projects',
                     currentPlanId: baseStatus.planId,
                     requiredPlanId: 'pro_1500',
-                    message: 'Extra project slots unlock on Creator (₹1,000/mo) and Pro (₹1,500/mo with 2 projects included).',
+                    message: 'Extra project slots unlock on Creator (₹999/mo) and Pro (₹1,499/mo with 2 projects included).',
                 });
             }
         }

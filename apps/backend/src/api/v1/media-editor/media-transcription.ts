@@ -274,8 +274,14 @@ async function geminiTranscribe(key: string, c: SttCall): Promise<TranscriptionR
   const langHint = c.language === AUTO_LANGUAGE
     ? "Detect the spoken language and return its ISO-639-1 two-letter code."
     : `The spoken language is "${c.language}".`;
+  const isRomanRequest = /\b(roman|hinglish|tenglish|tanglish|latin letters?)\b/i.test(c.prompt || "");
+  const scriptHint = isRomanRequest
+    ? "Follow the Romanization/script instruction in the prompt below."
+    : c.language !== AUTO_LANGUAGE && c.language !== "en"
+      ? `Write in the native script of language "${c.language}" (for example Devanagari for Hindi hi, Tamil script for ta, Telugu script for te, Arabic/Urdu script for ur/ar — NEVER transliterate into Latin letters).`
+      : "Use the natural native script for the detected language (do not transliterate non-English speech into Latin letters).";
   const prompt = [
-    `Transcribe this audio verbatim. ${langHint}`,
+    `Transcribe this audio verbatim. ${langHint} ${scriptHint}`,
     ...(c.prompt ? [`Optional spelling/brand context (only use if heard in the audio): ${c.prompt}`] : []),
     `Return ONLY valid JSON with this exact shape:`,
     `{"language":"en","durationMs":0,"text":"full transcript","words":[{"text":"word","startMs":0,"endMs":300}]}`,
@@ -317,14 +323,43 @@ async function geminiTranscribe(key: string, c: SttCall): Promise<TranscriptionR
       }
       const payload: any = await res.json();
       const finishReason = payload?.candidates?.[0]?.finishReason;
-      if (finishReason === "MAX_TOKENS") {
-        console.warn(`[Transcribe] gemini/${model} truncated (MAX_TOKENS); trying next model`);
-        continue;
-      }
       const rawText: string = payload?.candidates?.[0]?.content?.parts?.map((p: any) => p?.text || "").join("").trim() || "";
       if (!rawText) continue;
       const clean = rawText.replace(/^```(?:json)?\s*/i, "").replace(/\s*```$/, "");
-      const parsed: any = JSON.parse(clean);
+      let parsed: any;
+      try {
+        parsed = JSON.parse(clean);
+      } catch {
+        // Salvage complete word objects if Gemini truncated mid-array or hit MAX_TOKENS.
+        const matches = Array.from(
+          clean.matchAll(/\{\s*"text"\s*:\s*"((?:\\.|[^"\\])*)"\s*,\s*"startMs"\s*:\s*(\d+)\s*,\s*"endMs"\s*:\s*(\d+)\s*\}/g),
+        );
+        if (matches.length === 0) {
+          if (finishReason === "MAX_TOKENS") {
+            console.warn(`[Transcribe] gemini/${model} truncated (MAX_TOKENS); trying next model`);
+          }
+          continue;
+        }
+        const salvagedWords = matches.map((m) => {
+          let decoded = m[1];
+          try {
+            decoded = JSON.parse(`"${m[1]}"`);
+          } catch {
+            decoded = m[1].replace(/\\"/g, '"').replace(/\\\\/g, '\\');
+          }
+          return {
+            text: decoded,
+            startMs: Number(m[2]),
+            endMs: Number(m[3]),
+          };
+        });
+        const langMatch = clean.match(/"language"\s*:\s*"([a-zA-Z-]{2,10})"/);
+        parsed = {
+          language: langMatch ? langMatch[1] : c.language,
+          text: salvagedWords.map((w) => w.text).join(" "),
+          words: salvagedWords,
+        };
+      }
       const rawWords: any[] = Array.isArray(parsed?.words) ? parsed.words : [];
       const words: WordTimestamp[] = rawWords
         .filter((w) => typeof w?.text === "string" && typeof w?.startMs === "number" && typeof w?.endMs === "number")

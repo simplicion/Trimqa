@@ -1429,48 +1429,56 @@ export async function runIsolatedRenderJob(input: RunRenderJobInput): Promise<Ru
 
         const r2Prefix = `video-agent/${job.userId}/${job.id}`;
         let midCheckpointUploadedKey: string | null = null;
-        let midCheckpointPromise: Promise<string | null> | null = null;
+        let inFlightCheckpointPromise: Promise<string | null> | null = null;
 
-        const uploadProjectCheckpointToR2 = async (): Promise<string | null> => {
-            if (!fs.existsSync(projectDir)) return midCheckpointUploadedKey;
-            const entries = await fs.promises.readdir(projectDir).catch(() => [] as string[]);
-            if (entries.length === 0) return midCheckpointUploadedKey;
-            const ckptPath = path.join(outDir, 'checkpoint-stage2.tar.gz');
-            await new Promise<void>((resolve) => {
-                const pack = spawn(
-                    'tar',
-                    ['--exclude=node_modules', '--exclude=.env*', '--exclude=.git', '-czf', ckptPath, '-C', projectDir, '.'],
-                    { stdio: 'ignore' },
-                );
-                pack.on('close', () => resolve());
-                pack.on('error', () => resolve());
-            });
-            const st = await fs.promises.stat(ckptPath).catch(() => null);
-            if (!st || st.size <= 100) return midCheckpointUploadedKey;
-            const uploaded = await uploadArtifactToR2(ckptPath, `${r2Prefix}/source.tar.gz`, 'application/gzip').catch(() => null);
-            await fs.promises.rm(ckptPath, { force: true }).catch(() => {});
-            if (uploaded?.key) {
-                midCheckpointUploadedKey = uploaded.key;
-                if (input.onCheckpoint) {
-                    await input.onCheckpoint(uploaded.key).catch(() => {});
+        const uploadProjectCheckpointToR2 = (): Promise<string | null> => {
+            if (inFlightCheckpointPromise) return inFlightCheckpointPromise;
+            inFlightCheckpointPromise = (async () => {
+                if (!fs.existsSync(projectDir)) return midCheckpointUploadedKey;
+                const entries = await fs.promises.readdir(projectDir).catch(() => [] as string[]);
+                if (entries.length === 0) return midCheckpointUploadedKey;
+                const ckptPath = path.join(outDir, `checkpoint-stage2-${Date.now()}-${Math.random().toString(36).slice(2, 7)}.tar.gz`);
+                try {
+                    await new Promise<void>((resolve) => {
+                        const pack = spawn(
+                            'tar',
+                            ['--exclude=node_modules', '--exclude=.env*', '--exclude=.git', '-czf', ckptPath, '-C', projectDir, '.'],
+                            { stdio: 'ignore' },
+                        );
+                        pack.on('close', () => resolve());
+                        pack.on('error', () => resolve());
+                    });
+                    const st = await fs.promises.stat(ckptPath).catch(() => null);
+                    if (!st || st.size <= 100) return midCheckpointUploadedKey;
+                    const uploaded = await uploadArtifactToR2(ckptPath, `${r2Prefix}/source.tar.gz`, 'application/gzip').catch(() => null);
+                    if (uploaded?.key) {
+                        midCheckpointUploadedKey = uploaded.key;
+                        if (input.onCheckpoint) {
+                            await input.onCheckpoint(uploaded.key).catch(() => {});
+                        }
+                    }
+                    return midCheckpointUploadedKey;
+                } finally {
+                    await fs.promises.rm(ckptPath, { force: true }).catch(() => {});
                 }
-            }
-            return midCheckpointUploadedKey;
+            })().finally(() => {
+                inFlightCheckpointPromise = null;
+            });
+            return inFlightCheckpointPromise;
         };
 
         activeCheckpointFlushes.set(String(job.id), uploadProjectCheckpointToR2);
         const containerLane: ContainerLane =
-            isDeterministicCaptionJob && (targetDurationSec === 0 || targetDurationSec <= 90)
+            (isDeterministicCaptionJob && (targetDurationSec === 0 || targetDurationSec <= 90)) ||
+            instructionsObj?.lane === 'fast'
                 ? 'fast'
                 : 'heavy';
 
         const wrappedProgress = async (status: string, percent: number, message: string) => {
             await input.onProgress(status, percent, message);
             // Once Stage 2 audio/captions/scenes reach >=48%, snapshot workspace to R2 once so Spot evictions resume cleanly.
-            if (percent >= 48 && !midCheckpointUploadedKey && !midCheckpointPromise) {
-                midCheckpointPromise = uploadProjectCheckpointToR2().finally(() => {
-                    midCheckpointPromise = null;
-                });
+            if (percent >= 48 && !midCheckpointUploadedKey && !inFlightCheckpointPromise) {
+                void uploadProjectCheckpointToR2();
             }
         };
 

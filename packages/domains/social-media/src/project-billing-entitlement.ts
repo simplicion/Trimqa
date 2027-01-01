@@ -118,8 +118,16 @@ export class ProjectPausedBillingError extends Error {
 export function resolveBaseAccessWindow(user: any, nowMs: number = Date.now()): BaseAccessWindow {
     const metadata = parseBillingMetadata(user?.billingMetadata);
     const pass = metadata.creatorPass;
+    const passStatus = String(pass?.status || '').toUpperCase();
+    const userSubStatus = String(user?.subscriptionStatus || '').toUpperCase();
+    const isPassBlocked =
+        passStatus === 'PAST_DUE' ||
+        passStatus === 'HALTED' ||
+        passStatus === 'EXPIRED' ||
+        userSubStatus === 'PAST_DUE' ||
+        userSubStatus === 'HALTED';
 
-    if (pass?.expiresAt) {
+    if (pass?.expiresAt && !isPassBlocked) {
         const expMs = new Date(pass.expiresAt).getTime();
         if (Number.isFinite(expMs) && expMs > nowMs) {
             const planId: PaidPlanId = normalizePaidPlanId(pass.planId);

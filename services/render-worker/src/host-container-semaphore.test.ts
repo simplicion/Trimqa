@@ -32,6 +32,31 @@ test('Fast-Lane demand reserves 1 slot from heavy 3D/2D jobs when capacity >= 3'
     }
 });
 
+test('setFastLaneDemand tracks sources independently without clobbering', async () => {
+    setFastLaneDemand(true, 'carousel');
+    setFastLaneDemand(true, 'character');
+    setFastLaneDemand(false, 'character');
+    const held: Array<{ release: () => void }> = [];
+    try {
+        const status = getHostContainerStatus();
+        assert.equal(status.fastReserve, HOST_FAST_LANE_SLOTS);
+        if (status.max >= 3 && status.fastReserve >= 1) {
+            for (let i = 0; i < status.max - status.fastReserve; i++) {
+                held.push(await acquireHostContainerSlot(`heavy-src-${i}`, undefined, 'heavy'));
+            }
+            // Even though 'character' cleared its flag, 'carousel' demand MUST remain active!
+            assert.equal(hasHostContainerHeadroom('heavy'), false);
+            assert.equal(hasHostContainerHeadroom('fast'), true);
+            setFastLaneDemand(false, 'carousel');
+            assert.equal(hasHostContainerHeadroom('heavy'), true);
+        }
+    } finally {
+        for (const h of held) h.release();
+        setFastLaneDemand(false, 'carousel');
+        setFastLaneDemand(false, 'character');
+    }
+});
+
 test('computeAutoHostContainerLimit scales with CPU/RAM tiers safely', () => {
     assert.equal(computeAutoHostContainerLimit(2, 3_900_000_000), 1);
     assert.equal(computeAutoHostContainerLimit(4, 8_000_000_000), 2);

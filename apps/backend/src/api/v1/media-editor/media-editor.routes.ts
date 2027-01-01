@@ -3,9 +3,13 @@ import { AICompanyConfigService } from "@workspace/ai";
 import { requireNativeDevice } from "../desktop/desktop-device";
 import { audioUpload, transcribeHandler } from "./media-transcription";
 import { translateCaptionsHandler } from "./caption-translation";
+import captionTemplatesRoutes from "./caption-templates.routes";
 import { ingestMetadataHandler, ingestDownloadHandler, queueJobStatusHandler, ingestUploadHandler, videoUploadMiddleware } from "./media-ingest.routes";
 
 const router: Router = Router();
+
+// Caption templates catalog + community presets (canonical path also mirrored under /api/v1/social-media/caption-templates).
+router.use("/caption-templates", captionTemplatesRoutes);
 
 // Mobile: word-level STT for Shorts Caption Editor.
 router.post("/transcribe", requireNativeDevice, audioUpload, transcribeHandler);

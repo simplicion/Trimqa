@@ -522,10 +522,27 @@ jobs:
                 const tagIds = (byTag.Reservations || []).flatMap(r => r.Instances || []).map(i => i.InstanceId).filter(Boolean);
                 const ids = Array.from(new Set([...envIds, ...tagIds]));
                 if (ids.length === 0) { console.log("[]"); return; }
-                const desc = await ec2.send(new DescribeInstancesCommand({ InstanceIds: ids }));
-                const insts = (desc.Reservations || []).flatMap(r => r.Instances || []);
+                let desc = await ec2.send(new DescribeInstancesCommand({ InstanceIds: ids }));
+                let insts = (desc.Reservations || []).flatMap(r => r.Instances || []);
+                for (let waitPass = 0; waitPass < 10 && insts.some(i => i.State && i.State.Name === "stopping"); waitPass++) {
+                  await new Promise(r => setTimeout(r, 6000));
+                  desc = await ec2.send(new DescribeInstancesCommand({ InstanceIds: ids }));
+                  insts = (desc.Reservations || []).flatMap(r => r.Instances || []);
+                }
                 const toWake = insts.filter(i => i.State && i.State.Name === "stopped").map(i => i.InstanceId);
-                if (toWake.length > 0) await ec2.send(new StartInstancesCommand({ InstanceIds: toWake }));
+                if (toWake.length > 0) {
+                  for (let retry = 0; retry < 4; retry++) {
+                    try {
+                      await ec2.send(new StartInstancesCommand({ InstanceIds: toWake }));
+                      break;
+                    } catch (err) {
+                      if (!/IncorrectSpotRequestState|marked-for-stop/i.test(String(err && err.message || "")) || retry === 3) throw err;
+                      await new Promise(r => setTimeout(r, 15000));
+                    }
+                  }
+                  desc = await ec2.send(new DescribeInstancesCommand({ InstanceIds: ids }));
+                  insts = (desc.Reservations || []).flatMap(r => r.Instances || []);
+                }
                 console.log(JSON.stringify(insts.map(i => ({ id: i.InstanceId, priv: i.PrivateIpAddress, pub: i.PublicIpAddress }))));
               })().catch(e => { console.error(e.message); process.exit(1); });
             '\''' || echo "[]")
@@ -545,12 +562,18 @@ jobs:
           if [ "$USE_JUMP" = "1" ]; then
             echo ">>> Waiting for VPC render workers ($TARGETS) via ProxyJump ${EC2_USER}@${EC2_HOST}..."
             for TARGET_HOST in $TARGETS; do
+              READY_OK=0
               for attempt in $(seq 1 25); do
-                if ssh -o StrictHostKeyChecking=no -o ConnectTimeout=5 -J "${EC2_USER}@${EC2_HOST}" -i ~/.ssh/worker_key "$USER@$TARGET_HOST" "echo READY" >/dev/null 2>&1; then
+                if ssh -o StrictHostKeyChecking=no -o ConnectTimeout=5 -o ProxyCommand="ssh -o StrictHostKeyChecking=no -i ~/.ssh/ec2_key -W %h:%p ${EC2_USER}@${EC2_HOST}" -i ~/.ssh/worker_key "$USER@$TARGET_HOST" "echo READY" >/dev/null 2>&1; then
+                  READY_OK=1
                   break
                 fi
                 sleep 3
               done
+              if [ "$READY_OK" != "1" ]; then
+                echo "::error::Timed out waiting for SSH readiness on worker $TARGET_HOST"
+                exit 1
+              fi
             done
           fi
 

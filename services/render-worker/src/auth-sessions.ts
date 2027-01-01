@@ -5,6 +5,7 @@ import path from 'path';
 import { decryptCredentialBundle, encryptCredentialBundle } from './vault';
 import { TAR_CREDENTIAL_EXCLUDES } from './adapters/tar-excludes';
 import { getProviderDisplayName } from './adapters/types';
+import { acquireHostContainerSlot, hasHostContainerHeadroom, setFastLaneDemand } from './host-container-semaphore';
 
 const SANDBOX_IMAGE = process.env.RENDER_SANDBOX_IMAGE || 'trimqa/render-sandbox:latest';
 
@@ -89,6 +90,7 @@ interface LiveAuthHandle {
     logs: string;
     lastAutoPromptAtMs: number;
     fileWatchTimer?: NodeJS.Timeout;
+    semaphoreRelease?: () => void;
 }
 
 const activeSessions = new Map<string, LiveAuthHandle>();
@@ -111,6 +113,12 @@ async function cleanupHandle(sessionId: string): Promise<void> {
     } catch {
         // ignore
     }
+    try {
+        h.semaphoreRelease?.();
+    } catch {
+        // ignore
+    }
+    setFastLaneDemand(activeSessions.size > 0, 'auth');
     await fs.promises.rm(h.homeDir, { recursive: true, force: true }).catch(() => {});
 }
 
@@ -263,7 +271,21 @@ async function startInteractiveLoginSession(prisma: any, session: any): Promise<
         '-e', 'COPILOT_ALLOW_PLAINTEXT=1',
     ];
 
-    const proc = spawnAuthContainerProcess(provider, dockerBaseArgs);
+    setFastLaneDemand(true, 'auth');
+    const slot = await acquireHostContainerSlot(`auth:${session.id.slice(0, 8)}`, undefined, 'fast');
+    if (slot.cancelled) {
+        slot.release();
+        return;
+    }
+
+    let proc: ChildProcessWithoutNullStreams;
+    try {
+        proc = spawnAuthContainerProcess(provider, dockerBaseArgs);
+    } catch (spawnErr: any) {
+        slot.release();
+        await fs.promises.rm(homeDir, { recursive: true, force: true }).catch(() => {});
+        throw spawnErr;
+    }
 
     const handle: LiveAuthHandle = {
         sessionId: session.id,
@@ -280,6 +302,7 @@ async function startInteractiveLoginSession(prisma: any, session: any): Promise<
         exitCode: null,
         logs: '',
         lastAutoPromptAtMs: 0,
+        semaphoreRelease: slot.release,
     };
     activeSessions.set(session.id, handle);
 
@@ -745,7 +768,9 @@ export function startAuthSessionWorker(prisma: any): NodeJS.Timeout {
                 },
                 take: 6,
             });
+            setFastLaneDemand(pending.length > 0 || activeSessions.size > 0, 'auth');
             for (const s of pending) {
+                if (!hasHostContainerHeadroom('fast')) break;
                 void startInteractiveLoginSession(prisma, s);
             }
 

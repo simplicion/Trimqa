@@ -528,6 +528,18 @@ export const CaptionOverlay: React.FC<CaptionOverlayProps> = ({
                   ? fontFamily
                   : `'${typo.fonts?.[wScript] || DEFAULT_SCRIPT_FONTS[wScript] || 'Noto Sans'}', ${fontFamily}`;
 
+              const hexLum = (hex: string) => {
+                const h = hex.replace('#', '');
+                if (h.length < 6) return 0;
+                const r = parseInt(h.slice(0, 2), 16) / 255;
+                const g = parseInt(h.slice(2, 4), 16) / 255;
+                const b = parseInt(h.slice(4, 6), 16) / 255;
+                return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+              };
+              const boxTextColor = showBox && boxBg
+                ? (hexLum(boxBg) > 0.55 ? '#111111' : '#FFFFFF')
+                : wordColor;
+
               return (
                 <span
                   key={`${idx}_${w.word}`}
@@ -539,7 +551,7 @@ export const CaptionOverlay: React.FC<CaptionOverlayProps> = ({
                     fontSize: `${fontSize}px`,
                     lineHeight,
                     letterSpacing: `${letterSpacingEm}em`,
-                    color: showBox && boxBg && boxBg.toLowerCase() === activeColor.toLowerCase() ? '#111111' : wordColor,
+                    color: boxTextColor,
                     ...(isGradientFill && !showBox && !isActive && !isEmphasis
                       ? {
                           backgroundImage: `linear-gradient(180deg, ${paint.fill!.top} 0%, ${paint.fill!.bottom} 100%)`,

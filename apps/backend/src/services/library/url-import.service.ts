@@ -503,9 +503,18 @@ export async function defaultResolveAndDownloadUrl(params: {
             outputTemplate: path.join(params.workDir, '%(autonumber)s_%(id)s.%(ext)s'),
             extractAudio: params.extractAudio,
             maxFilesize: '500M',
+            maxDurationSeconds: 605,
         });
     } catch (dlpErr: any) {
-        lastExtractionErrorCode = classifyYtDlpError(dlpErr?.stderr || dlpErr?.message || dlpErr);
+        const rawErr = String(dlpErr?.stderr || dlpErr?.message || dlpErr);
+        if (/does not pass filter/i.test(rawErr) && /duration/i.test(rawErr)) {
+            throw new SocialDomainError(
+                'MEDIA_TOO_LONG',
+                413,
+                'URL media exceeds the 10-minute (600s) maximum import limit.',
+            );
+        }
+        lastExtractionErrorCode = classifyYtDlpError(rawErr);
         console.warn(`[LibraryUrlImportService] yt-dlp attempt failed (${lastExtractionErrorCode}):`, String(dlpErr?.message || dlpErr).slice(0, 200));
     }
 
@@ -944,6 +953,22 @@ export class LibraryUrlImportService {
                 });
 
                 const isHls = 'kind' in compressed && compressed.kind === 'hls';
+                const probedDurMs = isHls
+                    ? compressed.durationMs
+                    : Number((compressed as any).durationMs || candidate.durationMs || 0);
+                if (probedDurMs > 605_000) {
+                    if (isHls) {
+                        await fs.promises.rm(compressed.hlsDir, { recursive: true, force: true }).catch(() => {});
+                    } else if ((compressed as any).finalPath && (compressed as any).finalPath !== candidate.localPath) {
+                        await fs.promises.rm((compressed as any).finalPath, { force: true }).catch(() => {});
+                    }
+                    await fs.promises.rm(candidate.localPath, { force: true }).catch(() => {});
+                    throw new SocialDomainError(
+                        'MEDIA_TOO_LONG',
+                        413,
+                        'URL media exceeds the 10-minute (600s) maximum import limit.',
+                    );
+                }
                 const compSize = isHls
                     ? compressed.totalBytes
                     : (await fs.promises.stat((compressed as any).finalPath)).size;

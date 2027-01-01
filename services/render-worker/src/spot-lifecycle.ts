@@ -198,6 +198,22 @@ export async function requeueInterruptedJobsForDrain(params: {
 
     for (const id of ids) {
         try {
+            let nextInstructions: Record<string, any> | undefined;
+            if (typeof params.db.videoRenderJob.findUnique === 'function') {
+                const existing = await params.db.videoRenderJob
+                    .findUnique({
+                        where: { id },
+                        select: { sourceBundleKey: true, progressPercent: true, instructions: true },
+                    })
+                    .catch(() => null);
+                if (existing && (existing.sourceBundleKey || Number(existing.progressPercent || 0) >= 48)) {
+                    const prevIns =
+                        existing.instructions && typeof existing.instructions === 'object'
+                            ? (existing.instructions as Record<string, any>)
+                            : {};
+                    nextInstructions = { ...prevIns, resumeCheckpoint: true };
+                }
+            }
             const res = await params.db.videoRenderJob.updateMany({
                 where: {
                     id,
@@ -208,6 +224,7 @@ export async function requeueInterruptedJobsForDrain(params: {
                     workerId: null,
                     workerHeartbeatAt: null,
                     progressMessage: msg,
+                    ...(nextInstructions ? { instructions: nextInstructions } : {}),
                 },
             });
             if (Number(res?.count || 0) > 0) {

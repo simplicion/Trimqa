@@ -63,3 +63,46 @@ test('simulateQueueEtas adds cold-wake buffer and prioritizes fast short caption
     assert.match(formatQueueEtaLabel(2, 420), /^2 ahead \(~7 min\)$/);
     assert.match(formatQueueEtaLabel(0, 3900), /^Next in line \(~1 hr 5 min\)$/);
 });
+
+test('simulateQueueEtas prioritizes Pro/Scale/Trial ahead of Starter and scopes wake delay to waking slots', () => {
+    const nowMs = Date.parse('2027-01-01T12:00:00Z');
+    const map = simulateQueueEtas({
+        nowMs,
+        runningJobs: [],
+        queuedJobs: [
+            {
+                id: 'starter_oldest',
+                queuedAt: new Date(nowMs - 20_000),
+                attemptCount: 0,
+                instructions: { billingSnapshot: { planId: 'starter_500', planTier: 'STARTER' } },
+                prompt: 'Starter job',
+            },
+            {
+                id: 'trial_newer',
+                queuedAt: new Date(nowMs - 10_000),
+                attemptCount: 0,
+                instructions: { billingSnapshot: { planId: 'trial', planTier: 'TRIAL' } },
+                prompt: 'Trial job',
+            },
+            {
+                id: 'pro_newest',
+                queuedAt: new Date(nowMs - 5_000),
+                attemptCount: 0,
+                instructions: { billingSnapshot: { planId: 'creator_1000', planTier: 'PRO' } },
+                prompt: 'Pro job',
+            },
+        ],
+        baselines: { '2d': 180, '3d': 270, caption_editor: 60 },
+        totalSlots: 4,
+        wakeDelaySec: 35,
+        wakingSlotsCount: 2,
+    });
+
+    assert.equal(map.get('trial_newer')?.aheadCount, 0);
+    assert.equal(map.get('trial_newer')?.estimatedStartSec, 0);
+    assert.equal(map.get('pro_newest')?.aheadCount, 1);
+    assert.equal(map.get('pro_newest')?.estimatedStartSec, 0);
+    // 3rd job overflows 2 warm slots and lands on the waking node (+35s wake delay)
+    assert.equal(map.get('starter_oldest')?.aheadCount, 2);
+    assert.equal(map.get('starter_oldest')?.estimatedStartSec, 35);
+});

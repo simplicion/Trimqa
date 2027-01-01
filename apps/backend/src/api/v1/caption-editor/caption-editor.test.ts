@@ -203,7 +203,28 @@ test('POST /caption-editor/render returns 410 CAPTION_EDITOR_ON_DEVICE_ONLY (nev
         assert.equal(res.status, 410);
         const json: any = await res.json();
         assert.equal(json.error, 'CAPTION_EDITOR_ON_DEVICE_ONLY');
+
+        // Also check roman_mix maps to roman on /translate validation path (missing captions -> 400).
+        const trRes = await fetch(`http://127.0.0.1:${addr.port}/api/v1/caption-editor/translate`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ language: 'hi', scriptMode: 'roman_mix', segments: [] }),
+        });
+        assert.equal(trRes.status, 400);
     } finally {
         await new Promise<void>((resolve) => server.close(() => resolve()));
     }
+});
+
+test('prepareCaptionEditorAudioBuffer rejects audio longer than 10 minutes (605_000 ms)', async () => {
+    await assert.rejects(
+        () =>
+            prepareCaptionEditorAudioBuffer({
+                audioBuffer: Buffer.alloc(128, 1),
+                filename: 'too_long.m4a',
+                mimeType: 'audio/mp4',
+                durationMs: 610_000,
+            }),
+        (err: any) => err instanceof CaptionEditorError && err.code === 'MEDIA_TOO_LONG' && err.statusCode === 400,
+    );
 });

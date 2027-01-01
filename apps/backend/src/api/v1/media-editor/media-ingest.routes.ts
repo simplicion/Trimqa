@@ -127,6 +127,7 @@ export async function ingestDownloadHandler(req: Request, res: Response) {
       const result = await YtDlpService.extractAudio(targetSource, {
         outputDir: uploadsDir,
         timeRange,
+        maxDurationSeconds: 605,
       });
 
       const relPath = `/uploads/ingest/${path.basename(result.audioPath)}`;
@@ -142,6 +143,7 @@ export async function ingestDownloadHandler(req: Request, res: Response) {
     const result = await YtDlpService.downloadVideo(targetSource, {
       outputDir: uploadsDir,
       timeRange,
+      maxDurationSeconds: 605,
     });
 
     const relPath = `/uploads/ingest/${path.basename(result.outputPath)}`;

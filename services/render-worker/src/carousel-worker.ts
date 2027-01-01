@@ -1721,7 +1721,7 @@ export function startCarouselWorker(prisma: any): NodeJS.Timeout {
             const pendingCount = Number(
                 (await prisma.carouselRenderSession?.count?.({ where: { status: 'queued' } }).catch(() => 0)) || 0,
             );
-            setFastLaneDemand(pendingCount > 0 || activeCarouselJobs > 0);
+            setFastLaneDemand(pendingCount > 0 || activeCarouselJobs > 0, 'carousel');
             while (activeCarouselJobs < MAX_CONCURRENT_CAROUSELS && hasHostContainerHeadroom('fast')) {
                 const candidate = await prisma.carouselRenderSession
                     ?.findFirst?.({

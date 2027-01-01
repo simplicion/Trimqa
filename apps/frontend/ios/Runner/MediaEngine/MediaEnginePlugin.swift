@@ -263,6 +263,13 @@ public class MediaEnginePlugin: NSObject, FlutterPlugin, FlutterStreamHandler {
             }
             extractAudio(sourcePath: sourcePath, destPath: destPath, format: args["format"] as? String, result: result)
 
+        case "exportCaptionEditorLocal":
+            result(FlutterError(
+                code: "UNSUPPORTED_ON_IOS",
+                message: "On-device Caption Editor MP4 export is currently supported on Android; iOS export is coming soon.",
+                details: nil
+            ))
+
         case "detectSilences":
             // Not measured on iOS yet. An empty list would read as "no pauses": say it is unavailable instead, and the
             // app falls back to transcript gaps.

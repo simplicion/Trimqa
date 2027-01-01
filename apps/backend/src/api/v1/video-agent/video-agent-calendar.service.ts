@@ -428,7 +428,15 @@ export async function scheduleCalendarAi2dBatch(
     const aspectRatio = ['9:16', '16:9', '1:1'].includes(String(input.aspectRatio || ''))
         ? String(input.aspectRatio)
         : '9:16';
-    const durationSec = Math.min(180, Math.max(15, Math.round(Number(input.durationSec || 60))));
+    const requestedDuration = input.durationSec != null ? Number(input.durationSec) : 60;
+    if (!Number.isFinite(requestedDuration) || requestedDuration < 15 || requestedDuration > 180) {
+        throw new VideoAgentError(
+            400,
+            'INVALID_DURATION',
+            'AI video duration must be between 15 and 180 seconds (3 minutes max).'
+        );
+    }
+    const durationSec = Math.round(requestedDuration);
     const skillIds = Array.isArray(input.skillIds) ? input.skillIds.map(String).slice(0, 20) : [];
     const delayedPolicy = input.delayedPolicy === 'notify_hold' ? 'notify_hold' : 'auto_publish_when_ready';
     const productionConfig = asObj(input.productionConfig);
@@ -1123,6 +1131,55 @@ async function queueVideoAutomationRender(
     });
     const sourceAssetUrls = Array.isArray(piece.rawMediaUrls) ? piece.rawMediaUrls : [];
     const inputMode = sourceAssetUrls.length > 0 ? 'video' : 'script';
+
+    if (sourceAssetUrls.length > 0 && typeof db.studioMediaAsset?.findMany === 'function') {
+        const matchedAssets = await db.studioMediaAsset
+            .findMany({
+                where: {
+                    userId: row.userId,
+                    deletedAt: null,
+                    OR: [{ url: { in: sourceAssetUrls } }, { r2Key: { in: sourceAssetUrls } }],
+                },
+                select: { id: true, filename: true, durationMs: true },
+            })
+            .catch(() => []);
+        const tooLong = matchedAssets.find((a: any) => Number(a.durationMs || 0) > 180_000);
+        if (tooLong) {
+            await handleGenerationFailureWithRetry(
+                db,
+                pushFn,
+                now,
+                row,
+                piece,
+                `Source clip "${tooLong.filename || 'video'}" exceeds the 3-minute (180s) AI Video cap.`,
+                { isQuota: false, retryable: false }
+            );
+            return { queued: false, quotaPaused: false, deferredConcurrency: false };
+        }
+    }
+
+    let billingSnapshot: { planId: string; planTier: string } | undefined;
+    try {
+        const bStatus: any = await SocialBillingService.getBillingStatus(row.userId, undefined, { skipPendingVerify: true }).catch(() => null);
+        const effPlanId = bStatus?.planId || (bStatus?.isTrial ? 'trial' : null);
+        if (effPlanId) {
+            const pidStr = String(effPlanId);
+            const tier =
+                pidStr === 'pro_1500'
+                    ? 'SCALE'
+                    : pidStr === 'creator_1000'
+                      ? 'PRO'
+                      : pidStr === 'starter_500'
+                        ? 'STARTER'
+                        : pidStr.toUpperCase();
+            billingSnapshot = {
+                planId: pidStr,
+                planTier: tier,
+            };
+        }
+    } catch {
+        // Optional lookup when unit test mocks omit SocialBillingService
+    }
     let editingStyle = null;
     if (row.styleId) {
         editingStyle = await resolveEditingStyleForJob({
@@ -1171,6 +1228,7 @@ async function queueVideoAutomationRender(
             selectedSkills: resolvedSkills,
             toolPlan,
             ...(editingStyle ? { editingStyle, style: editingStyle.name } : {}),
+            ...(billingSnapshot ? { billingSnapshot } : {}),
             autoCalendarPost: true,
         },
         sourceAssetUrls,
@@ -1737,10 +1795,19 @@ export async function publishDueCalendarPosts(deps: CalendarEngineDeps = {}) {
                 }
             }
         } catch (err: any) {
+            const errMsg = String(err?.message || err || 'Could not publish scheduled post.');
             await db.videoCalendarAutomation.update({
                 where: { id: row.id },
-                data: { status: 'FAILED', publishingStatus: 'Failed', lastError: String(err?.message || err).slice(0, 800) },
+                data: { status: 'FAILED', publishingStatus: 'Failed', lastError: errMsg.slice(0, 800) },
             });
+            await writeNotification(db, pushFn, {
+                userId: row.userId,
+                projectId: row.projectId ?? null,
+                type: 'auto_post_failed',
+                title: 'Scheduled auto-post failed',
+                message: errMsg.slice(0, 500),
+                link: row.socialPostId ? `/posts/${row.socialPostId}` : '/posts',
+            }).catch(() => {});
             summary.failed++;
         }
     }

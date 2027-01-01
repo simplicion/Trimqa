@@ -124,8 +124,8 @@ test("autoCaptions with a template: its spec and flat font, outline and colours 
   assert.equal(st.preset, "IMPACT_BOLD");
   assert.equal(st.fontFamily, "Anton");
   assert.equal(st.textColor, "#FFE600");
-  assert.equal(st.strokeWidthPx, 6);
-  assert.equal(st.stroke2WidthPx, 14, "the second outline reaches the phone");
+  assert.equal(st.strokeWidthPx, 5);
+  assert.equal(st.stroke2WidthPx, 4, "the second outline reaches the phone");
   assert.equal(st.uppercase, true);
   assert.equal(st.styleV2.typography.fonts.latin, "Anton");
   assert.equal(st.templateApplied.templateId, "IMPACT_BOLD");
@@ -258,4 +258,47 @@ test("a title from the phone's text tool (partial style, legacy animation) is ac
 
   const back = toMobileEditIR({ editIR: editIRFromMobile(parsed), sources, primaryAssetId: "primary" }).editIR;
   assert.deepEqual(back.captions.map((c) => [c.id, c.kind, c.text]), [["txt_1", "text", "Hello\nworld"], ["cap_1", "caption", "typed by hand"]]);
+});
+
+test("video editor QA audit invariants: font weights, contrast, safe zones, and South Indian fonts", () => {
+  const byId = new Map(CAPTION_TEMPLATES.map((t) => [t.id, t]));
+  for (const id of ["IMPACT_BOLD", "CC_BANGER", "DOUBLE_ECHO", "DUAL_STACK", "RETRO_PIXEL", "CINEMA_BAR"]) {
+    assert.equal(byId.get(id)!.styleV2.typography.weight, 400, `${id} single-weight display family uses 400`);
+  }
+  const liquid = byId.get("LIQUID_GLASS")!;
+  assert.equal(liquid.styleV2.paint.background.color, "#0F172A");
+  assert.equal(liquid.styleV2.paint.background.opacity, 0.48);
+  assert.ok(liquid.styleV2.paint.shadow);
+
+  const southern = byId.get("SOUTHERN_BOLD")!;
+  assert.equal(southern.styleV2.typography.fonts.tamil, "Baloo Thambi 2");
+  assert.equal(southern.styleV2.typography.fonts.telugu, "Baloo Tammudu 2");
+  assert.equal(southern.styleV2.typography.fonts.kannada, "Baloo Tamma 2");
+  assert.equal(southern.styleV2.typography.fonts.malayalam, "Baloo Chettan 2");
+  assert.equal(southern.styleV2.paint.background.color, "#09090B");
+  assert.equal(southern.styleV2.paint.background.opacity, 0.88);
+
+  for (const id of ["SOFT_GLASS", "MINIMAL_CLEAN", "BLACK_PUNCH", "CC_HIGH_ALERT", "CC_CLEAN", "CC_SLIDE_WITH_ME", "CC_LOVE_STORY", "CC_VINTAGE", "ZERO_GRAVITY", "SCRIBBLE_MONO"]) {
+    const t = byId.get(id)!;
+    assert.ok(t.styleV2.words.resting.opacity <= 0.72, `${id} resting.opacity <= 0.72`);
+  }
+  for (const id of ["CC_SLIDE_WITH_ME", "CC_LOVE_STORY", "ZERO_GRAVITY"]) {
+    const t = byId.get(id)!;
+    assert.ok(t.styleV2.paint.strokes.length >= 1 && t.styleV2.paint.strokes[0].widthPx >= 2, `${id} has >=2px stroke`);
+    assert.ok(t.styleV2.paint.shadow, `${id} has shadow`);
+  }
+  const scribble = byId.get("SCRIBBLE_MONO")!;
+  assert.equal(scribble.styleV2.typography.fonts.latin, "Courier Prime");
+  assert.deepEqual(scribble.styleV2.paint.background, { mode: "pill", color: "#1E1B4B", opacity: 0.88, paddingPx: 12, radiusPx: 10 });
+
+  assert.equal(byId.get("FILM_LOWER_THIRD")!.styleV2.layout.safeZone, "tiktok");
+  assert.equal(byId.get("FILM_LOWER_THIRD")!.styleV2.layout.y, 0.63);
+  for (const id of ["CC_CLEAN", "CC_VINTAGE", "CC_BANGER", "RETRO_PIXEL"]) {
+    assert.equal(byId.get(id)!.styleV2.layout.maxLines, 2, `${id} maxLines is 2`);
+  }
+  const banger = byId.get("CC_BANGER")!;
+  assert.equal(banger.styleV2.grouping.mode, "word");
+  assert.equal(banger.styleV2.grouping.maxWords, 1);
+  assert.equal(banger.styleV2.typography.sizePx, 84);
+  assert.equal(banger.styleV2.words.active.color, "#A3E635");
 });

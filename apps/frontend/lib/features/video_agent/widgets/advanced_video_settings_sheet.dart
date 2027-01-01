@@ -440,7 +440,7 @@ class _AdvancedVideoSettingsSheetState extends ConsumerState<AdvancedVideoSettin
                         Expanded(
                           child: DropdownButtonFormField<int?>(
                             key: const Key('videoAgent.adv.targetLength'),
-                            initialValue: const [null, 15, 30, 60, 90, 120, 180, 300].contains(_durationSec)
+                            initialValue: const [null, 15, 30, 60, 90, 120, 180].contains(_durationSec)
                                 ? _durationSec
                                 : null,
                             isExpanded: true,
@@ -454,12 +454,11 @@ class _AdvancedVideoSettingsSheetState extends ConsumerState<AdvancedVideoSettin
                               DropdownMenuItem<int?>(value: 60, child: Text('60 seconds (1 min)')),
                               DropdownMenuItem<int?>(value: 90, child: Text('90 seconds')),
                               DropdownMenuItem<int?>(value: 120, child: Text('2 minutes')),
-                              DropdownMenuItem<int?>(value: 180, child: Text('3 minutes')),
-                              DropdownMenuItem<int?>(value: 300, child: Text('5 minutes (max)')),
+                              DropdownMenuItem<int?>(value: 180, child: Text('3 minutes (max)')),
                             ],
                             onChanged: (v) async {
                               final billing = readCreatorBilling(ref);
-                              final maxDur = billing?.effectiveMaxDurationSec ?? 300;
+                              final maxDur = billing?.effectiveMaxDurationSec ?? 180;
                               if (v != null && v > maxDur) {
                                 await showPlanUpgradeBottomSheet(
                                   context,

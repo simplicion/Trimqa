@@ -42,7 +42,7 @@ class CaptionEditorClip {
   int get effectiveEndMs => trimEndMs != null && trimEndMs! > trimStartMs ? trimEndMs! : durationMs;
 
   int get effectiveDurationMs =>
-      (((effectiveEndMs - trimStartMs).clamp(300, 300000)) / speed.clamp(0.25, 4.0)).round();
+      (((effectiveEndMs - trimStartMs).clamp(300, 600000)) / speed.clamp(0.25, 4.0)).round();
 
   CaptionEditorClip copyWith({
     String? id,
@@ -633,6 +633,7 @@ class CaptionEditorAudioSettings {
     this.eqPreset = 'voice_clarity',
     this.bgmKey,
     this.bgmUrl,
+    this.bgmLocalPath,
     this.bgmTitle,
     this.bgmVolumeDb = -16.0,
     this.autoDuck = true,
@@ -644,6 +645,7 @@ class CaptionEditorAudioSettings {
   final String eqPreset;
   final String? bgmKey;
   final String? bgmUrl;
+  final String? bgmLocalPath;
   final String? bgmTitle;
   final double bgmVolumeDb;
   final bool autoDuck;
@@ -655,6 +657,7 @@ class CaptionEditorAudioSettings {
     String? eqPreset,
     String? bgmKey,
     String? bgmUrl,
+    String? bgmLocalPath,
     String? bgmTitle,
     double? bgmVolumeDb,
     bool? autoDuck,
@@ -667,6 +670,7 @@ class CaptionEditorAudioSettings {
       eqPreset: eqPreset ?? this.eqPreset,
       bgmKey: clearBgm ? null : (bgmKey ?? this.bgmKey),
       bgmUrl: clearBgm ? null : (bgmUrl ?? this.bgmUrl),
+      bgmLocalPath: clearBgm ? null : (bgmLocalPath ?? this.bgmLocalPath),
       bgmTitle: clearBgm ? null : (bgmTitle ?? this.bgmTitle),
       bgmVolumeDb: bgmVolumeDb ?? this.bgmVolumeDb,
       autoDuck: autoDuck ?? this.autoDuck,
@@ -713,8 +717,10 @@ class CaptionEditorRenderSpec {
   int get totalDurationMs => clips.fold<int>(0, (acc, c) => acc + c.effectiveDurationMs);
 
   Map<String, dynamic> toRequestPayload({String? projectId}) {
-    final totalMs = totalDurationMs.clamp(1000, 300000);
-    final hasBgm = (audio.bgmKey?.isNotEmpty ?? false) || (audio.bgmUrl?.isNotEmpty ?? false);
+    final totalMs = totalDurationMs.clamp(1000, 600000);
+    final hasBgm = (audio.bgmKey?.isNotEmpty ?? false) ||
+        (audio.bgmUrl?.isNotEmpty ?? false) ||
+        (audio.bgmLocalPath?.isNotEmpty ?? false);
     return {
       if (projectId != null && projectId.isNotEmpty) 'projectId': projectId,
       'clips': [for (final c in clips) c.toJson()],
@@ -728,13 +734,17 @@ class CaptionEditorRenderSpec {
       'secondaryCaptionSegments': [for (final s in secondarySegments) s.toJson()],
       'textOverlays': [for (final t in textOverlays) t.toJson(totalMs)],
       'mediaOverlays': [for (final m in mediaOverlays) m.toJson()],
+      // Keep all 17 canonical 0.0-centered colorGrade controls + optional 1.0-centered EditIR filter.
       'colorGrade': colorGrade.toJson(),
+      'colorGradeIr': colorGrade.toEditIrFilter().toJson(),
       'audioEqPreset': audio.eqPreset,
+      'muted': audio.muted,
       'masterVolumeDb': audio.muted ? -60.0 : audio.masterVolumeDb,
       if (hasBgm)
         'bgm': {
           if (audio.bgmKey != null && audio.bgmKey!.isNotEmpty) 'key': audio.bgmKey,
           if (audio.bgmUrl != null && audio.bgmUrl!.isNotEmpty) 'url': audio.bgmUrl,
+          if (audio.bgmLocalPath != null && audio.bgmLocalPath!.isNotEmpty) 'localPath': audio.bgmLocalPath,
           'filename': audio.bgmTitle ?? 'bgm.mp3',
           'mimeType': 'audio/mpeg',
           'volumeDb': audio.bgmVolumeDb,
@@ -744,7 +754,7 @@ class CaptionEditorRenderSpec {
       'exportMode': exportMode,
       'upscaleQuality': upscaleQuality,
       if (extractAudioFormat != null) 'extractAudioFormat': extractAudioFormat,
-      'durationSec': (totalMs / 1000.0).ceil().clamp(5, 300),
+      'durationSec': (totalMs / 1000.0).ceil().clamp(5, 600),
     };
   }
 

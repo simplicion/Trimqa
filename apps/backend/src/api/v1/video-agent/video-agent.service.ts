@@ -2076,7 +2076,8 @@ export async function createRenderJob(params: {
     const job = txOutcome;
     await enqueueRenderJobId(job.id);
     await bumpNamespaceVersion(`va_jobs:${params.userId}`);
-    return toPublicJob(job);
+    const etaMap = job.status === 'QUEUED' ? await computeLiveQueueEtasForDb(db).catch(() => null) : null;
+    return toPublicJob(job, etaMap?.get(String(job.id)) ?? null);
 }
 
 function extractPublicFailureReason(row: any): string | null {
@@ -2997,8 +2998,9 @@ export async function resumeRenderJob(params: {
     if (typeof db.videoRenderJob?.update === 'function') {
         await enqueueRenderJobId(updatedJob.id);
     }
-
-    return toPublicJob(updatedJob);
+    await bumpNamespaceVersion(`va_jobs:${params.userId}`);
+    const etaMap = updatedJob.status === 'QUEUED' ? await computeLiveQueueEtasForDb(db).catch(() => null) : null;
+    return toPublicJob(updatedJob, etaMap?.get(String(updatedJob.id)) ?? null);
 }
 
 export type RevisionTier = 'surgical_edit' | 'layer_update' | 'style_or_canvas_overhaul';

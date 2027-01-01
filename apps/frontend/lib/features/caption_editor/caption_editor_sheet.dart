@@ -16,6 +16,7 @@ import '../../core/media/gallery_saver.dart';
 import '../../core/native_engine/caption_v2.dart';
 import '../../core/native_engine/color_grade.dart';
 import '../../core/native_engine/media_engine_service.dart';
+import '../../core/providers.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/widgets/common.dart';
 import '../../data/models/vault_item.dart';
@@ -184,6 +185,7 @@ class _CaptionEditorSheetState extends ConsumerState<CaptionEditorSheet> with Ti
   String _exportMode = 'video'; // video | green_screen | blue_screen
   String _upscaleQuality = 'hd_1080'; // hd_1080 | uhd_2k
   String? _extractAudioFormat;
+  List<FaceSample> _faceSamples = const [];
 
   VideoPlayerController? _player;
   bool _playerReady = false;
@@ -212,11 +214,76 @@ class _CaptionEditorSheetState extends ConsumerState<CaptionEditorSheet> with Ti
     if (mounted) setState(() => _savedColorPresets = loaded);
   }
 
+  void _applyTemplateSelection(CaptionTemplate tpl, [CaptionOverrides presetOverrides = const CaptionOverrides()]) {
+    final layout = tpl.styleV2['layout'] as Map?;
+    final tplZone = SafeZonePlatform.fromName(layout?['safeZone']);
+    final grouping = tpl.styleV2['grouping'] as Map?;
+    final gMode = grouping?['mode']?.toString() ?? 'phrase';
+    final maxWords = gMode == 'word'
+        ? 1
+        : ((grouping?['maxWords'] as num?)?.toInt() ?? 4).clamp(1, 8);
+    final maxChars = ((grouping?['maxCharsPerLine'] as num?)?.toInt() ?? 28).clamp(12, 48);
+    final pauseMs = ((grouping?['pauseBreakMs'] as num?)?.toInt() ?? 520).clamp(180, 1200);
+    setState(() {
+      _captionTemplateId = tpl.id;
+      _captionOverrides = presetOverrides;
+      if (tplZone != SafeZonePlatform.none) {
+        _safeZone = tplZone;
+      }
+      if (_words.isNotEmpty) {
+        _segments = _regroupWordsForTemplate(_words, maxWords: maxWords, maxChars: maxChars, pauseBreakMs: pauseMs);
+      }
+    });
+  }
+
+  List<CaptionEditorSegment> _regroupWordsForTemplate(
+    List<CaptionEditorWord> words, {
+    required int maxWords,
+    required int maxChars,
+    required int pauseBreakMs,
+  }) {
+    final out = <CaptionEditorSegment>[];
+    if (words.isEmpty) return out;
+    final buf = <CaptionEditorWord>[];
+    void flush() {
+      if (buf.isEmpty) return;
+      final first = buf.first;
+      final last = buf.last;
+      out.add(
+        CaptionEditorSegment(
+          id: 'seg_${out.length}',
+          startMs: first.startMs,
+          endMs: last.endMs < first.startMs + 140 ? first.startMs + 140 : last.endMs,
+          text: buf.map((w) => w.word).join(' ').trim(),
+          words: [...buf],
+        ),
+      );
+      buf.clear();
+    }
+
+    for (final w in words) {
+      final prev = buf.isNotEmpty ? buf.last : null;
+      final gapMs = prev != null ? w.startMs - prev.endMs : 0;
+      final speakerChanged = prev?.speaker != null && w.speaker != null && prev!.speaker != w.speaker;
+      final projectedChars = buf.fold<int>(0, (acc, x) => acc + x.word.length + 1) + w.word.length;
+      if (buf.isNotEmpty &&
+          (buf.length >= maxWords || projectedChars > maxChars || gapMs > pauseBreakMs || speakerChanged)) {
+        flush();
+      }
+      buf.add(w);
+      if (maxWords > 1 && RegExp(r'[.!?।]$').hasMatch(w.word) && buf.length >= 2) {
+        flush();
+      }
+    }
+    flush();
+    return out;
+  }
+
   void _applyLookRecipe(CaptionLookRecipe recipe) {
+    final tpl = CaptionCatalog.byId(recipe.captionTemplateId) ?? CaptionCatalog.templates.first;
+    _applyTemplateSelection(tpl);
     setState(() {
       _activeRecipeId = recipe.id;
-      _captionTemplateId = recipe.captionTemplateId;
-      _captionOverrides = const CaptionOverrides();
       _color = recipe.colorGrade;
       _audio = _audio.copyWith(eqPreset: recipe.audioEqPreset);
       _auto = _auto.copyWith(
@@ -328,6 +395,16 @@ class _CaptionEditorSheetState extends ConsumerState<CaptionEditorSheet> with Ti
         }
       });
       _syncPlayerParams();
+      final localClipPath = clip.localPath;
+      if (localClipPath != null && localClipPath.isNotEmpty && File(localClipPath).existsSync()) {
+        unawaited(
+          MediaEngineService.detectFaces(sourcePath: localClipPath, sampleEveryMs: 800)
+              .then((faces) {
+                if (mounted) setState(() => _faceSamples = faces);
+              })
+              .catchError((_) {}),
+        );
+      }
     } catch (_) {
       if (mounted) setState(() => _playerReady = false);
     }
@@ -418,79 +495,123 @@ class _CaptionEditorSheetState extends ConsumerState<CaptionEditorSheet> with Ti
       _statusMessage = 'Extracting audio & scanning silences locally...';
       _errorMessage = null;
     });
-    String? tempAudioPath;
+    final tempFiles = <String>[];
     try {
       final api = ref.read(captionEditorApiProvider);
-      final localPath = await _ensureLocalClipPath(0);
-      if (localPath != null) {
-        final tmpDir = await getTemporaryDirectory();
-        tempAudioPath = '${tmpDir.path}/ce_stt_${DateTime.now().microsecondsSinceEpoch}.m4a';
-        final extracted = await MediaEngineService.extractAudio(
-          sourcePath: localPath,
-          destPath: tempAudioPath,
-          format: SttAudioFormat.m4a,
-        );
-        final rawSilences = await MediaEngineService.detectSilences(
-          sourcePath: localPath,
-          minSilenceMs: 450,
-          thresholdDb: -34.0,
-        ).catchError((_) => const <({int startMs, int endMs})>[]);
-        final silences = [
-          for (final s in rawSilences)
-            CaptionEditorSilenceRange(
-              startMs: s.startMs,
-              endMs: s.endMs,
-              durationMs: (s.endMs - s.startMs).clamp(0, 600000),
-            ),
-        ];
-        if (!mounted) return;
-        setState(() => _statusMessage = 'Transcribing words with Whisper AI (audio-only)...');
-        final prep = await api.prepareAudioFile(
-          audioPath: extracted.path,
-          autoSettings: _auto,
-          durationMs: extracted.durationMs > 0 ? extracted.durationMs : _clips[0].durationMs,
-          maxWordsPerSegment: _captionOverrides.maxWords ?? 4,
-          silences: silences,
-        );
-        if (!mounted) return;
-        setState(() {
-          if (prep.durationMs > 0) {
-            _clips[0] = _clips[0].copyWith(durationMs: prep.durationMs);
+      final allWords = <CaptionEditorWord>[];
+      final allSilences = <CaptionEditorSilenceRange>[];
+      var offsetMs = 0;
+
+      for (var i = 0; i < _clips.length; i++) {
+        final localPath = await _ensureLocalClipPath(i);
+        if (localPath != null) {
+          final tmpDir = await getTemporaryDirectory();
+          final audioDest = '${tmpDir.path}/ce_stt_${i}_${DateTime.now().microsecondsSinceEpoch}.m4a';
+          tempFiles.add(audioDest);
+          final extracted = await MediaEngineService.extractAudio(
+            sourcePath: localPath,
+            destPath: audioDest,
+            format: SttAudioFormat.m4a,
+          );
+          final rawSilences = await MediaEngineService.detectSilences(
+            sourcePath: localPath,
+            minSilenceMs: 450,
+            thresholdDb: -34.0,
+          ).catchError((_) => const <({int startMs, int endMs})>[]);
+          final clipDur = extracted.durationMs > 0 ? extracted.durationMs : _clips[i].durationMs;
+          if (clipDur > 605000 || (offsetMs + clipDur) > 605000) {
+            if (mounted) {
+              setState(() => _errorMessage = 'Shorts Caption Editor supports up to 10 minutes (600 seconds) total.');
+            }
+            return;
           }
-          _silences = prep.silences;
-          _words = prep.words;
-          _segments = prep.segments;
-          _statusMessage =
-              '${prep.words.length} words · ${prep.segments.length} lines · ${prep.silences.length} silence(s)';
-        });
-      } else {
-        final firstKey = _clips.first.r2Key ?? _clips.first.r2Url ?? '';
-        if (firstKey.isEmpty) {
-          setState(() => _errorMessage = 'Please select a local video clip.');
+          if (mounted) {
+            _clips[i] = _clips[i].copyWith(durationMs: clipDur);
+          }
+          final clipSilences = <CaptionEditorSilenceRange>[];
+          for (final s in rawSilences) {
+            clipSilences.add(
+              CaptionEditorSilenceRange(
+                startMs: s.startMs,
+                endMs: s.endMs,
+                durationMs: (s.endMs - s.startMs).clamp(0, 600000),
+              ),
+            );
+            allSilences.add(
+              CaptionEditorSilenceRange(
+                startMs: offsetMs + s.startMs,
+                endMs: offsetMs + s.endMs,
+                durationMs: (s.endMs - s.startMs).clamp(0, 600000),
+              ),
+            );
+          }
+          if (!mounted) return;
+          setState(() => _statusMessage = 'Transcribing clip ${i + 1}/${_clips.length} with Whisper AI...');
+          final prep = await api.prepareAudioFile(
+            audioPath: extracted.path,
+            autoSettings: _auto,
+            durationMs: clipDur,
+            maxWordsPerSegment: _captionOverrides.maxWords ?? 4,
+            silences: clipSilences,
+          );
+          for (final w in prep.words) {
+            allWords.add(
+              CaptionEditorWord(
+                word: w.word,
+                startMs: offsetMs + w.startMs,
+                endMs: offsetMs + w.endMs,
+                speaker: w.speaker,
+              ),
+            );
+          }
+          offsetMs += _clips[i].effectiveDurationMs;
+        } else if (i == 0) {
+          final firstKey = _clips.first.r2Key ?? _clips.first.r2Url ?? '';
+          if (firstKey.isEmpty) {
+            setState(() => _errorMessage = 'Please select a local video clip.');
+            return;
+          }
+          final prep = await api.prepareClip(
+            r2Key: firstKey,
+            autoSettings: _auto,
+            maxWordsPerSegment: _captionOverrides.maxWords ?? 4,
+          );
+          if (!mounted) return;
+          setState(() {
+            if (prep.durationMs > 0) {
+              _clips[0] = _clips[0].copyWith(durationMs: prep.durationMs);
+            }
+            _silences = prep.silences;
+            _words = prep.words;
+            _segments = prep.segments;
+            _statusMessage =
+                '${prep.words.length} words · ${prep.segments.length} lines · ${prep.silences.length} silence(s)';
+          });
           return;
         }
-        final prep = await api.prepareClip(
-          r2Key: firstKey,
-          autoSettings: _auto,
-          maxWordsPerSegment: _captionOverrides.maxWords ?? 4,
-        );
-        if (!mounted) return;
-        setState(() {
-          if (prep.durationMs > 0) {
-            _clips[0] = _clips[0].copyWith(durationMs: prep.durationMs);
-          }
-          _silences = prep.silences;
-          _words = prep.words;
-          _segments = prep.segments;
-          _statusMessage =
-              '${prep.words.length} words · ${prep.segments.length} lines · ${prep.silences.length} silence(s)';
-        });
       }
+
+      if (!mounted) return;
+      final tpl = CaptionCatalog.byId(_captionTemplateId) ?? CaptionCatalog.templates.first;
+      final grouping = tpl.styleV2['grouping'] as Map?;
+      final gMode = grouping?['mode']?.toString() ?? 'phrase';
+      final maxWords = _captionOverrides.maxWords ??
+          (gMode == 'word' ? 1 : ((grouping?['maxWords'] as num?)?.toInt() ?? 4).clamp(1, 8));
+      final maxChars = ((grouping?['maxCharsPerLine'] as num?)?.toInt() ?? 28).clamp(12, 48);
+      final pauseMs = ((grouping?['pauseBreakMs'] as num?)?.toInt() ?? 520).clamp(180, 1200);
+      final regrouped = _regroupWordsForTemplate(allWords, maxWords: maxWords, maxChars: maxChars, pauseBreakMs: pauseMs);
+
+      setState(() {
+        _silences = allSilences;
+        _words = allWords;
+        _segments = regrouped;
+        _statusMessage = '${allWords.length} words · ${regrouped.length} lines · ${allSilences.length} silence(s)';
+      });
     } catch (e) {
       if (mounted) setState(() => _errorMessage = errorText(e));
     } finally {
-      if (tempAudioPath != null) {
-        unawaited(File(tempAudioPath).delete().catchError((_) => File(tempAudioPath!)));
+      for (final p in tempFiles) {
+        unawaited(File(p).delete().catchError((_) => File(p)));
       }
       if (mounted) setState(() => _isPreparing = false);
     }
@@ -736,6 +857,11 @@ class _CaptionEditorSheetState extends ConsumerState<CaptionEditorSheet> with Ti
       if (mounted) showError(context, 'Attach a video clip first before exporting.');
       return;
     }
+    final totalDurationMs = _clips.fold<int>(0, (sum, c) => sum + c.effectiveDurationMs);
+    if (totalDurationMs > 605000) {
+      if (mounted) showError(context, 'Shorts Caption Editor supports up to 10 minutes (600 seconds) total.');
+      return;
+    }
     if (!mounted) return;
     final confirmed = await showModalBottomSheet<bool>(
       context: context,
@@ -851,11 +977,31 @@ class _CaptionEditorSheetState extends ConsumerState<CaptionEditorSheet> with Ti
       _statusMessage = 'Exporting video locally on device...';
       _errorMessage = null;
     });
+    final exportTempStab = <String>[];
     try {
-      for (var i = 0; i < _clips.length; i++) {
+      final exportClips = [..._clips];
+      for (var i = 0; i < exportClips.length; i++) {
         final local = await _ensureLocalClipPath(i);
         if (local == null) {
-          throw StateError('Clip "${_clips[i].filename}" is missing its local file.');
+          throw StateError('Clip "${exportClips[i].filename}" is missing its local file.');
+        }
+        if (_auto.stabilizeVideo && Platform.isAndroid) {
+          if (mounted) setState(() => _statusMessage = 'Stabilizing clip ${i + 1}/${exportClips.length}...');
+          final tmpDir = await getTemporaryDirectory();
+          final stabPath = '${tmpDir.path}/ce_stab_${i}_${DateTime.now().millisecondsSinceEpoch}.mp4';
+          try {
+            final stab = await MediaEngineService.stabilizeClip(
+              sourcePath: local,
+              startMs: exportClips[i].trimStartMs,
+              endMs: exportClips[i].effectiveEndMs,
+              outputPath: stabPath,
+              strength: 1.0,
+            );
+            exportTempStab.add(stab.path);
+            exportClips[i] = exportClips[i].copyWith(localPath: stab.path, trimStartMs: 0, trimEndMs: stab.durationMs);
+          } catch (_) {
+            // Non-fatal fallback if device encoder cannot stabilize short clip
+          }
         }
       }
       final tpl = CaptionCatalog.byId(_captionTemplateId) ?? CaptionCatalog.templates.first;
@@ -865,9 +1011,15 @@ class _CaptionEditorSheetState extends ConsumerState<CaptionEditorSheet> with Ti
         editable: tpl.editable,
         sizeRange: tpl.sizeRangePx,
       ).spec;
+      if (_safeZone != SafeZonePlatform.none) {
+        final layoutMap = Map<String, dynamic>.from((applied['layout'] as Map?) ?? const {});
+        layoutMap['safeZone'] = _safeZone.name;
+        applied['layout'] = layoutMap;
+      }
       final paint = (applied['paint'] as Map?) ?? const {};
       final fill = (paint['fill'] as Map?) ?? const {};
       final bg = (paint['background'] as Map?) ?? const {};
+      final bgMode = bg['mode']?.toString() ?? 'none';
       final wordsCfg = (applied['words'] as Map?) ?? const {};
       final activeCfg = (wordsCfg['active'] as Map?) ?? const {};
       final strokes = (paint['strokes'] as List?) ?? const [];
@@ -876,7 +1028,7 @@ class _CaptionEditorSheetState extends ConsumerState<CaptionEditorSheet> with Ti
       final layout = (applied['layout'] as Map?) ?? const {};
 
       final spec = CaptionEditorRenderSpec(
-        clips: _clips,
+        clips: exportClips,
         autoSettings: _auto,
         captionTemplateId: _captionTemplateId,
         captionOverrides: _captionOverrides,
@@ -894,7 +1046,7 @@ class _CaptionEditorSheetState extends ConsumerState<CaptionEditorSheet> with Ti
       );
       final payload = spec.toRequestPayload(projectId: widget.projectId);
       payload['clips'] = [
-        for (final c in _clips)
+        for (final c in exportClips)
           {
             ...c.toJson(),
             'localPath': c.localPath,
@@ -903,13 +1055,21 @@ class _CaptionEditorSheetState extends ConsumerState<CaptionEditorSheet> with Ti
       payload['silences'] = [
         for (final s in _silences) {'startMs': s.startMs, 'endMs': s.endMs},
       ];
+      payload['styleV2'] = applied;
+      if (_captionOverrides.underline == true) {
+        payload['underline'] = true;
+      }
+      payload['faces'] = [
+        for (final f in _faceSamples) {'tMs': f.tMs, 'x': f.x, 'y': f.y, 'w': f.w, 'h': f.h},
+      ];
       payload['resolvedStyle'] = {
         'textColor': fill['color'] ?? fill['top'] ?? '#FFFFFF',
         'activeColor': activeCfg['color'] ?? '#FACC15',
         'strokeColor': firstStroke['color'] ?? '#09090B',
-        'strokeWidthPx': firstStroke['widthPx'] ?? 6.0,
+        'strokeWidthPx': firstStroke['widthPx'] ?? 0.0,
+        'backgroundMode': bgMode,
         'bgColor': bg['color'] ?? '#09090B',
-        'bgOpacity': bg['opacity'] ?? 0.35,
+        'bgOpacity': bgMode == 'none' ? 0.0 : ((bg['opacity'] as num?)?.toDouble() ?? 0.85),
         'sizePx': typo['sizePx'] ?? 58.0,
         'case': typo['case'] ?? 'none',
         'positionPreset': layout['position'] ?? 'lower-third',
@@ -934,6 +1094,9 @@ class _CaptionEditorSheetState extends ConsumerState<CaptionEditorSheet> with Ti
     } catch (e) {
       if (mounted) showError(context, errorText(e));
     } finally {
+      for (final sp in exportTempStab) {
+        unawaited(File(sp).delete().catchError((_) => File(sp)));
+      }
       if (mounted) {
         setState(() {
           _isExporting = false;
@@ -1032,11 +1195,9 @@ class _CaptionEditorSheetState extends ConsumerState<CaptionEditorSheet> with Ti
         templates: templates,
         selectedId: _captionTemplateId,
         currentOverrides: _captionOverrides,
+        apiClient: ref.read(apiClientProvider),
         onSelect: (tpl, [presetOverrides = const CaptionOverrides()]) {
-          setState(() {
-            _captionTemplateId = tpl.id;
-            _captionOverrides = presetOverrides;
-          });
+          _applyTemplateSelection(tpl, presetOverrides);
           Navigator.pop(ctx);
         },
       ),
@@ -1239,7 +1400,7 @@ class _CaptionEditorSheetState extends ConsumerState<CaptionEditorSheet> with Ti
   Widget _buildFullScreenEditor(BuildContext context) {
     final screenH = MediaQuery.of(context).size.height;
     final activeClip = _clips[_selectedClipIndex.clamp(0, _clips.length - 1)];
-    final totalMs = _clips.fold<int>(0, (acc, c) => acc + c.effectiveDurationMs).clamp(1000, 300000);
+    final totalMs = _clips.fold<int>(0, (acc, c) => acc + c.effectiveDurationMs).clamp(1000, 600000);
     final tpl = CaptionCatalog.byId(_captionTemplateId) ?? CaptionCatalog.templates.first;
     final activeSeg = _segments.where((s) => _playheadMs >= s.startMs && _playheadMs <= s.endMs).firstOrNull;
     final activeSecondarySeg =
@@ -1251,12 +1412,21 @@ class _CaptionEditorSheetState extends ConsumerState<CaptionEditorSheet> with Ti
         .where((ov) => ov.layout == 'split_top_bottom' || ov.layout == 'split_left_right')
         .firstOrNull;
 
+    final tplLayout = tpl.styleV2['layout'] as Map?;
+    final tplPos = tplLayout?['position']?.toString() ?? 'lower-third';
+    final tplCustomY = (tplLayout?['y'] as num?)?.toDouble();
     final primaryCaptionY = _captionOverrides.y ??
         (_captionOverrides.position == 'center'
             ? 0.5
             : _captionOverrides.position == 'upper-third'
-                ? 0.28
-                : 0.68);
+                ? 0.30
+                : _captionOverrides.position == 'lower-third'
+                    ? 0.68
+                    : (tplPos == 'center'
+                        ? 0.5
+                        : tplPos == 'upper-third'
+                            ? 0.30
+                            : (tplCustomY ?? 0.68)));
     final secAlignY = primaryCaptionY > 0.62 ? (primaryCaptionY - 0.16) : (primaryCaptionY + 0.16);
 
     return Material(
@@ -1466,6 +1636,9 @@ class _CaptionEditorSheetState extends ConsumerState<CaptionEditorSheet> with Ti
                                           playheadMs: _playheadMs,
                                           safeZone: _safeZone,
                                           autoEmoji: _auto.autoEmoji,
+                                          keywordEmphasis: _auto.keywordEmphasis,
+                                          faceAvoid: _auto.faceAvoid,
+                                          faces: _faceSamples,
                                           titleCase: _auto.titleCase,
                                           languageCode: _auto.language,
                                         ),
@@ -1920,10 +2093,7 @@ class _CaptionEditorSheetState extends ConsumerState<CaptionEditorSheet> with Ti
               return ChoiceChip(
                 label: Text(item.name, style: const TextStyle(fontSize: 11.5)),
                 selected: item.id == _captionTemplateId,
-                onSelected: (_) => setState(() {
-                  _captionTemplateId = item.id;
-                  _captionOverrides = const CaptionOverrides();
-                }),
+                onSelected: (_) => _applyTemplateSelection(item),
               );
             },
           ),
@@ -1996,9 +2166,10 @@ class _CaptionEditorSheetState extends ConsumerState<CaptionEditorSheet> with Ti
   }
 
   Widget _buildClipsTab(CaptionEditorClip clip) {
-    final maxDur = clip.durationMs.clamp(1000, 300000).toDouble();
-    final start = clip.trimStartMs.clamp(0, clip.effectiveEndMs - 300).toDouble();
-    final end = clip.effectiveEndMs.clamp(clip.trimStartMs + 300, clip.durationMs).toDouble();
+    final maxDur = clip.durationMs.clamp(1000, 600000).toDouble();
+    final maxDurInt = maxDur.round();
+    final end = clip.effectiveEndMs.clamp(300, maxDurInt).toDouble();
+    final start = clip.trimStartMs.clamp(0, end.round() - 300).toDouble();
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -2515,11 +2686,15 @@ class _CaptionEditorSheetState extends ConsumerState<CaptionEditorSheet> with Ti
                     title: 'Pick Background Music',
                   );
                   final item = picked?.firstOrNull;
-                  if (item == null || (item.r2Key?.isEmpty ?? true) || !mounted) return;
+                  if (item == null || !mounted) return;
+                  final hasLocal = item.localPath != null && item.localPath!.isNotEmpty;
+                  final hasRemote = (item.r2Key?.isNotEmpty ?? false) || (item.r2Url?.isNotEmpty ?? false);
+                  if (!hasLocal && !hasRemote) return;
                   setState(() {
                     _audio = _audio.copyWith(
                       bgmKey: item.r2Key,
                       bgmUrl: item.r2Url,
+                      bgmLocalPath: item.localPath,
                       bgmTitle: item.name,
                     );
                   });
@@ -2540,14 +2715,14 @@ class _CaptionEditorSheetState extends ConsumerState<CaptionEditorSheet> with Ti
                 label: const Text('Stock Music', maxLines: 1, overflow: TextOverflow.ellipsis),
               ),
             ),
-            if (_audio.bgmKey != null || _audio.bgmUrl != null)
+            if (_audio.bgmKey != null || _audio.bgmUrl != null || _audio.bgmLocalPath != null)
               IconButton(
                 icon: const Icon(Icons.clear_rounded),
                 onPressed: () => setState(() => _audio = _audio.copyWith(clearBgm: true)),
               ),
           ],
         ),
-        if (_audio.bgmKey != null || _audio.bgmUrl != null) ...[
+        if (_audio.bgmKey != null || _audio.bgmUrl != null || _audio.bgmLocalPath != null) ...[
           _sliderRow(
             'Duck Level',
             _audio.bgmVolumeDb,
@@ -2833,6 +3008,9 @@ class _CaptionV2PreviewPainter extends CustomPainter {
     required this.playheadMs,
     required this.safeZone,
     this.autoEmoji = false,
+    this.keywordEmphasis = true,
+    this.faceAvoid = true,
+    this.faces = const [],
     this.titleCase = false,
     this.languageCode = 'auto',
   });
@@ -2843,17 +3021,26 @@ class _CaptionV2PreviewPainter extends CustomPainter {
   final int playheadMs;
   final SafeZonePlatform safeZone;
   final bool autoEmoji;
+  final bool keywordEmphasis;
+  final bool faceAvoid;
+  final List<FaceSample> faces;
   final bool titleCase;
   final String languageCode;
 
   @override
   void paint(Canvas canvas, Size size) {
-    final applied = CaptionTemplateApply.applyToSpec(template.styleV2, overrides).spec;
+    final applied = CaptionTemplateApply.applyToSpec(
+      template.styleV2,
+      overrides,
+      editable: template.editable,
+      sizeRange: template.sizeRangePx,
+    ).spec;
+    final layout = Map<String, dynamic>.from((applied['layout'] as Map?) ?? const {});
     if (safeZone != SafeZonePlatform.none) {
-      final layout = Map<String, dynamic>.from((applied['layout'] as Map?) ?? const {});
       layout['safeZone'] = safeZone.name;
-      applied['layout'] = layout;
     }
+    layout['faceAvoid'] = faceAvoid;
+    applied['layout'] = layout;
     final spec = CaptionSpecV2.parse(applied);
     if (spec == null) return;
     final caseMode = titleCase ? 'title' : 'preserve';
@@ -2864,6 +3051,10 @@ class _CaptionV2PreviewPainter extends CustomPainter {
         if (injectedEmoji != null) break;
       }
     }
+    final emphPolicy = (template.styleV2['emphasis'] as Map?)?['policy']?.toString() ?? 'auto';
+    final emPick = (keywordEmphasis && emphPolicy != 'none' && segment.words.isNotEmpty)
+        ? CaptionTools.detectCaptionEmphasis([for (final w in segment.words) w.word])
+        : null;
     final previewWords = [
       for (var i = 0; i < segment.words.length; i++)
         EditIrWord(
@@ -2872,6 +3063,8 @@ class _CaptionV2PreviewPainter extends CustomPainter {
               : CaptionLanguages.applyCase(segment.words[i].word, caseMode, languageCode),
           startMs: segment.words[i].startMs,
           endMs: segment.words[i].endMs,
+          highlight: emPick != null && emPick.index == i,
+          color: (emPick != null && emPick.index == i) ? emPick.color : null,
         ),
     ];
     final previewText = injectedEmoji != null
@@ -2883,10 +3076,18 @@ class _CaptionV2PreviewPainter extends CustomPainter {
       endMs: segment.endMs,
       text: previewText,
       words: previewWords,
-      style: {'styleV2': applied},
+      style: {
+        'styleV2': applied,
+        if (overrides.underline == true) 'underline': true,
+      },
     );
-    final renderer = CaptionV2Renderer(fontFor: googleCaptionFont, canvasWidth: 1080);
-    renderer.draw(canvas, size, cap, spec, playheadMs / 1000.0);
+    final renderer = CaptionV2Renderer(
+      fontFor: googleCaptionFont,
+      canvasWidth: 1080,
+      faces: faceAvoid ? faces : const [],
+    );
+    // CaptionV2Renderer expects milliseconds (`t` in ms), matching EditIrCaption word timings.
+    renderer.draw(canvas, size, cap, spec, playheadMs.toDouble());
   }
 
   @override
@@ -2897,6 +3098,9 @@ class _CaptionV2PreviewPainter extends CustomPainter {
         oldDelegate.playheadMs != playheadMs ||
         oldDelegate.safeZone != safeZone ||
         oldDelegate.autoEmoji != autoEmoji ||
+        oldDelegate.keywordEmphasis != keywordEmphasis ||
+        oldDelegate.faceAvoid != faceAvoid ||
+        oldDelegate.faces.length != faces.length ||
         oldDelegate.titleCase != titleCase ||
         oldDelegate.languageCode != languageCode ||
         oldDelegate.overrides != overrides;
@@ -2909,12 +3113,14 @@ class _CaptionTemplatesGridModal extends StatefulWidget {
     required this.selectedId,
     required this.currentOverrides,
     required this.onSelect,
+    this.apiClient,
   });
 
   final List<CaptionTemplate> templates;
   final String selectedId;
   final CaptionOverrides currentOverrides;
   final void Function(CaptionTemplate tpl, [CaptionOverrides overrides]) onSelect;
+  final dynamic apiClient;
 
   @override
   State<_CaptionTemplatesGridModal> createState() => _CaptionTemplatesGridModalState();
@@ -2942,6 +3148,12 @@ class _CaptionTemplatesGridModalState extends State<_CaptionTemplatesGridModal> 
       _myPresets = mine;
       if (comm.isNotEmpty) _community = comm;
     });
+    if (widget.apiClient != null) {
+      final synced = await RemoteCaptionCatalogService.sync(widget.apiClient);
+      if (mounted && synced.isNotEmpty) {
+        setState(() => _community = synced);
+      }
+    }
   }
 
   Future<void> _saveCurrentPreset() async {

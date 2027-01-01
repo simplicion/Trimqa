@@ -683,7 +683,7 @@ class _CalendarAiAutomationSheetState extends ConsumerState<CalendarAiAutomation
                         const SizedBox(width: 10),
                         Expanded(
                           child: DropdownButtonFormField<int>(
-                            initialValue: [15, 30, 45, 60, 90, 120, 180, 300].contains(_durationSec) ? _durationSec : 60,
+                            initialValue: [15, 30, 45, 60, 90, 120, 180].contains(_durationSec) ? _durationSec : 60,
                             isExpanded: true,
                             dropdownColor: surface,
                             style: TextStyle(color: textPrimary, fontSize: 12.5),
@@ -695,8 +695,7 @@ class _CalendarAiAutomationSheetState extends ConsumerState<CalendarAiAutomation
                               DropdownMenuItem(value: 60, child: Text('60s (1 min)')),
                               DropdownMenuItem(value: 90, child: Text('90s')),
                               DropdownMenuItem(value: 120, child: Text('2 min')),
-                              DropdownMenuItem(value: 180, child: Text('3 min')),
-                              DropdownMenuItem(value: 300, child: Text('5 min (max)')),
+                              DropdownMenuItem(value: 180, child: Text('3 min (max)')),
                             ],
                             onChanged: (v) => setState(() => _durationSec = v ?? 60),
                           ),

@@ -136,8 +136,24 @@ class CaptionEditorApi {
     }
     return [
       for (final s in segments)
-        if (byId.containsKey(s.id)) s.copyWith(text: byId[s.id]!, words: const []),
+        if (byId.containsKey(s.id)) _distributeTranslatedWords(s, byId[s.id]!),
     ];
+  }
+
+  static CaptionEditorSegment _distributeTranslatedWords(CaptionEditorSegment src, String translatedText) {
+    final tokens = translatedText.trim().split(RegExp(r'\s+')).where((w) => w.isNotEmpty).toList();
+    if (tokens.isEmpty) return src.copyWith(text: translatedText, words: const []);
+    final spanMs = (src.endMs - src.startMs).clamp(140, 600000);
+    final step = spanMs / tokens.length;
+    final words = <CaptionEditorWord>[];
+    for (var i = 0; i < tokens.length; i++) {
+      final ws = (src.startMs + step * i).round();
+      final we = i == tokens.length - 1
+          ? src.endMs
+          : (src.startMs + step * (i + 1)).round().clamp(ws + 140, src.endMs);
+      words.add(CaptionEditorWord(word: tokens[i], startMs: ws, endMs: we < ws + 140 ? ws + 140 : we));
+    }
+    return src.copyWith(text: translatedText.trim(), words: words);
   }
 
   Future<Map<String, dynamic>> extractAudio({
@@ -179,11 +195,14 @@ class CaptionEditorApi {
         'perPage': '12',
       },
     );
-    final raw = (json['audio'] as List<dynamic>?) ?? (json['tracks'] as List<dynamic>?) ?? const <dynamic>[];
+    final raw = (json['unifiedAudio'] as List<dynamic>?) ??
+        (json['audio'] as List<dynamic>?) ??
+        (json['tracks'] as List<dynamic>?) ??
+        const <dynamic>[];
     return raw
         .whereType<Map>()
         .map((e) => Map<String, dynamic>.from(e))
-        .where((e) => (e['kind']?.toString() ?? type) == type || raw.isNotEmpty)
+        .where((e) => (e['url'] ?? e['downloadUrl'] ?? '').toString().trim().isNotEmpty)
         .toList();
   }
 }

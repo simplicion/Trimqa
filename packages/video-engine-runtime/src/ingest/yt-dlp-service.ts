@@ -344,6 +344,7 @@ export class YtDlpService {
     outputTemplate: string;
     extractAudio?: boolean;
     maxFilesize?: string;
+    maxDurationSeconds?: number;
   }): Promise<void> {
     const isYouTube = /(?:youtube\.com|youtu\.be)/i.test(params.url);
     const flags: any = {
@@ -351,6 +352,9 @@ export class YtDlpService {
       maxFilesize: params.maxFilesize || "500M",
       output: params.outputTemplate,
     };
+    if (params.maxDurationSeconds && Number.isFinite(params.maxDurationSeconds) && params.maxDurationSeconds > 0) {
+      flags.matchFilter = `duration <= ${Math.ceil(params.maxDurationSeconds)} | !duration`;
+    }
 
     if (params.extractAudio) {
       flags.extractAudio = true;
@@ -466,6 +470,10 @@ export class YtDlpService {
     if (!valid || !normalizedUrl) throw new Error(error || "Invalid URL");
 
     const meta = await this.fetchMetadata(normalizedUrl);
+    const maxDur = options.maxDurationSeconds || 3600; // 1 hour max default
+    if (meta.durationSeconds > maxDur && !options.timeRange) {
+      throw new Error(`Video duration (${meta.durationSeconds}s) exceeds maximum allowed (${maxDur}s).`);
+    }
     const outDir = options.outputDir || path.join(os.tmpdir(), "180_video_studio_audio");
     if (!fs.existsSync(outDir)) fs.mkdirSync(outDir, { recursive: true });
 

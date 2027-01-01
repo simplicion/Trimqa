@@ -277,6 +277,13 @@ export async function prepareCaptionEditorAudioBuffer(params: {
     if (!params.audioBuffer || params.audioBuffer.length < 32) {
         throw new CaptionEditorError(400, 'AUDIO_REQUIRED', 'Uploaded audio file is empty.');
     }
+    if (params.durationMs != null && Number.isFinite(params.durationMs) && params.durationMs > 605_000) {
+        throw new CaptionEditorError(
+            400,
+            'MEDIA_TOO_LONG',
+            'Shorts Caption Editor supports clips up to 10 minutes (600 seconds).'
+        );
+    }
     const lang = normalizeRequestLanguage(params.language ?? AUTO_LANGUAGE);
     const scriptMode = normalizeScriptMode(params.scriptMode);
     const cleanVoiceNoise = params.cleanVoiceNoise !== false;
@@ -367,6 +374,13 @@ export async function prepareCaptionEditorClip(params: {
         const inputPath = path.join(tmpDir, 'input.mp4');
         await materializeOwnedMedia(params.userId, resolvedKey, inputPath);
         const probe = await probeMediaFile(inputPath);
+        if (probe.durationMs > 605_000) {
+            throw new CaptionEditorError(
+                400,
+                'MEDIA_TOO_LONG',
+                'Shorts Caption Editor supports clips up to 10 minutes (600 seconds).'
+            );
+        }
         if (!probe.hasAudio) {
             return {
                 durationMs: probe.durationMs,
@@ -472,6 +486,13 @@ export async function extractAudioFromOwnedClip(params: {
         const inputPath = path.join(tmpDir, 'input.mp4');
         await materializeOwnedMedia(params.userId, resolvedKey, inputPath);
         const probe = await probeMediaFile(inputPath);
+        if (probe.durationMs > 605_000) {
+            throw new CaptionEditorError(
+                400,
+                'MEDIA_TOO_LONG',
+                'Shorts Caption Editor supports clips up to 10 minutes (600 seconds).'
+            );
+        }
         if (!probe.hasAudio) {
             throw new CaptionEditorError(400, 'NO_AUDIO_STREAM', 'Selected clip does not have an audio track to extract.');
         }

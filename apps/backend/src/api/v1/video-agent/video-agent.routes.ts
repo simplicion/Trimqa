@@ -1077,6 +1077,13 @@ router.post('/jobs', async (req: AuthenticatedRequest, res: Response) => {
         });
 
         const billingSnapshot = (req as any).__billingStatus;
+        if (ent || billingSnapshot) {
+            insObj.billingSnapshot = {
+                planId: String(ent?.planId || billingSnapshot?.planId || billingSnapshot?.passDetails?.planId || ''),
+                planTier: String(billingSnapshot?.planTier || billingSnapshot?.passDetails?.planTier || ''),
+            };
+        }
+
         let job: any;
         try {
             job = await createRenderJob({
@@ -1145,8 +1152,44 @@ router.post('/jobs/:id/revise', async (req: AuthenticatedRequest, res: Response)
             allow3D,
         });
 
+        const revIns = (enriched.instructions || {}) as Record<string, any>;
+        const revStudioType = String(revIns.studioType || '').toLowerCase().trim();
+        let revAssetDurationSec = extractMaxAssetDurationSec(revIns);
+        const revAssetKeys = Array.isArray(revIns.sourceAssets)
+            ? revIns.sourceAssets.map((a: any) => String(a?.key || '')).filter(Boolean)
+            : [];
+        if (revAssetKeys.length > 0 && (prisma as any)?.studioMediaAsset?.findMany) {
+            const dbAssets: Array<{ durationMs?: number | null }> = await (prisma as any).studioMediaAsset
+                .findMany({
+                    where: { userId, r2Key: { in: revAssetKeys }, deletedAt: null },
+                    select: { durationMs: true },
+                })
+                .catch(() => []);
+            const maxDbSec = dbAssets.reduce(
+                (mx, row) => Math.max(mx, Math.round(Number(row?.durationMs || 0) / 1000)),
+                0,
+            );
+            if (maxDbSec > 0) {
+                revAssetDurationSec = revAssetDurationSec != null ? Math.max(revAssetDurationSec, maxDbSec) : maxDbSec;
+            }
+        }
+        if (revStudioType !== 'shorts_caption' && revAssetDurationSec != null && revAssetDurationSec > 180) {
+            throw new VideoAgentError(
+                400,
+                'MEDIA_TOO_LONG',
+                'AI Video Studio supports videos up to 3 minutes (180s). Use Shorts Caption Editor for videos up to 10 minutes.',
+            );
+        }
+
+        const billingSnapshot = (req as any).__billingStatus;
+        if (ent || billingSnapshot) {
+            revIns.billingSnapshot = {
+                planId: String(ent?.planId || billingSnapshot?.planId || billingSnapshot?.passDetails?.planId || ''),
+                planTier: String(billingSnapshot?.planTier || billingSnapshot?.passDetails?.planTier || ''),
+            };
+        }
+
         if (ent) {
-            const revIns = (enriched.instructions || {}) as Record<string, any>;
             if (!allow3D && detectExplicit3dRequest(revIns)) {
                 throw new PlanFeatureLockedError({
                     code: 'PLAN_FEATURE_LOCKED',
@@ -1157,7 +1200,11 @@ router.post('/jobs/:id/revise', async (req: AuthenticatedRequest, res: Response)
                 });
             }
             const durSec = revIns.durationSec != null ? Number(revIns.durationSec) : null;
-            if (durSec != null && Number.isFinite(durSec) && durSec > ent.maxVideoDurationSec) {
+            const effectiveRevDur =
+                durSec != null && revAssetDurationSec != null
+                    ? Math.max(durSec, revAssetDurationSec)
+                    : (durSec ?? revAssetDurationSec);
+            if (effectiveRevDur != null && Number.isFinite(effectiveRevDur) && effectiveRevDur > ent.maxVideoDurationSec) {
                 const maxLabel = ent.maxVideoDurationSec === 90 ? '1 min 30 sec' : `${Math.round(ent.maxVideoDurationSec / 60)} min`;
                 throw new PlanFeatureLockedError({
                     code: 'PLAN_DURATION_EXCEEDED',

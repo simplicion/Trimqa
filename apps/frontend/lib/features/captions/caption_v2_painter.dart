@@ -125,7 +125,8 @@ class CaptionV2Renderer {
       final text = CaptionScripts.applyCase(wd.text, spec.textCase, lang);
       final st = _style(fontFor(spec.fontFor(CaptionScripts.forToken(text, cap.text, lang)), spec.weight), size0, spec.letterSpacingEm);
       final maxScale = [1.0, spec.active.scale, spec.spoken.scale, spec.resting.scale, if (wd.highlight) spec.emphasis.scale].reduce(math.max);
-      measured.add((word: wd, wi: wi, text: text, style: st, width: _measure(text, st), scale: maxScale));
+      final boxPad = (spec.active.background?.paddingPx ?? 0.0) * sf * 1.4;
+      measured.add((word: wd, wi: wi, text: text, style: st, width: _measure(text, st) + boxPad, scale: maxScale));
     }
     final space0 = _measure(' ', primary);
     final mtp = _tp('x', primary);

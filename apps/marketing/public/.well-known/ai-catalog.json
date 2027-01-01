@@ -8,7 +8,7 @@
     "amount": 1499,
     "currency": "INR",
     "interval": "month",
-    "trialDays": 3,
+    "trialDays": 2,
     "maxProjectsPerAccount": 2,
     "extraProjectAmount": 650,
     "extraProjectCurrency": "INR"

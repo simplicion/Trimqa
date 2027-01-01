@@ -1,4 +1,4 @@
-import { Router, Response } from 'express';
+import { Router, Response, NextFunction } from 'express';
 import multer from 'multer';
 import { AuthenticatedRequest } from '../../../middleware/auth';
 import { requirePlanFeature } from '../../../middleware/plan-feature-guard';
@@ -34,6 +34,13 @@ function handleError(res: Response, err: any) {
             ...(err.details || {}),
         });
     }
+    if (err?.code === 'LIMIT_FILE_SIZE') {
+        return res.status(413).json({
+            success: false,
+            error: 'AUDIO_TOO_LARGE',
+            message: 'Extracted audio file exceeds the 25 MB limit (max 10 minutes).',
+        });
+    }
     if (typeof err?.statusCode === 'number') {
         return res.status(err.statusCode).json({
             success: false,
@@ -49,6 +56,32 @@ function handleError(res: Response, err: any) {
     });
 }
 
+function handleAudioUpload(req: AuthenticatedRequest, res: Response, next: NextFunction) {
+    audioOnlyUpload(req, res, (err: any) => {
+        if (err) {
+            if (err?.code === 'LIMIT_FILE_SIZE') {
+                return handleError(
+                    res,
+                    new CaptionEditorError(
+                        413,
+                        'AUDIO_TOO_LARGE',
+                        'Extracted audio file exceeds the 25 MB limit (max 10 minutes).'
+                    )
+                );
+            }
+            return handleError(
+                res,
+                new CaptionEditorError(
+                    400,
+                    err?.code || 'INVALID_AUDIO_UPLOAD',
+                    err?.message || 'Could not process audio upload.'
+                )
+            );
+        }
+        return next();
+    });
+}
+
 /**
  * Primary Caption Editor AI STT route: uploads ONLY 1-3 MB extracted audio from the user's phone
  * (zero video upload to cloud or R2) with 24h Redis SHA-256 caching.
@@ -56,7 +89,7 @@ function handleError(res: Response, err: any) {
 router.post(
     '/prepare-audio',
     requirePlanFeature('shorts_caption_editing'),
-    audioOnlyUpload,
+    handleAudioUpload,
     async (req: AuthenticatedRequest, res: Response) => {
         try {
             requireUser(req);
@@ -74,7 +107,7 @@ router.post(
                 scriptMode: b.scriptMode,
                 cleanVoiceNoise: b.cleanVoiceNoise !== 'false' && b.cleanVoiceNoise !== false,
                 punctuation: b.punctuation !== 'false' && b.punctuation !== false,
-                titleCase: b.titleCase === 'true' || b.titleCase === true,
+                titleCase: String(b.titleCase ?? 'true').toLowerCase() !== 'false',
                 showCurseWords: b.showCurseWords !== 'false' && b.showCurseWords !== false,
                 maxWordsPerSegment: b.maxWordsPerSegment != null ? Number(b.maxWordsPerSegment) : 4,
             });
@@ -162,7 +195,10 @@ router.post(
             b.captions = b.segments;
         }
         const rawScript = String(b.script || b.scriptMode || 'native').toLowerCase().trim();
-        b.script = rawScript === 'latin' || rawScript === 'roman' || rawScript === 'roman_only' ? 'roman' : 'native';
+        b.script =
+            rawScript === 'latin' || rawScript === 'roman' || rawScript === 'roman_only' || rawScript === 'roman_mix'
+                ? 'roman'
+                : 'native';
         req.body = b;
 
         const origJson = res.json.bind(res);

@@ -34,13 +34,18 @@ const MIN_FREE_MB_FOR_CONCURRENT_CONTAINER = Math.max(
 
 let activeContainers = 0;
 let activeFastContainers = 0;
-let fastLaneDemand = false;
+const fastDemandSources = new Set<string>();
 const waiters: Array<{ lane: ContainerLane; wake: () => void }> = [];
 
-export function setFastLaneDemand(hasDemand: boolean): void {
-    const prev = fastLaneDemand;
-    fastLaneDemand = Boolean(hasDemand);
-    if (!fastLaneDemand && prev) {
+export function setFastLaneDemand(hasDemand: boolean, source = 'default'): void {
+    const prev = fastDemandSources.size > 0;
+    if (hasDemand) {
+        fastDemandSources.add(source);
+    } else {
+        fastDemandSources.delete(source);
+    }
+    const next = fastDemandSources.size > 0;
+    if (!next && prev) {
         drainWaiters();
     }
 }
@@ -67,7 +72,7 @@ export function hasHostContainerHeadroom(lane: ContainerLane = 'heavy'): boolean
     if (activeContainers >= HOST_MAX_CONTAINERS) return false;
     if (lane === 'heavy' && HOST_FAST_LANE_SLOTS > 0) {
         const fastWaiting = waiters.some((w) => w.lane === 'fast');
-        if ((fastLaneDemand || fastWaiting) && activeFastContainers === 0) {
+        if ((fastDemandSources.size > 0 || fastWaiting) && activeFastContainers === 0) {
             // Reserve 1 slot so interactive CLI auth, carousels & short captions never wait behind 3D renders.
             if (activeContainers >= HOST_MAX_CONTAINERS - HOST_FAST_LANE_SLOTS) {
                 return false;
@@ -82,14 +87,14 @@ export function hasHostContainerHeadroom(lane: ContainerLane = 'heavy'): boolean
 }
 
 function drainWaiters() {
-    // Fast-lane tasks wake ahead of heavy tasks when a slot opens.
-    const fastIdx = waiters.findIndex((w) => w.lane === 'fast');
-    if (fastIdx >= 0 && hasHostContainerHeadroom('fast')) {
-        const [item] = waiters.splice(fastIdx, 1);
-        item.wake();
-        return;
-    }
+    // Fast-lane tasks wake ahead of heavy tasks when slots open.
     while (waiters.length > 0) {
+        const fastIdx = waiters.findIndex((w) => w.lane === 'fast');
+        if (fastIdx >= 0 && hasHostContainerHeadroom('fast')) {
+            const [item] = waiters.splice(fastIdx, 1);
+            item.wake();
+            continue;
+        }
         const idx = waiters.findIndex((w) => hasHostContainerHeadroom(w.lane));
         if (idx < 0) break;
         const [item] = waiters.splice(idx, 1);

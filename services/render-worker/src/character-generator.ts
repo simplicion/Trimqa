@@ -488,7 +488,7 @@ export function startCharacterGenerationWorker(prisma: any): NodeJS.Timeout {
             const pendingCharCount = Number(
                 (await prisma.videoAgentCharacterSession?.count?.({ where: { status: 'queued', expiresAt: { gt: new Date() } } }).catch(() => 0)) || 0,
             );
-            if (pendingCharCount > 0 || activeCharGens > 0) setFastLaneDemand(true);
+            setFastLaneDemand(pendingCharCount > 0 || activeCharGens > 0, 'character');
             while (activeCharGens < MAX_CONCURRENT_CHAR_GEN && hasHostContainerHeadroom('fast')) {
                 const candidate = await prisma.videoAgentCharacterSession
                     ?.findFirst?.({

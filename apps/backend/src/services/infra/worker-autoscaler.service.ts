@@ -151,27 +151,35 @@ export function loadAutoscalerConfig(): WorkerAutoscalerConfig {
             : standbyId
               ? [standbyId]
               : [];
+    const anchorInstanceId =
+        process.env.AUTOSCALER_ANCHOR_INSTANCE_ID !== undefined
+            ? String(process.env.AUTOSCALER_ANCHOR_INSTANCE_ID).trim()
+            : 'i-09ff750d6ebfbd694';
+    const offPeakMinWorkers = offPeakRaw !== undefined && offPeakRaw !== '' ? Math.max(0, Number(offPeakRaw)) : 1;
+    const defaultSlotsPerNode = !anchorInstanceId || offPeakMinWorkers === 0 ? 4 : 2;
     const slotsRaw = process.env.AUTOSCALER_SLOTS_PER_WORKER;
+    const resolvedSlotsPerWorker =
+        slotsRaw !== undefined && slotsRaw !== '' ? Math.max(1, Number(slotsRaw)) : defaultSlotsPerNode;
     return {
         enabled: process.env.WORKER_AUTOSCALER_ENABLED === 'true',
         region: process.env.AWS_REGION || 'us-east-1',
-        anchorInstanceId:
-            process.env.AUTOSCALER_ANCHOR_INSTANCE_ID !== undefined
-                ? String(process.env.AUTOSCALER_ANCHOR_INSTANCE_ID).trim()
-                : 'i-09ff750d6ebfbd694',
+        anchorInstanceId,
         standbyInstanceId: standbyId || parsedPoolIds[0] || '',
         renderWorkerInstanceIds: parsedPoolIds,
-        ...(slotsRaw !== undefined && slotsRaw !== '' ? { slotsPerWorker: Math.max(1, Number(slotsRaw)) } : {}),
+        slotsPerWorker: resolvedSlotsPerWorker,
         asgName:
             process.env.AUTOSCALER_ASG_NAME !== undefined
                 ? String(process.env.AUTOSCALER_ASG_NAME).trim()
                 : 'trimqa-render-workers-asg',
         peakHours: (process.env.AUTOSCALER_PEAK_HOURS || '18:00-23:30').trim(),
         timeZone: (process.env.AUTOSCALER_TIMEZONE || 'Asia/Kolkata').trim(),
-        offPeakMinWorkers: offPeakRaw !== undefined && offPeakRaw !== '' ? Math.max(0, Number(offPeakRaw)) : 1,
+        offPeakMinWorkers,
         peakMinWorkers: peakRaw !== undefined && peakRaw !== '' ? Math.max(0, Number(peakRaw)) : 2,
         maxTotalWorkers: Math.max(1, Number(process.env.AUTOSCALER_MAX_TOTAL_WORKERS || 18)),
-        targetJobsPerWorker: Math.max(1, Number(process.env.AUTOSCALER_TARGET_JOBS_PER_WORKER || 2)),
+        targetJobsPerWorker: Math.max(
+            1,
+            Number(process.env.AUTOSCALER_TARGET_JOBS_PER_WORKER || resolvedSlotsPerWorker),
+        ),
         idleCooldownMinutes: Math.max(1, Number(process.env.AUTOSCALER_IDLE_COOLDOWN_MINUTES || 15)),
         scaleUpCooldownSeconds: Math.max(10, Number(process.env.AUTOSCALER_SCALE_UP_COOLDOWN_SEC || 120)),
         scaleDownCooldownSeconds: Math.max(30, Number(process.env.AUTOSCALER_SCALE_DOWN_COOLDOWN_SEC || 300)),
@@ -612,6 +620,7 @@ export class WorkerAutoscalerService {
         configuredWorkers: number;
         slotsPerWorker: number;
         totalCapacitySlots: number;
+        wakingSlotsCount: number;
         anyActiveNodeWaking: boolean;
     }> {
         const cfg = loadAutoscalerConfig();
@@ -625,13 +634,18 @@ export class WorkerAutoscalerService {
                 : snap.standbyState
                   ? [snap.standbyState]
                   : [];
-        const anyActiveNodeWaking =
-            cfg.enabled &&
-            (states.length === 0 || states.some((w) => w.state === 'stopped' || w.state === 'pending' || w.state === 'stopping'));
+        const wakingNodes = cfg.enabled
+            ? states.length === 0
+                ? configuredWorkers
+                : states.filter((w) => w.state === 'stopped' || w.state === 'pending' || w.state === 'stopping').length
+            : 0;
+        const wakingSlotsCount = wakingNodes * slotsPerWorker;
+        const anyActiveNodeWaking = wakingNodes > 0;
         return {
             configuredWorkers,
             slotsPerWorker,
             totalCapacitySlots: configuredWorkers * slotsPerWorker,
+            wakingSlotsCount,
             anyActiveNodeWaking,
         };
     }

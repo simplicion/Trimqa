@@ -823,12 +823,12 @@ class VaultItemsNotifier extends AsyncNotifier<List<VaultItem>> {
       );
     }
     if ((item.type == VaultItemType.video || item.type == VaultItemType.audio) &&
-        item.durationMs > 305 * 1000) {
+        item.durationMs > 605 * 1000) {
       throw ApiException(
         kind: ApiErrorKind.validation,
         statusCode: 413,
         code: 'MEDIA_TOO_LONG',
-        message: '"${item.name}" exceeds the 5-minute maximum upload limit.',
+        message: '"${item.name}" exceeds the 10-minute maximum limit.',
       );
     }
 
@@ -1584,6 +1584,23 @@ class LibraryUrlDownloadsNotifier extends StateNotifier<List<LibraryUrlDownloadT
       );
       if (extracted == null || extracted.files.isEmpty) {
         return false;
+      }
+
+      final tooLong = extracted.files.where(
+        (f) => (f.type == VaultItemType.video || f.type == VaultItemType.audio) && f.durationMs > 605 * 1000,
+      );
+      if (tooLong.isNotEmpty) {
+        final msg = '"${tooLong.first.filename}" exceeds the 10-minute (600s) maximum import limit.';
+        if (mounted) {
+          state = state
+              .map((t) => t.jobId == jobId
+                  ? t.copyWith(status: 'failed', progress: 0, stage: 'Rejected', error: msg)
+                  : t)
+              .toList();
+          _ref.read(activeTasksProvider.notifier).fail('lib_url:$jobId', msg);
+        }
+        showGlobalError(msg);
+        return true;
       }
 
       final storage = _ref.read(vaultStorageServiceProvider);

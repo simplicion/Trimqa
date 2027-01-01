@@ -337,9 +337,14 @@ export async function claimNextEligibleJob(
                            ) AS project_rank,
                            CASE
                                WHEN COALESCE(j.instructions->>'jobType','') = 'caption_editor'
-                                    AND COALESCE((j.instructions->>'durationSec')::int, 60) <= 90 THEN 0
+                                    AND (
+                                        CASE WHEN COALESCE(j.instructions->>'durationSec', '') ~ '^[0-9]+(\.[0-9]+)?$'
+                                             THEN (j.instructions->>'durationSec')::numeric
+                                             ELSE 60
+                                        END
+                                    ) <= 90 THEN 0
                                WHEN j."attemptCount" = 0
-                                    AND COALESCE(j.instructions->'billingSnapshot'->>'planId', '') IN ('pro_1500', 'creator_1000') THEN 1
+                                    AND LOWER(COALESCE(j.instructions->'billingSnapshot'->>'planId', '')) IN ('pro_1500', 'creator_1000', 'trial', 'pro', 'creator', 'scale') THEN 1
                                WHEN j."attemptCount" = 0 THEN 2
                                ELSE 3
                            END AS priority_tier
@@ -755,6 +760,9 @@ export async function recoverOrphanedJobsWithDeps(
         });
         recovered++;
         console.warn(`[render-worker] Recovered orphaned active job ${j.id} (${j.status})`);
+        if (options.onRecovered) {
+            void notifyBackend(String(j.id)).catch(() => {});
+        }
     }
     if (recovered > 0) {
         options.onRecovered?.();
@@ -983,6 +991,17 @@ async function main() {
         }
 
         if (activeJobIds.size > 0) {
+            // Stop active containers cleanly before snapshotting /workspace/project to prevent tar file-changed corruption.
+            for (const jid of activeJobIds) {
+                const prefix = `trimqa-render-${jid.slice(0, 10)}-`;
+                await new Promise<void>((resolve) => {
+                    execFile('docker', ['ps', '-q', '--filter', `name=${prefix}`], { timeout: 3000 }, (err, out) => {
+                        const cids = !err ? String(out || '').split(/\s+/).filter(Boolean) : [];
+                        if (cids.length === 0) return resolve();
+                        execFile('docker', ['kill', ...cids], { timeout: 5000 }, () => resolve());
+                    });
+                });
+            }
             const flushedCheckpoints = await flushActiveJobCheckpoints(activeJobIds).catch(() => ({} as Record<string, string>));
             for (const [jid, bundleKey] of Object.entries(flushedCheckpoints)) {
                 await safeUpdateJob(jid, { sourceBundleKey: bundleKey }).catch(() => {});

@@ -187,10 +187,17 @@ for (const bot of ['Googlebot', 'Bingbot', 'OAI-SearchBot', 'GPTBot', 'ClaudeBot
 const aiCatalog = JSON.parse(fs.readFileSync(path.join(distDir, '.well-known/ai-catalog.json'), 'utf8'));
 check(
   aiCatalog.pricing?.amount === 1499 &&
+    aiCatalog.pricing?.trialDays === 2 &&
     aiCatalog.pricing?.maxProjectsPerAccount === 2 &&
     aiCatalog.pricing?.extraProjectAmount === 650,
-  'ai-catalog.json pricing & 2-project + ₹650 extra parity',
+  'ai-catalog.json pricing (1499 / 2-day AutoPay trial) & 2-project + ₹650 extra parity',
 );
+
+for (const rel of ['index.html', 'pricing.md', 'llms.txt', 'llms-full.txt']) {
+  const txt = fs.readFileSync(path.join(distDir, rel), 'utf8');
+  check(!/Auto-Clipper/i.test(txt), `${rel} excludes retired Auto-Clipper copy`);
+  check(!/3-day free trial|₹500|₹1,000|₹1,500/.test(txt), `${rel} uses current 48-hour trial & ₹499/₹999/₹1,499 pricing`);
+}
 
 const ogSize = fs.statSync(path.join(distDir, 'og-image.png')).size;
 check(ogSize > 10_000, `High-DPI og-image.png size valid (${ogSize} bytes)`);

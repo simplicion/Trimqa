@@ -212,7 +212,14 @@ class CaptionTemplateApply {
               paint['fill'] = {'type': 'solid', 'color': c['text']};
             }
           }
-          if (c['active'] != null) _sub(_sub(out, 'words'), 'active')['color'] = c['active'];
+          if (c['active'] != null) {
+            final activeMap = _sub(_sub(out, 'words'), 'active');
+            if (activeMap['background'] is Map && activeMap['color'] == null) {
+              (activeMap['background'] as Map)['color'] = c['active'];
+            } else {
+              activeMap['color'] = c['active'];
+            }
+          }
           final strokes = paint['strokes'];
           if (c['stroke'] != null && strokes is List && strokes.isNotEmpty) {
             paint['strokes'] = [
@@ -256,7 +263,7 @@ class CaptionTemplateApply {
     if (o.lineHeight != null) {
       _sub(out, 'typography')['lineHeight'] = o.lineHeight!.clamp(0.85, 1.8);
     }
-    if (o.strokeWidthPx != null) {
+    if (o.strokeWidthPx != null && allowed.contains('colors')) {
       final paint = _sub(out, 'paint');
       final strokes = paint['strokes'];
       if (o.strokeWidthPx! <= 0.05) {
@@ -272,11 +279,11 @@ class CaptionTemplateApply {
         ];
       }
     }
-    if (o.bgOpacity != null) {
+    if (o.bgOpacity != null && allowed.contains('colors')) {
       final bg = _sub(_sub(out, 'paint'), 'background');
       bg['opacity'] = o.bgOpacity!.clamp(0.0, 1.0);
     }
-    if (o.align != null && const {'start', 'center', 'end'}.contains(o.align)) {
+    if (o.align != null && const {'start', 'center', 'end'}.contains(o.align) && allowed.contains('position')) {
       _sub(out, 'layout')['align'] = o.align;
     }
     return (spec: out, rejected: rejected);
@@ -422,7 +429,7 @@ class CaptionTemplateApply {
     if (o.motionIntensity != null) st['motionIntensity'] = o.motionIntensity;
     if (o.fontFamily != null && o.fontFamily!.trim().isNotEmpty) st['fontFamily'] = o.fontFamily!.trim();
     if (o.fontWeight != null) st['fontWeight'] = o.fontWeight!.clamp(100, 900);
-    if (o.strokeWidthPx != null) {
+    if (o.strokeWidthPx != null && t.canEdit('colors')) {
       st['strokeWidthPx'] = o.strokeWidthPx!.clamp(0.0, 20.0);
       if (o.strokeWidthPx! > 0.05 && st['strokeColor'] == null) {
         st['strokeColor'] = '#000000';
