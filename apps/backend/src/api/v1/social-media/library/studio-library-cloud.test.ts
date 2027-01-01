@@ -93,7 +93,7 @@ function createFakeLibraryDb() {
     return { db, assets, folders };
 }
 
-test('Library cloud storage enforces 300 MB single-file, 5-min duration & 2 GB quota caps and frees space on delete', async () => {
+test('Library cloud storage enforces 300 MB single-file, 10-min duration & 2 GB quota caps and frees space on delete', async () => {
     const { db, assets } = createFakeLibraryDb();
     setPublishingDb(db);
     try {
@@ -112,7 +112,7 @@ test('Library cloud storage enforces 300 MB single-file, 5-min duration & 2 GB q
             (e: any) => e.code === 'FILE_TOO_LARGE' && e.statusCode === 413,
         );
 
-        // Over 5 minutes -> 413 MEDIA_TOO_LONG
+        // Over 10 minutes -> 413 MEDIA_TOO_LONG
         await assert.rejects(
             StudioLibraryService.reserveCloudUpload('u_alice', {
                 assetId: 'clip_toolong',
@@ -120,7 +120,7 @@ test('Library cloud storage enforces 300 MB single-file, 5-min duration & 2 GB q
                 filename: 'toolong.mp4',
                 mimeType: 'video/mp4',
                 sizeBytes: 50 * 1024 * 1024,
-                durationMs: 320 * 1000,
+                durationMs: 620 * 1000,
             }),
             (e: any) => e.code === 'MEDIA_TOO_LONG' && e.statusCode === 413,
         );
