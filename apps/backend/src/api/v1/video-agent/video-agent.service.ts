@@ -3,6 +3,7 @@ import { bumpNamespaceVersion, getNamespaceVersion, getOrSetCacheJson, prisma, w
 import { Queue } from 'bullmq';
 import { deleteObjectFromR2, getR2ObjectStream, isR2Configured } from '../../../services/storage/r2-storage';
 import { NotificationService } from '../../../services/notifications/notification.service';
+import { WorkerAutoscalerService } from '../../../services/infra/worker-autoscaler.service';
 import { redis } from '../../../config/redis';
 import {
     encryptCredentialBundle,
@@ -653,6 +654,7 @@ export async function startAgentAuthSession(params: {
     const expiresAt = new Date(Date.now() + AUTH_SESSION_TTL_MS);
 
     if (LIVE_INTERACTIVE_PROVIDERS.has(params.provider)) {
+        const wakeRes = await WorkerAutoscalerService.wakeForRenderDemand('auth_session').catch(() => null);
         const session = await db.userVideoAgentAuthSession.create({
             data: {
                 userId: params.userId,
@@ -666,7 +668,8 @@ export async function startAgentAuthSession(params: {
 
         const providerName = getProviderDisplayName(params.provider);
         const isDeviceCode = DEVICE_CODE_PROVIDERS.has(params.provider);
-        const deadline = Date.now() + 18_000;
+        const waitMs = wakeRes?.woken || wakeRes?.state === 'pending' || wakeRes?.state === 'stopping' ? 55_000 : 18_000;
+        const deadline = Date.now() + waitMs;
         while (Date.now() < deadline) {
             await new Promise((r) => setTimeout(r, 400));
             const latest = await db.userVideoAgentAuthSession.findUnique({ where: { id: session.id } });
@@ -1547,6 +1550,7 @@ export async function disconnectAgentProvider(params: {
 }
 
 export async function enqueueRenderJobId(jobId: string): Promise<void> {
+    void WorkerAutoscalerService.wakeForRenderDemand('video_render_enqueue').catch(() => {});
     try {
         if (redis && redis.status === 'ready') {
             await redis.rpush(RENDER_QUEUE_KEY, jobId);

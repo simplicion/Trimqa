@@ -72,6 +72,12 @@ export interface WorkerScalingInput {
     nowMs: number;
     queuedRenders: number;
     runningRenders: number;
+    queuedCarousels?: number;
+    runningCarousels?: number;
+    queuedChars?: number;
+    runningChars?: number;
+    queuedAuthSessions?: number;
+    runningAuthSessions?: number;
     queuedMedia: number;
     queuedUrlImports: number;
     standbyInstance: StandbyWorkerState | null;
@@ -117,16 +123,27 @@ export interface WorkerScalingDecision {
 }
 
 export function loadAutoscalerConfig(): WorkerAutoscalerConfig {
+    const offPeakRaw = process.env.AUTOSCALER_OFFPEAK_MIN_WORKERS;
+    const peakRaw = process.env.AUTOSCALER_PEAK_MIN_WORKERS;
     return {
         enabled: process.env.WORKER_AUTOSCALER_ENABLED === 'true',
         region: process.env.AWS_REGION || 'us-east-1',
-        anchorInstanceId: (process.env.AUTOSCALER_ANCHOR_INSTANCE_ID || 'i-09ff750d6ebfbd694').trim(),
-        standbyInstanceId: (process.env.AUTOSCALER_STANDBY_INSTANCE_ID || 'i-0b33b333af3ab923b').trim(),
-        asgName: (process.env.AUTOSCALER_ASG_NAME || 'trimqa-render-workers-asg').trim(),
+        anchorInstanceId:
+            process.env.AUTOSCALER_ANCHOR_INSTANCE_ID !== undefined
+                ? String(process.env.AUTOSCALER_ANCHOR_INSTANCE_ID).trim()
+                : 'i-09ff750d6ebfbd694',
+        standbyInstanceId:
+            process.env.AUTOSCALER_STANDBY_INSTANCE_ID !== undefined
+                ? String(process.env.AUTOSCALER_STANDBY_INSTANCE_ID).trim()
+                : 'i-0b33b333af3ab923b',
+        asgName:
+            process.env.AUTOSCALER_ASG_NAME !== undefined
+                ? String(process.env.AUTOSCALER_ASG_NAME).trim()
+                : 'trimqa-render-workers-asg',
         peakHours: (process.env.AUTOSCALER_PEAK_HOURS || '18:00-23:30').trim(),
         timeZone: (process.env.AUTOSCALER_TIMEZONE || 'Asia/Kolkata').trim(),
-        offPeakMinWorkers: Math.max(1, Number(process.env.AUTOSCALER_OFFPEAK_MIN_WORKERS || 1)),
-        peakMinWorkers: Math.max(1, Number(process.env.AUTOSCALER_PEAK_MIN_WORKERS || 2)),
+        offPeakMinWorkers: offPeakRaw !== undefined && offPeakRaw !== '' ? Math.max(0, Number(offPeakRaw)) : 1,
+        peakMinWorkers: peakRaw !== undefined && peakRaw !== '' ? Math.max(0, Number(peakRaw)) : 2,
         maxTotalWorkers: Math.max(1, Number(process.env.AUTOSCALER_MAX_TOTAL_WORKERS || 18)),
         targetJobsPerWorker: Math.max(1, Number(process.env.AUTOSCALER_TARGET_JOBS_PER_WORKER || 2)),
         idleCooldownMinutes: Math.max(1, Number(process.env.AUTOSCALER_IDLE_COOLDOWN_MINUTES || 15)),
@@ -196,23 +213,42 @@ export function evaluateWorkerScalingPlan(
     config: WorkerAutoscalerConfig,
 ): WorkerScalingDecision {
     const peakActive = isWithinPeakWindow(new Date(input.nowMs), config.peakHours, config.timeZone);
+    const queuedRenderDemand =
+        Math.max(0, input.queuedRenders) +
+        Math.max(0, input.queuedCarousels || 0) +
+        Math.max(0, input.queuedChars || 0) +
+        Math.max(0, input.queuedAuthSessions || 0);
+    const runningRenderDemand =
+        Math.max(0, input.runningRenders) +
+        Math.max(0, input.runningCarousels || 0) +
+        Math.max(0, input.runningChars || 0) +
+        Math.max(0, input.runningAuthSessions || 0);
     const queuedMediaTotal = Math.max(0, input.queuedMedia) + Math.max(0, input.queuedUrlImports);
-    const effectiveBacklog = Math.max(0, input.queuedRenders) + Math.ceil(queuedMediaTotal / 2);
-    const totalActiveLoad = effectiveBacklog + Math.max(0, input.runningRenders);
+    const hasAlwaysOnAnchor = Boolean(config.anchorInstanceId.trim()) && config.offPeakMinWorkers >= 1;
+
+    // In scale-to-zero mode (media worker runs on Server #1), only render-worker demand wakes Server #2.
+    const effectiveBacklog = hasAlwaysOnAnchor
+        ? queuedRenderDemand + Math.ceil(queuedMediaTotal / 2)
+        : queuedRenderDemand;
+    const totalActiveLoad = effectiveBacklog + runningRenderDemand;
 
     const floorFromSchedule = peakActive ? config.peakMinWorkers : config.offPeakMinWorkers;
+    const defaultMinFloor = hasAlwaysOnAnchor ? 1 : 0;
     const pinnedFloor =
-        typeof input.pinnedMinWorkers === 'number' && Number.isFinite(input.pinnedMinWorkers) && input.pinnedMinWorkers >= 1
+        typeof input.pinnedMinWorkers === 'number' && Number.isFinite(input.pinnedMinWorkers) && input.pinnedMinWorkers >= 0
             ? Math.floor(input.pinnedMinWorkers)
-            : 1;
-    const floorTotalWorkers = Math.max(1, Math.min(config.maxTotalWorkers, Math.max(floorFromSchedule, pinnedFloor)));
+            : defaultMinFloor;
+    const floorTotalWorkers = Math.max(
+        defaultMinFloor,
+        Math.min(config.maxTotalWorkers, Math.max(floorFromSchedule, pinnedFloor)),
+    );
 
     const neededForLoad =
         effectiveBacklog > 0
             ? Math.max(1, Math.ceil(totalActiveLoad / Math.max(1, config.targetJobsPerWorker)))
-            : input.runningRenders > 0
-                ? Math.max(1, Math.ceil(input.runningRenders / Math.max(1, config.targetJobsPerWorker)))
-                : 1;
+            : runningRenderDemand > 0
+                ? Math.max(1, Math.ceil(runningRenderDemand / Math.max(1, config.targetJobsPerWorker)))
+                : defaultMinFloor;
 
     const desiredTotalWorkers = Math.max(
         floorTotalWorkers,
@@ -237,9 +273,10 @@ export function evaluateWorkerScalingPlan(
     const recentScaleUpHold =
         input.lastScaleUpAtMs > 0 && input.nowMs - input.lastScaleUpAtMs < config.scaleDownCooldownSeconds * 1000;
 
-    // 1) Tier 2 Standby Worker (#2) Scale-Up / Pre-Warm
+    // 1) Standby / On-Demand Render Worker Scale-Up / Wake
     const standby = input.standbyInstance;
-    const needStandby = desiredTotalWorkers >= 2;
+    const standbyThreshold = hasAlwaysOnAnchor ? 2 : 1;
+    const needStandby = desiredTotalWorkers >= standbyThreshold;
     if (standby && needStandby && standby.state === 'stopped') {
         if (quotaBackedOff) {
             deferredReason = 'quota_backoff_active';
@@ -249,13 +286,14 @@ export function evaluateWorkerScalingPlan(
         }
     }
 
-    // 2) Tier 3 AWS ASG (Worker #3+) Scale-Out / Scale-In
+    // 2) Tier 3 AWS ASG (Worker #3+, or #2+ in scale-to-zero) Scale-Out / Scale-In
     const asg = input.asgState;
     const standbyCountedTowardCapacity =
         standby && (standby.state === 'running' || standby.state === 'pending' || actions.startStandby) ? 1 : 0;
-    const baseCapacity = 1 + standbyCountedTowardCapacity; // Anchor (1) + Standby (0 or 1)
+    const baseCapacity = (hasAlwaysOnAnchor ? 1 : 0) + standbyCountedTowardCapacity;
+    const baseSlotsIncluded = hasAlwaysOnAnchor ? 2 : 1;
     const desiredAsg = asg
-        ? Math.max(asg.minSize, Math.min(asg.maxSize, Math.max(0, desiredTotalWorkers - 2)))
+        ? Math.max(asg.minSize, Math.min(asg.maxSize, Math.max(0, desiredTotalWorkers - baseSlotsIncluded)))
         : 0;
 
     if (asg && desiredAsg > asg.desiredCapacity) {
@@ -305,14 +343,16 @@ export function evaluateWorkerScalingPlan(
         }
     }
 
-    // 3) Tier 2 Standby Worker (#2) Off-Peak Auto-Stop (only AFTER ASG has scaled down to 0)
+    // 3) Standby / On-Demand Render Worker Idle Auto-Stop (only AFTER ASG has scaled down to 0)
     const effectiveAsgAfterAction =
         actions.setAsgDesiredCapacity !== null ? actions.setAsgDesiredCapacity : (asg?.desiredCapacity ?? 0);
+    const stopThreshold = hasAlwaysOnAnchor ? 1 : 0;
     if (
         standby &&
-        desiredTotalWorkers <= 1 &&
+        desiredTotalWorkers <= stopThreshold &&
         !peakActive &&
         effectiveBacklog === 0 &&
+        runningRenderDemand === 0 &&
         effectiveAsgAfterAction === 0 &&
         standby.state === 'running'
     ) {
@@ -322,13 +362,18 @@ export function evaluateWorkerScalingPlan(
             deferredReason = deferredReason || `standby_busy:${standby.busyReason || 'active_job'}`;
         } else {
             const idleCutoffMs = input.nowMs - config.idleCooldownMinutes * 60_000;
-            const standbyIdleEnough = standby.idleSinceMs !== null && standby.idleSinceMs <= idleCutoffMs;
+            const standbyIdleEnough =
+                (standby.idleSinceMs !== null && standby.idleSinceMs <= idleCutoffMs) ||
+                (!hasAlwaysOnAnchor &&
+                    standby.idleSinceMs === null &&
+                    input.lastScaleUpAtMs > 0 &&
+                    input.lastScaleUpAtMs <= idleCutoffMs);
             if (!standbyIdleEnough) {
                 deferredReason = deferredReason || 'standby_idle_cooldown_pending';
             } else {
                 actions.stopStandby = true;
                 actions.drainStandbyHost = standby.hostname;
-                reasons.push('offpeak_idle_auto_stop_standby');
+                reasons.push(hasAlwaysOnAnchor ? 'offpeak_idle_auto_stop_standby' : 'scale_to_zero_idle_auto_stop');
             }
         }
     }
@@ -336,8 +381,12 @@ export function evaluateWorkerScalingPlan(
     if (reasons.length === 0) {
         if (peakActive) {
             reasons.push('peak_steady_state');
-        } else if (effectiveBacklog === 0) {
-            reasons.push(baseCapacity === 1 ? 'offpeak_anchor_only_steady' : 'offpeak_monitoring');
+        } else if (effectiveBacklog === 0 && runningRenderDemand === 0) {
+            if (!hasAlwaysOnAnchor) {
+                reasons.push(standby?.state === 'stopped' ? 'scale_to_zero_sleeping' : 'scale_to_zero_monitoring');
+            } else {
+                reasons.push(baseCapacity === 1 ? 'offpeak_anchor_only_steady' : 'offpeak_monitoring');
+            }
         } else {
             reasons.push('backlog_steady_state');
         }
@@ -474,6 +523,10 @@ function createRealAwsAdapters(region: string): AutoscalerAwsAdapters {
 
 export class WorkerAutoscalerService {
     private static timer: NodeJS.Timeout | null = null;
+    private static wakeInFlight: Promise<{ woken: boolean; state: string; reason: string }> | null = null;
+    private static lastWakeCheckAtMs = 0;
+    private static lastWakeState: string = 'unknown';
+    private static pendingWakeRetryTimer: NodeJS.Timeout | null = null;
     private static memoryState: AutoscalerPersistedState = {
         lastScaleUpAtMs: 0,
         lastScaleDownAtMs: 0,
@@ -484,6 +537,10 @@ export class WorkerAutoscalerService {
         standbyState: null,
         asgState: null,
     };
+
+    static isScaleToZeroEnabled(config: WorkerAutoscalerConfig = loadAutoscalerConfig()): boolean {
+        return config.enabled && Boolean(config.standbyInstanceId) && (!config.anchorInstanceId || config.offPeakMinWorkers === 0);
+    }
 
     static getStateSnapshot(): AutoscalerPersistedState {
         return { ...this.memoryState };
@@ -557,6 +614,13 @@ export class WorkerAutoscalerService {
     }
 
     static resetMemoryStateForTests(): void {
+        if (this.pendingWakeRetryTimer) {
+            clearTimeout(this.pendingWakeRetryTimer);
+            this.pendingWakeRetryTimer = null;
+        }
+        this.wakeInFlight = null;
+        this.lastWakeCheckAtMs = 0;
+        this.lastWakeState = 'unknown';
         this.memoryState = {
             lastScaleUpAtMs: 0,
             lastScaleDownAtMs: 0,
@@ -567,6 +631,119 @@ export class WorkerAutoscalerService {
             standbyState: null,
             asgState: null,
         };
+    }
+
+    /**
+     * Immediately wakes the stopped EC2 render worker whenever a render, carousel,
+     * character-generation, or live-auth job is created, rather than waiting up to a minute
+     * for the periodic poll loop. Debounced & single-flight so burst enqueues emit one AWS call.
+     */
+    static async wakeForRenderDemand(
+        triggerSource: string,
+        deps?: {
+            config?: WorkerAutoscalerConfig;
+            adapters?: AutoscalerAwsAdapters;
+            nowMs?: number;
+            redisClient?: any;
+        },
+    ): Promise<{ woken: boolean; state: string; reason: string }> {
+        const config = deps?.config || loadAutoscalerConfig();
+        if (!config.enabled && !deps?.adapters) {
+            return { woken: false, state: 'disabled', reason: 'autoscaler_disabled' };
+        }
+        if (!config.standbyInstanceId) {
+            return { woken: false, state: 'unconfigured', reason: 'no_standby_instance' };
+        }
+
+        const nowMs = deps?.nowMs ?? Date.now();
+        if (
+            !deps?.adapters &&
+            nowMs - this.lastWakeCheckAtMs < 5_000 &&
+            (this.lastWakeState === 'running' || this.lastWakeState === 'pending')
+        ) {
+            return { woken: false, state: this.lastWakeState, reason: 'debounced_already_up' };
+        }
+
+        if (this.wakeInFlight && !deps?.adapters) {
+            return this.wakeInFlight;
+        }
+
+        const executeWake = async (): Promise<{ woken: boolean; state: string; reason: string }> => {
+            const adapters = deps?.adapters || createRealAwsAdapters(config.region);
+            const r = deps?.redisClient !== undefined ? deps.redisClient : redis;
+            const rReady = Boolean(r && r.status === 'ready');
+            const instId = config.standbyInstanceId;
+
+            try {
+                if (rReady) {
+                    await r.del(`${WORKER_DRAIN_KEY_PREFIX}${instId}`).catch(() => {});
+                    const cachedHost = this.memoryState.standbyState?.hostname;
+                    if (cachedHost) {
+                        await r.del(`${WORKER_DRAIN_KEY_PREFIX}${cachedHost}`).catch(() => {});
+                    }
+                }
+
+                const described = await adapters.ec2.describeInstances([instId]);
+                const inst = described[0];
+                const state = String(inst?.state || 'unknown');
+                const derivedHost = inst?.privateDnsName ? inst.privateDnsName.split('.')[0] : null;
+                if (rReady && derivedHost) {
+                    await r.del(`${WORKER_DRAIN_KEY_PREFIX}${derivedHost}`).catch(() => {});
+                }
+
+                this.lastWakeCheckAtMs = nowMs;
+                this.lastWakeState = state;
+
+                if (state === 'running') {
+                    return { woken: false, state, reason: 'already_running' };
+                }
+                if (state === 'pending') {
+                    return { woken: false, state, reason: 'already_pending' };
+                }
+                if (state === 'stopping') {
+                    if (!this.pendingWakeRetryTimer && !deps?.adapters) {
+                        this.pendingWakeRetryTimer = setTimeout(() => {
+                            this.pendingWakeRetryTimer = null;
+                            void this.wakeForRenderDemand(`${triggerSource}_retry`).catch(() => {});
+                        }, 15_000);
+                        this.pendingWakeRetryTimer.unref?.();
+                    }
+                    return { woken: false, state, reason: 'scheduled_retry_while_stopping' };
+                }
+                if (state === 'stopped') {
+                    await adapters.ec2.startInstances([instId]);
+                    this.lastWakeState = 'pending';
+                    this.memoryState.lastScaleUpAtMs = nowMs;
+                    this.memoryState.quotaBackoffUntilMs = 0;
+                    this.memoryState.lastError = null;
+                    if (this.memoryState.standbyState && this.memoryState.standbyState.instanceId === instId) {
+                        this.memoryState.standbyState = { ...this.memoryState.standbyState, state: 'pending', busy: true };
+                    }
+                    if (rReady) {
+                        await r.set(AUTOSCALER_STATE_KEY, JSON.stringify(this.memoryState), 'EX', 3600).catch(() => {});
+                    }
+                    console.log(`[worker-autoscaler] Instant wake triggered StartInstances(${instId}) reason=${triggerSource}`);
+                    return { woken: true, state: 'pending', reason: `started:${triggerSource}` };
+                }
+
+                return { woken: false, state, reason: `unwakeable_state:${state}` };
+            } catch (err: any) {
+                const msg = String(err?.message || err);
+                this.memoryState.lastError = msg;
+                console.warn(`[worker-autoscaler] Instant wake failed (${triggerSource}): ${msg}`);
+                return { woken: false, state: 'error', reason: msg };
+            }
+        };
+
+        const promise = executeWake().finally(() => {
+            if (this.wakeInFlight === promise) {
+                this.wakeInFlight = null;
+            }
+        });
+        if (!deps?.adapters) {
+            this.wakeInFlight = promise;
+        }
+        return promise;
     }
 
     static async runOnce(deps?: {
@@ -594,22 +771,49 @@ export class WorkerAutoscalerService {
 
         try {
             const db = deps?.db || (prisma as any);
+            const nowDate = new Date(nowMs);
             const [
                 queuedRenders,
                 runningJobs,
+                queuedCarousels,
+                runningCarousels,
+                queuedChars,
+                runningChars,
+                queuedAuthSessions,
+                runningAuthSessions,
                 queuedUrlImports,
                 queuedMediaDb,
                 presence,
                 pinRaw,
                 persistedRaw,
             ] = await Promise.all([
-                db.videoRenderJob.count({ where: { status: 'QUEUED' } }).catch(() => 0),
+                db.videoRenderJob?.count?.({ where: { status: 'QUEUED' } }).catch(() => 0) ?? 0,
                 db.videoRenderJob
-                    .findMany({
+                    ?.findMany?.({
                         where: { status: { in: RUNNING_STATUSES } },
                         select: { id: true, workerId: true },
                     })
-                    .catch(() => [] as any[]),
+                    .catch(() => [] as any[]) ?? [],
+                db.carouselRenderSession?.count?.({ where: { status: 'queued' } }).catch(() => 0) ?? 0,
+                db.carouselRenderSession
+                    ?.count?.({
+                        where: { status: { in: ['researching', 'sourcing_assets', 'building', 'rendering_slides', 'qa_checking', 'uploading'] } },
+                    })
+                    .catch(() => 0) ?? 0,
+                db.videoAgentCharacterSession
+                    ?.count?.({ where: { status: 'queued', expiresAt: { gt: nowDate } } })
+                    .catch(() => 0) ?? 0,
+                db.videoAgentCharacterSession
+                    ?.count?.({ where: { status: 'running', expiresAt: { gt: nowDate } } })
+                    .catch(() => 0) ?? 0,
+                db.userVideoAgentAuthSession
+                    ?.count?.({ where: { status: 'pending', expiresAt: { gt: nowDate } } })
+                    .catch(() => 0) ?? 0,
+                db.userVideoAgentAuthSession
+                    ?.count?.({
+                        where: { status: { in: ['starting', 'awaiting_code', 'submitting_code', 'exchanging_code'] }, expiresAt: { gt: nowDate } },
+                    })
+                    .catch(() => 0) ?? 0,
                 rReady ? r.llen(LIBRARY_URL_IMPORT_QUEUE_KEY).catch(() => 0) : Promise.resolve(0),
                 db.studioMediaAsset
                     ?.count({ where: { compressionStatus: { in: ['media_queued', 'queued', 'processing'] }, deletedAt: null } })
@@ -706,11 +910,30 @@ export class WorkerAutoscalerService {
                 };
             }
 
+            const secondaryDbActive =
+                Number(queuedCarousels || 0) +
+                Number(runningCarousels || 0) +
+                Number(queuedChars || 0) +
+                Number(runningChars || 0) +
+                Number(queuedAuthSessions || 0) +
+                Number(runningAuthSessions || 0);
+            if (standbyState && !standbyState.busy && secondaryDbActive > 0) {
+                standbyState.busy = true;
+                standbyState.busyReason = 'db_secondary_render_demand';
+                standbyState.idleSinceMs = null;
+            }
+
             const decision = evaluateWorkerScalingPlan(
                 {
                     nowMs,
                     queuedRenders: Number(queuedRenders || 0),
                     runningRenders: Array.isArray(runningJobs) ? runningJobs.length : 0,
+                    queuedCarousels: Number(queuedCarousels || 0),
+                    runningCarousels: Number(runningCarousels || 0),
+                    queuedChars: Number(queuedChars || 0),
+                    runningChars: Number(runningChars || 0),
+                    queuedAuthSessions: Number(queuedAuthSessions || 0),
+                    runningAuthSessions: Number(runningAuthSessions || 0),
                     queuedMedia: Number(queuedMediaDb || 0),
                     queuedUrlImports: Number(queuedUrlImports || 0),
                     standbyInstance: standbyState,

@@ -506,3 +506,147 @@ test('End-to-End runOnce orchestration: cluster lock, peak scale-out -> off-peak
     assert.equal(liveRedis.kv.get('trimqa:worker:draining:i-standby-2'), '1');
     assert.deepEqual(calls, ['start:i-standby-2', 'asg:2', 'asg:0', 'stop:i-standby-2']);
 });
+
+const SCALE_TO_ZERO_CONFIG: WorkerAutoscalerConfig = {
+    enabled: true,
+    region: 'us-east-1',
+    anchorInstanceId: '',
+    standbyInstanceId: 'i-render-only',
+    asgName: '',
+    peakHours: 'off',
+    timeZone: 'Asia/Kolkata',
+    offPeakMinWorkers: 0,
+    peakMinWorkers: 0,
+    maxTotalWorkers: 1,
+    targetJobsPerWorker: 2,
+    idleCooldownMinutes: 10,
+    scaleUpCooldownSeconds: 15,
+    scaleDownCooldownSeconds: 180,
+    tickIntervalMs: 30_000,
+};
+
+test('Scale-to-Zero stops render server when idle even if Server #1 has queued media uploads', () => {
+    const plan = evaluateWorkerScalingPlan(
+        baseInput({
+            nowMs: PEAK_NOW_MS,
+            queuedRenders: 0,
+            runningRenders: 0,
+            queuedMedia: 12,
+            queuedUrlImports: 4,
+            standbyInstance: {
+                instanceId: 'i-render-only',
+                hostname: 'ip-172-31-14-155',
+                state: 'running',
+                busy: false,
+                busyReason: null,
+                idleSinceMs: PEAK_NOW_MS - 15 * 60_000,
+            },
+            asgState: null,
+        }),
+        SCALE_TO_ZERO_CONFIG,
+    );
+    assert.equal(plan.desiredTotalWorkers, 0);
+    assert.equal(plan.actions.stopStandby, true);
+    assert.equal(plan.reason, 'scale_to_zero_idle_auto_stop');
+});
+
+test('Scale-to-Zero protects active Carousel / Character / Auth sessions from shutdown and wakes on demand', () => {
+    const activeCarousel = evaluateWorkerScalingPlan(
+        baseInput({
+            queuedRenders: 0,
+            runningCarousels: 1,
+            standbyInstance: {
+                instanceId: 'i-render-only',
+                hostname: 'ip-172-31-14-155',
+                state: 'running',
+                busy: false,
+                busyReason: null,
+                idleSinceMs: OFFPEAK_NOW_MS - 20 * 60_000,
+            },
+            asgState: null,
+        }),
+        SCALE_TO_ZERO_CONFIG,
+    );
+    assert.equal(activeCarousel.desiredTotalWorkers, 1);
+    assert.equal(activeCarousel.actions.stopStandby, false);
+
+    const wakeStopped = evaluateWorkerScalingPlan(
+        baseInput({
+            queuedCarousels: 1,
+            standbyInstance: {
+                instanceId: 'i-render-only',
+                hostname: 'ip-172-31-14-155',
+                state: 'stopped',
+                busy: false,
+                busyReason: null,
+                idleSinceMs: null,
+            },
+            asgState: null,
+        }),
+        SCALE_TO_ZERO_CONFIG,
+    );
+    assert.equal(wakeStopped.desiredTotalWorkers, 1);
+    assert.equal(wakeStopped.actions.startStandby, true);
+});
+
+test('WorkerAutoscalerService.wakeForRenderDemand wakes stopped worker instantly and clears drain keys', async () => {
+    WorkerAutoscalerService.resetMemoryStateForTests();
+    let currentState = 'stopped';
+    const starts: string[] = [];
+    const redis = makeMockRedis({
+        'trimqa:worker:draining:i-render-only': '1',
+        'trimqa:worker:draining:ip-172-31-14-155': '1',
+    });
+    const adapters = {
+        ec2: {
+            async describeInstances() {
+                return [{ instanceId: 'i-render-only', state: currentState, privateDnsName: 'ip-172-31-14-155.ec2.internal' }];
+            },
+            async startInstances(ids: string[]) {
+                starts.push(...ids);
+                currentState = 'pending';
+            },
+            async stopInstances() {},
+        },
+        autoscaling: {
+            async describeGroup() {
+                return null;
+            },
+            async setDesiredCapacity() {},
+        },
+    };
+
+    const res1 = await WorkerAutoscalerService.wakeForRenderDemand('video_render_enqueue', {
+        config: SCALE_TO_ZERO_CONFIG,
+        adapters,
+        nowMs: PEAK_NOW_MS,
+        redisClient: redis,
+    });
+    assert.equal(res1.woken, true);
+    assert.equal(res1.state, 'pending');
+    assert.deepEqual(starts, ['i-render-only']);
+    assert.equal(redis.kv.has('trimqa:worker:draining:i-render-only'), false);
+    assert.equal(redis.kv.has('trimqa:worker:draining:ip-172-31-14-155'), false);
+
+    // Second call while pending does NOT send duplicate StartInstances
+    const res2 = await WorkerAutoscalerService.wakeForRenderDemand('carousel_render', {
+        config: SCALE_TO_ZERO_CONFIG,
+        adapters,
+        nowMs: PEAK_NOW_MS + 1000,
+        redisClient: redis,
+    });
+    assert.equal(res2.woken, false);
+    assert.equal(res2.state, 'pending');
+    assert.deepEqual(starts, ['i-render-only']);
+
+    // Stopping state is handled safely without throwing
+    currentState = 'stopping';
+    const res3 = await WorkerAutoscalerService.wakeForRenderDemand('auth_session', {
+        config: SCALE_TO_ZERO_CONFIG,
+        adapters,
+        nowMs: PEAK_NOW_MS + 2000,
+        redisClient: redis,
+    });
+    assert.equal(res3.woken, false);
+    assert.equal(res3.state, 'stopping');
+});

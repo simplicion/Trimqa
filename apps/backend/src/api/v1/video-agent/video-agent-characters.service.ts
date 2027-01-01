@@ -1,4 +1,5 @@
 import { prisma } from '@workspace/db';
+import { WorkerAutoscalerService } from '../../../services/infra/worker-autoscaler.service';
 import { deleteObjectFromR2, isR2Configured } from '../../../services/storage/r2-storage';
 import { assertSafeSkillInstructions } from './video-agent-guard';
 import {
@@ -225,6 +226,8 @@ export async function startCharacterPreviewSession(params: {
             expiresAt: new Date(Date.now() + 10 * 60 * 1000),
         },
     });
+
+    void WorkerAutoscalerService.wakeForRenderDemand('character_gen').catch(() => {});
 
     return toPublicCharacterSession(session);
 }

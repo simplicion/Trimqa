@@ -29,6 +29,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { Router, Request, Response } from 'express';
 import { prisma } from '@workspace/db';
+import { WorkerAutoscalerService } from '../../../../services/infra/worker-autoscaler.service';
 import {
     assertSafeMediaUrl,
     CarouselLearningService,
@@ -456,6 +457,8 @@ export function createCreativeRouter(getService: () => CreativeService = default
             },
         });
 
+        void WorkerAutoscalerService.wakeForRenderDemand('carousel_build_template').catch(() => {});
+
         res.status(202).json({ success: true, session });
     }));
 
@@ -646,6 +649,8 @@ export function createCreativeRouter(getService: () => CreativeService = default
             throw err;
         }
 
+        void WorkerAutoscalerService.wakeForRenderDemand('carousel_render').catch(() => {});
+
         res.status(202).json({ success: true, session });
     }));
 
@@ -709,6 +714,8 @@ export function createCreativeRouter(getService: () => CreativeService = default
                 expiresAt: new Date(Date.now() + 24 * 3600 * 1000),
             },
         });
+
+        void WorkerAutoscalerService.wakeForRenderDemand('carousel_regenerate_slide').catch(() => {});
 
         res.status(202).json({ success: true, session: regenSession });
     }));
