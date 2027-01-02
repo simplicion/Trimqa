@@ -1171,6 +1171,7 @@ model VideoCalendarAutomation {
   priorityOrder       Int                 @default(3)
   provider            VideoAgentProvider?
   styleId             String?
+  carouselTemplateId  String?
   skillIds            String[]            @default([])
   voiceMode           String              @default("ai_voice")
   voiceId             String              @default("ryan")
@@ -1239,45 +1240,84 @@ model TrialChannelClaim {
 
 /// Flagship or user-built carousel template scoped strictly per user + project (plus optional system templates).
 model CarouselTemplate {
-  id                    String   @id @default(uuid())
-  userId                String
-  projectId             String   @default("")
-  name                  String
-  category              String   @default("Educational") // Educational | Storyteller | Comparison | Data | Quote | Scrapbook | Product | Custom
-  archetypeKey          String   @default("custom_html")
-  description           String?  @db.Text
-  aspectRatio           String   @default("4:5") // 4:5 (1080x1350) | 1:1 (1080x1080)
-  slideCountDefault     Int      @default(6)
-  isSystem              Boolean  @default(false)
-  isFavorite            Boolean  @default(false)
-  useCount              Int      @default(0)
-  avgPerformanceScore   Float    @default(0)
-  designTokensJson      Json     @default("{}")
-  htmlTemplate          String?  @db.Text
-  cssTemplate           String?  @db.Text
-  referenceImageUrlsJson Json    @default("[]")
-  referenceAssetIdsJson  Json    @default("[]")
-  sampleSlidesJson      Json     @default("[]")
-  previewSlideUrlsJson  Json     @default("[]")
-  generatedByProvider   String?
-  createdAt             DateTime @default(now())
-  updatedAt             DateTime @updatedAt
+  id                     String    @id @default(uuid())
+  userId                 String
+  projectId              String    @default("")
+  name                   String
+  category               String    @default("Educational") // Educational | Storyteller | Comparison | Data | Quote | Scrapbook | Product | Custom
+  archetypeKey           String    @default("custom_html")
+  renderTier             String    @default("pro_visual") // "fast" | "pro_visual" | "brand_custom"
+  description            String?   @db.Text
+  colorGuidelines        String?   @db.Text
+  aspectRatio            String    @default("4:5") // 4:5 (1080x1350) | 1:1 (1080x1080)
+  slideCountDefault      Int       @default(6)
+  isSystem               Boolean   @default(false)
+  isFavorite             Boolean   @default(false)
+  isDefault              Boolean   @default(false)
+  useCount               Int       @default(0)
+  avgPerformanceScore    Float     @default(0)
+  designTokensJson       Json      @default("{}")
+  htmlTemplate           String?   @db.Text
+  cssTemplate            String?   @db.Text
+  referenceImageUrlsJson Json      @default("[]")
+  referenceAssetIdsJson  Json      @default("[]")
+  defaultSkillIds        String[]  @default([])
+  linkedCharacterId      String?
+  useBrandIdentity       Boolean   @default(true)
+  useStockPhotos         Boolean   @default(true)
+  useCutouts             Boolean   @default(true)
+  usePanoramic           Boolean   @default(false)
+  generatePdf            Boolean   @default(true)
+  toolOverridesJson      Json      @default("{}")
+  learnedNotesMd         String?   @db.Text
+  sampleSlidesJson       Json      @default("[]")
+  previewSlideUrlsJson   Json      @default("[]")
+  generatedByProvider    String?
+  lastUsedAt             DateTime?
+  createdAt              DateTime  @default(now())
+  updatedAt              DateTime  @updatedAt
 
   @@index([userId, projectId, category])
   @@index([userId, projectId, isFavorite])
+  @@index([userId, projectId, isDefault])
   @@map("carousel_templates")
+}
+
+/// Private per-(userId, projectId, templateId) carousel workspace capsule stored in R2
+/// and cached on worker NVMe LRU so repeat carousels reuse proven layouts + stickers + TEMPLATE_MEMORY.md.
+model CarouselTemplateCapsule {
+  id               String   @id @default(cuid())
+  userId           String
+  projectId        String   @default("")
+  templateId       String
+  capsuleR2Key     String
+  capsuleSha256    String
+  capsuleBytes     Int      @default(0)
+  renderCount      Int      @default(0)
+  learnedSummaryMd String   @default("") @db.Text
+  reusableFiles    String[] @default([])
+  lastUsedAt       DateTime @default(now())
+  createdAt        DateTime @default(now())
+  updatedAt        DateTime @updatedAt
+
+  @@unique([userId, projectId, templateId])
+  @@index([userId, lastUsedAt])
+  @@map("carousel_template_capsules")
 }
 
 /// Persistent autonomous Carousel render & custom template builder job processed by services/render-worker.
 model CarouselRenderSession {
-  id                   String    @id @default(uuid())
-  userId               String
-  projectId            String    @default("")
-  pieceId              String?
-  postId               String?
-  templateId           String?
-  kind                 String    @default("render_carousel") // render_carousel | build_template | regenerate_slide
-  mode                 String    @default("topic") // topic | script | calendar | custom_template
+  id                     String    @id @default(uuid())
+  userId                 String
+  projectId              String    @default("")
+  pieceId                String?
+  postId                 String?
+  templateId             String?
+  parentSessionId        String?
+  regenerateSlideIndex   Int?
+  renderTier             String?   // "fast" | "pro_visual" | "brand_custom"
+  kind                   String    @default("render_carousel") // render_carousel | build_template | regenerate_slide
+  mode                   String    @default("topic") // topic | script | calendar | custom_template
   status               String    @default("queued") // queued | researching | sourcing_assets | building | rendering_slides | qa_checking | uploading | completed | failed
   progressPercent      Int       @default(0)
   progressMessage      String?

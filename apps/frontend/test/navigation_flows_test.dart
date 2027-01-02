@@ -367,14 +367,10 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.text('Open Fresh Carousel'));
     await tester.pumpAndSettle();
-    final cbFinder = find.byKey(const Key('carouselSheet.useBrandIdentityCheckbox'));
-    await tester.scrollUntilVisible(
-      cbFinder,
-      150,
-      scrollable: find.descendant(of: find.byType(CarouselSheet), matching: find.byType(Scrollable)).first,
-    );
-    expect(cbFinder, findsOneWidget);
-    expect(tester.widget<CheckboxListTile>(cbFinder).value, isTrue);
+    expect(find.byKey(const Key('carouselSheet.modeToggle')), findsOneWidget);
+    expect(find.byKey(const Key('carouselSheet.pickTemplateBtn')), findsOneWidget);
+    expect(find.byKey(const Key('carouselSheet.generateBtn')), findsOneWidget);
+    expect(find.byKey(const Key('carouselSheet.useBrandIdentityCheckbox')), findsNothing);
 
     await tester.pumpWidget(const SizedBox.shrink());
     container.dispose();

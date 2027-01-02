@@ -2,12 +2,25 @@ import crypto from 'crypto';
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
+import { spawn } from 'child_process';
+import { findFlagshipTemplate } from '../../../packages/domains/social-media/src/creative/flagship-templates';
 import { AgentProviderId, getProviderDisplayName, providerPriorityRank } from './adapters/types';
 import { parseWorkerQuotaError } from './quota-parser';
-import { uploadArtifactToR2 } from './r2-uploader';
-import { SANDBOX_IMAGE, getAdapter, runDockerContainer } from './sandbox-runner';
+import { downloadArtifactFromR2, uploadArtifactToR2 } from './r2-uploader';
+import {
+    SANDBOX_IMAGE,
+    ensurePersistentCapsuleCacheDir,
+    getAdapter,
+    pruneCapsuleCacheLru,
+    resolveDefaultCapsuleCacheDir,
+    runDockerContainer,
+} from './sandbox-runner';
 import { hasHostContainerHeadroom, setFastLaneDemand } from './host-container-semaphore';
 import { decryptCredentialBundle, encryptCredentialBundle } from './vault';
+// eslint-disable-next-line @typescript-eslint/no-var-requires
+const { buildCarouselDirectorPlan, buildCarouselAgentPrompt } = require('../sandbox/carousel-director.mjs');
+// eslint-disable-next-line @typescript-eslint/no-var-requires
+const { buildCompiledCarouselDeck } = require('../sandbox/carousel-runtime.mjs');
 
 const POLL_INTERVAL_MS = Math.max(1000, Number(process.env.CAROUSEL_POLL_INTERVAL_MS || 2500));
 const CAROUSEL_TIMEOUT_MS = Math.max(60_000, Number(process.env.CAROUSEL_SANDBOX_TIMEOUT_MS || 6 * 60 * 1000));
@@ -15,6 +28,22 @@ const STALE_RUNNING_MS = 8 * 60 * 1000;
 const MAX_CONCURRENT_CAROUSELS = Math.max(1, Number(process.env.MAX_CONCURRENT_CAROUSELS || 2));
 
 let activeCarouselJobs = 0;
+let wakeCarouselTickFn: (() => void) | null = null;
+
+export function triggerCarouselWorkerTick(): void {
+    wakeCarouselTickFn?.();
+}
+
+export function buildExpectedCarouselCapsuleR2Key(
+    userId: string,
+    projectId: string | null | undefined,
+    templateId: string,
+): string {
+    const safeUser = String(userId || '').trim();
+    const scopedPid = String(projectId || '_root').trim().replace(/[^a-zA-Z0-9._-]/g, '_') || '_root';
+    const safeTpl = String(templateId || 'tpl').trim().replace(/[^a-zA-Z0-9._-]/g, '_') || 'tpl';
+    return `carousel/capsules/${safeUser}/${scopedPid}/${safeTpl}/capsule.tar.gz`;
+}
 
 export interface HostStockAsset {
     sourceId: string;
@@ -469,21 +498,35 @@ export async function fetchHostStockAssets(params: {
         }
     }
 
-    let idx = 0;
+    // Parallel host asset download with pool concurrency = 4
+    const poolSize = 4;
+    const pickedCandidates: Array<{ c: Omit<HostStockAsset, 'localFile' | 'containerPath'>; idx: number }> = [];
     for (const c of candidates) {
-        if (stockAssets.length >= count) break;
+        if (pickedCandidates.length >= count) break;
         if (usedIds.has(c.sourceId)) continue;
         usedIds.add(c.sourceId);
-        idx++;
-        const fileName = `stock-${String(idx).padStart(2, '0')}.jpg`;
-        const localFile = path.join(assetsDir, fileName);
-        if (await safeDownloadToFile(c.url, localFile)) {
-            stockAssets.push({
-                ...c,
-                localFile,
-                containerPath: `/workspace/assets/${fileName}`,
-            });
-        }
+        pickedCandidates.push({ c, idx: pickedCandidates.length + 1 });
+    }
+    const downloadedByIdx = new Map<number, HostStockAsset>();
+    for (let start = 0; start < pickedCandidates.length; start += poolSize) {
+        const chunk = pickedCandidates.slice(start, start + poolSize);
+        await Promise.all(
+            chunk.map(async ({ c, idx }) => {
+                const fileName = `stock-${String(idx).padStart(2, '0')}.jpg`;
+                const localFile = path.join(assetsDir, fileName);
+                if (await safeDownloadToFile(c.url, localFile)) {
+                    downloadedByIdx.set(idx, {
+                        ...c,
+                        localFile,
+                        containerPath: `/workspace/assets/${fileName}`,
+                    });
+                }
+            })
+        );
+    }
+    for (const { idx } of pickedCandidates) {
+        const item = downloadedByIdx.get(idx);
+        if (item) stockAssets.push(item);
     }
 
     return { stockAssets, referenceAssets };
@@ -539,6 +582,9 @@ export function buildDeterministicFallbackDeck(params: {
     stockAssets: HostStockAsset[];
     usePanoramic?: boolean;
     planSlides?: CarouselSlidePlan[];
+    templateTokens?: any;
+    customHtmlTemplate?: string | null;
+    customCssTemplate?: string | null;
 }): {
     globalCss: string;
     slides: Array<{ html: string; css?: string; headline: string; body: string; ctaLabel?: string; layout: string }>;
@@ -560,6 +606,26 @@ export function buildDeterministicFallbackDeck(params: {
                   useCutouts: true,
                   hasReferences: false,
               }).slides;
+
+    // Route 7 compiled flagship archetypes & custom_html slot templates through @trimqa/carousel-runtime
+    const compiled = buildCompiledCarouselDeck({
+        archetypeKey: params.archetypeKey,
+        slideCount: count,
+        format: params.format,
+        brandName: params.brandName,
+        handle: params.handle,
+        tokens: params.templateTokens || {},
+        accentColor: accent,
+        secondaryColor: lime,
+        stockAssets: params.stockAssets,
+        usePanoramic: params.usePanoramic,
+        planSlides: plan,
+        customHtmlTemplate: params.customHtmlTemplate || null,
+        customCssTemplate: params.customCssTemplate || null,
+    });
+    if (compiled) {
+        return compiled;
+    }
 
     const isScrapbook = params.archetypeKey === 'scrapbook_collage_panoramic';
     const isColorBlock = params.archetypeKey === 'business_colorblock_cutout';
@@ -884,13 +950,15 @@ export function resolveCarouselBrandPolicyWorker(params: {
     }
     const promptColors = [...hexes, ...namedHits.filter((h) => !hexes.includes(h))];
     const hasThemeOverride = /\b(cream|beige|ivory|monochrome|black\s+and\s+white|b&w|noir|obsidian|charcoal|pastel|neon|sunset|midnight|studio\s+orange)\b/i.test(raw);
+    const tokAccentRaw = params.templateTokens?.accentHex || params.templateTokens?.accent;
+    const tokSecondaryRaw = params.templateTokens?.secondaryHex || params.templateTokens?.secondary;
     const tokAccent =
-        typeof params.templateTokens?.accent === 'string' && /^#[0-9A-Fa-f]{6}$/.test(params.templateTokens.accent)
-            ? params.templateTokens.accent.toUpperCase()
+        typeof tokAccentRaw === 'string' && /^#[0-9A-Fa-f]{6}$/i.test(tokAccentRaw.trim())
+            ? tokAccentRaw.trim().toUpperCase()
             : '#311B92';
     const tokSecondary =
-        typeof params.templateTokens?.secondary === 'string' && /^#[0-9A-Fa-f]{6}$/.test(params.templateTokens.secondary)
-            ? params.templateTokens.secondary.toUpperCase()
+        typeof tokSecondaryRaw === 'string' && /^#[0-9A-Fa-f]{6}$/i.test(tokSecondaryRaw.trim())
+            ? tokSecondaryRaw.trim().toUpperCase()
             : '#B8EB48';
 
     if (params.hasTemplate) {
@@ -930,53 +998,40 @@ export XDG_CACHE_HOME="/tmp/.cache"
 export NODE_PATH="/opt/carousel-tools/node_modules"
 
 cd /workspace/carousel
-if [ "\${USE_CUTOUTS:-1}" = "1" ] && [ -s /workspace/assets/stock-01.jpg ] && [ ! -s /workspace/assets/cutout-01.png ]; then
+
+# Run surgical Director Plan -> emits /workspace/carousel_director_plan.json & /workspace/carousel_prompt.txt
+if [ -x /usr/local/bin/carousel-director ]; then
+  /usr/local/bin/carousel-director --plan --with-prompt || true
+fi
+
+DIRECTOR_ROUTE=$(node -e "try{console.log(JSON.parse(require('fs').readFileSync('/workspace/carousel_director_plan.json','utf8')).executionRoute||'agentic_custom')}catch{console.log('agentic_custom')}" 2>/dev/null || echo "agentic_custom")
+PASS4_MODE=$(node -e "try{console.log(JSON.parse(require('fs').readFileSync('/workspace/carousel_director_plan.json','utf8')).pass4Mode||'on_qa_failure_only')}catch{console.log('on_qa_failure_only')}" 2>/dev/null || echo "on_qa_failure_only")
+DIRECTOR_CUTOUTS=$(node -e "try{console.log(JSON.parse(require('fs').readFileSync('/workspace/carousel_director_plan.json','utf8')).useCutouts?'1':'0')}catch{console.log('\${USE_CUTOUTS:-1}')}" 2>/dev/null || echo "\${USE_CUTOUTS:-1}")
+ONLY_IDX_ARG=""
+if [ -n "\${REGENERATE_SLIDE_INDEX:-}" ]; then
+  ONLY_IDX_ARG="--only-index \${REGENERATE_SLIDE_INDEX}"
+fi
+NO_PDF_ARG=""
+if [ "\${GENERATE_PDF:-1}" = "0" ]; then
+  NO_PDF_ARG="--no-pdf"
+fi
+
+# Run rembg cutout ONLY when Director + Template permit cutouts
+if [ "$DIRECTOR_CUTOUTS" = "1" ] && [ "\${USE_CUTOUTS:-1}" = "1" ] && [ -s /workspace/assets/stock-01.jpg ] && [ ! -s /workspace/assets/cutout-01.png ]; then
   /usr/local/bin/carousel-cutout --input /workspace/assets/stock-01.jpg --output /workspace/assets/cutout-01.png --sticker-border || true
 fi
+
 PROMPT_FILE="/workspace/carousel_prompt.txt"
-cat <<'EOF' > "$PROMPT_FILE"
-You are the Trimqa Autonomous 4-Pass Carousel Design Swarm.
-Read /workspace/CAROUSEL_REQUEST.json, /workspace/CAROUSEL_PLAN.json, and all markdown skills inside /opt/carousel-skills/*.md.
-Inspect /workspace/assets/manifest.json for pre-fetched stock photos, Project Library images, and user reference screenshots (/workspace/references/ref-01..05.png).
-
-STRICT ENGINEERING & DESIGN RULES:
-1. NEVER use AI image generators (no DALL-E, no FLUX). ONLY use files listed in /workspace/assets/manifest.json plus transparent PNG cutouts (/usr/local/bin/carousel-cutout --input <src> --output <dest> [--sticker-border]) and smart aspect crops (/usr/local/bin/carousel-crop --input <src> --output <dest> --width W --height H --focus upper_third --radius 28).
-2. TEMPLATE & BRAND IDENTITY PRECEDENCE (STRICT):
-   - Read \`stylePolicy\` and \`brand\` inside /workspace/CAROUSEL_REQUEST.json carefully:
-     * If \`stylePolicy.colorSource === "template"\`: a template or reference style was explicitly chosen — STRICTLY preserve the template's colors, typography, pill geometry, and layout grammar. Adapt 100% of copy and visuals to the user's topic.
-     * If \`stylePolicy.colorSource === "prompt"\`: the user explicitly specified colors in \`topicOrPrompt\` — PRIORITIZE those requested colors for the slide palette.
-     * If \`stylePolicy.colorSource === "neutral"\`: use the carousel's curated neutral studio palette alongside \`brand.name\`, \`brand.handle\`, and \`brand.tone\`.
-     * If \`stylePolicy.applyBrandLanguage === true\` and \`brand.languageDirective\` exists: write ALL headlines, slide body text, badges, and CTA in \`brand.languageLabel\` following \`brand.languageDirective\` strictly. If \`useBrandIdentity === false\`, follow ONLY the prompt's language and colors.
-3. Safe typography margins: >=64px side padding, >=58px Slide 1 H1, >=26px body copy, <=45 words/slide, WCAG contrast >=4.5:1, zero repeated adjacent slide layouts, ZERO broken <img> URLs (verify file:///workspace/assets/... filenames exist!).
-4. For \`kind = "build_template"\`:
-   - Visually inspect every attached reference image inside /workspace/references/ (if present) or creatively expand the prompt.
-   - Output \`/workspace/out/template-bundle.json\` containing:
-     {
-       "name": "Template Title",
-       "category": "Educational | Storyteller | Comparison | Data | Quote | Scrapbook | Product | Custom",
-       "description": "Concise 1-sentence description",
-       "designTokensJson": { "bg": "#...", "surface": "#...", "accent": "#...", "secondary": "#...", "headlineFont": "...", "bodyFont": "..." },
-       "htmlTemplate": "<div class='slide-root'>{{HEADLINE}} {{BODY}}</div>",
-       "cssTemplate": ".slide-root { ... }",
-       "sampleSlides": [ /* exact 6 complete slide objects { "html": "...", "headline": "...", "body": "...", "ctaLabel": "...", "layout": "..." } */ ]
-     }
-   - ALSO write \`/workspace/carousel/slides-html.json\` with \`{ "globalCss": "...", "slides": sampleSlides, "panoramicSpreads": [] }\`.
-5. For \`kind = "render_carousel"\` or \`kind = "regenerate_slide"\`:
-   - Output \`/workspace/carousel/slides-html.json\` with:
-     {
-       "globalCss": "shared CSS rules",
-       "slides": [ /* exact requested slideCount objects with complete self-contained HTML inside .slide-root and verified file:///workspace/assets/... URLs */ ],
-       "panoramicSpreads": [ /* optional { "leftIndex": 0, "html": "...", "css": "..." } when usePanoramic is true */ ]
-     }
-   - Keep \`slides.length\` EXACTLY equal to \`slideCount\`.
-
-Then run:
-/usr/local/bin/render-carousel-deck --input /workspace/carousel/slides-html.json --out /workspace/out --width "$CAROUSEL_WIDTH" --height "$CAROUSEL_HEIGHT" --scale 2
+if [ ! -s "$PROMPT_FILE" ]; then
+  cat <<'EOF' > "$PROMPT_FILE"
+TRIMQA CAROUSEL STUDIO: Read /workspace/CAROUSEL_REQUEST.json, /workspace/CAROUSEL_PLAN.json, and /workspace/assets/manifest.json. Write valid /workspace/carousel/slides-html.json and run /usr/local/bin/render-carousel-deck --input /workspace/carousel/slides-html.json --out /workspace/out --width "$CAROUSEL_WIDTH" --height "$CAROUSEL_HEIGHT" --scale 2
 EOF
+fi
 
 AGENT_EXIT=0
+CLI_PRODUCED_HTML=0
 set +e
-if [ "\${AGENT_PROVIDER:-}" = "FALLBACK_RENDER" ]; then
+if [ "\${AGENT_PROVIDER:-}" = "FALLBACK_RENDER" ] || [ "$DIRECTOR_ROUTE" = "fast_deterministic" ]; then
   AGENT_EXIT=0
 else
   /usr/local/bin/run-agent-cli --provider "\${AGENT_PROVIDER:-}" --prompt-file "$PROMPT_FILE" --trust-dir /workspace/carousel
@@ -988,32 +1043,45 @@ if [ "$AGENT_EXIT" -ne 0 ]; then
   exit "$AGENT_EXIT"
 fi
 
-if [ ! -s /workspace/carousel/slides-html.json ] && [ -s /workspace/carousel/fallback-slides-html.json ]; then
+if [ -s /workspace/carousel/slides-html.json ]; then
+  CLI_PRODUCED_HTML=1
+elif [ -s /workspace/carousel/fallback-slides-html.json ]; then
   cp /workspace/carousel/fallback-slides-html.json /workspace/carousel/slides-html.json
 fi
 
-if [ ! -s /workspace/out/slide-01.png ] || [ ! -s /workspace/out/carousel.pdf ]; then
-  /usr/local/bin/render-carousel-deck --input /workspace/carousel/slides-html.json --out /workspace/out --width "$CAROUSEL_WIDTH" --height "$CAROUSEL_HEIGHT" --scale 2
+if [ ! -s /workspace/out/slide-01.png ] && [ -z "$ONLY_IDX_ARG" ]; then
+  /usr/local/bin/render-carousel-deck --input /workspace/carousel/slides-html.json --out /workspace/out --width "$CAROUSEL_WIDTH" --height "$CAROUSEL_HEIGHT" --scale 2 $NO_PDF_ARG
+elif [ -n "$ONLY_IDX_ARG" ]; then
+  /usr/local/bin/render-carousel-deck --input /workspace/carousel/slides-html.json --out /workspace/out --width "$CAROUSEL_WIDTH" --height "$CAROUSEL_HEIGHT" --scale 2 $ONLY_IDX_ARG $NO_PDF_ARG
 fi
 
-# Pass 4 Visual Reference Comparison & Automated QA Repair when a CLI coded the deck
-if [ "\${AGENT_PROVIDER:-}" != "FALLBACK_RENDER" ] && [ -s /workspace/out/qa-report.json ]; then
+# Pass 4 Repair ONLY runs when QA failed (overflow/contrast/broken img/overlap) OR when building a new custom template from references (build_template)
+if [ "\${AGENT_PROVIDER:-}" != "FALLBACK_RENDER" ] && [ "$CLI_PRODUCED_HTML" = "1" ] && [ "$PASS4_MODE" != "skip" ] && [ -s /workspace/out/qa-report.json ]; then
   HAS_FAILURES=$(node -e "try{const r=JSON.parse(require('fs').readFileSync('/workspace/out/qa-report.json','utf8')); const over=Array.isArray(r.slides)&&r.slides.some(s=>s.cutoutOverlapCount>0); console.log((r.hasFailures||over)?'1':'0')}catch{console.log('0')}" 2>/dev/null || echo "0")
-  HAS_REFS=$(ls -1 /workspace/references/ref-*.png 2>/dev/null | wc -l || echo "0")
-  if [ "$HAS_FAILURES" = "1" ] || [ "$HAS_REFS" -gt 0 ]; then
+  if [ "$HAS_FAILURES" = "1" ] || [ "$PASS4_MODE" = "always_compare_refs" ]; then
     REPAIR_PROMPT="/workspace/carousel_repair_prompt.txt"
     cat <<'EOF2' > "$REPAIR_PROMPT"
-You are Pass 4 Visual QA & Reference Comparison Critic.
-1. Inspect /workspace/out/qa-report.json and fix ANY brokenImageCount > 0, contrastFailCount > 0, overflowX/Y, or cutoutOverlapCount > 0.
-2. If /workspace/references/ref-01..05.png exist, visually compare /workspace/out/slide-01.png and /workspace/out/slide-02.png against those reference screenshots: tighten color harmony, pill radii, typography hierarchy, and spacing if anything drifted.
-3. Save updated /workspace/carousel/slides-html.json (and /workspace/out/template-bundle.json if kind=build_template), then re-run:
-   /usr/local/bin/render-carousel-deck --input /workspace/carousel/slides-html.json --out /workspace/out --width "$CAROUSEL_WIDTH" --height "$CAROUSEL_HEIGHT" --scale 2
+Pass 4 Visual QA Repair: Fix any brokenImageCount/contrastFailCount/overflowX/overflowY/cutoutOverlapCount in /workspace/out/qa-report.json and verify /workspace/carousel/slides-html.json matches any /workspace/references/ref-*.png, then re-run /usr/local/bin/render-carousel-deck --input /workspace/carousel/slides-html.json --out /workspace/out --width "$CAROUSEL_WIDTH" --height "$CAROUSEL_HEIGHT" --scale 2
 EOF2
     set +e
     /usr/local/bin/run-agent-cli --provider "\${AGENT_PROVIDER:-}" --prompt-file "$REPAIR_PROMPT" --trust-dir /workspace/carousel || true
     set -e
-    /usr/local/bin/render-carousel-deck --input /workspace/carousel/slides-html.json --out /workspace/out --width "$CAROUSEL_WIDTH" --height "$CAROUSEL_HEIGHT" --scale 2 || true
+    /usr/local/bin/render-carousel-deck --input /workspace/carousel/slides-html.json --out /workspace/out --width "$CAROUSEL_WIDTH" --height "$CAROUSEL_HEIGHT" --scale 2 $ONLY_IDX_ARG $NO_PDF_ARG || true
   fi
+fi
+
+# Same-container automatic broken-image recovery (eliminates spawning a 2nd Docker container!)
+if [ -s /workspace/out/qa-report.json ] && [ -s /workspace/carousel/fallback-slides-html.json ]; then
+  HAS_BROKEN=$(node -e "try{const r=JSON.parse(require('fs').readFileSync('/workspace/out/qa-report.json','utf8')); console.log(Array.isArray(r.slides)&&r.slides.some(s=>Number(s.brokenImageCount||0)>0)?'1':'0')}catch{console.log('0')}" 2>/dev/null || echo "0")
+  if [ "$HAS_BROKEN" = "1" ]; then
+    echo "SAME_CONTAINER_FALLBACK=1" > /workspace/out/fallback_used.flag
+    cp /workspace/carousel/fallback-slides-html.json /workspace/carousel/slides-html.json
+    /usr/local/bin/render-carousel-deck --input /workspace/carousel/slides-html.json --out /workspace/out --width "$CAROUSEL_WIDTH" --height "$CAROUSEL_HEIGHT" --scale 2 $NO_PDF_ARG
+  fi
+fi
+
+if [ "$CLI_PRODUCED_HTML" = "0" ] && [ "\${AGENT_PROVIDER:-}" != "FALLBACK_RENDER" ]; then
+  echo "EMPTY_CLI_FALLBACK=1" > /workspace/out/fallback_used.flag
 fi
 `;
 }
@@ -1026,18 +1094,23 @@ async function runContainerCarouselPass(params: {
     outDir: string;
     width: number;
     height: number;
+    generatePdf?: boolean;
 }): Promise<{
     code: number;
     logs: string;
     updatedCredentialBundle?: { encrypted: string; keyId: string } | null;
 }> {
-    const { session, account, workspaceDir, homeDir, outDir, width, height } = params;
+    const { session, account, workspaceDir, homeDir, outDir, width, height, generatePdf = true } = params;
     let env: Record<string, string> = {
         CAROUSEL_WIDTH: String(width),
         CAROUSEL_HEIGHT: String(height),
         USE_CUTOUTS: session.useCutouts !== false ? '1' : '0',
+        GENERATE_PDF: generatePdf ? '1' : '0',
         AGENT_PROVIDER: 'FALLBACK_RENDER',
     };
+    if (session.kind === 'regenerate_slide' && Number.isInteger(session.regenerateSlideIndex)) {
+        env.REGENERATE_SLIDE_INDEX = String(session.regenerateSlideIndex);
+    }
     let credMaterial: { env: Record<string, string>; captureUpdatedBundle: (h: string, b: any) => Promise<any> } | null = null;
     let origBundle: any = null;
     const aad = account ? { userId: String(session.userId), provider: String(account.provider) } : null;
@@ -1136,7 +1209,7 @@ export async function processCarouselSession(prisma: any, session: any): Promise
         const height = isSquare ? 1080 : 1350;
         const effectiveSlideCount = session.kind === 'build_template' ? 6 : Math.max(2, Math.min(12, Number(session.slideCount || 6)));
 
-        const [project, brandProfile, socialAcc, projectAccounts, memoryRows, templateRow, libImageRows] = await Promise.all([
+        const [project, brandProfile, socialAcc, projectAccounts, memoryRows, dbTemplateRow, libImageRows, capsuleRow] = await Promise.all([
             prisma.project?.findFirst?.({ where: { id: scopedProjectId, userId: session.userId }, select: { name: true, description: true } }).catch(() => null),
             prisma.brandVoiceProfile?.findFirst?.({ where: { projectId: scopedProjectId, userId: session.userId } }).catch(() => null),
             prisma.socialAccount?.findFirst?.({ where: { projectId: scopedProjectId, userId: session.userId, isActive: true }, select: { username: true } }).catch(() => null),
@@ -1163,9 +1236,111 @@ export async function processCarouselSession(prisma: any, session: any): Promise
                 take: 10,
                 select: { id: true, name: true, r2Url: true },
             }).catch(() => []),
+            session.templateId && typeof prisma.carouselTemplateCapsule?.findUnique === 'function'
+                ? prisma.carouselTemplateCapsule
+                      .findUnique({
+                          where: {
+                              userId_projectId_templateId: {
+                                  userId: session.userId,
+                                  projectId: scopedProjectId,
+                                  templateId: String(session.templateId),
+                              },
+                          },
+                      })
+                      .catch(() => null)
+                : Promise.resolve(null),
         ]);
 
+        // Resolve sys_* Official Flagship Templates even when they do not have a Postgres row
+        const flagshipTpl = session.templateId ? findFlagshipTemplate(String(session.templateId)) : null;
+        const templateRow: any = dbTemplateRow || (flagshipTpl
+            ? {
+                  id: flagshipTpl.id,
+                  name: flagshipTpl.name,
+                  category: flagshipTpl.category,
+                  archetypeKey: flagshipTpl.archetypeKey,
+                  renderTier: flagshipTpl.renderTier,
+                  description: flagshipTpl.description,
+                  designTokensJson: flagshipTpl.designTokens,
+                  supportsCutouts: flagshipTpl.supportsCutouts,
+                  supportsPanoramic: flagshipTpl.supportsPanoramic,
+                  useBrandIdentity: true,
+                  defaultSkillIds: flagshipTpl.defaultSkillIds,
+                  generatePdf: flagshipTpl.generatePdf,
+                  htmlTemplate: null,
+                  cssTemplate: null,
+              }
+            : null);
+
+        // Hydrate Private (userId, projectId, templateId) Carousel Capsule from NVMe LRU or R2
+        const activeTemplateId = templateRow ? String(templateRow.id) : session.templateId ? String(session.templateId) : '';
+        if (
+            capsuleRow &&
+            activeTemplateId &&
+            typeof capsuleRow.capsuleR2Key === 'string' &&
+            capsuleRow.capsuleR2Key === buildExpectedCarouselCapsuleR2Key(session.userId, scopedProjectId, activeTemplateId)
+        ) {
+            const cacheDir = ensurePersistentCapsuleCacheDir() || resolveDefaultCapsuleCacheDir();
+            const safeTpl = activeTemplateId.replace(/[^a-zA-Z0-9._-]/g, '_');
+            const scopedPid = (scopedProjectId || '_root').replace(/[^a-zA-Z0-9._-]/g, '_');
+            const sha = String(capsuleRow.capsuleSha256 || 'latest').replace(/[^a-zA-Z0-9._-]/g, '_');
+            const cachedTar = path.join(cacheDir, session.userId, scopedPid, `car_${safeTpl}_${sha}.tar.gz`);
+            const verifyTarGz = async (filePath: string, expectedSha?: string) => {
+                try {
+                    const st = await fs.promises.stat(filePath);
+                    if (!st.isFile() || st.size <= 32) return { ok: false, actualSha: '' };
+                    const buf = await fs.promises.readFile(filePath);
+                    const actualSha = crypto.createHash('sha256').update(buf).digest('hex');
+                    if (expectedSha && expectedSha !== 'latest' && actualSha !== expectedSha) return { ok: false, actualSha };
+                    const code = await new Promise<number>((resolve) => {
+                        const t = spawn('tar', ['-tzf', filePath], { stdio: 'ignore' });
+                        t.on('close', (c) => resolve(typeof c === 'number' ? c : 1));
+                        t.on('error', () => resolve(1));
+                    });
+                    return { ok: code === 0, actualSha };
+                } catch {
+                    return { ok: false, actualSha: '' };
+                }
+            };
+            let sourceTar: string | null = null;
+            if (fs.existsSync(cachedTar)) {
+                const c = await verifyTarGz(cachedTar, sha);
+                if (c.ok) {
+                    sourceTar = cachedTar;
+                    await fs.promises.utimes(cachedTar, new Date(), new Date()).catch(() => {});
+                } else {
+                    await fs.promises.rm(cachedTar, { force: true }).catch(() => {});
+                }
+            }
+            if (!sourceTar) {
+                const tmpTar = `${cachedTar}.tmp_${process.pid}_${Date.now()}`;
+                try {
+                    await fs.promises.mkdir(path.dirname(cachedTar), { recursive: true, mode: 0o700 });
+                    await downloadArtifactFromR2(capsuleRow.capsuleR2Key, tmpTar);
+                    const dl = await verifyTarGz(tmpTar);
+                    if (dl.ok && dl.actualSha) {
+                        const targetTar = path.join(cacheDir, session.userId, scopedPid, `car_${safeTpl}_${dl.actualSha}.tar.gz`);
+                        await fs.promises.rename(tmpTar, targetTar);
+                        sourceTar = targetTar;
+                        pruneCapsuleCacheLru(cacheDir);
+                    } else {
+                        await fs.promises.rm(tmpTar, { force: true }).catch(() => {});
+                    }
+                } catch {
+                    await fs.promises.rm(tmpTar, { force: true }).catch(() => {});
+                }
+            }
+            if (sourceTar) {
+                await new Promise<void>((resolve) => {
+                    const u = spawn('tar', ['-xzf', sourceTar!, '-C', workspaceDir], { stdio: 'ignore' });
+                    u.on('close', () => resolve());
+                    u.on('error', () => resolve());
+                });
+            }
+        }
+
         const refUrls = Array.isArray(session.referenceAssetUrlsJson) ? session.referenceAssetUrlsJson : [];
+        const attachedIds = Array.isArray(session.libraryAssetIdsJson) ? session.libraryAssetIdsJson.map(String) : [];
 
         // Pass 1: Research & Per-Slide Plan
         await safeUpdateSession(prisma, session.id, {
@@ -1183,27 +1358,73 @@ export async function processCarouselSession(prisma: any, session: any): Promise
         });
         await fs.promises.writeFile(path.join(workspaceDir, 'CAROUSEL_PLAN.json'), JSON.stringify(plan, null, 2), 'utf8');
 
-        // Pass 2: Multi-Query Stock + Project Library Sourcing
+        // Pass 2: Stock + Library Sourcing (preserving parent session stock assets verbatim on regenerate_slide)
         await safeUpdateSession(prisma, session.id, {
             status: 'sourcing_assets',
             progressPercent: 28,
-            progressMessage: 'Pass 2: Curating Pexels, Pixabay, Openverse & Library visuals...',
+            progressMessage:
+                session.kind === 'regenerate_slide'
+                    ? 'Pass 2: Restoring slide assets for surgical update...'
+                    : 'Pass 2: Curating Pexels, Pixabay, Openverse & Library visuals...',
         });
 
-        const { stockAssets, referenceAssets } = await fetchHostStockAssets({
-            query: plan.coreTopic,
-            queries: plan.queries,
-            count: session.useStockPhotos === false ? 0 : Math.min(effectiveSlideCount, 6),
-            orientation: isSquare ? 'square' : 'portrait',
-            assetsDir,
-            referencesDir,
-            referenceUrls: refUrls,
-            libraryImages: (libImageRows || []).map((r: any) => ({
-                id: String(r.id),
-                title: String(r.name || 'Library Image'),
-                url: String(r.r2Url || ''),
-            })),
-        });
+        let stockAssets: HostStockAsset[] = [];
+        let referenceAssets: HostStockAsset[] = [];
+        const priorStock: any[] = session.kind === 'regenerate_slide' && Array.isArray(session.stockAssetsJson) ? session.stockAssetsJson : [];
+        if (session.kind === 'regenerate_slide' && priorStock.length > 0) {
+            for (let i = 0; i < priorStock.length; i++) {
+                const st = priorStock[i];
+                const url = String(st?.url || '').trim();
+                if (!url) continue;
+                const fileName = `stock-${String(i + 1).padStart(2, '0')}.jpg`;
+                const localFile = path.join(assetsDir, fileName);
+                if (await safeDownloadToFile(url, localFile)) {
+                    stockAssets.push({
+                        sourceId: String(st.sourceId || `restored:${i + 1}`),
+                        provider: (st.provider || 'library') as any,
+                        title: String(st.title || `Slide Asset ${i + 1}`),
+                        url,
+                        attribution: String(st.attribution || ''),
+                        license: String(st.license || 'Verified'),
+                        localFile,
+                        containerPath: `/workspace/assets/${fileName}`,
+                        width: Number(st.width || 1080),
+                        height: Number(st.height || 1350),
+                    });
+                }
+            }
+            const refOut = await fetchHostStockAssets({
+                query: plan.coreTopic,
+                count: 0,
+                orientation: isSquare ? 'square' : 'portrait',
+                assetsDir,
+                referencesDir,
+                referenceUrls: refUrls,
+            });
+            referenceAssets = refOut.referenceAssets;
+        } else {
+            const orderedLibRows = [...(libImageRows || [])].sort((a: any, b: any) => {
+                const ia = attachedIds.includes(String(a.id)) ? -1 : 1;
+                const ib = attachedIds.includes(String(b.id)) ? -1 : 1;
+                return ia - ib;
+            });
+            const fetched = await fetchHostStockAssets({
+                query: plan.coreTopic,
+                queries: plan.queries,
+                count: session.useStockPhotos === false ? 0 : Math.min(effectiveSlideCount, 6),
+                orientation: isSquare ? 'square' : 'portrait',
+                assetsDir,
+                referencesDir,
+                referenceUrls: refUrls,
+                libraryImages: orderedLibRows.map((r: any) => ({
+                    id: String(r.id),
+                    title: String(r.name || 'Library Image'),
+                    url: String(r.r2Url || ''),
+                })),
+            });
+            stockAssets = fetched.stockAssets;
+            referenceAssets = fetched.referenceAssets;
+        }
 
         await fs.promises.writeFile(
             path.join(assetsDir, 'manifest.json'),
@@ -1212,15 +1433,19 @@ export async function processCarouselSession(prisma: any, session: any): Promise
         );
 
         const brandIdentity = extractCarouselBrandIdentity(brandProfile);
-        const useBrandIdentity = session.useBrandIdentity !== false;
+        const useBrandIdentity =
+            session.useBrandIdentity !== undefined
+                ? session.useBrandIdentity !== false
+                : templateRow?.useBrandIdentity !== false;
         const hasTemplate = Boolean(templateRow) || refUrls.length > 0;
         const colorPolicy = resolveCarouselBrandPolicyWorker({
             hasTemplate,
             useBrandIdentity,
-            topicOrPrompt: String(session.topicOrPrompt || ''),
+            topicOrPrompt: [String(session.topicOrPrompt || ''), String(templateRow?.colorGuidelines || '')].filter(Boolean).join(' '),
             templateTokens: templateRow?.designTokensJson,
         });
         const archetypeKey = templateRow?.archetypeKey || 'editorial_bold';
+        const effectiveRenderTier = String(session.renderTier || templateRow?.renderTier || 'pro_visual').toLowerCase();
         const effectiveBrandName = brandIdentity.brandName || String(project?.name || 'Trimqa');
         const fallbackDeck = buildDeterministicFallbackDeck({
             topicOrPrompt: String(session.topicOrPrompt || ''),
@@ -1234,6 +1459,9 @@ export async function processCarouselSession(prisma: any, session: any): Promise
             stockAssets,
             usePanoramic: Boolean(session.usePanoramic),
             planSlides: plan.slides,
+            templateTokens: templateRow?.designTokensJson,
+            customHtmlTemplate: templateRow?.htmlTemplate || null,
+            customCssTemplate: templateRow?.cssTemplate || null,
         });
 
         await fs.promises.writeFile(
@@ -1242,58 +1470,92 @@ export async function processCarouselSession(prisma: any, session: any): Promise
             'utf8'
         );
 
+        const requestPayload: Record<string, any> = {
+            kind: session.kind,
+            mode: session.mode,
+            renderTier: effectiveRenderTier,
+            topicOrPrompt: session.topicOrPrompt,
+            format: session.format,
+            width,
+            height,
+            slideCount: effectiveSlideCount,
+            regenerateSlideIndex: Number.isInteger(session.regenerateSlideIndex) ? session.regenerateSlideIndex : null,
+            useStockPhotos: session.useStockPhotos !== false,
+            useCutouts: session.useCutouts !== false,
+            usePanoramic: Boolean(session.usePanoramic),
+            useBrandIdentity,
+            generatePdf: templateRow?.generatePdf !== false,
+            defaultSkillIds: Array.isArray(templateRow?.defaultSkillIds) ? templateRow.defaultSkillIds : [],
+            toolOverrides: templateRow?.toolOverridesJson && typeof templateRow.toolOverridesJson === 'object' ? templateRow.toolOverridesJson : {},
+            capsuleHint: {
+                hasCapsule: Boolean(capsuleRow && Number(capsuleRow.renderCount || 0) > 0),
+                renderCount: Number(capsuleRow?.renderCount || 0),
+            },
+            stylePolicy: {
+                useBrandIdentity,
+                colorSource: colorPolicy.colorSource,
+                applyBrandColors: colorPolicy.applyBrandColors,
+                applyBrandLanguage: colorPolicy.applyBrandLanguage,
+                resolvedPrimaryColor: colorPolicy.accentColor,
+                resolvedSecondaryColor: colorPolicy.secondaryColor,
+            },
+            template: templateRow
+                ? {
+                      id: templateRow.id,
+                      name: templateRow.name,
+                      category: templateRow.category,
+                      archetypeKey: templateRow.archetypeKey,
+                      renderTier: effectiveRenderTier,
+                      colorGuidelines: templateRow.colorGuidelines || '',
+                      supportsCutouts: templateRow.supportsCutouts !== false,
+                      supportsPanoramic: Boolean(templateRow.supportsPanoramic),
+                      designTokensJson: templateRow.designTokensJson,
+                      htmlTemplate: templateRow.htmlTemplate,
+                      cssTemplate: templateRow.cssTemplate,
+                  }
+                : null,
+            brand: {
+                name: useBrandIdentity ? effectiveBrandName : 'Creator',
+                handle: useBrandIdentity ? (socialAcc?.username || '') : '',
+                tone: useBrandIdentity ? (brandProfile?.tone || 'clear, confident, crisp') : 'clear, confident, crisp',
+                audience: useBrandIdentity ? (brandProfile?.targetAudience || '') : '',
+                forbiddenWords: useBrandIdentity && Array.isArray(brandProfile?.forbiddenWords) ? brandProfile.forbiddenWords : [],
+                standardCtas: useBrandIdentity && Array.isArray(brandProfile?.standardCtas) ? brandProfile.standardCtas : [],
+                primaryColor: colorPolicy.applyBrandColors ? brandIdentity.primaryColor : null,
+                secondaryColor: colorPolicy.applyBrandColors ? brandIdentity.secondaryColor : null,
+                colors: colorPolicy.applyBrandColors ? brandIdentity.colors : [],
+                languageCode: colorPolicy.applyBrandLanguage ? brandIdentity.languageCode : 'prompt',
+                languageLabel: colorPolicy.applyBrandLanguage ? brandIdentity.languageLabel : 'Prompt Language',
+                languageDirective: colorPolicy.applyBrandLanguage ? brandIdentity.languageDirective : null,
+            },
+            creativeMemory: (memoryRows || []).map((m: any) => String(m.text || '')).filter(Boolean).slice(0, 10),
+            existingSlides: Array.isArray(session.slidesSpecJson) ? session.slidesSpecJson : [],
+        };
+
         await fs.promises.writeFile(
             path.join(workspaceDir, 'CAROUSEL_REQUEST.json'),
-            JSON.stringify(
-                {
-                    kind: session.kind,
-                    mode: session.mode,
-                    topicOrPrompt: session.topicOrPrompt,
-                    format: session.format,
-                    width,
-                    height,
-                    slideCount: effectiveSlideCount,
-                    useStockPhotos: session.useStockPhotos !== false,
-                    useCutouts: session.useCutouts !== false,
-                    usePanoramic: Boolean(session.usePanoramic),
-                    useBrandIdentity,
-                    stylePolicy: {
-                        useBrandIdentity,
-                        colorSource: colorPolicy.colorSource,
-                        applyBrandColors: colorPolicy.applyBrandColors,
-                        applyBrandLanguage: colorPolicy.applyBrandLanguage,
-                        resolvedPrimaryColor: colorPolicy.accentColor,
-                        resolvedSecondaryColor: colorPolicy.secondaryColor,
-                    },
-                    template: templateRow
-                        ? {
-                              id: templateRow.id,
-                              name: templateRow.name,
-                              category: templateRow.category,
-                              archetypeKey: templateRow.archetypeKey,
-                              designTokensJson: templateRow.designTokensJson,
-                              htmlTemplate: templateRow.htmlTemplate,
-                              cssTemplate: templateRow.cssTemplate,
-                          }
-                        : null,
-                    brand: {
-                        name: useBrandIdentity ? effectiveBrandName : 'Creator',
-                        handle: useBrandIdentity ? (socialAcc?.username || '') : '',
-                        tone: useBrandIdentity ? (brandProfile?.tone || 'clear, confident, crisp') : 'clear, confident, crisp',
-                        audience: useBrandIdentity ? (brandProfile?.targetAudience || '') : '',
-                        primaryColor: colorPolicy.applyBrandColors ? brandIdentity.primaryColor : null,
-                        secondaryColor: colorPolicy.applyBrandColors ? brandIdentity.secondaryColor : null,
-                        colors: colorPolicy.applyBrandColors ? brandIdentity.colors : [],
-                        languageCode: colorPolicy.applyBrandLanguage ? brandIdentity.languageCode : 'prompt',
-                        languageLabel: colorPolicy.applyBrandLanguage ? brandIdentity.languageLabel : 'Prompt Language',
-                        languageDirective: colorPolicy.applyBrandLanguage ? brandIdentity.languageDirective : null,
-                    },
-                    creativeMemory: (memoryRows || []).map((m: any) => String(m.text || '')).filter(Boolean).slice(0, 10),
-                    existingSlides: Array.isArray(session.slidesSpecJson) ? session.slidesSpecJson : [],
-                },
-                null,
-                2
-            ),
+            JSON.stringify(requestPayload, null, 2),
+            'utf8'
+        );
+
+        const directorPlan = buildCarouselDirectorPlan({
+            request: requestPayload,
+            plan,
+            hasCapsule: fs.existsSync(path.join(carouselDir, 'TEMPLATE_MEMORY.md')) || Boolean(requestPayload.capsuleHint.hasCapsule),
+            capsuleRenderCount: Number(requestPayload.capsuleHint.renderCount || 0),
+        });
+        await fs.promises.writeFile(
+            path.join(workspaceDir, 'carousel_director_plan.json'),
+            JSON.stringify(directorPlan, null, 2),
+            'utf8'
+        );
+        await fs.promises.writeFile(
+            path.join(workspaceDir, 'carousel_prompt.txt'),
+            buildCarouselAgentPrompt({
+                request: requestPayload,
+                directorPlan,
+                hasCapsule: directorPlan.hasCapsule,
+            }),
             'utf8'
         );
 
@@ -1313,7 +1575,11 @@ export async function processCarouselSession(prisma: any, session: any): Promise
         let usedFallbackRenderer = false;
         let containerSuccess = false;
 
-        let candidate = pickCarouselAccount(orderedAccounts, excludedIds);
+        // Fast Deterministic Route: skip external CLI loops completely, render directly via compiled runtime in 1 pass
+        let candidate =
+            directorPlan.executionRoute === 'fast_deterministic'
+                ? null
+                : pickCarouselAccount(orderedAccounts, excludedIds);
         while (candidate) {
             await safeUpdateSession(prisma, session.id, {
                 status: 'building',
@@ -1331,6 +1597,7 @@ export async function processCarouselSession(prisma: any, session: any): Promise
                 outDir,
                 width,
                 height,
+                generatePdf: templateRow?.generatePdf !== false,
             });
 
             if (res.updatedCredentialBundle) {
@@ -1346,8 +1613,16 @@ export async function processCarouselSession(prisma: any, session: any): Promise
                     .catch(() => {});
             }
 
-            if (res.code === 0 && fs.existsSync(path.join(outDir, 'slide-01.png'))) {
+            const expectedPng =
+                session.kind === 'regenerate_slide' && Number.isInteger(session.regenerateSlideIndex)
+                    ? path.join(outDir, `slide-${String(Number(session.regenerateSlideIndex) + 1).padStart(2, '0')}.png`)
+                    : path.join(outDir, 'slide-01.png');
+
+            if (res.code === 0 && fs.existsSync(expectedPng)) {
                 usedProvider = String(candidate.provider);
+                if (fs.existsSync(path.join(outDir, 'fallback_used.flag'))) {
+                    usedFallbackRenderer = true;
+                }
                 containerSuccess = true;
                 break;
             }
@@ -1378,34 +1653,20 @@ export async function processCarouselSession(prisma: any, session: any): Promise
             candidate = pickCarouselAccount(orderedAccounts, excludedIds);
         }
 
-        // Verify broken images even if CLI succeeded; fall back safely if CLI referenced nonexistent images
         let qaReportPath = path.join(outDir, 'qa-report.json');
         let qaReport: any = fs.existsSync(qaReportPath)
             ? JSON.parse(await fs.promises.readFile(qaReportPath, 'utf8'))
             : { slideCount: 0, pdfGenerated: false, slides: [] };
 
-        const cliHadBrokenImages =
-            containerSuccess &&
-            Array.isArray(qaReport?.slides) &&
-            qaReport.slides.some((s: any) => Number(s?.brokenImageCount || 0) > 0);
-
-        if (!containerSuccess || cliHadBrokenImages) {
-            if (cliHadBrokenImages) {
-                await fs.promises.copyFile(
-                    path.join(carouselDir, 'fallback-slides-html.json'),
-                    path.join(carouselDir, 'slides-html.json')
-                );
-                failoverHistory.push({
-                    provider: usedProvider,
-                    reason: 'broken_image_auto_recovery',
-                    at: new Date().toISOString(),
-                });
-            }
+        if (!containerSuccess) {
             usedFallbackRenderer = true;
             await safeUpdateSession(prisma, session.id, {
                 status: 'rendering_slides',
                 progressPercent: 68,
-                progressMessage: 'Pass 4: Rendering & QA-verifying flagship Chromium deck...',
+                progressMessage:
+                    directorPlan.executionRoute === 'fast_deterministic'
+                        ? 'Fast-Path: Rendering compiled Chromium deck & vector PDF...'
+                        : 'Pass 4: Rendering & QA-verifying flagship Chromium deck...',
                 failoverHistoryJson: failoverHistory,
             });
             const fallbackRes = await runContainerCarouselPass({
@@ -1416,8 +1677,13 @@ export async function processCarouselSession(prisma: any, session: any): Promise
                 outDir,
                 width,
                 height,
+                generatePdf: templateRow?.generatePdf !== false,
             });
-            if (fallbackRes.code !== 0 || !fs.existsSync(path.join(outDir, 'slide-01.png'))) {
+            const expectedPng =
+                session.kind === 'regenerate_slide' && Number.isInteger(session.regenerateSlideIndex)
+                    ? path.join(outDir, `slide-${String(Number(session.regenerateSlideIndex) + 1).padStart(2, '0')}.png`)
+                    : path.join(outDir, 'slide-01.png');
+            if (fallbackRes.code !== 0 || !fs.existsSync(expectedPng)) {
                 throw new Error(`Carousel Chromium render failed (code ${fallbackRes.code}): ${fallbackRes.logs.slice(0, 300)}`);
             }
             qaReport = fs.existsSync(qaReportPath)
@@ -1448,14 +1714,30 @@ export async function processCarouselSession(prisma: any, session: any): Promise
         const keyPrefix =
             session.kind === 'build_template'
                 ? `carousel-templates/${session.userId}/${scopedProjectId || 'default'}/${session.id}`
+                : session.kind === 'regenerate_slide' && session.parentSessionId
+                ? `carousels/${session.userId}/${scopedProjectId || 'default'}/${session.parentSessionId}`
                 : `carousels/${session.userId}/${scopedProjectId || 'default'}/${session.id}`;
 
         const slideUploads: Array<{ url: string; key: string; sizeBytes: number; fileName: string }> = [];
         for (const f of pngFiles) {
-            const uploaded = await uploadArtifactToR2(path.join(outDir, f), `${keyPrefix}/${f}`, 'image/png');
+            const cacheBustSuffix = session.kind === 'regenerate_slide' ? `_${Date.now().toString(36)}` : '';
+            const r2FileName = cacheBustSuffix ? f.replace(/\.png$/i, `${cacheBustSuffix}.png`) : f;
+            const uploaded = await uploadArtifactToR2(path.join(outDir, f), `${keyPrefix}/${r2FileName}`, 'image/png');
             slideUploads.push({ ...uploaded, fileName: f });
         }
-        const slideUrls = slideUploads.map((s) => s.url);
+
+        let slideUrls = slideUploads.map((s) => s.url);
+        if (session.kind === 'regenerate_slide' && Array.isArray(session.slideUrlsJson) && session.slideUrlsJson.length > 0) {
+            const merged = session.slideUrlsJson.map(String);
+            for (const up of slideUploads) {
+                const m = up.fileName.match(/^slide-(\d+)\.png$/i);
+                const idx = m ? Number(m[1]) - 1 : -1;
+                if (idx >= 0 && idx < merged.length) {
+                    merged[idx] = up.url;
+                }
+            }
+            slideUrls = merged;
+        }
 
         let pdfUrl: string | null = null;
         let pdfKey: string | null = null;
@@ -1468,24 +1750,49 @@ export async function processCarouselSession(prisma: any, session: any): Promise
             pdfSizeBytes = up.sizeBytes;
         }
 
-        let createdLibraryFolderId: string | null = null;
-        const createdLibraryAssetIds: string[] = [];
+        let createdLibraryFolderId: string | null = session.libraryFolderId ? String(session.libraryFolderId) : null;
+        const createdLibraryAssetIds: string[] = Array.isArray(session.libraryAssetIdsJson)
+            ? session.libraryAssetIdsJson.map(String)
+            : [];
 
         if (session.kind === 'build_template') {
             const linkedRefIds = Array.isArray(session.libraryAssetIdsJson)
                 ? session.libraryAssetIdsJson.map(String).filter(Boolean)
                 : [];
+            const metaFromSpec =
+                Array.isArray(session.slidesSpecJson) && session.slidesSpecJson[0]?._templateMeta
+                    ? session.slidesSpecJson[0]._templateMeta
+                    : {};
+            if (metaFromSpec?.isDefault === true) {
+                await prisma.carouselTemplate
+                    ?.updateMany?.({
+                        where: { userId: session.userId, projectId: scopedProjectId, isSystem: false },
+                        data: { isDefault: false },
+                    })
+                    .catch(() => {});
+            }
             const createdTpl = await prisma.carouselTemplate?.create?.({
                 data: {
                     userId: session.userId,
                     projectId: scopedProjectId,
-                    name: String(templateBundle?.name || session.topicOrPrompt || 'Custom Template').slice(0, 64),
-                    category: String(templateBundle?.category || 'Custom'),
+                    name: String(metaFromSpec?.name || templateBundle?.name || session.topicOrPrompt || 'Custom Template').slice(0, 80),
+                    category: String(metaFromSpec?.category || templateBundle?.category || 'Custom'),
                     archetypeKey: 'custom_html',
-                    description: String(templateBundle?.description || session.topicOrPrompt || '').slice(0, 240),
+                    renderTier: String(metaFromSpec?.renderTier || effectiveRenderTier || 'brand_custom'),
+                    description: String(templateBundle?.description || session.topicOrPrompt || '').slice(0, 600),
+                    colorGuidelines: String(metaFromSpec?.colorGuidelines || ''),
                     aspectRatio: isSquare ? '1:1' : '4:5',
-                    slideCountDefault: slideUrls.length || 6,
+                    slideCountDefault: slideUrls.length || effectiveSlideCount || 6,
                     isSystem: false,
+                    isDefault: Boolean(metaFromSpec?.isDefault),
+                    useBrandIdentity,
+                    defaultSkillIds: Array.isArray(metaFromSpec?.defaultSkillIds) ? metaFromSpec.defaultSkillIds.map(String) : [],
+                    linkedCharacterId: metaFromSpec?.linkedCharacterId ? String(metaFromSpec.linkedCharacterId) : null,
+                    useStockPhotos: session.useStockPhotos !== false,
+                    useCutouts: session.useCutouts !== false,
+                    usePanoramic: Boolean(session.usePanoramic),
+                    generatePdf: metaFromSpec?.generatePdf !== false,
+                    toolOverridesJson: metaFromSpec?.toolOverridesJson && typeof metaFromSpec.toolOverridesJson === 'object' ? metaFromSpec.toolOverridesJson : {},
                     designTokensJson: templateBundle?.designTokensJson || {},
                     htmlTemplate: templateBundle?.htmlTemplate || null,
                     cssTemplate: templateBundle?.cssTemplate || slidesSpec?.globalCss || null,
@@ -1502,17 +1809,34 @@ export async function processCarouselSession(prisma: any, session: any): Promise
                 await safeUpdateSession(prisma, session.id, { templateId: createdTpl.id });
             }
         } else {
-            if (session.templateId) {
+            if (session.templateId && dbTemplateRow) {
                 await prisma.carouselTemplate
                     ?.updateMany?.({
-                        where: { id: String(session.templateId) },
-                        data: { useCount: { increment: 1 } },
+                        where: { id: String(session.templateId), userId: session.userId },
+                        data: { useCount: { increment: 1 }, lastUsedAt: new Date() },
                     })
                     .catch(() => {});
             }
 
-            // Auto-create project-isolated timestamped StudioMediaFolder with Slide 1 cover thumbnail
-            if (scopedProjectId && slideUploads.length > 0 && typeof prisma.studioMediaFolder?.create === 'function') {
+            // On regenerate_slide: update existing StudioMediaAsset entries in place inside parent Library folder
+            if (session.kind === 'regenerate_slide' && createdLibraryFolderId) {
+                for (const s of slideUploads) {
+                    const m = s.fileName.match(/^slide-(\d+)\.png$/i);
+                    const slideNo = m ? m[1] : '01';
+                    const existingAssetId = `car_${String(session.parentSessionId || session.id).slice(0, 14)}_s${slideNo}`;
+                    await prisma.studioMediaAsset
+                        ?.updateMany?.({
+                            where: { id: existingAssetId, userId: session.userId, projectId: scopedProjectId },
+                            data: {
+                                r2Key: s.key,
+                                r2Url: s.url,
+                                fileSizeBytes: BigInt(s.sizeBytes || 0),
+                                compressedSizeBytes: BigInt(s.sizeBytes || 0),
+                            },
+                        })
+                        .catch(() => {});
+                }
+            } else if (scopedProjectId && slideUploads.length > 0 && typeof prisma.studioMediaFolder?.create === 'function') {
                 const folderId = `carfolder_${String(session.id).slice(0, 24)}`;
                 const folderName = formatCarouselFolderName(new Date());
                 try {
@@ -1634,6 +1958,88 @@ export async function processCarouselSession(prisma: any, session: any): Promise
                 .catch(() => {});
         }
 
+        // Pack thin private (userId, projectId, templateId) Carousel Capsule -> R2 Vault + NVMe LRU + DB Index
+        const persistTplId = activeTemplateId || (session.kind === 'build_template' ? String((await prisma.carouselRenderSession?.findUnique?.({ where: { id: session.id }, select: { templateId: true } }).catch(() => null))?.templateId || '') : '');
+        if (persistTplId && typeof prisma.carouselTemplateCapsule?.upsert === 'function') {
+            try {
+                const memPath = path.join(carouselDir, 'TEMPLATE_MEMORY.md');
+                const noteLines = [
+                    `# Carousel Template Memory (${archetypeKey})`,
+                    `- Aspect: ${isSquare ? '1:1' : '4:5'}, Slides: ${effectiveSlideCount}, Tier: ${effectiveRenderTier}`,
+                    `- Typography/Contrast: ${repairedCount > 0 ? `Auto-tightened overflow on ${repairedCount} slide(s); keep copy <=38 words` : 'Passed clean WCAG AA DOM QA on first pass'}`,
+                ];
+                if (!fs.existsSync(memPath)) {
+                    await fs.promises.writeFile(memPath, noteLines.join('\n') + '\n', 'utf8');
+                }
+                if (slidesSpec?.globalCss) {
+                    await fs.promises.writeFile(path.join(carouselDir, 'slides-theme.css'), String(slidesSpec.globalCss), 'utf8');
+                }
+                const reusableRels: string[] = [];
+                for (const rel of ['carousel/TEMPLATE_MEMORY.md', 'carousel/slides-theme.css', 'carousel/layout-slots.json']) {
+                    if (fs.existsSync(path.join(workspaceDir, rel))) reusableRels.push(rel);
+                }
+                if (reusableRels.length > 0) {
+                    const capTarPath = path.join(outDir, 'carousel_capsule.tar.gz');
+                    await new Promise<void>((resolve) => {
+                        const pack = spawn('tar', ['--exclude=.env*', '--exclude=.git', '-czf', capTarPath, '-C', workspaceDir, ...reusableRels], { stdio: 'ignore' });
+                        pack.on('close', () => resolve());
+                        pack.on('error', () => resolve());
+                    });
+                    if (fs.existsSync(capTarPath)) {
+                        const buf = await fs.promises.readFile(capTarPath);
+                        if (buf.length > 32 && buf.length <= 15 * 1024 * 1024) {
+                            const sha = crypto.createHash('sha256').update(buf).digest('hex');
+                            const r2Key = buildExpectedCarouselCapsuleR2Key(session.userId, scopedProjectId, persistTplId);
+                            const upCap = await uploadArtifactToR2(capTarPath, r2Key, 'application/gzip').catch(() => null);
+                            if (upCap) {
+                                const cacheDir = ensurePersistentCapsuleCacheDir() || resolveDefaultCapsuleCacheDir();
+                                const safeTpl = persistTplId.replace(/[^a-zA-Z0-9._-]/g, '_');
+                                const scopedPid = (scopedProjectId || '_root').replace(/[^a-zA-Z0-9._-]/g, '_');
+                                const cachedPath = path.join(cacheDir, session.userId, scopedPid, `car_${safeTpl}_${sha}.tar.gz`);
+                                await fs.promises.mkdir(path.dirname(cachedPath), { recursive: true, mode: 0o700 }).catch(() => {});
+                                await fs.promises.copyFile(capTarPath, cachedPath).catch(() => {});
+                                pruneCapsuleCacheLru(cacheDir);
+
+                                const summaryMd = noteLines.join('\n').slice(0, 1500);
+                                await prisma.carouselTemplateCapsule.upsert({
+                                    where: {
+                                        userId_projectId_templateId: {
+                                            userId: session.userId,
+                                            projectId: scopedProjectId,
+                                            templateId: persistTplId,
+                                        },
+                                    },
+                                    create: {
+                                        userId: session.userId,
+                                        projectId: scopedProjectId,
+                                        templateId: persistTplId,
+                                        capsuleR2Key: upCap.key,
+                                        capsuleSha256: sha,
+                                        capsuleBytes: buf.length,
+                                        renderCount: 1,
+                                        learnedSummaryMd: summaryMd,
+                                        reusableFiles: reusableRels,
+                                        lastUsedAt: new Date(),
+                                    },
+                                    update: {
+                                        capsuleR2Key: upCap.key,
+                                        capsuleSha256: sha,
+                                        capsuleBytes: buf.length,
+                                        renderCount: { increment: 1 },
+                                        learnedSummaryMd: summaryMd,
+                                        reusableFiles: reusableRels,
+                                        lastUsedAt: new Date(),
+                                    },
+                                }).catch(() => {});
+                            }
+                        }
+                    }
+                }
+            } catch {
+                // Non-fatal capsule sync
+            }
+        }
+
         await safeUpdateSession(prisma, session.id, {
             status: 'completed',
             progressPercent: 100,
@@ -1665,6 +2071,24 @@ export async function processCarouselSession(prisma: any, session: any): Promise
         activeCarouselJobs = Math.max(0, activeCarouselJobs - 1);
         await fs.promises.rm(baseDir, { recursive: true, force: true }).catch(() => {});
     }
+}
+
+export async function recoverOrphanedCarouselSessions(prisma: any): Promise<number> {
+    if (!prisma?.carouselRenderSession?.updateMany) return 0;
+    const res = await prisma.carouselRenderSession
+        .updateMany({
+            where: {
+                status: { in: ['researching', 'sourcing_assets', 'building', 'rendering_slides', 'qa_checking', 'uploading'] },
+                updatedAt: { lt: new Date(Date.now() - 45_000) },
+            },
+            data: {
+                status: 'queued',
+                progressPercent: 5,
+                progressMessage: 'Recovered after worker restart — resuming...',
+            },
+        })
+        .catch(() => ({ count: 0 }));
+    return Number(res?.count || 0);
 }
 
 export function startCarouselWorker(prisma: any): NodeJS.Timeout {
@@ -1720,5 +2144,9 @@ export function startCarouselWorker(prisma: any): NodeJS.Timeout {
         }
     };
 
+    wakeCarouselTickFn = () => {
+        setImmediate(() => void tick());
+    };
+    void tick();
     return setInterval(() => void tick(), POLL_INTERVAL_MS);
 }

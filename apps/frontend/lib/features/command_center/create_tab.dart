@@ -268,11 +268,18 @@ class _DraftResult extends ConsumerWidget {
           ],
           if (slides.isNotEmpty && projectId != null)
             FilledButton.icon(
-              onPressed: () => showCarouselSheet(
-                context,
-                projectId: projectId!,
-                title: title?.isNotEmpty == true ? title! : 'Carousel Post',
-              ),
+              onPressed: () {
+                final slideLines = <String>[
+                  for (int i = 0; i < slides.length; i++)
+                    'Slide ${i + 1}: ${jStr(slides[i]['headline'] ?? slides[i]['title'] ?? '')} ${jStr(slides[i]['body'] ?? '')}'.trim(),
+                ].where((l) => l.length > 8).join('\n');
+                showCarouselSheet(
+                  context,
+                  projectId: projectId!,
+                  title: title?.isNotEmpty == true ? title! : 'Carousel Post',
+                  initialPrompt: slideLines.isNotEmpty ? slideLines : caption,
+                );
+              },
               icon: const Icon(Icons.view_carousel_rounded, size: 16),
               label: const Text('Design Real Carousel'),
             ),

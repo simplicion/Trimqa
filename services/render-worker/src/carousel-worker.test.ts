@@ -6,12 +6,16 @@ import test from 'node:test';
 import {
     buildCarouselResearchPlan,
     buildDeterministicFallbackDeck,
+    buildExpectedCarouselCapsuleR2Key,
     extractCarouselBrandIdentity,
     fetchHostStockAssets,
     pickCarouselAccount,
     processCarouselSession,
+    recoverOrphanedCarouselSessions,
     resolveCarouselBrandPolicyWorker,
 } from './carousel-worker';
+// eslint-disable-next-line @typescript-eslint/no-var-requires
+const { buildCarouselDirectorPlan, buildCarouselAgentPrompt } = require('../sandbox/carousel-director.mjs');
 
 test('pickCarouselAccount respects quota exclusion, isDefault, and providerPriorityRank', () => {
     const now = new Date('2026-12-28T00:00:00Z');
@@ -214,4 +218,117 @@ test('extractCarouselBrandIdentity and resolveCarouselBrandPolicyWorker extract 
     assert.equal(brandDisabled.colorSource, 'neutral');
     assert.equal(brandDisabled.applyBrandColors, false);
     assert.equal(brandDisabled.applyBrandLanguage, false);
+});
+
+test('Phase C5.1 — All 10 flagship archetypes & custom_html slots render unique compiled CSS without dark-box fallback', () => {
+    const expectedMarkers: Record<string, string> = {
+        business_colorblock_cutout: 'card-lime',
+        scrapbook_collage_panoramic: 'hand-title',
+        editorial_bold: 'ed-h1',
+        tweet_thread_cards: 'tw-card',
+        comparison_split: 'cmp-grid',
+        stat_impact_cover: 'st-num',
+        dark_gradient_minimal: 'hl-neon',
+        quote_typographic: 'qt-card',
+        checklist_blueprint: 'ck-row',
+        product_spotlight: 'pr-card',
+    };
+    for (const [archetypeKey, marker] of Object.entries(expectedMarkers)) {
+        const deck = buildDeterministicFallbackDeck({
+            topicOrPrompt: 'Retention Systems',
+            archetypeKey,
+            slideCount: 6,
+            format: archetypeKey === 'quote_typographic' ? 'square' : 'portrait',
+            brandName: 'Trimqa',
+            handle: '@trimqa',
+            accentColor: '#2563EB',
+            secondaryColor: '#10B981',
+            stockAssets: [],
+        });
+        assert.equal(deck.slides.length, 6, `Archetype ${archetypeKey} slide count mismatch`);
+        assert.ok(deck.globalCss.includes(marker) || deck.slides[0].html.includes(marker), `Archetype ${archetypeKey} missing ${marker}`);
+    }
+
+    const customDeck = buildDeterministicFallbackDeck({
+        topicOrPrompt: 'Agency Growth',
+        archetypeKey: 'custom_html',
+        slideCount: 4,
+        format: 'portrait',
+        brandName: 'NovaLabs',
+        handle: '@novalabs',
+        accentColor: '#E11D48',
+        secondaryColor: '#FDE047',
+        stockAssets: [],
+        customHtmlTemplate: "<div class='slide-root'><span>{{BRAND}} {{EYEBROW}}</span><h1>{{HEADLINE}}</h1><p>{{BODY}}</p><span>{{HANDLE}}</span></div>",
+        customCssTemplate: '.slide-root { background: #18181B; color: #FFFFFF; }',
+    });
+    assert.equal(customDeck.slides.length, 4);
+    assert.ok(customDeck.slides[0].html.includes('NovaLabs'));
+    assert.ok(customDeck.slides[0].html.includes('@novalabs'));
+    assert.ok(customDeck.globalCss.includes('#18181B'));
+});
+
+test('Phase C5.2 — Surgical Carousel Director routes Fast Tier, Warm Capsule Delta (<1.5 KB), single-slide regen & toolOverrides', () => {
+    const fastPlan = buildCarouselDirectorPlan({
+        request: { kind: 'render_carousel', renderTier: 'fast', slideCount: 6, useCutouts: false },
+        plan: { slides: Array.from({ length: 6 }, () => ({ role: 'hook' })) },
+        hasCapsule: false,
+    });
+    assert.equal(fastPlan.executionRoute, 'fast_deterministic');
+    assert.equal(fastPlan.pass4Mode, 'skip');
+    assert.equal(fastPlan.useCutouts, false);
+
+    const warmReq = { kind: 'render_carousel', renderTier: 'pro_visual', slideCount: 6, width: 1080, height: 1350 };
+    const warmPlan = buildCarouselDirectorPlan({
+        request: warmReq,
+        plan: { slides: [] },
+        hasCapsule: true,
+        capsuleRenderCount: 3,
+    });
+    assert.equal(warmPlan.executionRoute, 'capsule_delta');
+    const warmPrompt = buildCarouselAgentPrompt({ request: warmReq, directorPlan: warmPlan, hasCapsule: true });
+    assert.ok(Buffer.byteLength(warmPrompt, 'utf8') < 1500, `Warm prompt should be <1500B, got ${Buffer.byteLength(warmPrompt, 'utf8')}`);
+
+    const regenReq = { kind: 'regenerate_slide', regenerateSlideIndex: 2, renderTier: 'pro_visual', slideCount: 6, width: 1080, height: 1350 };
+    const regenPlan = buildCarouselDirectorPlan({ request: regenReq, plan: { slides: [] }, hasCapsule: true });
+    const regenPrompt = buildCarouselAgentPrompt({ request: regenReq, directorPlan: regenPlan, hasCapsule: true });
+    assert.ok(regenPrompt.includes('--only-index 2'));
+    assert.ok(regenPrompt.includes('slides[2]'));
+
+    const overridePlan = buildCarouselDirectorPlan({
+        request: {
+            kind: 'render_carousel',
+            renderTier: 'fast',
+            toolOverrides: { playwright_html: 'force_on', rembg_cutout: 'force_on', stock_search: 'force_off' },
+        },
+        plan: { slides: [] },
+    });
+    assert.equal(overridePlan.executionRoute, 'agentic_custom');
+    assert.equal(overridePlan.useCutouts, true);
+    assert.equal(overridePlan.useStock, false);
+});
+
+test('Phase C5.3 — Private Carousel Capsule keys isolate users/projects and orphan recovery requeues stale renders', async () => {
+    const keyU1 = buildExpectedCarouselCapsuleR2Key('user_1', 'proj_a', 'sys_editorial_bold');
+    const keyU2 = buildExpectedCarouselCapsuleR2Key('user_2', 'proj_a', 'sys_editorial_bold');
+    const keyP2 = buildExpectedCarouselCapsuleR2Key('user_1', 'proj_b', 'sys_editorial_bold');
+    assert.notEqual(keyU1, keyU2);
+    assert.notEqual(keyU1, keyP2);
+    assert.ok(keyU1.startsWith('carousel/capsules/user_1/proj_a/sys_editorial_bold/'));
+
+    let capturedWhere: any = null;
+    let capturedData: any = null;
+    const recovered = await recoverOrphanedCarouselSessions({
+        carouselRenderSession: {
+            updateMany: async ({ where, data }: any) => {
+                capturedWhere = where;
+                capturedData = data;
+                return { count: 2 };
+            },
+        },
+    });
+    assert.equal(recovered, 2);
+    assert.equal(capturedData.status, 'queued');
+    assert.ok(Array.isArray(capturedWhere.status.in));
+    assert.ok(capturedWhere.status.in.includes('building'));
 });

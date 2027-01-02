@@ -29,9 +29,11 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { Router, Request, Response } from 'express';
 import { prisma } from '@workspace/db';
+import { redis } from '../../../../config/redis';
 import { WorkerAutoscalerService } from '../../../../services/infra/worker-autoscaler.service';
 import {
     assertSafeMediaUrl,
+    buildOfficialCarouselPreviewUrls,
     CarouselLearningService,
     findFlagshipTemplate,
     FLAGSHIP_CAROUSEL_TEMPLATES,
@@ -135,6 +137,24 @@ async function pickPreferredProjectCli(db: any, userId: string, projectId: strin
     return pool[0] || null;
 }
 
+async function resolveDefaultCarouselTemplateId(db: any, userId: string, projectId: string): Promise<string | null> {
+    const customDefault = await db.carouselTemplate
+        ?.findFirst?.({
+            where: { userId, projectId, isSystem: false, isDefault: true },
+            select: { id: true },
+        })
+        .catch(() => null);
+    if (customDefault?.id) return String(customDefault.id);
+
+    const officialMem = await db.agentMemory
+        ?.findFirst?.({
+            where: { userId, projectId, kind: 'preference', key: 'carousel:default' },
+        })
+        .catch(() => null);
+    const tplId = String(officialMem?.payload?.templateId || '').trim();
+    return tplId || null;
+}
+
 export function createCreativeRouter(getService: () => CreativeService = defaultService, customDb?: any) {
     const router = Router({ mergeParams: true });
     const dbOf = () => customDb || (prisma as any);
@@ -219,75 +239,124 @@ export function createCreativeRouter(getService: () => CreativeService = default
         await requireOwnedProject(db, ctx.userId, ctx.projectId);
 
         const category = typeof req.query.category === 'string' ? req.query.category.trim() : '';
+        const tierFilter = typeof req.query.renderTier === 'string' ? req.query.renderTier.trim().toLowerCase() : '';
         const q = typeof req.query.q === 'string' ? req.query.q.trim().toLowerCase() : '';
         const favOnly = req.query.favorite === 'true' || req.query.favorites === 'true';
 
-        const [customRows, learning] = await Promise.all([
+        const [customRows, learning, defaultTplId, capsuleRows] = await Promise.all([
             db.carouselTemplate?.findMany?.({
                 where: { userId: ctx.userId, projectId: ctx.projectId, isSystem: false },
-                orderBy: [{ isFavorite: 'desc' }, { updatedAt: 'desc' }],
+                orderBy: [{ isDefault: 'desc' }, { isFavorite: 'desc' }, { updatedAt: 'desc' }],
             }).catch(() => []) ?? [],
             CarouselLearningService.getProjectRecommendations(db, ctx.userId, ctx.projectId),
+            resolveDefaultCarouselTemplateId(db, ctx.userId, ctx.projectId),
+            db.carouselTemplateCapsule?.findMany?.({
+                where: { userId: ctx.userId, projectId: ctx.projectId },
+            }).catch(() => []) ?? [],
         ]);
+
+        const capsuleMap = new Map<string, any>();
+        for (const c of capsuleRows || []) {
+            if (c?.templateId) capsuleMap.set(String(c.templateId), c);
+        }
 
         const recommendedKey = learning.bestPick?.archetypeKey || 'business_colorblock_cutout';
 
         const systemTemplates = FLAGSHIP_CAROUSEL_TEMPLATES.map((t) => {
             const perf = learning.scores.get(t.archetypeKey);
             const isFavorite = learning.favoriteSystemKeys.has(t.archetypeKey) || learning.favoriteSystemKeys.has(t.id);
+            const cap = capsuleMap.get(t.id) || capsuleMap.get(t.archetypeKey);
             return {
                 id: t.id,
                 archetypeKey: t.archetypeKey,
                 name: t.name,
                 category: t.category,
+                renderTier: t.renderTier,
                 description: t.description,
+                colorGuidelines: '',
                 aspectRatio: t.aspectRatio,
                 slideCountDefault: t.slideCountDefault,
                 isSystem: true,
                 isFavorite,
+                isDefault: defaultTplId === t.id || defaultTplId === t.archetypeKey,
                 isRecommended: t.archetypeKey === recommendedKey,
                 avgPerformanceScore: perf?.decayedAvgScore ?? 0,
                 sampleCount: perf?.sampleCount ?? 0,
+                useCount: 0,
                 supportsCutouts: t.supportsCutouts,
                 supportsPanoramic: t.supportsPanoramic,
+                useStockPhotos: t.useStockPhotos,
+                useCutouts: t.supportsCutouts,
+                usePanoramic: t.supportsPanoramic,
+                generatePdf: t.generatePdf,
+                useBrandIdentity: true,
+                defaultSkillIds: t.defaultSkillIds,
+                linkedCharacterId: null as string | null,
+                toolOverrides: {} as Record<string, any>,
+                hasCapsule: Boolean(cap && Number(cap.renderCount || 0) > 0),
+                capsuleRenderCount: Number(cap?.renderCount || 0),
+                learnedSummaryMd: String(cap?.learnedSummaryMd || ''),
                 designTokens: t.designTokens,
                 sampleSlides: t.sampleSlides,
-                previewSlideUrls: [] as string[],
+                previewSlideUrls: isR2Configured()
+                    ? buildOfficialCarouselPreviewUrls(t.archetypeKey, t.slideCountDefault)
+                    : ([] as string[]),
             };
         });
 
-        const customTemplates = (customRows || []).map((r: any) => ({
-            id: String(r.id),
-            archetypeKey: String(r.archetypeKey || 'custom_html'),
-            name: String(r.name || 'Custom Template'),
-            category: String(r.category || 'Custom'),
-            description: String(r.description || ''),
-            aspectRatio: String(r.aspectRatio || '4:5'),
-            slideCountDefault: Number(r.slideCountDefault || 6),
-            isSystem: false,
-            isFavorite: Boolean(r.isFavorite),
-            isRecommended: false,
-            avgPerformanceScore: Number(r.avgPerformanceScore || 0),
-            useCount: Number(r.useCount || 0),
-            supportsCutouts: true,
-            supportsPanoramic: false,
-            designTokens: r.designTokensJson || {},
-            sampleSlides: Array.isArray(r.sampleSlidesJson) ? r.sampleSlidesJson : [],
-            previewSlideUrls: Array.isArray(r.previewSlideUrlsJson) ? r.previewSlideUrlsJson : [],
-            referenceImageUrls: Array.isArray(r.referenceImageUrlsJson) ? r.referenceImageUrlsJson : [],
-            generatedByProvider: r.generatedByProvider || null,
-            createdAt: r.createdAt,
-        }));
+        const customTemplates = (customRows || []).map((r: any) => {
+            const cap = capsuleMap.get(String(r.id));
+            return {
+                id: String(r.id),
+                archetypeKey: String(r.archetypeKey || 'custom_html'),
+                name: String(r.name || 'Custom Template'),
+                category: String(r.category || 'Custom'),
+                renderTier: String(r.renderTier || 'pro_visual'),
+                description: String(r.description || ''),
+                colorGuidelines: String(r.colorGuidelines || ''),
+                aspectRatio: String(r.aspectRatio || '4:5'),
+                slideCountDefault: Number(r.slideCountDefault || 6),
+                isSystem: false,
+                isFavorite: Boolean(r.isFavorite),
+                isDefault: Boolean(r.isDefault) || defaultTplId === String(r.id),
+                isRecommended: false,
+                avgPerformanceScore: Number(r.avgPerformanceScore || 0),
+                useCount: Number(r.useCount || 0),
+                supportsCutouts: r.useCutouts !== undefined ? Boolean(r.useCutouts) : true,
+                supportsPanoramic: Boolean(r.usePanoramic),
+                useStockPhotos: r.useStockPhotos !== undefined ? Boolean(r.useStockPhotos) : true,
+                useCutouts: r.useCutouts !== undefined ? Boolean(r.useCutouts) : true,
+                usePanoramic: Boolean(r.usePanoramic),
+                generatePdf: r.generatePdf !== undefined ? Boolean(r.generatePdf) : true,
+                useBrandIdentity: r.useBrandIdentity !== undefined ? Boolean(r.useBrandIdentity) : true,
+                defaultSkillIds: Array.isArray(r.defaultSkillIds) ? r.defaultSkillIds.map(String) : [],
+                linkedCharacterId: r.linkedCharacterId ? String(r.linkedCharacterId) : null,
+                toolOverrides: r.toolOverridesJson && typeof r.toolOverridesJson === 'object' ? r.toolOverridesJson : {},
+                hasCapsule: Boolean(cap && Number(cap.renderCount || 0) > 0),
+                capsuleRenderCount: Number(cap?.renderCount || 0),
+                learnedSummaryMd: String(cap?.learnedSummaryMd || r.learnedNotesMd || ''),
+                designTokens: r.designTokensJson || {},
+                sampleSlides: Array.isArray(r.sampleSlidesJson) ? r.sampleSlidesJson : [],
+                previewSlideUrls: Array.isArray(r.previewSlideUrlsJson) ? r.previewSlideUrlsJson : [],
+                referenceImageUrls: Array.isArray(r.referenceImageUrlsJson) ? r.referenceImageUrlsJson : [],
+                referenceAssetIds: Array.isArray(r.referenceAssetIdsJson) ? r.referenceAssetIdsJson : [],
+                generatedByProvider: r.generatedByProvider || null,
+                createdAt: r.createdAt,
+            };
+        });
 
         let all = [...customTemplates, ...systemTemplates];
         if (category && category.toLowerCase() !== 'all') {
             if (category.toLowerCase() === 'favorites') {
                 all = all.filter((t) => t.isFavorite);
             } else if (category.toLowerCase() === 'custom' || category.toLowerCase() === 'my custom') {
-                all = all.filter((t) => !t.isSystem || t.category.toLowerCase() === 'custom');
+                all = all.filter((t) => !t.isSystem);
             } else {
                 all = all.filter((t) => t.category.toLowerCase() === category.toLowerCase());
             }
+        }
+        if (tierFilter && ['fast', 'pro_visual', 'brand_custom'].includes(tierFilter)) {
+            all = all.filter((t) => String(t.renderTier).toLowerCase() === tierFilter);
         }
         if (favOnly) all = all.filter((t) => t.isFavorite);
         if (q) {
@@ -302,8 +371,112 @@ export function createCreativeRouter(getService: () => CreativeService = default
         res.json({
             success: true,
             recommendedArchetypeKey: recommendedKey,
+            defaultTemplateId: defaultTplId,
             templates: all,
         });
+    }));
+
+    router.get('/templates/:templateId', guard(async (req, res, ctx) => {
+        const db = dbOf();
+        await requireOwnedProject(db, ctx.userId, ctx.projectId);
+        const templateId = String(req.params.templateId);
+        const sys = findFlagshipTemplate(templateId);
+        const [defaultTplId, cap] = await Promise.all([
+            resolveDefaultCarouselTemplateId(db, ctx.userId, ctx.projectId),
+            db.carouselTemplateCapsule?.findFirst?.({
+                where: { userId: ctx.userId, projectId: ctx.projectId, templateId: sys ? sys.id : templateId },
+            }).catch(() => null),
+        ]);
+        if (sys) {
+            const learning = await CarouselLearningService.getProjectRecommendations(db, ctx.userId, ctx.projectId);
+            const isFavorite = learning.favoriteSystemKeys.has(sys.archetypeKey) || learning.favoriteSystemKeys.has(sys.id);
+            return res.json({
+                success: true,
+                template: {
+                    ...sys,
+                    isFavorite,
+                    isDefault: defaultTplId === sys.id || defaultTplId === sys.archetypeKey,
+                    hasCapsule: Boolean(cap && Number(cap.renderCount || 0) > 0),
+                    capsuleRenderCount: Number(cap?.renderCount || 0),
+                    learnedSummaryMd: String(cap?.learnedSummaryMd || ''),
+                    previewSlideUrls: isR2Configured() ? buildOfficialCarouselPreviewUrls(sys.archetypeKey, sys.slideCountDefault) : [],
+                },
+            });
+        }
+        const row = await db.carouselTemplate?.findFirst?.({
+            where: { id: templateId, userId: ctx.userId, projectId: ctx.projectId },
+        });
+        if (!row) return res.status(404).json({ success: false, code: 'NOT_FOUND', error: 'Template not found in this project.' });
+        return res.json({
+            success: true,
+            template: {
+                ...row,
+                isDefault: Boolean(row.isDefault) || defaultTplId === String(row.id),
+                hasCapsule: Boolean(cap && Number(cap.renderCount || 0) > 0),
+                capsuleRenderCount: Number(cap?.renderCount || 0),
+                learnedSummaryMd: String(cap?.learnedSummaryMd || row.learnedNotesMd || ''),
+            },
+        });
+    }));
+
+    router.post('/templates/:templateId/set-default', guard(async (req, res, ctx) => {
+        const db = dbOf();
+        await requireOwnedProject(db, ctx.userId, ctx.projectId);
+        const templateId = String(req.params.templateId);
+        const sys = findFlagshipTemplate(templateId);
+
+        await db.carouselTemplate?.updateMany?.({
+            where: { userId: ctx.userId, projectId: ctx.projectId, isSystem: false },
+            data: { isDefault: false },
+        }).catch(() => {});
+
+        if (sys) {
+            const memKey = 'carousel:default';
+            const existing = await db.agentMemory?.findFirst?.({
+                where: { userId: ctx.userId, projectId: ctx.projectId, kind: 'preference', key: memKey },
+            }).catch(() => null);
+            if (existing) {
+                await db.agentMemory.updateMany({
+                    where: { id: existing.id, userId: ctx.userId, projectId: ctx.projectId },
+                    data: { text: `Default carousel template ${sys.name}`, payload: { templateId: sys.id, archetypeKey: sys.archetypeKey } },
+                });
+            } else {
+                await db.agentMemory?.create?.({
+                    data: {
+                        userId: ctx.userId,
+                        projectId: ctx.projectId,
+                        kind: 'preference',
+                        scope: 'creative',
+                        key: memKey,
+                        text: `Default carousel template ${sys.name}`,
+                        payload: { templateId: sys.id, archetypeKey: sys.archetypeKey },
+                        weight: 2,
+                    },
+                });
+            }
+            return res.json({ success: true, defaultTemplateId: sys.id });
+        }
+
+        const custom = await db.carouselTemplate?.findFirst?.({
+            where: { id: templateId, userId: ctx.userId, projectId: ctx.projectId },
+            select: { id: true, name: true },
+        });
+        if (!custom) return res.status(404).json({ success: false, code: 'NOT_FOUND', error: 'Template not found in this project.' });
+
+        await db.carouselTemplate.updateMany({
+            where: { id: custom.id, userId: ctx.userId, projectId: ctx.projectId },
+            data: { isDefault: true },
+        });
+        const existingMem = await db.agentMemory?.findFirst?.({
+            where: { userId: ctx.userId, projectId: ctx.projectId, kind: 'preference', key: 'carousel:default' },
+        }).catch(() => null);
+        if (existingMem) {
+            await db.agentMemory.updateMany({
+                where: { id: existingMem.id, userId: ctx.userId, projectId: ctx.projectId },
+                data: { text: `Default carousel template ${custom.name}`, payload: { templateId: custom.id } },
+            });
+        }
+        res.json({ success: true, defaultTemplateId: custom.id });
     }));
 
     router.post('/templates/:templateId/favorite', guard(async (req, res, ctx) => {
@@ -432,7 +605,75 @@ export function createCreativeRouter(getService: () => CreativeService = default
         );
 
         const format = req.body?.aspectRatio === '1:1' || req.body?.format === 'square' ? 'square' : 'portrait';
-        const combinedPrompt = [name ? `Template Name: ${name}` : '', prompt].filter(Boolean).join('\n');
+        const aspectRatioStr = format === 'square' ? '1:1' : '4:5';
+        const slideCountDefault = Math.max(3, Math.min(12, Number(req.body?.slideCountDefault || req.body?.slideCount || 6)));
+        const renderTierRaw = String(req.body?.renderTier || '').trim().toLowerCase();
+        const renderTier = ['fast', 'pro_visual', 'brand_custom'].includes(renderTierRaw)
+            ? renderTierRaw
+            : refUrls.length > 0
+            ? 'brand_custom'
+            : 'pro_visual';
+        const colorGuidelines = typeof req.body?.colorGuidelines === 'string' ? req.body.colorGuidelines.trim().slice(0, 600) : '';
+        const useBrandIdentity = req.body?.useBrandIdentity !== false;
+        const defaultSkillIds: string[] = Array.isArray(req.body?.defaultSkillIds)
+            ? req.body.defaultSkillIds.map((s: any) => String(s || '').trim()).filter(Boolean).slice(0, 20)
+            : renderTier === 'fast'
+            ? ['carousel-hook-psychology', 'carousel-cta-conversion']
+            : ['carousel-hook-psychology', 'carousel-layout-grammar', 'carousel-stock-cutouts', 'carousel-cta-conversion'];
+        const linkedCharacterId = typeof req.body?.linkedCharacterId === 'string' && req.body.linkedCharacterId.trim()
+            ? req.body.linkedCharacterId.trim()
+            : null;
+        const useStockPhotos = req.body?.useStockPhotos !== undefined ? Boolean(req.body.useStockPhotos) : renderTier !== 'fast';
+        const useCutouts = req.body?.useCutouts !== undefined ? Boolean(req.body.useCutouts) : renderTier === 'pro_visual';
+        const usePanoramic = Boolean(req.body?.usePanoramic);
+        const generatePdf = req.body?.generatePdf !== false;
+        const toolOverridesJson = req.body?.toolOverrides && typeof req.body.toolOverrides === 'object' ? req.body.toolOverrides : {};
+        const category = typeof req.body?.category === 'string' && req.body.category.trim() ? req.body.category.trim().slice(0, 40) : 'Custom';
+        const wantsDefault = Boolean(req.body?.isDefault);
+        const buildWithAi = req.body?.buildWithAi !== false;
+
+        if (!buildWithAi) {
+            if (wantsDefault) {
+                await db.carouselTemplate?.updateMany?.({
+                    where: { userId: ctx.userId, projectId: ctx.projectId, isSystem: false },
+                    data: { isDefault: false },
+                }).catch(() => {});
+            }
+            const created = await db.carouselTemplate.create({
+                data: {
+                    userId: ctx.userId,
+                    projectId: ctx.projectId,
+                    name: (name || 'Custom Carousel').slice(0, 80),
+                    category,
+                    archetypeKey: typeof req.body?.archetypeKey === 'string' && req.body.archetypeKey.trim()
+                        ? req.body.archetypeKey.trim()
+                        : 'custom_html',
+                    renderTier,
+                    description: prompt.slice(0, 600),
+                    colorGuidelines,
+                    aspectRatio: aspectRatioStr,
+                    slideCountDefault,
+                    isSystem: false,
+                    isDefault: wantsDefault,
+                    useBrandIdentity,
+                    defaultSkillIds,
+                    linkedCharacterId,
+                    useStockPhotos,
+                    useCutouts,
+                    usePanoramic,
+                    generatePdf,
+                    toolOverridesJson,
+                    referenceImageUrlsJson: refUrls,
+                    referenceAssetIdsJson: linkedAssetIds,
+                    designTokensJson: req.body?.designTokens && typeof req.body.designTokens === 'object' ? req.body.designTokens : {},
+                },
+            });
+            return res.status(201).json({ success: true, template: created, session: null });
+        }
+
+        const combinedPrompt = [name ? `Template Name: ${name}` : '', prompt, colorGuidelines ? `Color Guidelines: ${colorGuidelines}` : '']
+            .filter(Boolean)
+            .join('\n');
 
         const session = await db.carouselRenderSession.create({
             data: {
@@ -440,6 +681,7 @@ export function createCreativeRouter(getService: () => CreativeService = default
                 projectId: ctx.projectId,
                 kind: 'build_template',
                 mode: 'custom_template',
+                renderTier,
                 status: 'queued',
                 progressPercent: 0,
                 progressMessage: 'Queued custom template builder...',
@@ -447,17 +689,34 @@ export function createCreativeRouter(getService: () => CreativeService = default
                 agentAccountId: cli?.id || null,
                 topicOrPrompt: combinedPrompt || 'Custom Carousel Style Template',
                 format,
-                slideCount: 6,
-                useStockPhotos: req.body?.useStockPhotos !== false,
-                useCutouts: req.body?.useCutouts !== false,
-                usePanoramic: Boolean(req.body?.usePanoramic),
+                slideCount: slideCountDefault,
+                useStockPhotos,
+                useCutouts,
+                usePanoramic,
+                useBrandIdentity,
                 referenceAssetUrlsJson: refUrls,
                 libraryAssetIdsJson: linkedAssetIds,
+                slidesSpecJson: [{
+                    _templateMeta: {
+                        name: (name || 'Custom Carousel').slice(0, 80),
+                        category,
+                        renderTier,
+                        colorGuidelines,
+                        defaultSkillIds,
+                        linkedCharacterId,
+                        generatePdf,
+                        toolOverridesJson,
+                        isDefault: wantsDefault,
+                    },
+                }],
                 expiresAt: new Date(Date.now() + 24 * 3600 * 1000),
             },
         });
 
         void WorkerAutoscalerService.wakeForRenderDemand('carousel_build_template').catch(() => {});
+        if (redis && redis.status === 'ready') {
+            void redis.publish('carousel:job-queued', String(session.id)).catch(() => {});
+        }
 
         res.status(202).json({ success: true, session });
     }));
@@ -477,13 +736,65 @@ export function createCreativeRouter(getService: () => CreativeService = default
             patch.name = req.body.name.trim().slice(0, 80);
         }
         if (typeof req.body?.description === 'string') {
-            patch.description = req.body.description.trim().slice(0, 400);
+            patch.description = req.body.description.trim().slice(0, 600);
+        } else if (typeof req.body?.prompt === 'string') {
+            patch.description = req.body.prompt.trim().slice(0, 600);
+        }
+        if (typeof req.body?.colorGuidelines === 'string') {
+            patch.colorGuidelines = req.body.colorGuidelines.trim().slice(0, 600);
         }
         if (typeof req.body?.category === 'string' && req.body.category.trim().length > 0) {
             patch.category = req.body.category.trim().slice(0, 40);
         }
-        if (req.body?.isFavorite !== undefined) {
-            patch.isFavorite = Boolean(req.body.isFavorite);
+        if (typeof req.body?.renderTier === 'string' && ['fast', 'pro_visual', 'brand_custom'].includes(req.body.renderTier.toLowerCase())) {
+            patch.renderTier = req.body.renderTier.toLowerCase();
+        }
+        if (typeof req.body?.aspectRatio === 'string' && ['4:5', '1:1'].includes(req.body.aspectRatio)) {
+            patch.aspectRatio = req.body.aspectRatio;
+        }
+        if (req.body?.slideCountDefault !== undefined) {
+            patch.slideCountDefault = Math.max(3, Math.min(12, Number(req.body.slideCountDefault || 6)));
+        }
+        if (req.body?.isFavorite !== undefined) patch.isFavorite = Boolean(req.body.isFavorite);
+        if (req.body?.useBrandIdentity !== undefined) patch.useBrandIdentity = Boolean(req.body.useBrandIdentity);
+        if (req.body?.useStockPhotos !== undefined) patch.useStockPhotos = Boolean(req.body.useStockPhotos);
+        if (req.body?.useCutouts !== undefined) patch.useCutouts = Boolean(req.body.useCutouts);
+        if (req.body?.usePanoramic !== undefined) patch.usePanoramic = Boolean(req.body.usePanoramic);
+        if (req.body?.generatePdf !== undefined) patch.generatePdf = Boolean(req.body.generatePdf);
+        if (Array.isArray(req.body?.defaultSkillIds)) {
+            patch.defaultSkillIds = req.body.defaultSkillIds.map((s: any) => String(s || '').trim()).filter(Boolean).slice(0, 20);
+        }
+        if (req.body?.linkedCharacterId !== undefined) {
+            patch.linkedCharacterId = req.body.linkedCharacterId ? String(req.body.linkedCharacterId).trim() : null;
+        }
+        if (req.body?.toolOverrides && typeof req.body.toolOverrides === 'object') {
+            patch.toolOverridesJson = req.body.toolOverrides;
+        }
+        if (Array.isArray(req.body?.referenceUrls)) {
+            const refUrls = req.body.referenceUrls.map((u: any) => String(u || '').trim()).filter(Boolean).slice(0, 5);
+            for (const u of refUrls) {
+                try {
+                    await assertSafeMediaUrl('carousel', u);
+                } catch {
+                    return res.status(400).json({ success: false, code: 'INVALID_REFERENCE_URL', error: 'Invalid reference URL.' });
+                }
+            }
+            patch.referenceImageUrlsJson = refUrls;
+        }
+        if (Array.isArray(req.body?.referenceAssetIds)) {
+            patch.referenceAssetIdsJson = req.body.referenceAssetIds.map((s: any) => String(s || '').trim()).filter(Boolean).slice(0, 5);
+        }
+        if (req.body?.designTokens && typeof req.body.designTokens === 'object') {
+            patch.designTokensJson = req.body.designTokens;
+        }
+        if (req.body?.isDefault === true) {
+            await db.carouselTemplate.updateMany({
+                where: { userId: ctx.userId, projectId: ctx.projectId, isSystem: false },
+                data: { isDefault: false },
+            }).catch(() => {});
+            patch.isDefault = true;
+        } else if (req.body?.isDefault === false) {
+            patch.isDefault = false;
         }
         await db.carouselTemplate.updateMany({
             where: { id: existing.id, userId: ctx.userId, projectId: ctx.projectId },
@@ -513,6 +824,20 @@ export function createCreativeRouter(getService: () => CreativeService = default
             const cleanup = await StudioLibraryService.cleanupOrphanRequiredAssets(ctx.userId, ctx.projectId, orphanRefs, db).catch(() => ({ deletedIds: [], r2KeysToDelete: [] }));
             for (const key of cleanup.r2KeysToDelete) {
                 await deleteObjectFromR2(key).catch(() => {});
+            }
+        }
+        // Cascade clean private CarouselTemplateCapsule rows & R2 tarballs
+        if (typeof db.carouselTemplateCapsule?.findMany === 'function') {
+            const staleCaps: any[] = await db.carouselTemplateCapsule
+                .findMany({ where: { userId: ctx.userId, templateId: String(req.params.templateId) }, select: { id: true, capsuleR2Key: true } })
+                .catch(() => []);
+            for (const cap of staleCaps) {
+                if (cap?.capsuleR2Key) await deleteObjectFromR2(String(cap.capsuleR2Key)).catch(() => {});
+            }
+            if (staleCaps.length > 0) {
+                await db.carouselTemplateCapsule
+                    .deleteMany({ where: { userId: ctx.userId, templateId: String(req.params.templateId) } })
+                    .catch(() => {});
             }
         }
         res.json({ success: true, deletedId: String(req.params.templateId) });
@@ -572,18 +897,65 @@ export function createCreativeRouter(getService: () => CreativeService = default
             return res.status(400).json({ success: false, code: 'INVALID_INPUT', error: 'Provide a topic, script, or prompt.' });
         }
 
-        const format = req.body?.format === 'square' ? 'square' : 'portrait';
-        const slideCount = Math.max(2, Math.min(12, Number(req.body?.slideCount || 6)));
-        const templateId = typeof req.body?.templateId === 'string' ? req.body.templateId.trim() : null;
-        if (templateId && !findFlagshipTemplate(templateId)) {
-            const ownedTpl = await db.carouselTemplate?.findFirst?.({
+        let templateId = typeof req.body?.templateId === 'string' && req.body.templateId.trim()
+            ? req.body.templateId.trim()
+            : null;
+        if (!templateId) {
+            templateId = await resolveDefaultCarouselTemplateId(db, ctx.userId, ctx.projectId);
+        }
+
+        let resolvedCustomTpl: any = null;
+        let resolvedSysTpl = templateId ? findFlagshipTemplate(templateId) : null;
+        if (templateId && !resolvedSysTpl) {
+            resolvedCustomTpl = await db.carouselTemplate?.findFirst?.({
                 where: { id: templateId, userId: ctx.userId, projectId: ctx.projectId },
-                select: { id: true },
             });
-            if (!ownedTpl) {
+            if (!resolvedCustomTpl) {
                 return res.status(404).json({ success: false, code: 'TEMPLATE_NOT_FOUND', error: 'Template not found in this project.' });
             }
         }
+
+        const effectiveFormat = req.body?.format === 'square' || req.body?.format === 'portrait'
+            ? req.body.format
+            : (resolvedCustomTpl?.aspectRatio || resolvedSysTpl?.aspectRatio) === '1:1'
+            ? 'square'
+            : 'portrait';
+        const effectiveSlideCount = Math.max(
+            2,
+            Math.min(
+                12,
+                Number(req.body?.slideCount || resolvedCustomTpl?.slideCountDefault || resolvedSysTpl?.slideCountDefault || 6)
+            )
+        );
+        const effectiveRenderTier = String(
+            req.body?.renderTier || resolvedCustomTpl?.renderTier || resolvedSysTpl?.renderTier || 'pro_visual'
+        ).toLowerCase();
+        const effectiveUseStock = req.body?.useStockPhotos !== undefined
+            ? Boolean(req.body.useStockPhotos)
+            : resolvedCustomTpl
+            ? Boolean(resolvedCustomTpl.useStockPhotos)
+            : resolvedSysTpl
+            ? Boolean(resolvedSysTpl.useStockPhotos)
+            : true;
+        const effectiveUseCutouts = req.body?.useCutouts !== undefined
+            ? Boolean(req.body.useCutouts)
+            : resolvedCustomTpl
+            ? Boolean(resolvedCustomTpl.useCutouts)
+            : resolvedSysTpl
+            ? Boolean(resolvedSysTpl.supportsCutouts)
+            : true;
+        const effectiveUsePanoramic = req.body?.usePanoramic !== undefined
+            ? Boolean(req.body.usePanoramic)
+            : resolvedCustomTpl
+            ? Boolean(resolvedCustomTpl.usePanoramic)
+            : resolvedSysTpl
+            ? Boolean(resolvedSysTpl.supportsPanoramic)
+            : false;
+        const effectiveUseBrand = req.body?.useBrandIdentity !== undefined
+            ? Boolean(req.body.useBrandIdentity)
+            : resolvedCustomTpl
+            ? Boolean(resolvedCustomTpl.useBrandIdentity)
+            : true;
 
         const cli = await pickPreferredProjectCli(
             db,
@@ -593,9 +965,11 @@ export function createCreativeRouter(getService: () => CreativeService = default
             req.body?.provider
         );
 
-        const refUrls: string[] = Array.isArray(req.body?.referenceUrls)
-            ? req.body.referenceUrls.map((u: any) => String(u || '').trim()).filter(Boolean).slice(0, 6)
-            : [];
+        const refUrlsRaw: any[] = [
+            ...(Array.isArray(req.body?.referenceUrls) ? req.body.referenceUrls : []),
+            ...(Array.isArray(req.body?.attachedMediaUrls) ? req.body.attachedMediaUrls : []),
+        ];
+        const refUrls: string[] = refUrlsRaw.map((u: any) => String(u || '').trim()).filter(Boolean).slice(0, 6);
         for (const u of refUrls) {
             try {
                 await assertSafeMediaUrl('carousel', u);
@@ -607,6 +981,9 @@ export function createCreativeRouter(getService: () => CreativeService = default
                 });
             }
         }
+        const attachedAssetIds: string[] = Array.isArray(req.body?.attachedAssetIds)
+            ? req.body.attachedAssetIds.map((id: any) => String(id || '').trim()).filter(Boolean).slice(0, 6)
+            : [];
 
         const ent = await getRequestEntitlements(req, db);
         let incremented = false;
@@ -614,6 +991,13 @@ export function createCreativeRouter(getService: () => CreativeService = default
             await incrementCycleCounter(ctx.userId, ent.cycleKey, ent.planId, 'carouselsCount', ent.maxCarouselsPerMonth, db);
             incremented = true;
         }
+
+        const capLookupId = resolvedSysTpl ? resolvedSysTpl.id : templateId;
+        const capRow = capLookupId && typeof db.carouselTemplateCapsule?.findFirst === 'function'
+            ? await db.carouselTemplateCapsule.findFirst({
+                where: { userId: ctx.userId, projectId: ctx.projectId, templateId: capLookupId },
+            }).catch(() => null)
+            : null;
 
         let session: any;
         try {
@@ -623,7 +1007,8 @@ export function createCreativeRouter(getService: () => CreativeService = default
                     projectId: ctx.projectId,
                     pieceId: typeof req.body?.pieceId === 'string' ? req.body.pieceId : null,
                     postId: typeof req.body?.postId === 'string' ? req.body.postId : null,
-                    templateId,
+                    templateId: capLookupId,
+                    renderTier: effectiveRenderTier,
                     kind: 'render_carousel',
                     mode: String(req.body?.mode || 'topic'),
                     status: 'queued',
@@ -632,13 +1017,15 @@ export function createCreativeRouter(getService: () => CreativeService = default
                     provider: String(cli?.provider || 'ANTIGRAVITY'),
                     agentAccountId: cli?.id || null,
                     topicOrPrompt,
-                    format,
-                    slideCount,
-                    useStockPhotos: req.body?.useStockPhotos !== false,
-                    useCutouts: req.body?.useCutouts !== false,
-                    usePanoramic: Boolean(req.body?.usePanoramic),
-                    useBrandIdentity: req.body?.useBrandIdentity !== false,
+                    format: effectiveFormat,
+                    slideCount: effectiveSlideCount,
+                    useStockPhotos: effectiveUseStock,
+                    useCutouts: effectiveUseCutouts,
+                    usePanoramic: effectiveUsePanoramic,
+                    useBrandIdentity: effectiveUseBrand,
                     referenceAssetUrlsJson: refUrls,
+                    libraryAssetIdsJson: attachedAssetIds,
+                    qaReportJson: capRow ? { capsuleHint: { hasCapsule: true, renderCount: Number(capRow.renderCount || 0) } } : {},
                     expiresAt: new Date(Date.now() + 24 * 3600 * 1000),
                 },
             });
@@ -650,6 +1037,9 @@ export function createCreativeRouter(getService: () => CreativeService = default
         }
 
         void WorkerAutoscalerService.wakeForRenderDemand('carousel_render').catch(() => {});
+        if (redis && redis.status === 'ready') {
+            void redis.publish('carousel:job-queued', String(session.id)).catch(() => {});
+        }
 
         res.status(202).json({ success: true, session });
     }));
@@ -696,6 +1086,9 @@ export function createCreativeRouter(getService: () => CreativeService = default
                 pieceId: orig.pieceId,
                 postId: orig.postId,
                 templateId: orig.templateId,
+                parentSessionId: orig.id,
+                regenerateSlideIndex: slideIdx,
+                renderTier: orig.renderTier || 'pro_visual',
                 kind: 'regenerate_slide',
                 mode: orig.mode,
                 status: 'queued',
@@ -710,14 +1103,38 @@ export function createCreativeRouter(getService: () => CreativeService = default
                 useCutouts: orig.useCutouts,
                 usePanoramic: orig.usePanoramic,
                 useBrandIdentity: orig.useBrandIdentity !== false,
+                referenceAssetUrlsJson: Array.isArray(orig.referenceAssetUrlsJson) ? orig.referenceAssetUrlsJson : [],
+                stockAssetsJson: Array.isArray(orig.stockAssetsJson) ? orig.stockAssetsJson : [],
+                slideUrlsJson: Array.isArray(orig.slideUrlsJson) ? orig.slideUrlsJson : [],
+                libraryFolderId: orig.libraryFolderId || null,
+                libraryAssetIdsJson: Array.isArray(orig.libraryAssetIdsJson) ? orig.libraryAssetIdsJson : [],
                 slidesSpecJson: orig.slidesSpecJson || [],
                 expiresAt: new Date(Date.now() + 24 * 3600 * 1000),
             },
         });
 
         void WorkerAutoscalerService.wakeForRenderDemand('carousel_regenerate_slide').catch(() => {});
+        if (redis && redis.status === 'ready') {
+            void redis.publish('carousel:job-queued', String(regenSession.id)).catch(() => {});
+        }
 
         res.status(202).json({ success: true, session: regenSession });
+    }));
+
+    router.get('/sessions/:sessionId/capsule', guard(async (req, res, ctx) => {
+        const db = dbOf();
+        await requireOwnedProject(db, ctx.userId, ctx.projectId);
+        const session = await db.carouselRenderSession?.findFirst?.({
+            where: { id: String(req.params.sessionId), userId: ctx.userId, projectId: ctx.projectId },
+            select: { id: true, templateId: true },
+        });
+        if (!session) return res.status(404).json({ success: false, code: 'NOT_FOUND', error: 'Carousel session not found.' });
+        if (!session.templateId) return res.json({ success: true, capsule: null });
+        const capsule = await db.carouselTemplateCapsule?.findFirst?.({
+            where: { userId: ctx.userId, projectId: ctx.projectId, templateId: String(session.templateId) },
+            select: { id: true, templateId: true, renderCount: true, capsuleBytes: true, learnedSummaryMd: true, reusableFiles: true, lastUsedAt: true },
+        }).catch(() => null);
+        return res.json({ success: true, capsule });
     }));
 
     router.post('/performance', guard(async (req, res, ctx) => {

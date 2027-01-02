@@ -117,6 +117,7 @@ class _CarouselTemplatePickerSheet extends ConsumerStatefulWidget {
 
 class _CarouselTemplatePickerSheetState extends ConsumerState<_CarouselTemplatePickerSheet> {
   String _selectedCategory = 'All';
+  String _selectedTier = 'all';
   String _searchQuery = '';
   final _searchCtl = TextEditingController();
 
@@ -127,30 +128,143 @@ class _CarouselTemplatePickerSheetState extends ConsumerState<_CarouselTemplateP
   }
 
   Future<void> _openCustomSheet({
-    String? initialName,
-    String? initialPrompt,
-    List<String> initialReferenceUrls = const [],
+    CarouselTemplateV2? existingTemplate,
+    bool rebuildWithAi = false,
   }) async {
-    final session = await showCustomCarouselTemplateSheet(
+    final res = await showCustomCarouselTemplateSheet(
       context,
-      initialName: initialName,
-      initialPrompt: initialPrompt,
-      initialReferenceUrls: initialReferenceUrls,
+      existingTemplate: existingTemplate,
+      rebuildWithAi: rebuildWithAi,
     );
     if (!mounted) return;
-    if (session != null) {
+    if (res != null) {
       ref.invalidate(carouselTemplatesV2Provider);
       setState(() => _selectedCategory = 'My Custom');
-      if (session.isCompleted && session.templateId != null) {
+      final builtId = res.session?.templateId ?? res.templateId;
+      if ((res.savedInPlace || (res.session?.isCompleted ?? false)) && builtId != null) {
         try {
           final fresh = await ref.refresh(carouselTemplatesV2Provider.future);
           if (!mounted) return;
-          final built = fresh.templates.where((t) => t.id == session.templateId).firstOrNull;
+          final built = fresh.templates.where((t) => t.id == builtId).firstOrNull;
           if (built != null) {
             unawaited(_openTemplateDetail(built));
           }
         } catch (_) {}
       }
+    }
+  }
+
+  Future<void> _setAsDefault(CarouselTemplateV2 tpl) async {
+    final projectId = ref.read(activeProjectProvider).valueOrNull?.id;
+    if (projectId == null || projectId.isEmpty) return;
+    try {
+      await CarouselV2Api.setDefaultTemplate(ref, projectId: projectId, templateId: tpl.id);
+      ref.invalidate(carouselTemplatesV2Provider);
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('"${tpl.name}" set as default Carousel template.')),
+        );
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Could not set default template: $e')),
+        );
+      }
+    }
+  }
+
+  Future<void> _deleteCustomTemplate(CarouselTemplateV2 tpl) async {
+    final projectId = ref.read(activeProjectProvider).valueOrNull?.id;
+    if (projectId == null || projectId.isEmpty || tpl.isSystem) return;
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Delete Carousel Template?'),
+        content: Text('Delete "${tpl.name}" permanently from this project?'),
+        actions: [
+          TextButton(onPressed: () => Navigator.of(ctx).pop(false), child: const Text('Cancel')),
+          FilledButton(
+            onPressed: () => Navigator.of(ctx).pop(true),
+            style: FilledButton.styleFrom(backgroundColor: AppTheme.error),
+            child: const Text('Delete'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+    await CarouselV2Api.deleteCustomTemplate(ref, projectId: projectId, templateId: tpl.id);
+    ref.invalidate(carouselTemplatesV2Provider);
+  }
+
+  Future<void> _openCardMenu(CarouselTemplateV2 tpl) async {
+    final action = await showModalBottomSheet<String>(
+      context: context,
+      useRootNavigator: true,
+      backgroundColor: AppTheme.surface,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+      ),
+      builder: (ctx) => SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            ListTile(
+              leading: const Icon(Icons.check_circle_outline_rounded),
+              title: const Text('Use This Template'),
+              onTap: () => Navigator.of(ctx).pop('use'),
+            ),
+            ListTile(
+              leading: const Icon(Icons.slideshow_rounded),
+              title: const Text('Preview Slides'),
+              onTap: () => Navigator.of(ctx).pop('preview'),
+            ),
+            ListTile(
+              leading: Icon(tpl.isDefault ? Icons.push_pin_rounded : Icons.push_pin_outlined),
+              title: Text(tpl.isDefault ? 'Default Template ✓' : 'Set as Default'),
+              onTap: () => Navigator.of(ctx).pop('default'),
+            ),
+            if (!tpl.isSystem) ...[
+              ListTile(
+                leading: const Icon(Icons.tune_rounded),
+                title: const Text('Edit Template Settings'),
+                onTap: () => Navigator.of(ctx).pop('edit'),
+              ),
+              ListTile(
+                leading: const Icon(Icons.auto_fix_high_rounded),
+                title: const Text('Rebuild Layout with AI'),
+                onTap: () => Navigator.of(ctx).pop('rebuild'),
+              ),
+              ListTile(
+                leading: Icon(Icons.delete_outline_rounded, color: AppTheme.error),
+                title: Text('Delete Template', style: TextStyle(color: AppTheme.error)),
+                onTap: () => Navigator.of(ctx).pop('delete'),
+              ),
+            ],
+          ],
+        ),
+      ),
+    );
+    if (!mounted || action == null) return;
+    switch (action) {
+      case 'use':
+        Navigator.of(context).pop(tpl);
+        break;
+      case 'preview':
+        await _openTemplateDetail(tpl);
+        break;
+      case 'default':
+        await _setAsDefault(tpl);
+        break;
+      case 'edit':
+        await _openCustomSheet(existingTemplate: tpl, rebuildWithAi: false);
+        break;
+      case 'rebuild':
+        await _openCustomSheet(existingTemplate: tpl, rebuildWithAi: true);
+        break;
+      case 'delete':
+        await _deleteCustomTemplate(tpl);
+        break;
     }
   }
 
@@ -177,15 +291,13 @@ class _CarouselTemplatePickerSheetState extends ConsumerState<_CarouselTemplateP
 
     if (res.action == CarouselDetailActionType.useTemplate) {
       Navigator.of(context).pop(tpl.copyWith(isFavorite: res.isFavorite));
+    } else if (res.action == CarouselDetailActionType.setDefault) {
+      await _setAsDefault(tpl);
     } else if (res.action == CarouselDetailActionType.deleteTemplate && !tpl.isSystem && projectId != null) {
       await CarouselV2Api.deleteCustomTemplate(ref, projectId: projectId, templateId: tpl.id);
       ref.invalidate(carouselTemplatesV2Provider);
     } else if (res.action == CarouselDetailActionType.editWithCli) {
-      await _openCustomSheet(
-        initialName: '${tpl.name} v2',
-        initialPrompt: tpl.description,
-        initialReferenceUrls: tpl.referenceImageUrls,
-      );
+      await _openCustomSheet(existingTemplate: tpl, rebuildWithAi: false);
     }
   }
 
@@ -193,16 +305,18 @@ class _CarouselTemplatePickerSheetState extends ConsumerState<_CarouselTemplateP
     final q = _searchQuery.trim().toLowerCase();
     return all.where((t) {
       if (_selectedCategory == 'Favorites' && !t.isFavorite) return false;
-      if (_selectedCategory == 'My Custom' && t.isSystem && t.category != 'Custom') return false;
+      if (_selectedCategory == 'My Custom' && t.isSystem) return false;
       if (_selectedCategory != 'All' &&
           _selectedCategory != 'Favorites' &&
           _selectedCategory != 'My Custom' &&
           t.category.toLowerCase() != _selectedCategory.toLowerCase()) {
         return false;
       }
+      if (_selectedTier != 'all' && t.renderTier.toLowerCase() != _selectedTier) return false;
       if (q.isNotEmpty) {
         final hit = t.name.toLowerCase().contains(q) ||
             t.category.toLowerCase().contains(q) ||
+            t.renderTierLabel.toLowerCase().contains(q) ||
             t.description.toLowerCase().contains(q);
         if (!hit) return false;
       }
@@ -263,7 +377,26 @@ class _CarouselTemplatePickerSheetState extends ConsumerState<_CarouselTemplateP
           ),
         ),
         SizedBox(
-          height: 40,
+          height: 36,
+          child: ListView.separated(
+            padding: const EdgeInsets.symmetric(horizontal: 20),
+            scrollDirection: Axis.horizontal,
+            itemCount: kCarouselRenderTiersV2.length,
+            separatorBuilder: (_, _) => const SizedBox(width: 6),
+            itemBuilder: (_, i) {
+              final item = kCarouselRenderTiersV2[i];
+              return ChoiceChip(
+                key: Key('carouselPicker.tier.${item.$1}'),
+                label: Text(item.$2, style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w600)),
+                selected: _selectedTier == item.$1,
+                onSelected: (_) => setState(() => _selectedTier = item.$1),
+              );
+            },
+          ),
+        ),
+        const SizedBox(height: 6),
+        SizedBox(
+          height: 38,
           child: ListView.separated(
             padding: const EdgeInsets.symmetric(horizontal: 20),
             scrollDirection: Axis.horizontal,
@@ -306,7 +439,7 @@ class _CarouselTemplatePickerSheetState extends ConsumerState<_CarouselTemplateP
                     crossAxisCount: 2,
                     crossAxisSpacing: 12,
                     mainAxisSpacing: 12,
-                    childAspectRatio: 0.66,
+                    childAspectRatio: 0.64,
                   ),
                   itemBuilder: (_, idx) {
                     final tpl = filtered[idx];
@@ -318,6 +451,8 @@ class _CarouselTemplatePickerSheetState extends ConsumerState<_CarouselTemplateP
                       body: widget.sampleBody,
                       brandLabel: widget.brandLabel,
                       onTap: () => _openTemplateDetail(tpl),
+                      onLongPress: () => _openCardMenu(tpl),
+                      onMoreTap: () => _openCardMenu(tpl),
                     );
                   },
                 ),
@@ -337,6 +472,8 @@ class _TemplateGalleryCard extends StatelessWidget {
     required this.body,
     required this.brandLabel,
     required this.onTap,
+    this.onLongPress,
+    this.onMoreTap,
   });
 
   final CarouselTemplateV2 template;
@@ -345,6 +482,8 @@ class _TemplateGalleryCard extends StatelessWidget {
   final String body;
   final String brandLabel;
   final VoidCallback onTap;
+  final VoidCallback? onLongPress;
+  final VoidCallback? onMoreTap;
 
   @override
   Widget build(BuildContext context) {
@@ -364,6 +503,7 @@ class _TemplateGalleryCard extends StatelessWidget {
       key: Key('carouselPicker.card.${template.id}'),
       borderRadius: BorderRadius.circular(14),
       onTap: onTap,
+      onLongPress: onLongPress,
       child: Container(
         padding: const EdgeInsets.all(8),
         decoration: BoxDecoration(
@@ -404,7 +544,23 @@ class _TemplateGalleryCard extends StatelessWidget {
                               : fallbackWidget),
                     ),
                   ),
-                  if (template.isRecommended)
+                  if (template.isDefault)
+                    Positioned(
+                      top: 6,
+                      left: 6,
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                        decoration: BoxDecoration(
+                          color: AppTheme.primary,
+                          borderRadius: BorderRadius.circular(999),
+                        ),
+                        child: const Text(
+                          'Default ✓',
+                          style: TextStyle(fontSize: 9, fontWeight: FontWeight.w800, color: Colors.white),
+                        ),
+                      ),
+                    )
+                  else if (template.isRecommended)
                     Positioned(
                       top: 6,
                       left: 6,
@@ -420,11 +576,28 @@ class _TemplateGalleryCard extends StatelessWidget {
                         ),
                       ),
                     ),
+                  if (onMoreTap != null)
+                    Positioned(
+                      top: 2,
+                      right: 2,
+                      child: InkWell(
+                        onTap: onMoreTap,
+                        borderRadius: BorderRadius.circular(999),
+                        child: Container(
+                          padding: const EdgeInsets.all(4),
+                          decoration: BoxDecoration(
+                            color: Colors.black.withValues(alpha: 0.55),
+                            shape: BoxShape.circle,
+                          ),
+                          child: const Icon(Icons.more_vert_rounded, size: 14, color: Colors.white),
+                        ),
+                      ),
+                    ),
                   if (template.isFavorite)
                     const Positioned(
-                      top: 5,
+                      bottom: 5,
                       right: 5,
-                      child: Icon(Icons.star_rounded, size: 17, color: Color(0xFFF59E0B)),
+                      child: Icon(Icons.star_rounded, size: 16, color: Color(0xFFF59E0B)),
                     ),
                 ],
               ),
@@ -454,7 +627,7 @@ class _TemplateGalleryCard extends StatelessWidget {
             ),
             const SizedBox(height: 2),
             Text(
-              '${template.category} · ${template.totalPreviewCount} slides',
+              '${template.renderTierLabel} · ${template.aspectRatio} · ${template.slideCountDefault}s',
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
               style: TextStyle(fontSize: 10.5, color: AppTheme.textSecondary),

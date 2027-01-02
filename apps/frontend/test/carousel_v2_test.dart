@@ -5,6 +5,7 @@ import 'package:social_studio_mobile/features/shared_content/carousel_slide_rend
 import 'package:social_studio_mobile/features/shared_content/carousel_template_detail_sheet.dart';
 import 'package:social_studio_mobile/features/shared_content/carousel_template_picker_sheet.dart';
 import 'package:social_studio_mobile/features/shared_content/carousel_v2_models.dart';
+import 'package:social_studio_mobile/features/shared_content/custom_carousel_template_sheet.dart';
 
 void main() {
   test('buildOfflineFlagshipTemplatesV2 provides 10 archetypes including screenshot styles with 5-6 slides each', () {
@@ -105,14 +106,31 @@ void main() {
     expect(find.text('Journal Scrapbook'), findsOneWidget);
     expect(find.text('Market Value Cutout'), findsNothing);
 
-    // Tapping Custom opens the dedicated CustomCarouselTemplateSheet with Library-only picker (up to 5 refs)
+    // Tapping Custom opens the unified CustomCarouselTemplateEditorSheet with tiers, Skills, Brand Identity & Library refs
     await tester.tap(find.byKey(const Key('carouselPicker.customBtn')));
     await tester.pumpAndSettle();
     expect(find.text('Create Custom Template'), findsOneWidget);
+    expect(find.byKey(const Key('carouselCustom.tierToggle')), findsOneWidget);
+    expect(find.byKey(const Key('carouselCustom.colorField')), findsOneWidget);
     expect(find.byKey(const Key('carouselCustom.galleryBtn')), findsNothing);
-    expect(find.byKey(const Key('carouselCustom.libraryBtn')), findsOneWidget);
+    final editorScroll = find.descendant(
+      of: find.byType(CustomCarouselTemplateSheet),
+      matching: find.byType(Scrollable),
+    ).first;
+    final libBtnFinder = find.byKey(const Key('carouselCustom.libraryBtn'));
+    await tester.scrollUntilVisible(libBtnFinder, 200, scrollable: editorScroll);
+    expect(libBtnFinder, findsOneWidget);
     expect(find.text('From Library (0/5)'), findsOneWidget);
-    expect(find.byKey(const Key('carouselCustom.cliSelectorBtn')), findsOneWidget);
+    final cliBtnFinder = find.byKey(const Key('carouselCustom.cliSelectorBtn'));
+    await tester.scrollUntilVisible(cliBtnFinder, 200, scrollable: editorScroll);
+    expect(cliBtnFinder, findsOneWidget);
+
+    final skillsFinder = find.byKey(const Key('carouselCustom.skillsBtn'));
+    await tester.scrollUntilVisible(skillsFinder, 200, scrollable: editorScroll);
+    expect(skillsFinder, findsOneWidget);
+    final brandCbFinder = find.byKey(const Key('carouselCustom.brandIdentityCheckbox'));
+    await tester.scrollUntilVisible(brandCbFinder, 200, scrollable: editorScroll);
+    expect(brandCbFinder, findsOneWidget);
 
     final spec = CarouselDesignSpec.presets.first;
     expect(spec.presetId, isNotEmpty);

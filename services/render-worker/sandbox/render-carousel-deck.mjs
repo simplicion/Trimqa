@@ -154,6 +154,16 @@ async function applyAutoOverflowRepair(page) {
     });
 }
 
+const SHARED_FONT_FACES = `
+  @font-face { font-family: 'Inter'; src: local('Inter'), url('file:///opt/carousel-fonts/Inter-Variable.ttf') format('truetype'); font-weight: 100 900; }
+  @font-face { font-family: 'Playfair Display'; src: local('Playfair Display'), url('file:///opt/carousel-fonts/PlayfairDisplay-Variable.ttf') format('truetype'); font-weight: 400 900; }
+  @font-face { font-family: 'Caveat'; src: local('Caveat'), url('file:///opt/carousel-fonts/Caveat-Variable.ttf') format('truetype'); font-weight: 400 700; }
+  @font-face { font-family: 'Space Grotesk'; src: local('Space Grotesk'), url('file:///opt/carousel-fonts/SpaceGrotesk-Variable.ttf') format('truetype'); font-weight: 300 700; }
+  @font-face { font-family: 'Plus Jakarta Sans'; src: local('Plus Jakarta Sans'), url('file:///opt/carousel-fonts/PlusJakartaSans-Variable.ttf') format('truetype'); font-weight: 300 800; }
+  @font-face { font-family: 'Noto Sans Devanagari'; src: local('Noto Sans Devanagari'), url('file:///opt/carousel-fonts/NotoSansDevanagari-Variable.ttf') format('truetype'); font-weight: 100 900; }
+  @font-face { font-family: 'Noto Sans Arabic'; src: local('Noto Sans Arabic'), url('file:///opt/carousel-fonts/NotoSansArabic-Variable.ttf') format('truetype'); font-weight: 100 900; }
+`;
+
 async function main() {
     const args = parseArgs(process.argv.slice(2));
     const inputPath = path.resolve(args.input || '/workspace/carousel/slides-html.json');
@@ -161,11 +171,14 @@ async function main() {
     const width = Math.max(400, Number(args.width || 1080));
     const height = Math.max(400, Number(args.height || 1350));
     const scale = Math.max(1, Math.min(2, Number(args.scale || 2)));
+    const onlyIndex = args['only-index'] !== undefined ? Number(args['only-index']) : null;
+    const skipPdf = args['no-pdf'] === 'true' || args['no-pdf'] === true;
 
     if (!fs.existsSync(inputPath)) {
         throw new Error(`Input file not found: ${inputPath}`);
     }
     fs.mkdirSync(outDir, { recursive: true });
+    const tempHtmlDir = fs.mkdtempSync('/tmp/car_html_');
 
     const payload = JSON.parse(fs.readFileSync(inputPath, 'utf8'));
     const slidesHtml = Array.isArray(payload.slides) ? payload.slides : [];
@@ -208,13 +221,7 @@ async function main() {
 <head>
 <meta charset="utf-8" />
 <style>
-  @font-face { font-family: 'Inter'; src: local('Inter'), url('file:///opt/carousel-fonts/Inter-Variable.ttf') format('truetype'); font-weight: 100 900; }
-  @font-face { font-family: 'Playfair Display'; src: local('Playfair Display'), url('file:///opt/carousel-fonts/PlayfairDisplay-Variable.ttf') format('truetype'); font-weight: 400 900; }
-  @font-face { font-family: 'Caveat'; src: local('Caveat'), url('file:///opt/carousel-fonts/Caveat-Variable.ttf') format('truetype'); font-weight: 400 700; }
-  @font-face { font-family: 'Space Grotesk'; src: local('Space Grotesk'), url('file:///opt/carousel-fonts/SpaceGrotesk-Variable.ttf') format('truetype'); font-weight: 300 700; }
-  @font-face { font-family: 'Plus Jakarta Sans'; src: local('Plus Jakarta Sans'), url('file:///opt/carousel-fonts/PlusJakartaSans-Variable.ttf') format('truetype'); font-weight: 300 800; }
-  @font-face { font-family: 'Noto Sans Devanagari'; src: local('Noto Sans Devanagari'), url('file:///opt/carousel-fonts/NotoSansDevanagari-Variable.ttf') format('truetype'); font-weight: 100 900; }
-  @font-face { font-family: 'Noto Sans Arabic'; src: local('Noto Sans Arabic'), url('file:///opt/carousel-fonts/NotoSansArabic-Variable.ttf') format('truetype'); font-weight: 100 900; }
+  ${SHARED_FONT_FACES}
   * { box-sizing: border-box; margin: 0; padding: 0; }
   html, body { width: ${width}px; height: ${height}px; overflow: hidden; background: #ffffff; -webkit-font-smoothing: antialiased; font-family: 'Inter', 'Plus Jakarta Sans', 'Noto Sans Devanagari', 'Noto Sans Arabic', sans-serif; }
   .slide-root { width: ${width}px; height: ${height}px; position: relative; overflow: hidden; }
@@ -225,8 +232,15 @@ async function main() {
 <body>${bodyHtml.includes('slide-root') ? bodyHtml : `<div class="slide-root">${bodyHtml}</div>`}</body>
 </html>`;
 
+            renderedSlideDocs.push({ bodyHtml, slideCss });
+            const fileName = `slide-${String(idx + 1).padStart(2, '0')}.png`;
+            const outFile = path.join(outDir, fileName);
+            if (onlyIndex !== null && Number.isInteger(onlyIndex) && idx !== onlyIndex && fs.existsSync(outFile)) {
+                continue;
+            }
+
             await page.setViewportSize({ width, height });
-            const slideHtmlFile = path.join('/tmp', `_carousel_slide_${idx}.html`);
+            const slideHtmlFile = path.join(tempHtmlDir, `_carousel_slide_${idx}.html`);
             fs.writeFileSync(slideHtmlFile, fullDoc, 'utf8');
             await page.goto(`file://${slideHtmlFile}`, { waitUntil: 'load', timeout: 20_000 }).catch(async () => {
                 await page.goto(`file://${slideHtmlFile}`, { waitUntil: 'domcontentloaded', timeout: 15_000 });
@@ -256,7 +270,6 @@ async function main() {
             const outFile = path.join(outDir, fileName);
             await page.screenshot({ path: outFile, type: 'png', fullPage: false });
             qaSlides.push({ index: idx, fileName, repaired, ...qa });
-            renderedSlideDocs.push({ bodyHtml, slideCss });
         }
 
         // Optional panoramic 2-slide seamless spreads (cuts cleanly into 2 consecutive slides)
@@ -264,17 +277,17 @@ async function main() {
             const leftIndex = Number(spread?.leftIndex);
             const spreadHtml = String(spread?.html || '');
             if (!Number.isInteger(leftIndex) || leftIndex < 0 || leftIndex + 1 >= slidesHtml.length || !spreadHtml) continue;
+            if (onlyIndex !== null && Number.isInteger(onlyIndex) && onlyIndex !== leftIndex && onlyIndex !== leftIndex + 1) continue;
             const panoPage = await context.newPage();
             await panoPage.setViewportSize({ width: width * 2, height });
             const panoDoc = `<!DOCTYPE html><html><head><meta charset="utf-8" /><style>
-              @font-face { font-family: 'Inter'; src: local('Inter'), url('file:///opt/carousel-fonts/Inter-Variable.ttf') format('truetype'); font-weight: 100 900; }
-              @font-face { font-family: 'Caveat'; src: local('Caveat'), url('file:///opt/carousel-fonts/Caveat-Variable.ttf') format('truetype'); font-weight: 400 700; }
+              ${SHARED_FONT_FACES}
               * { box-sizing: border-box; margin: 0; padding: 0; }
-              html, body { width: ${width * 2}px; height: ${height}px; overflow: hidden; }
+              html, body { width: ${width * 2}px; height: ${height}px; overflow: hidden; font-family: 'Inter', 'Plus Jakarta Sans', 'Noto Sans Devanagari', 'Noto Sans Arabic', sans-serif; }
               ${globalCss}
               ${String(spread?.css || '')}
             </style></head><body>${spreadHtml}</body></html>`;
-            const panoHtmlFile = path.join('/tmp', `_carousel_pano_${leftIndex}.html`);
+            const panoHtmlFile = path.join(tempHtmlDir, `_carousel_pano_${leftIndex}.html`);
             fs.writeFileSync(panoHtmlFile, panoDoc, 'utf8');
             await panoPage.goto(`file://${panoHtmlFile}`, { waitUntil: 'load', timeout: 20_000 }).catch(async () => {
                 await panoPage.goto(`file://${panoHtmlFile}`, { waitUntil: 'domcontentloaded', timeout: 15_000 });
@@ -291,46 +304,43 @@ async function main() {
             await panoPage.close();
         }
 
-        // Render unflattened multi-page vector-text LinkedIn PDF in single continuous print document
-        const pdfPage = await browser.newPage();
-        const combinedPlain = renderedSlideDocs.map((d) => d.bodyHtml.replace(/<[^>]+>/g, '')).join(' ');
-        const pdfRtl = /[\u0591-\u07FF\uFB1D-\uFDFD\uFE70-\uFEFC]/.test(combinedPlain);
-        const combinedPdfDoc = `<!DOCTYPE html><html${pdfRtl ? ' dir="rtl"' : ''}><head><meta charset="utf-8" /><style>
-          @page { size: ${width}px ${height}px; margin: 0; }
-          @font-face { font-family: 'Inter'; src: local('Inter'), url('file:///opt/carousel-fonts/Inter-Variable.ttf') format('truetype'); font-weight: 100 900; }
-          @font-face { font-family: 'Playfair Display'; src: local('Playfair Display'), url('file:///opt/carousel-fonts/PlayfairDisplay-Variable.ttf') format('truetype'); font-weight: 400 900; }
-          @font-face { font-family: 'Caveat'; src: local('Caveat'), url('file:///opt/carousel-fonts/Caveat-Variable.ttf') format('truetype'); font-weight: 400 700; }
-          @font-face { font-family: 'Space Grotesk'; src: local('Space Grotesk'), url('file:///opt/carousel-fonts/SpaceGrotesk-Variable.ttf') format('truetype'); font-weight: 300 700; }
-          @font-face { font-family: 'Plus Jakarta Sans'; src: local('Plus Jakarta Sans'), url('file:///opt/carousel-fonts/PlusJakartaSans-Variable.ttf') format('truetype'); font-weight: 300 800; }
-          @font-face { font-family: 'Noto Sans Devanagari'; src: local('Noto Sans Devanagari'), url('file:///opt/carousel-fonts/NotoSansDevanagari-Variable.ttf') format('truetype'); font-weight: 100 900; }
-          @font-face { font-family: 'Noto Sans Arabic'; src: local('Noto Sans Arabic'), url('file:///opt/carousel-fonts/NotoSansArabic-Variable.ttf') format('truetype'); font-weight: 100 900; }
-          * { box-sizing: border-box; margin: 0; padding: 0; -webkit-print-color-adjust: exact !important; print-color-adjust: exact !important; }
-          html, body { width: ${width}px; background: #ffffff; font-family: 'Inter', 'Plus Jakarta Sans', 'Noto Sans Devanagari', 'Noto Sans Arabic', sans-serif; }
-          .pdf-page { width: ${width}px; height: ${height}px; position: relative; overflow: hidden; page-break-after: always; }
-          .pdf-page:last-child { page-break-after: auto; }
-          .slide-root { width: ${width}px; height: ${height}px; position: relative; overflow: hidden; }
-          ${globalCss}
-          ${renderedSlideDocs.map((d, i) => `.pdf-page-${i} { }\n${d.slideCss}`).join('\n')}
-        </style></head><body>${renderedSlideDocs.map((d, i) => `<section class="pdf-page pdf-page-${i}">${d.bodyHtml.includes('slide-root') ? d.bodyHtml : `<div class="slide-root">${d.bodyHtml}</div>`}</section>`).join('')}</body></html>`;
+        if (!skipPdf) {
+            // Render unflattened multi-page vector-text LinkedIn PDF in single continuous print document
+            const pdfPage = await browser.newPage();
+            const combinedPlain = renderedSlideDocs.map((d) => d.bodyHtml.replace(/<[^>]+>/g, '')).join(' ');
+            const pdfRtl = /[\u0591-\u07FF\uFB1D-\uFDFD\uFE70-\uFEFC]/.test(combinedPlain);
+            const combinedPdfDoc = `<!DOCTYPE html><html${pdfRtl ? ' dir="rtl"' : ''}><head><meta charset="utf-8" /><style>
+              @page { size: ${width}px ${height}px; margin: 0; }
+              ${SHARED_FONT_FACES}
+              * { box-sizing: border-box; margin: 0; padding: 0; -webkit-print-color-adjust: exact !important; print-color-adjust: exact !important; }
+              html, body { width: ${width}px; background: #ffffff; font-family: 'Inter', 'Plus Jakarta Sans', 'Noto Sans Devanagari', 'Noto Sans Arabic', sans-serif; }
+              .pdf-page { width: ${width}px; height: ${height}px; position: relative; overflow: hidden; page-break-after: always; }
+              .pdf-page:last-child { page-break-after: auto; }
+              .slide-root { width: ${width}px; height: ${height}px; position: relative; overflow: hidden; }
+              ${globalCss}
+              ${renderedSlideDocs.map((d, i) => `.pdf-page-${i} { }\n${d.slideCss}`).join('\n')}
+            </style></head><body>${renderedSlideDocs.map((d, i) => `<section class="pdf-page pdf-page-${i}">${d.bodyHtml.includes('slide-root') ? d.bodyHtml : `<div class="slide-root">${d.bodyHtml}</div>`}</section>`).join('')}</body></html>`;
 
-        await pdfPage.setViewportSize({ width, height });
-        const pdfHtmlFile = path.join('/tmp', `_carousel_pdf.html`);
-        fs.writeFileSync(pdfHtmlFile, combinedPdfDoc, 'utf8');
-        await pdfPage.goto(`file://${pdfHtmlFile}`, { waitUntil: 'load', timeout: 25_000 }).catch(async () => {
-            await pdfPage.goto(`file://${pdfHtmlFile}`, { waitUntil: 'domcontentloaded', timeout: 15_000 });
-        });
-        await pdfPage.evaluate(() => document.fonts && document.fonts.ready ? document.fonts.ready : Promise.resolve());
-        await pdfPage.pdf({
-            path: path.join(outDir, 'carousel.pdf'),
-            width: `${width}px`,
-            height: `${height}px`,
-            printBackground: true,
-            preferCSSPageSize: true,
-            margin: { top: '0px', right: '0px', bottom: '0px', left: '0px' },
-        });
-        await pdfPage.close();
+            await pdfPage.setViewportSize({ width, height });
+            const pdfHtmlFile = path.join(tempHtmlDir, `_carousel_pdf.html`);
+            fs.writeFileSync(pdfHtmlFile, combinedPdfDoc, 'utf8');
+            await pdfPage.goto(`file://${pdfHtmlFile}`, { waitUntil: 'load', timeout: 25_000 }).catch(async () => {
+                await pdfPage.goto(`file://${pdfHtmlFile}`, { waitUntil: 'domcontentloaded', timeout: 15_000 });
+            });
+            await pdfPage.evaluate(() => document.fonts && document.fonts.ready ? document.fonts.ready : Promise.resolve());
+            await pdfPage.pdf({
+                path: path.join(outDir, 'carousel.pdf'),
+                width: `${width}px`,
+                height: `${height}px`,
+                printBackground: true,
+                preferCSSPageSize: true,
+                margin: { top: '0px', right: '0px', bottom: '0px', left: '0px' },
+            });
+            await pdfPage.close();
+        }
     } finally {
         await browser.close();
+        fs.rmSync(tempHtmlDir, { recursive: true, force: true });
     }
 
     const report = {

@@ -30,7 +30,11 @@ import {
 import { checkWorkerResources, reportWorkerHeartbeat } from './health-check';
 import { startAuthSessionWorker } from './auth-sessions';
 import { startCharacterGenerationWorker } from './character-generator';
-import { startCarouselWorker } from './carousel-worker';
+import {
+    recoverOrphanedCarouselSessions,
+    startCarouselWorker,
+    triggerCarouselWorkerTick,
+} from './carousel-worker';
 import { parseWorkerQuotaError } from './quota-parser';
 import { getProviderDisplayName, providerPriorityRank } from './adapters/types';
 
@@ -908,6 +912,7 @@ async function main() {
         `[render-worker:${WORKER_ID}] Starting (maxConcurrency=${MAX_CONCURRENCY}, maxActivePerProject=${MAX_ACTIVE_PER_PROJECT}, ec2Instance=${resolvedInstanceId || 'non-ec2'})...`,
     );
     await recoverOrphanedJobs(0);
+    await recoverOrphanedCarouselSessions(prisma);
     const redisUrl = process.env.REDIS_URL?.trim();
     let redisSub: Redis | null = null;
     let bullWorker: Worker | null = null;
@@ -935,6 +940,14 @@ async function main() {
                 },
             );
             bullWorker.on('error', () => {});
+            const carouselSub = redisSub.duplicate({ maxRetriesPerRequest: null, enableReadyCheck: false });
+            carouselSub.on('error', () => {});
+            await carouselSub.subscribe('carousel:job-queued').catch(() => {});
+            carouselSub.on('message', (channel: string) => {
+                if (channel === 'carousel:job-queued') {
+                    triggerCarouselWorkerTick();
+                }
+            });
             console.log('[render-worker] Connected to Redis + BullMQ queue.');
         } catch {
             redisSub?.disconnect();

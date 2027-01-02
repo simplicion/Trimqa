@@ -1,29 +1,68 @@
 import 'dart:async';
+import 'dart:io';
 
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/theme/app_theme.dart';
 import '../../data/models/vault_item.dart';
 import '../library/library_asset_picker_sheet.dart';
+import '../library/vault_provider.dart';
 import '../projects/project_provider.dart';
 import '../video_agent/models/video_agent_models.dart';
 import '../video_agent/providers/video_agent_providers.dart';
 import '../video_agent/widgets/cli_agents_sheet.dart';
+import '../video_agent/widgets/skills_picker_sheet.dart';
 import 'carousel_jobs_provider.dart';
 import 'carousel_v2_models.dart';
 
-/// Opens the dedicated bottom sheet for building a custom generative carousel template
-/// strictly from Library reference images (up to 5) and/or a style prompt.
-/// Returns the created `CarouselRenderSessionV2` so callers can watch background completion
-/// or inspect immediately.
-Future<CarouselRenderSessionV2?> showCustomCarouselTemplateSheet(
+typedef CustomCarouselTemplateEditorSheet = CustomCarouselTemplateSheet;
+
+class CustomCarouselTemplateEditorResult {
+  const CustomCarouselTemplateEditorResult({
+    this.session,
+    this.savedInPlace = false,
+    this.templateId,
+  });
+
+  final CarouselRenderSessionV2? session;
+  final bool savedInPlace;
+  final String? templateId;
+}
+
+const _kCarouselSwatchHelpers = <(String name, String hex)>[
+  ('Cobalt', '#311B92'),
+  ('Lime', '#B8EB48'),
+  ('Emerald', '#10B981'),
+  ('Amber', '#F59E0B'),
+  ('Crimson', '#E11D48'),
+  ('Obsidian', '#09090B'),
+  ('Warm Cream', '#FAF8F5'),
+];
+
+const _kCarouselOverrideTools = <(String key, String label)>[
+  ('stock_search', 'Stock Photos'),
+  ('rembg_cutout', 'Subject Cutouts'),
+  ('panoramic_bridge', 'Panoramic Bridges'),
+  ('playwright_html', 'Playwright Chromium HTML'),
+  ('fast_canvas', 'Fast Deterministic Renderer'),
+];
+
+/// Unified Create & In-Place Edit sheet for Custom Carousel Templates:
+/// supports Fast / Pro Visual / Brand Custom tiers, Style & Color prompt,
+/// up to 5 Library references (including pending uploads), Linked Skills,
+/// Brand Identity toggle, Aspect & Slide Count defaults, Tool Overrides,
+/// CLI Engine, Default Template toggle, and read-only Capsule Memory.
+Future<CustomCarouselTemplateEditorResult?> showCustomCarouselTemplateSheet(
   BuildContext context, {
+  CarouselTemplateV2? existingTemplate,
+  bool rebuildWithAi = false,
   String? initialName,
   String? initialPrompt,
   List<String> initialReferenceUrls = const [],
 }) {
-  return showModalBottomSheet<CarouselRenderSessionV2>(
+  return showModalBottomSheet<CustomCarouselTemplateEditorResult>(
     context: context,
     useRootNavigator: true,
     isScrollControlled: true,
@@ -33,8 +72,10 @@ Future<CarouselRenderSessionV2?> showCustomCarouselTemplateSheet(
       borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
     ),
     builder: (_) => FractionallySizedBox(
-      heightFactor: 0.88,
+      heightFactor: 0.92,
       child: CustomCarouselTemplateSheet(
+        existingTemplate: existingTemplate,
+        rebuildWithAi: rebuildWithAi,
         initialName: initialName,
         initialPrompt: initialPrompt,
         initialReferenceUrls: initialReferenceUrls,
@@ -46,11 +87,15 @@ Future<CarouselRenderSessionV2?> showCustomCarouselTemplateSheet(
 class CustomCarouselTemplateSheet extends ConsumerStatefulWidget {
   const CustomCarouselTemplateSheet({
     super.key,
+    this.existingTemplate,
+    this.rebuildWithAi = false,
     this.initialName,
     this.initialPrompt,
     this.initialReferenceUrls = const [],
   });
 
+  final CarouselTemplateV2? existingTemplate;
+  final bool rebuildWithAi;
   final String? initialName;
   final String? initialPrompt;
   final List<String> initialReferenceUrls;
@@ -64,37 +109,121 @@ class _CustomCarouselTemplateSheetState extends ConsumerState<CustomCarouselTemp
 
   late final TextEditingController _nameCtl;
   late final TextEditingController _promptCtl;
-  String _customFormat = '4:5';
+  late final TextEditingController _colorCtl;
+
+  late String _renderTier; // 'fast' | 'pro_visual' | 'brand_custom'
+  late String _customFormat; // '4:5' | '1:1'
+  late int _slideCount;
+  late bool _useBrandIdentity;
+  late bool _useStockPhotos;
+  late bool _useCutouts;
+  late bool _usePanoramic;
+  late bool _generatePdf;
+  late bool _isDefault;
+  late Set<String> _skillIds;
+  String? _linkedCharacterId;
+  late Map<String, String> _toolOverrides;
+  bool _showAdvancedTools = false;
+
   VideoAgentProvider? _selectedProvider;
   final List<_CustomTemplateRef> _references = [];
   bool _submitting = false;
+  bool _uploadingRef = false;
   String? _activeSessionId;
   String? _error;
+
+  bool get _isEditing => widget.existingTemplate != null;
 
   @override
   void initState() {
     super.initState();
-    _nameCtl = TextEditingController(text: widget.initialName ?? '');
-    _promptCtl = TextEditingController(text: widget.initialPrompt ?? '');
-    for (int i = 0; i < widget.initialReferenceUrls.length && i < _maxRefs; i++) {
+    final ex = widget.existingTemplate;
+    _nameCtl = TextEditingController(text: ex?.name ?? widget.initialName ?? '');
+    _promptCtl = TextEditingController(text: ex?.description ?? widget.initialPrompt ?? '');
+    _colorCtl = TextEditingController(text: ex?.colorGuidelines ?? '');
+    _renderTier = ex?.renderTier ?? 'pro_visual';
+    _customFormat = ex?.aspectRatio == '1:1' ? '1:1' : '4:5';
+    _slideCount = (ex?.slideCountDefault ?? 6).clamp(3, 12);
+    _useBrandIdentity = ex?.useBrandIdentity ?? true;
+    _useStockPhotos = ex?.useStockPhotos ?? (_renderTier != 'fast');
+    _useCutouts = ex?.useCutouts ?? (_renderTier != 'fast');
+    _usePanoramic = ex?.usePanoramic ?? false;
+    _generatePdf = ex?.generatePdf ?? true;
+    _isDefault = ex?.isDefault ?? false;
+    _linkedCharacterId = ex?.linkedCharacterId;
+    _skillIds = ex != null && ex.defaultSkillIds.isNotEmpty
+        ? Set<String>.from(ex.defaultSkillIds)
+        : Set<String>.from(_defaultSkillsForTier(_renderTier));
+    _toolOverrides = {
+      if (ex != null)
+        for (final e in ex.toolOverrides.entries)
+          e.key.toString(): e.value.toString(),
+    };
+
+    final initUrls = ex != null ? ex.referenceImageUrls : widget.initialReferenceUrls;
+    final initIds = ex?.referenceAssetIds ?? const <String>[];
+    for (int i = 0; i < initUrls.length && i < _maxRefs; i++) {
       _references.add(
         _CustomTemplateRef(
           label: 'Ref ${i + 1}',
-          remoteUrl: widget.initialReferenceUrls[i],
+          remoteUrl: initUrls[i],
+          assetId: i < initIds.length ? initIds[i] : null,
         ),
       );
     }
+  }
+
+  Set<String> _defaultSkillsForTier(String tier) {
+    switch (tier) {
+      case 'fast':
+        return {'carousel-hook-psychology', 'carousel-cta-conversion'};
+      case 'brand_custom':
+        return {
+          'carousel-hook-psychology',
+          'carousel-layout-grammar',
+          'carousel-stock-cutouts',
+          'carousel-cta-conversion',
+          'carousel-qa-critique',
+        };
+      default:
+        return {
+          'carousel-hook-psychology',
+          'carousel-layout-grammar',
+          'carousel-stock-cutouts',
+          'carousel-cta-conversion',
+        };
+    }
+  }
+
+  void _onTierChanged(String tier) {
+    setState(() {
+      _renderTier = tier;
+      if (tier == 'fast') {
+        _useStockPhotos = false;
+        _useCutouts = false;
+        _usePanoramic = false;
+      } else if (tier == 'pro_visual') {
+        _useStockPhotos = true;
+        _useCutouts = true;
+      } else {
+        _useStockPhotos = true;
+      }
+      if (!_isEditing) {
+        _skillIds = _defaultSkillsForTier(tier);
+      }
+    });
   }
 
   @override
   void dispose() {
     _nameCtl.dispose();
     _promptCtl.dispose();
+    _colorCtl.dispose();
     super.dispose();
   }
 
   Future<void> _pickLibraryReferences() async {
-    if (_references.length >= _maxRefs) return;
+    if (_references.length >= _maxRefs || _uploadingRef) return;
     final remaining = _maxRefs - _references.length;
     final items = await LibraryAssetPickerSheet.show(
       context,
@@ -104,34 +233,86 @@ class _CustomCarouselTemplateSheetState extends ConsumerState<CustomCarouselTemp
       title: 'Select Reference Photos (up to $_maxRefs)',
     );
     if (items == null || items.isEmpty || !mounted) return;
+    final projectId = ref.read(activeProjectProvider).valueOrNull?.id;
+
     setState(() {
       _error = null;
+      _uploadingRef = true;
+    });
+
+    try {
       for (final item in items.take(remaining)) {
-        final remote = item.r2Url?.isNotEmpty == true ? item.r2Url! : null;
+        String? remote = item.r2Url?.isNotEmpty == true ? item.r2Url! : null;
         if (remote == null) {
-          _error = 'Wait for "${item.name}" to finish uploading to Cloud Library before attaching.';
+          final pendingFut = VaultItemsNotifier.activeUploadFor(item.id);
+          if (pendingFut != null) {
+            final settled = await pendingFut;
+            if (settled.r2Url?.isNotEmpty == true) remote = settled.r2Url!;
+          } else if (!kIsWeb &&
+              item.localPath != null &&
+              projectId != null &&
+              projectId.isNotEmpty &&
+              File(item.localPath!).existsSync()) {
+            final bytes = await File(item.localPath!).readAsBytes();
+            remote = await CarouselV2Api.uploadReferenceImageBytes(
+              ref,
+              projectId: projectId,
+              bytes: bytes,
+              filename: item.name,
+            );
+          }
+        }
+        if (remote == null) {
+          if (mounted) {
+            setState(() => _error = 'Could not upload "${item.name}" to cloud references.');
+          }
           continue;
         }
         if (_references.any((r) => r.remoteUrl == remote)) continue;
-        _references.add(
-          _CustomTemplateRef(
-            label: item.name,
-            remoteUrl: remote,
-            assetId: item.id,
-          ),
-        );
+        if (mounted) {
+          setState(() {
+            _references.add(
+              _CustomTemplateRef(
+                label: item.name,
+                remoteUrl: remote!,
+                assetId: item.id,
+              ),
+            );
+          });
+        }
       }
-    });
+    } catch (e) {
+      if (mounted) setState(() => _error = 'Reference upload failed: $e');
+    } finally {
+      if (mounted) setState(() => _uploadingRef = false);
+    }
   }
 
-  Future<void> _submit() async {
+  Future<void> _openSkillsPicker() async {
+    final res = await SkillsPickerSheet.show(
+      context,
+      initialSelectedIds: _skillIds,
+      compatibleContentTypes: const {'carousel'},
+      enableCharacterSelection: true,
+    );
+    if (res != null && mounted) {
+      setState(() => _skillIds = res);
+    }
+  }
+
+  Future<void> _submit({required bool buildWithAi}) async {
+    if (_uploadingRef) {
+      setState(() => _error = 'Wait a moment — reference photo upload is finishing.');
+      return;
+    }
     final name = _nameCtl.text.trim();
     final prompt = _promptCtl.text.trim();
+    final colorGuide = _colorCtl.text.trim();
     if (name.length < 2) {
       setState(() => _error = 'Enter a template name (at least 2 characters).');
       return;
     }
-    if (prompt.length < 3 && _references.isEmpty) {
+    if (buildWithAi && prompt.length < 3 && colorGuide.length < 3 && _references.isEmpty) {
       setState(() => _error = 'Describe the style or attach 1–$_maxRefs reference photos from Library.');
       return;
     }
@@ -146,37 +327,102 @@ class _CustomCarouselTemplateSheetState extends ConsumerState<CustomCarouselTemp
       _error = null;
     });
 
+    final overridesPayload = <String, dynamic>{
+      for (final e in _toolOverrides.entries)
+        if (e.value == 'force_on' || e.value == 'force_off') e.key: e.value,
+    };
+    final refUrls = [for (final r in _references.take(_maxRefs)) r.remoteUrl];
+    final refIds = [
+      for (final r in _references.take(_maxRefs))
+        if (r.assetId != null && r.assetId!.isNotEmpty) r.assetId!,
+    ];
+
     try {
-      final session = await CarouselV2Api.startCustomTemplateBuild(
+      if (_isEditing && !buildWithAi) {
+        await CarouselV2Api.updateCustomTemplate(
+          ref,
+          projectId: projectId,
+          templateId: widget.existingTemplate!.id,
+          name: name,
+          description: prompt,
+          colorGuidelines: colorGuide,
+          category: widget.existingTemplate!.category,
+          renderTier: _renderTier,
+          aspectRatio: _customFormat,
+          slideCountDefault: _slideCount,
+          useBrandIdentity: _useBrandIdentity,
+          defaultSkillIds: _skillIds.toList(),
+          linkedCharacterId: _linkedCharacterId,
+          useStockPhotos: _useStockPhotos,
+          useCutouts: _useCutouts,
+          usePanoramic: _usePanoramic,
+          generatePdf: _generatePdf,
+          toolOverrides: overridesPayload,
+          referenceUrls: refUrls,
+          referenceAssetIds: refIds,
+          isDefault: _isDefault,
+        );
+        if (!mounted) return;
+        Navigator.of(context).pop(
+          CustomCarouselTemplateEditorResult(
+            savedInPlace: true,
+            templateId: widget.existingTemplate!.id,
+          ),
+        );
+        return;
+      }
+
+      final created = await CarouselV2Api.createCustomTemplate(
         ref,
         projectId: projectId,
         name: name,
         prompt: prompt.isNotEmpty
             ? prompt
             : 'Match the layout, typography, colors, and cutout composition of attached reference screenshots.',
-        referenceUrls: [for (final r in _references.take(_maxRefs)) r.remoteUrl],
-        referenceAssetIds: [
-          for (final r in _references.take(_maxRefs))
-            if (r.assetId != null && r.assetId!.isNotEmpty) r.assetId!,
-        ],
+        colorGuidelines: colorGuide,
+        category: widget.existingTemplate?.category ?? 'Custom',
+        renderTier: _renderTier,
+        referenceUrls: refUrls,
+        referenceAssetIds: refIds,
         aspectRatio: _customFormat,
+        slideCountDefault: _slideCount,
+        useBrandIdentity: _useBrandIdentity,
+        defaultSkillIds: _skillIds.toList(),
+        linkedCharacterId: _linkedCharacterId,
+        useStockPhotos: _useStockPhotos,
+        useCutouts: _useCutouts,
+        usePanoramic: _usePanoramic,
+        generatePdf: _generatePdf,
+        toolOverrides: overridesPayload,
+        isDefault: _isDefault,
+        buildWithAi: buildWithAi,
         provider: _selectedProvider?.apiValue,
       );
       if (!mounted) return;
-      ref.read(carouselJobsProvider.notifier).trackSession(
-            projectId: projectId,
-            title: name,
-            session: session,
-          );
-      setState(() {
-        _activeSessionId = session.id;
-        _submitting = false;
-      });
+
+      if (created.session != null) {
+        ref.read(carouselJobsProvider.notifier).trackSession(
+              projectId: projectId,
+              title: name,
+              session: created.session!,
+            );
+        setState(() {
+          _activeSessionId = created.session!.id;
+          _submitting = false;
+        });
+      } else {
+        Navigator.of(context).pop(
+          CustomCarouselTemplateEditorResult(
+            savedInPlace: true,
+            templateId: created.template?.id,
+          ),
+        );
+      }
     } catch (e) {
       if (mounted) {
         setState(() {
           _submitting = false;
-          _error = 'Could not start template builder: $e';
+          _error = 'Could not save template: $e';
         });
       }
     }
@@ -191,6 +437,8 @@ class _CustomCarouselTemplateSheetState extends ConsumerState<CustomCarouselTemp
     final hasConn = accountsSnap?.hasConnectedAgent ?? false;
     final activeProv =
         _selectedProvider ?? accountsSnap?.bestAvailableProvider ?? VideoAgentProvider.antigravity;
+    final locked = session != null && !session.isFailed;
+    final ex = widget.existingTemplate;
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -214,11 +462,13 @@ class _CustomCarouselTemplateSheetState extends ConsumerState<CustomCarouselTemp
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(
-                      'Create Custom Template',
+                      _isEditing
+                          ? (widget.rebuildWithAi ? 'Rebuild AI Template' : 'Edit Custom Template')
+                          : 'Create Custom Template',
                       style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800, color: AppTheme.textPrimary),
                     ),
                     Text(
-                      'Reference photos are locked safely in Required Assets while used.',
+                      'Configure capability tier, colors, skills, Brand Identity & references.',
                       style: TextStyle(fontSize: 12, color: AppTheme.textSecondary),
                     ),
                   ],
@@ -232,10 +482,23 @@ class _CustomCarouselTemplateSheetState extends ConsumerState<CustomCarouselTemp
           child: ListView(
             padding: const EdgeInsets.fromLTRB(20, 14, 20, 28),
             children: [
+              Text('Capability Tier', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: AppTheme.textSecondary)),
+              const SizedBox(height: 6),
+              SegmentedButton<String>(
+                key: const Key('carouselCustom.tierToggle'),
+                segments: const [
+                  ButtonSegment(value: 'fast', label: Text('Fast')),
+                  ButtonSegment(value: 'pro_visual', label: Text('Pro Visual')),
+                  ButtonSegment(value: 'brand_custom', label: Text('Brand Custom')),
+                ],
+                selected: {_renderTier},
+                onSelectionChanged: locked ? null : (s) => _onTierChanged(s.first),
+              ),
+              const SizedBox(height: 12),
               TextField(
                 key: const Key('carouselCustom.nameField'),
                 controller: _nameCtl,
-                enabled: session == null || session.isFailed,
+                enabled: !locked,
                 decoration: const InputDecoration(
                   labelText: 'Template Name',
                   hintText: 'e.g. Lime Agency Cutout',
@@ -245,22 +508,60 @@ class _CustomCarouselTemplateSheetState extends ConsumerState<CustomCarouselTemp
               TextField(
                 key: const Key('carouselCustom.promptField'),
                 controller: _promptCtl,
-                enabled: session == null || session.isFailed,
+                enabled: !locked,
                 maxLines: 3,
                 decoration: const InputDecoration(
-                  labelText: 'Style Prompt (colors, typography, visual grammar)',
+                  labelText: 'Style & Layout Guidelines Prompt',
                   hintText:
-                      'Describe the look or attach 1–5 reference screenshots from Library. Our swarm expands creative details automatically.',
+                      'Describe typography, card rhythm, whitespace, and cutout composition (or attach 1–5 references).',
                 ),
+              ),
+              const SizedBox(height: 12),
+              TextField(
+                key: const Key('carouselCustom.colorField'),
+                controller: _colorCtl,
+                enabled: !locked,
+                decoration: const InputDecoration(
+                  labelText: 'Color Guidelines (Optional)',
+                  hintText: 'e.g. Deep obsidian #09090B surface with amber #F59E0B highlight',
+                ),
+              ),
+              const SizedBox(height: 6),
+              Wrap(
+                spacing: 6,
+                runSpacing: 6,
+                children: [
+                  for (final sw in _kCarouselSwatchHelpers)
+                    ActionChip(
+                      label: Text(sw.$1, style: const TextStyle(fontSize: 11)),
+                      avatar: Container(
+                        width: 12,
+                        height: 12,
+                        decoration: BoxDecoration(
+                          color: Color(int.parse('FF${sw.$2.substring(1)}', radix: 16)),
+                          shape: BoxShape.circle,
+                        ),
+                      ),
+                      onPressed: locked
+                          ? null
+                          : () {
+                              final cur = _colorCtl.text.trim();
+                              final add = '${sw.$1} (${sw.$2})';
+                              _colorCtl.text = cur.isEmpty ? add : '$cur, $add';
+                            },
+                    ),
+                ],
               ),
               const SizedBox(height: 12),
               OutlinedButton.icon(
                 key: const Key('carouselCustom.libraryBtn'),
-                onPressed: (_references.length >= _maxRefs || _submitting || (session != null && !session.isFailed))
+                onPressed: (_references.length >= _maxRefs || _submitting || _uploadingRef || locked)
                     ? null
                     : _pickLibraryReferences,
-                icon: const Icon(Icons.folder_copy_outlined, size: 17),
-                label: Text('From Library (${_references.length}/$_maxRefs)'),
+                icon: _uploadingRef
+                    ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2))
+                    : const Icon(Icons.folder_copy_outlined, size: 17),
+                label: Text(_uploadingRef ? 'Uploading Reference...' : 'From Library (${_references.length}/$_maxRefs)'),
               ),
               if (_references.isNotEmpty) ...[
                 const SizedBox(height: 10),
@@ -286,29 +587,160 @@ class _CustomCarouselTemplateSheetState extends ConsumerState<CustomCarouselTemp
                           overflow: TextOverflow.ellipsis,
                           style: const TextStyle(fontSize: 11.5),
                         ),
-                        onDeleted: (session != null && !session.isFailed)
-                            ? null
-                            : () => setState(() => _references.removeAt(i)),
+                        onDeleted: locked ? null : () => setState(() => _references.removeAt(i)),
                       ),
                   ],
                 ),
               ],
               const SizedBox(height: 12),
-              SegmentedButton<String>(
-                segments: const [
-                  ButtonSegment(value: '4:5', label: Text('4:5 Portrait')),
-                  ButtonSegment(value: '1:1', label: Text('1:1 Square')),
+              Row(
+                children: [
+                  Expanded(
+                    flex: 2,
+                    child: SegmentedButton<String>(
+                      segments: const [
+                        ButtonSegment(value: '4:5', label: Text('4:5')),
+                        ButtonSegment(value: '1:1', label: Text('1:1')),
+                      ],
+                      selected: {_customFormat},
+                      onSelectionChanged: locked ? null : (s) => setState(() => _customFormat = s.first),
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: DropdownButtonFormField<int>(
+                      initialValue: _slideCount,
+                      isExpanded: true,
+                      decoration: const InputDecoration(labelText: 'Slides', isDense: true),
+                      items: [
+                        for (final c in const [3, 4, 5, 6, 7, 8, 10, 12])
+                          DropdownMenuItem(value: c, child: Text('$c')),
+                      ],
+                      onChanged: locked ? null : (v) => setState(() => _slideCount = v ?? 6),
+                    ),
+                  ),
                 ],
-                selected: {_customFormat},
-                onSelectionChanged: (session != null && !session.isFailed)
-                    ? null
-                    : (s) => setState(() => _customFormat = s.first),
               ),
+              const SizedBox(height: 12),
+              ListTile(
+                key: const Key('carouselCustom.skillsBtn'),
+                contentPadding: const EdgeInsets.symmetric(horizontal: 12),
+                tileColor: AppTheme.surfaceElevated,
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(12),
+                  side: BorderSide(color: AppTheme.borderSubtle),
+                ),
+                leading: const Icon(Icons.extension_rounded, size: 20),
+                title: const Text('Carousel Skills', style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w600)),
+                subtitle: Text(
+                  '${_skillIds.length} skill(s) linked for hooks, layout & QA',
+                  style: TextStyle(fontSize: 11.5, color: AppTheme.textSecondary),
+                ),
+                trailing: const Icon(Icons.chevron_right_rounded),
+                onTap: locked ? null : _openSkillsPicker,
+              ),
+              const SizedBox(height: 8),
+              CheckboxListTile(
+                key: const Key('carouselCustom.brandIdentityCheckbox'),
+                contentPadding: EdgeInsets.zero,
+                title: const Text('Brand Identity', style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w600)),
+                subtitle: Text(
+                  'Uses project Name, Handle, Niche, Tone, CTAs & Language (colors come from template prompt).',
+                  style: TextStyle(fontSize: 11.5, color: AppTheme.textSecondary),
+                ),
+                value: _useBrandIdentity,
+                onChanged: locked ? null : (v) => setState(() => _useBrandIdentity = v ?? true),
+              ),
+              SwitchListTile.adaptive(
+                contentPadding: EdgeInsets.zero,
+                title: const Text('Free Stock Photos (Pexels / Pixabay)', style: TextStyle(fontSize: 13)),
+                value: _useStockPhotos,
+                onChanged: locked ? null : (v) => setState(() => _useStockPhotos = v),
+              ),
+              SwitchListTile.adaptive(
+                contentPadding: EdgeInsets.zero,
+                title: const Text('Transparent Subject Cutouts', style: TextStyle(fontSize: 13)),
+                value: _useCutouts,
+                onChanged: locked ? null : (v) => setState(() => _useCutouts = v),
+              ),
+              SwitchListTile.adaptive(
+                contentPadding: EdgeInsets.zero,
+                title: const Text('Seamless Panoramic Bridge Slides', style: TextStyle(fontSize: 13)),
+                value: _usePanoramic,
+                onChanged: locked ? null : (v) => setState(() => _usePanoramic = v),
+              ),
+              SwitchListTile.adaptive(
+                contentPadding: EdgeInsets.zero,
+                title: const Text('LinkedIn Vector PDF Export', style: TextStyle(fontSize: 13)),
+                value: _generatePdf,
+                onChanged: locked ? null : (v) => setState(() => _generatePdf = v),
+              ),
+              SwitchListTile.adaptive(
+                contentPadding: EdgeInsets.zero,
+                title: const Text('Set as Default Carousel Template', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
+                value: _isDefault,
+                onChanged: locked ? null : (v) => setState(() => _isDefault = v),
+              ),
+              const SizedBox(height: 4),
+              InkWell(
+                onTap: () => setState(() => _showAdvancedTools = !_showAdvancedTools),
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 6),
+                  child: Row(
+                    children: [
+                      Icon(
+                        _showAdvancedTools ? Icons.expand_less_rounded : Icons.expand_more_rounded,
+                        size: 18,
+                        color: AppTheme.textSecondary,
+                      ),
+                      const SizedBox(width: 6),
+                      Text(
+                        'Tool Overrides (Auto)',
+                        style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600, color: AppTheme.textSecondary),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+              if (_showAdvancedTools)
+                Container(
+                  padding: const EdgeInsets.all(10),
+                  decoration: BoxDecoration(
+                    color: AppTheme.surfaceElevated,
+                    borderRadius: BorderRadius.circular(12),
+                    border: Border.all(color: AppTheme.borderSubtle),
+                  ),
+                  child: Column(
+                    children: [
+                      for (final tool in _kCarouselOverrideTools)
+                        Padding(
+                          padding: const EdgeInsets.symmetric(vertical: 4),
+                          child: Row(
+                            children: [
+                              Expanded(child: Text(tool.$2, style: const TextStyle(fontSize: 12))),
+                              DropdownButton<String>(
+                                value: _toolOverrides[tool.$1] ?? 'auto',
+                                isDense: true,
+                                items: const [
+                                  DropdownMenuItem(value: 'auto', child: Text('Auto')),
+                                  DropdownMenuItem(value: 'force_on', child: Text('Force On')),
+                                  DropdownMenuItem(value: 'force_off', child: Text('Disable')),
+                                ],
+                                onChanged: locked
+                                    ? null
+                                    : (v) => setState(() => _toolOverrides[tool.$1] = v ?? 'auto'),
+                              ),
+                            ],
+                          ),
+                        ),
+                    ],
+                  ),
+                ),
               const SizedBox(height: 12),
               InkWell(
                 key: const Key('carouselCustom.cliSelectorBtn'),
                 borderRadius: BorderRadius.circular(12),
-                onTap: (session != null && !session.isFailed)
+                onTap: locked
                     ? null
                     : () async {
                         final picked = await CliAgentsManagerSheet.showSelector(
@@ -342,6 +774,35 @@ class _CustomCarouselTemplateSheetState extends ConsumerState<CustomCarouselTemp
                   ),
                 ),
               ),
+              if (ex != null && (ex.hasCapsule || ex.capsuleRenderCount > 0 || ex.learnedSummaryMd.isNotEmpty)) ...[
+                const SizedBox(height: 12),
+                Container(
+                  padding: const EdgeInsets.all(12),
+                  decoration: BoxDecoration(
+                    color: AppTheme.surfaceElevated,
+                    borderRadius: BorderRadius.circular(12),
+                    border: Border.all(color: AppTheme.borderSubtle),
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        'Template Capsule Memory (${ex.capsuleRenderCount} renders)',
+                        style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700),
+                      ),
+                      if (ex.learnedSummaryMd.isNotEmpty) ...[
+                        const SizedBox(height: 4),
+                        Text(
+                          ex.learnedSummaryMd,
+                          maxLines: 4,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(fontSize: 11.5, color: AppTheme.textSecondary),
+                        ),
+                      ],
+                    ],
+                  ),
+                ),
+              ],
               if (session != null) ...[
                 const SizedBox(height: 14),
                 Container(
@@ -360,14 +821,11 @@ class _CustomCarouselTemplateSheetState extends ConsumerState<CustomCarouselTemp
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
-                      LinearProgressIndicator(
-                        value: session.progressPercent / 100.0,
-                        minHeight: 6,
-                      ),
+                      LinearProgressIndicator(value: session.progressPercent / 100.0, minHeight: 6),
                       const SizedBox(height: 8),
                       Text(
                         session.isCompleted
-                            ? '6-slide custom template is ready!'
+                            ? '$_slideCount-slide custom template is ready!'
                             : session.isFailed
                                 ? (session.errorMessage ?? 'Template build failed.')
                                 : '${session.progressMessage} (${session.progressPercent}%)',
@@ -396,23 +854,57 @@ class _CustomCarouselTemplateSheetState extends ConsumerState<CustomCarouselTemp
               if (session != null && session.isCompleted)
                 FilledButton.icon(
                   key: const Key('carouselCustom.doneBtn'),
-                  onPressed: () => Navigator.of(context).pop(session),
+                  onPressed: () => Navigator.of(context).pop(
+                    CustomCarouselTemplateEditorResult(session: session, templateId: session.templateId),
+                  ),
                   icon: const Icon(Icons.check_rounded),
                   label: const Text('Done — View Template'),
                 )
               else if (session != null && !session.isFinished)
                 OutlinedButton(
-                  onPressed: () => Navigator.of(context).pop(session),
+                  onPressed: () => Navigator.of(context).pop(
+                    CustomCarouselTemplateEditorResult(session: session, templateId: session.templateId),
+                  ),
                   child: const Text('Continue in Background'),
                 )
-              else
+              else if (_isEditing && !widget.rebuildWithAi)
                 FilledButton.icon(
                   key: const Key('carouselCustom.buildBtn'),
-                  onPressed: _submitting ? null : _submit,
+                  onPressed: _submitting ? null : () => _submit(buildWithAi: false),
                   icon: _submitting
                       ? const SizedBox(width: 15, height: 15, child: CircularProgressIndicator(strokeWidth: 2))
-                      : const Icon(Icons.auto_fix_high_rounded, size: 17),
-                  label: Text(_submitting ? 'Starting Template Swarm...' : 'Build 6-Slide Template'),
+                      : const Icon(Icons.save_rounded, size: 17),
+                  label: Text(_submitting ? 'Saving Template...' : 'Save Changes'),
+                )
+              else
+                Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    FilledButton.icon(
+                      key: const Key('carouselCustom.buildBtn'),
+                      onPressed: _submitting
+                          ? null
+                          : () => _submit(buildWithAi: _renderTier == 'brand_custom' || widget.rebuildWithAi),
+                      icon: _submitting
+                          ? const SizedBox(width: 15, height: 15, child: CircularProgressIndicator(strokeWidth: 2))
+                          : const Icon(Icons.auto_fix_high_rounded, size: 17),
+                      label: Text(
+                        _submitting
+                            ? 'Starting Template...'
+                            : (_renderTier == 'brand_custom' || widget.rebuildWithAi)
+                                ? 'Build $_slideCount-Slide AI Template'
+                                : 'Save Custom Template',
+                      ),
+                    ),
+                    if (_renderTier != 'brand_custom' && !widget.rebuildWithAi) ...[
+                      const SizedBox(height: 8),
+                      OutlinedButton.icon(
+                        onPressed: _submitting ? null : () => _submit(buildWithAi: true),
+                        icon: const Icon(Icons.auto_awesome_rounded, size: 16),
+                        label: const Text('Save & Pre-Render Sample Preview Slides'),
+                      ),
+                    ],
+                  ],
                 ),
             ],
           ),

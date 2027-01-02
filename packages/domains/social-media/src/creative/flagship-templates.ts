@@ -33,17 +33,23 @@ export interface CarouselSampleSlide {
     footerHandle: string;
 }
 
+export type CarouselRenderTier = 'fast' | 'pro_visual' | 'brand_custom';
+
 export interface FlagshipCarouselTemplate {
     id: string;
     archetypeKey: string;
     name: string;
     category: Exclude<CarouselCategory, 'All' | 'Custom'>;
+    renderTier: CarouselRenderTier;
     description: string;
     aspectRatio: '4:5' | '1:1';
     slideCountDefault: number;
     isSystem: true;
     supportsCutouts: boolean;
     supportsPanoramic: boolean;
+    useStockPhotos: boolean;
+    generatePdf: boolean;
+    defaultSkillIds: string[];
     designTokens: {
         bgHex: string;
         surfaceHex: string;
@@ -57,18 +63,37 @@ export interface FlagshipCarouselTemplate {
     sampleSlides: CarouselSampleSlide[];
 }
 
+export function buildOfficialCarouselPreviewR2Keys(archetypeKey: string, count = 6): string[] {
+    const clean = String(archetypeKey || '').trim().replace(/[^a-zA-Z0-9_-]/g, '');
+    const safeCount = Math.max(1, Math.min(12, count));
+    return Array.from({ length: safeCount }, (_, i) => {
+        const nn = String(i + 1).padStart(2, '0');
+        return `official-carousel-templates/${clean}/slide-${nn}.png`;
+    });
+}
+
+export function buildOfficialCarouselPreviewUrls(archetypeKey: string, count = 6): string[] {
+    const clean = encodeURIComponent(String(archetypeKey || '').trim());
+    const safeCount = Math.max(1, Math.min(12, count));
+    return Array.from({ length: safeCount }, (_, i) => `/api/v1/social-media/creative/official/${clean}/slides/${i + 1}.png`);
+}
+
 export const FLAGSHIP_CAROUSEL_TEMPLATES: FlagshipCarouselTemplate[] = [
     {
         id: 'sys_business_colorblock_cutout',
         archetypeKey: 'business_colorblock_cutout',
         name: 'Market Value Cutout',
         category: 'Educational',
+        renderTier: 'pro_visual',
         description: 'Crisp white cards with royal cobalt & lime blocks, transparent cutout portrait, and swipe footer.',
         aspectRatio: '4:5',
         slideCountDefault: 6,
         isSystem: true,
         supportsCutouts: true,
         supportsPanoramic: false,
+        useStockPhotos: true,
+        generatePdf: true,
+        defaultSkillIds: ['carousel-hook-psychology', 'carousel-layout-grammar', 'carousel-stock-cutouts', 'carousel-cta-conversion'],
         designTokens: {
             bgHex: '#FFFFFF',
             surfaceHex: '#F3F6FA',
@@ -157,12 +182,16 @@ export const FLAGSHIP_CAROUSEL_TEMPLATES: FlagshipCarouselTemplate[] = [
         archetypeKey: 'scrapbook_collage_panoramic',
         name: 'Journal Scrapbook',
         category: 'Scrapbook',
+        renderTier: 'pro_visual',
         description: 'Tactile tilted grid-paper sheets, binder clip accents, handwritten display headings, and seamless pan cutouts.',
         aspectRatio: '4:5',
         slideCountDefault: 6,
         isSystem: true,
         supportsCutouts: true,
         supportsPanoramic: true,
+        useStockPhotos: true,
+        generatePdf: true,
+        defaultSkillIds: ['carousel-hook-psychology', 'carousel-layout-grammar', 'carousel-stock-cutouts', 'carousel-cta-conversion'],
         designTokens: {
             bgHex: '#1D2B36',
             surfaceHex: '#FAF9F5',
@@ -233,12 +262,16 @@ export const FLAGSHIP_CAROUSEL_TEMPLATES: FlagshipCarouselTemplate[] = [
         archetypeKey: 'editorial_bold',
         name: 'Clean Editorial',
         category: 'Educational',
+        renderTier: 'fast',
         description: 'High-contrast magazine typography with serif focal words and balanced whitespace for thought leadership.',
         aspectRatio: '4:5',
         slideCountDefault: 6,
         isSystem: true,
         supportsCutouts: false,
         supportsPanoramic: false,
+        useStockPhotos: false,
+        generatePdf: true,
+        defaultSkillIds: ['carousel-hook-psychology', 'carousel-cta-conversion'],
         designTokens: {
             bgHex: '#FAF8F5',
             surfaceHex: '#FFFFFF',
@@ -263,12 +296,16 @@ export const FLAGSHIP_CAROUSEL_TEMPLATES: FlagshipCarouselTemplate[] = [
         archetypeKey: 'tweet_thread_cards',
         name: 'Thread Story Cards',
         category: 'Storyteller',
+        renderTier: 'fast',
         description: 'Familiar minimalist social card frames with avatar header, conversational pacing, and crisp spacing.',
         aspectRatio: '4:5',
         slideCountDefault: 6,
         isSystem: true,
         supportsCutouts: false,
         supportsPanoramic: false,
+        useStockPhotos: false,
+        generatePdf: true,
+        defaultSkillIds: ['carousel-hook-psychology', 'carousel-cta-conversion'],
         designTokens: {
             bgHex: '#F1F5F9',
             surfaceHex: '#FFFFFF',
@@ -293,12 +330,16 @@ export const FLAGSHIP_CAROUSEL_TEMPLATES: FlagshipCarouselTemplate[] = [
         archetypeKey: 'comparison_split',
         name: 'Before vs After Split',
         category: 'Comparison',
+        renderTier: 'pro_visual',
         description: 'High-contrast two-column comparison architecture pairing old friction against the modern workflow.',
         aspectRatio: '4:5',
         slideCountDefault: 6,
         isSystem: true,
         supportsCutouts: false,
         supportsPanoramic: false,
+        useStockPhotos: true,
+        generatePdf: true,
+        defaultSkillIds: ['carousel-hook-psychology', 'carousel-layout-grammar', 'carousel-cta-conversion'],
         designTokens: {
             bgHex: '#0F172A',
             surfaceHex: '#1E293B',
@@ -323,12 +364,16 @@ export const FLAGSHIP_CAROUSEL_TEMPLATES: FlagshipCarouselTemplate[] = [
         archetypeKey: 'stat_impact_cover',
         name: 'Metric & Data Proof',
         category: 'Data',
+        renderTier: 'fast',
         description: 'Bold numeric callout slides with clean SVG bars and evidence-first insight hierarchy for LinkedIn & B2B.',
         aspectRatio: '4:5',
         slideCountDefault: 6,
         isSystem: true,
         supportsCutouts: false,
         supportsPanoramic: false,
+        useStockPhotos: false,
+        generatePdf: true,
+        defaultSkillIds: ['carousel-hook-psychology', 'carousel-cta-conversion'],
         designTokens: {
             bgHex: '#FFFFFF',
             surfaceHex: '#F8FAFC',
@@ -353,12 +398,16 @@ export const FLAGSHIP_CAROUSEL_TEMPLATES: FlagshipCarouselTemplate[] = [
         archetypeKey: 'dark_gradient_minimal',
         name: 'Obsidian Neon Studio',
         category: 'Educational',
+        renderTier: 'pro_visual',
         description: 'Deep slate studio dark mode with crisp cobalt badges and luminous bordered cards built for AI & tech.',
         aspectRatio: '4:5',
         slideCountDefault: 6,
         isSystem: true,
         supportsCutouts: true,
         supportsPanoramic: false,
+        useStockPhotos: true,
+        generatePdf: true,
+        defaultSkillIds: ['carousel-hook-psychology', 'carousel-layout-grammar', 'carousel-stock-cutouts', 'carousel-cta-conversion'],
         designTokens: {
             bgHex: '#09090B',
             surfaceHex: '#18181B',
@@ -383,12 +432,16 @@ export const FLAGSHIP_CAROUSEL_TEMPLATES: FlagshipCarouselTemplate[] = [
         archetypeKey: 'quote_typographic',
         name: 'Minimal Quote Card',
         category: 'Quote',
+        renderTier: 'fast',
         description: 'Evergreen quotation frames with oversized serif quotation marks, calm linen paper tone, and author attribution pill.',
         aspectRatio: '1:1',
         slideCountDefault: 5,
         isSystem: true,
         supportsCutouts: false,
         supportsPanoramic: false,
+        useStockPhotos: false,
+        generatePdf: true,
+        defaultSkillIds: ['carousel-hook-psychology', 'carousel-cta-conversion'],
         designTokens: {
             bgHex: '#F5EFE6',
             surfaceHex: '#FFFDF9',
@@ -412,12 +465,16 @@ export const FLAGSHIP_CAROUSEL_TEMPLATES: FlagshipCarouselTemplate[] = [
         archetypeKey: 'checklist_blueprint',
         name: 'Step-by-Step Checklist',
         category: 'Educational',
+        renderTier: 'fast',
         description: 'Numbered badge headers, check-row cards, and tactical progression readers bookmark immediately.',
         aspectRatio: '4:5',
         slideCountDefault: 6,
         isSystem: true,
         supportsCutouts: false,
         supportsPanoramic: false,
+        useStockPhotos: false,
+        generatePdf: true,
+        defaultSkillIds: ['carousel-hook-psychology', 'carousel-cta-conversion'],
         designTokens: {
             bgHex: '#F8FAFC',
             surfaceHex: '#FFFFFF',
@@ -442,12 +499,16 @@ export const FLAGSHIP_CAROUSEL_TEMPLATES: FlagshipCarouselTemplate[] = [
         archetypeKey: 'product_spotlight',
         name: 'Product & SaaS UI',
         category: 'Product',
+        renderTier: 'pro_visual',
         description: 'Clean showcase card layout with feature pill tags, focused callout blocks, and app-store/link CTA footer.',
         aspectRatio: '4:5',
         slideCountDefault: 6,
         isSystem: true,
         supportsCutouts: true,
         supportsPanoramic: false,
+        useStockPhotos: true,
+        generatePdf: true,
+        defaultSkillIds: ['carousel-hook-psychology', 'carousel-layout-grammar', 'carousel-stock-cutouts', 'carousel-cta-conversion'],
         designTokens: {
             bgHex: '#EFF6FF',
             surfaceHex: '#FFFFFF',

@@ -4,9 +4,18 @@ import 'dart:typed_data';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../core/config/app_config.dart';
 import '../../core/providers.dart';
 import '../projects/project_provider.dart';
 import 'carousel_slide_renderer.dart';
+
+String resolveCarouselMediaUrl(String raw) {
+  final s = raw.trim();
+  if (s.isEmpty) return s;
+  if (s.startsWith('http://') || s.startsWith('https://')) return s;
+  final base = AppConfig.apiBaseUrl.replaceAll(RegExp(r'/+$'), '');
+  return s.startsWith('/') ? '$base$s' : '$base/$s';
+}
 
 const kCarouselCategoriesV2 = <String>[
   'All',
@@ -19,6 +28,13 @@ const kCarouselCategoriesV2 = <String>[
   'Scrapbook',
   'Product',
   'My Custom',
+];
+
+const kCarouselRenderTiersV2 = <(String key, String label)>[
+  ('all', 'All Tiers'),
+  ('fast', 'Fast'),
+  ('pro_visual', 'Pro Visual'),
+  ('brand_custom', 'Brand Custom'),
 ];
 
 class CarouselSampleSlideV2 {
@@ -126,8 +142,24 @@ class CarouselTemplateV2 {
     required this.supportsPanoramic,
     required this.designTokens,
     required this.sampleSlides,
+    this.renderTier = 'pro_visual',
+    this.colorGuidelines = '',
+    this.useBrandIdentity = true,
+    this.defaultSkillIds = const [],
+    this.linkedCharacterId,
+    this.useStockPhotos = true,
+    this.useCutouts = true,
+    this.usePanoramic = false,
+    this.generatePdf = true,
+    this.toolOverrides = const {},
+    this.isDefault = false,
+    this.useCount = 0,
+    this.hasCapsule = false,
+    this.capsuleRenderCount = 0,
+    this.learnedSummaryMd = '',
     this.previewSlideUrls = const [],
     this.referenceImageUrls = const [],
+    this.referenceAssetIds = const [],
     this.generatedByProvider,
   });
 
@@ -146,9 +178,36 @@ class CarouselTemplateV2 {
   final bool supportsPanoramic;
   final CarouselDesignTokensV2 designTokens;
   final List<CarouselSampleSlideV2> sampleSlides;
+  final String renderTier;
+  final String colorGuidelines;
+  final bool useBrandIdentity;
+  final List<String> defaultSkillIds;
+  final String? linkedCharacterId;
+  final bool useStockPhotos;
+  final bool useCutouts;
+  final bool usePanoramic;
+  final bool generatePdf;
+  final Map<String, dynamic> toolOverrides;
+  final bool isDefault;
+  final int useCount;
+  final bool hasCapsule;
+  final int capsuleRenderCount;
+  final String learnedSummaryMd;
   final List<String> previewSlideUrls;
   final List<String> referenceImageUrls;
+  final List<String> referenceAssetIds;
   final String? generatedByProvider;
+
+  String get renderTierLabel {
+    switch (renderTier.toLowerCase()) {
+      case 'fast':
+        return 'Fast';
+      case 'brand_custom':
+        return 'Brand Custom';
+      default:
+        return 'Pro Visual';
+    }
+  }
 
   int get totalPreviewCount =>
       previewSlideUrls.isNotEmpty
@@ -181,7 +240,7 @@ class CarouselTemplateV2 {
     );
   }
 
-  CarouselTemplateV2 copyWith({bool? isFavorite}) {
+  CarouselTemplateV2 copyWith({bool? isFavorite, bool? isDefault}) {
     return CarouselTemplateV2(
       id: id,
       archetypeKey: archetypeKey,
@@ -198,8 +257,24 @@ class CarouselTemplateV2 {
       supportsPanoramic: supportsPanoramic,
       designTokens: designTokens,
       sampleSlides: sampleSlides,
+      renderTier: renderTier,
+      colorGuidelines: colorGuidelines,
+      useBrandIdentity: useBrandIdentity,
+      defaultSkillIds: defaultSkillIds,
+      linkedCharacterId: linkedCharacterId,
+      useStockPhotos: useStockPhotos,
+      useCutouts: useCutouts,
+      usePanoramic: usePanoramic,
+      generatePdf: generatePdf,
+      toolOverrides: toolOverrides,
+      isDefault: isDefault ?? this.isDefault,
+      useCount: useCount,
+      hasCapsule: hasCapsule,
+      capsuleRenderCount: capsuleRenderCount,
+      learnedSummaryMd: learnedSummaryMd,
       previewSlideUrls: previewSlideUrls,
       referenceImageUrls: referenceImageUrls,
+      referenceAssetIds: referenceAssetIds,
       generatedByProvider: generatedByProvider,
     );
   }
@@ -231,11 +306,36 @@ class CarouselTemplateV2 {
         j['designTokens'] is Map ? Map<String, dynamic>.from(j['designTokens'] as Map) : const {},
       ),
       sampleSlides: parsedSlides,
+      renderTier: (j['renderTier'] ?? 'pro_visual').toString(),
+      colorGuidelines: (j['colorGuidelines'] ?? '').toString(),
+      useBrandIdentity: j['useBrandIdentity'] != false,
+      defaultSkillIds: j['defaultSkillIds'] is List
+          ? (j['defaultSkillIds'] as List).map((e) => e.toString()).where((s) => s.isNotEmpty).toList()
+          : const [],
+      linkedCharacterId: j['linkedCharacterId']?.toString(),
+      useStockPhotos: j['useStockPhotos'] != false,
+      useCutouts: j['useCutouts'] != false,
+      usePanoramic: j['usePanoramic'] == true,
+      generatePdf: j['generatePdf'] != false,
+      toolOverrides: j['toolOverrides'] is Map
+          ? Map<String, dynamic>.from(j['toolOverrides'] as Map)
+          : const {},
+      isDefault: j['isDefault'] == true,
+      useCount: (j['useCount'] is num) ? (j['useCount'] as num).toInt() : 0,
+      hasCapsule: j['hasCapsule'] == true,
+      capsuleRenderCount: (j['capsuleRenderCount'] is num) ? (j['capsuleRenderCount'] as num).toInt() : 0,
+      learnedSummaryMd: (j['learnedSummaryMd'] ?? '').toString(),
       previewSlideUrls: j['previewSlideUrls'] is List
-          ? (j['previewSlideUrls'] as List).map((e) => e.toString()).where((u) => u.isNotEmpty).toList()
+          ? (j['previewSlideUrls'] as List)
+              .map((e) => resolveCarouselMediaUrl(e.toString()))
+              .where((u) => u.isNotEmpty)
+              .toList()
           : const [],
       referenceImageUrls: j['referenceImageUrls'] is List
           ? (j['referenceImageUrls'] as List).map((e) => e.toString()).where((u) => u.isNotEmpty).toList()
+          : const [],
+      referenceAssetIds: j['referenceAssetIds'] is List
+          ? (j['referenceAssetIds'] as List).map((e) => e.toString()).where((u) => u.isNotEmpty).toList()
           : const [],
       generatedByProvider: j['generatedByProvider']?.toString(),
     );
@@ -674,10 +774,12 @@ class CarouselTemplatesV2Result {
   const CarouselTemplatesV2Result({
     required this.templates,
     required this.recommendedArchetypeKey,
+    this.defaultTemplateId,
   });
 
   final List<CarouselTemplateV2> templates;
   final String recommendedArchetypeKey;
+  final String? defaultTemplateId;
 }
 
 final carouselTemplatesV2Provider = FutureProvider.autoDispose<CarouselTemplatesV2Result>((ref) async {
@@ -694,10 +796,12 @@ final carouselTemplatesV2Provider = FutureProvider.autoDispose<CarouselTemplates
     );
     final raw = res['templates'];
     final rec = (res['recommendedArchetypeKey'] ?? 'business_colorblock_cutout').toString();
+    final defId = res['defaultTemplateId']?.toString();
     if (raw is List && raw.isNotEmpty) {
       return CarouselTemplatesV2Result(
         templates: raw.whereType<Map>().map((e) => CarouselTemplateV2.fromJson(Map<String, dynamic>.from(e))).toList(),
         recommendedArchetypeKey: rec,
+        defaultTemplateId: defId,
       );
     }
   } catch (_) {}
@@ -721,13 +825,26 @@ class CarouselV2Api {
     return res['isFavorite'] == true;
   }
 
+  static Future<String?> setDefaultTemplate(
+    WidgetRef ref, {
+    required String projectId,
+    required String templateId,
+  }) async {
+    final res = await ref.read(apiClientProvider).post(
+      '/api/v1/social-media/projects/$projectId/creative/templates/$templateId/set-default',
+      body: const {},
+    );
+    return res['defaultTemplateId']?.toString();
+  }
+
   static Future<String?> uploadReferenceImageBytes(
     WidgetRef ref, {
     required String projectId,
     required Uint8List bytes,
     required String filename,
   }) async {
-    final ext = filename.toLowerCase().endsWith('.png') ? 'image/png' : 'image/jpeg';
+    final lower = filename.toLowerCase();
+    final ext = lower.endsWith('.png') ? 'image/png' : lower.endsWith('.webp') ? 'image/webp' : 'image/jpeg';
     final res = await ref.read(apiClientProvider).post(
       '/api/v1/social-media/projects/$projectId/creative/templates/upload-reference',
       body: {
@@ -737,6 +854,65 @@ class CarouselV2Api {
       },
     );
     return res['publicUrl']?.toString();
+  }
+
+  static Future<({CarouselRenderSessionV2? session, CarouselTemplateV2? template})> createCustomTemplate(
+    WidgetRef ref, {
+    required String projectId,
+    required String name,
+    required String prompt,
+    String colorGuidelines = '',
+    String category = 'Custom',
+    String renderTier = 'pro_visual',
+    required List<String> referenceUrls,
+    List<String> referenceAssetIds = const [],
+    String aspectRatio = '4:5',
+    int slideCountDefault = 6,
+    bool useBrandIdentity = true,
+    List<String> defaultSkillIds = const [],
+    String? linkedCharacterId,
+    bool useStockPhotos = true,
+    bool useCutouts = true,
+    bool usePanoramic = false,
+    bool generatePdf = true,
+    Map<String, dynamic> toolOverrides = const {},
+    bool isDefault = false,
+    bool buildWithAi = true,
+    String? provider,
+    String? agentAccountId,
+  }) async {
+    final res = await ref.read(apiClientProvider).post(
+      '/api/v1/social-media/projects/$projectId/creative/templates/custom',
+      body: {
+        'name': name,
+        'prompt': prompt,
+        'colorGuidelines': colorGuidelines,
+        'category': category,
+        'renderTier': renderTier,
+        'referenceUrls': referenceUrls,
+        if (referenceAssetIds.isNotEmpty) 'referenceAssetIds': referenceAssetIds,
+        'aspectRatio': aspectRatio,
+        'slideCountDefault': slideCountDefault,
+        'useBrandIdentity': useBrandIdentity,
+        'defaultSkillIds': defaultSkillIds,
+        'linkedCharacterId': ?linkedCharacterId,
+        'useStockPhotos': useStockPhotos,
+        'useCutouts': useCutouts,
+        'usePanoramic': usePanoramic,
+        'generatePdf': generatePdf,
+        'toolOverrides': toolOverrides,
+        'isDefault': isDefault,
+        'buildWithAi': buildWithAi,
+        'provider': ?provider,
+        'agentAccountId': ?agentAccountId,
+      },
+    );
+    final rawSess = res['session'];
+    final rawTpl = res['template'];
+    return (
+      session: rawSess is Map ? CarouselRenderSessionV2.fromJson(Map<String, dynamic>.from(rawSess)) : null,
+      template: rawTpl is Map ? CarouselTemplateV2.fromJson(Map<String, dynamic>.from(rawTpl)) : null,
+    );
   }
 
   static Future<CarouselRenderSessionV2> startCustomTemplateBuild(
@@ -750,19 +926,67 @@ class CarouselV2Api {
     String? provider,
     String? agentAccountId,
   }) async {
-    final res = await ref.read(apiClientProvider).post(
-      '/api/v1/social-media/projects/$projectId/creative/templates/custom',
+    final out = await createCustomTemplate(
+      ref,
+      projectId: projectId,
+      name: name,
+      prompt: prompt,
+      referenceUrls: referenceUrls,
+      referenceAssetIds: referenceAssetIds,
+      aspectRatio: aspectRatio,
+      buildWithAi: true,
+      provider: provider,
+      agentAccountId: agentAccountId,
+    );
+    return out.session!;
+  }
+
+  static Future<void> updateCustomTemplate(
+    WidgetRef ref, {
+    required String projectId,
+    required String templateId,
+    required String name,
+    required String description,
+    required String colorGuidelines,
+    required String category,
+    required String renderTier,
+    required String aspectRatio,
+    required int slideCountDefault,
+    required bool useBrandIdentity,
+    required List<String> defaultSkillIds,
+    String? linkedCharacterId,
+    required bool useStockPhotos,
+    required bool useCutouts,
+    required bool usePanoramic,
+    required bool generatePdf,
+    required Map<String, dynamic> toolOverrides,
+    required List<String> referenceUrls,
+    required List<String> referenceAssetIds,
+    required bool isDefault,
+  }) async {
+    await ref.read(apiClientProvider).patch(
+      '/api/v1/social-media/projects/$projectId/creative/templates/$templateId',
       body: {
         'name': name,
-        'prompt': prompt,
-        'referenceUrls': referenceUrls,
-        if (referenceAssetIds.isNotEmpty) 'referenceAssetIds': referenceAssetIds,
+        'description': description,
+        'colorGuidelines': colorGuidelines,
+        'category': category,
+        'renderTier': renderTier,
         'aspectRatio': aspectRatio,
-        'provider': ?provider,
-        'agentAccountId': ?agentAccountId,
+        'slideCountDefault': slideCountDefault,
+        'useBrandIdentity': useBrandIdentity,
+        'defaultSkillIds': defaultSkillIds,
+        'linkedCharacterId': linkedCharacterId,
+        'useStockPhotos': useStockPhotos,
+        'useCutouts': useCutouts,
+        'usePanoramic': usePanoramic,
+        'generatePdf': generatePdf,
+        'toolOverrides': toolOverrides,
+        'referenceUrls': referenceUrls,
+        'referenceAssetIds': referenceAssetIds,
+        'isDefault': isDefault,
       },
     );
-    return CarouselRenderSessionV2.fromJson(Map<String, dynamic>.from(res['session'] as Map));
   }
 
   static Future<void> deleteCustomTemplate(
@@ -781,12 +1005,17 @@ class CarouselV2Api {
     required String topicOrPrompt,
     String mode = 'topic',
     String? templateId,
-    String format = 'portrait',
-    int slideCount = 6,
-    bool useStockPhotos = true,
-    bool useCutouts = true,
-    bool usePanoramic = false,
-    bool useBrandIdentity = true,
+    String? renderTier,
+    String? format,
+    int? slideCount,
+    bool? useStockPhotos,
+    bool? useCutouts,
+    bool? usePanoramic,
+    bool? useBrandIdentity,
+    String? provider,
+    String? agentAccountId,
+    List<String> attachedMediaUrls = const [],
+    List<String> attachedAssetIds = const [],
     String? pieceId,
     String? postId,
   }) async {
@@ -796,12 +1025,17 @@ class CarouselV2Api {
         'topicOrPrompt': topicOrPrompt,
         'mode': mode,
         'templateId': ?templateId,
-        'format': format,
-        'slideCount': slideCount,
-        'useStockPhotos': useStockPhotos,
-        'useCutouts': useCutouts,
-        'usePanoramic': usePanoramic,
-        'useBrandIdentity': useBrandIdentity,
+        'renderTier': ?renderTier,
+        'format': ?format,
+        'slideCount': ?slideCount,
+        'useStockPhotos': ?useStockPhotos,
+        'useCutouts': ?useCutouts,
+        'usePanoramic': ?usePanoramic,
+        'useBrandIdentity': ?useBrandIdentity,
+        'provider': ?provider,
+        'agentAccountId': ?agentAccountId,
+        if (attachedMediaUrls.isNotEmpty) 'attachedMediaUrls': attachedMediaUrls,
+        if (attachedAssetIds.isNotEmpty) 'attachedAssetIds': attachedAssetIds,
         'pieceId': ?pieceId,
         'postId': ?postId,
       },

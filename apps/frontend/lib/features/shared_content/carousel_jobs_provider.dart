@@ -1,6 +1,8 @@
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../core/providers.dart';
 import '../../core/services/active_tasks_service.dart';
@@ -8,6 +10,8 @@ import '../../core/widgets/common.dart';
 import '../library/vault_provider.dart';
 import '../workspace/content_feed_provider.dart';
 import 'carousel_v2_models.dart';
+
+const _kPendingCarouselJobsKey = 'trimqa_pending_carousel_jobs_v1';
 
 class TrackedCarouselJob {
   const TrackedCarouselJob({
@@ -34,10 +38,74 @@ final carouselJobsProvider =
 /// switch screens immediately while the cloud worker finishes, then automatically syncs Library
 /// folders, templates, and notifications.
 class CarouselJobsNotifier extends StateNotifier<Map<String, TrackedCarouselJob>> {
-  CarouselJobsNotifier(this._ref) : super(const {});
+  CarouselJobsNotifier(this._ref) : super(const {}) {
+    Future.microtask(_restorePending);
+  }
 
   final Ref _ref;
   final Map<String, Timer> _timers = {};
+
+  Future<void> _restorePending() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final raw = prefs.getString(_kPendingCarouselJobsKey);
+      if (raw == null || raw.isEmpty) return;
+      final decoded = jsonDecode(raw);
+      if (decoded is! List) return;
+      for (final entry in decoded.whereType<Map>()) {
+        final projectId = (entry['projectId'] ?? '').toString();
+        final title = (entry['title'] ?? 'Carousel').toString();
+        final sessRaw = entry['session'];
+        if (projectId.isEmpty || sessRaw is! Map) continue;
+        final session = CarouselRenderSessionV2.fromJson(Map<String, dynamic>.from(sessRaw));
+        if (!session.isFinished) {
+          trackSession(
+            projectId: projectId,
+            title: title,
+            session: session,
+            pieceId: entry['pieceId']?.toString(),
+            postId: entry['postId']?.toString(),
+          );
+        }
+      }
+    } catch (_) {}
+  }
+
+  Future<void> _persistPending() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final active = state.values
+          .where((j) => !j.session.isFinished)
+          .map(
+            (j) => {
+              'projectId': j.projectId,
+              'title': j.title,
+              'pieceId': j.pieceId,
+              'postId': j.postId,
+              'session': {
+                'id': j.session.id,
+                'kind': j.session.kind,
+                'status': j.session.status,
+                'progressPercent': j.session.progressPercent,
+                'progressMessage': j.session.progressMessage,
+                'provider': j.session.provider,
+                'format': j.session.format,
+                'slideCount': j.session.slideCount,
+                'topicOrPrompt': j.session.topicOrPrompt,
+                'templateId': j.session.templateId,
+                'pieceId': j.session.pieceId,
+                'postId': j.session.postId,
+              },
+            },
+          )
+          .toList();
+      if (active.isEmpty) {
+        await prefs.remove(_kPendingCarouselJobsKey);
+      } else {
+        await prefs.setString(_kPendingCarouselJobsKey, jsonEncode(active));
+      }
+    } catch (_) {}
+  }
 
   @override
   void dispose() {
@@ -74,6 +142,7 @@ class CarouselJobsNotifier extends StateNotifier<Map<String, TrackedCarouselJob>
       ),
     };
     _syncActiveTask(projectId: projectId, title: title, session: session);
+    unawaited(_persistPending());
     if (!session.isFinished && !_timers.containsKey(session.id)) {
       _timers[session.id] = Timer.periodic(
         const Duration(seconds: 3),
@@ -105,6 +174,7 @@ class CarouselJobsNotifier extends StateNotifier<Map<String, TrackedCarouselJob>
 
       if (updated.isFinished) {
         _timers.remove(sessionId)?.cancel();
+        unawaited(_persistPending());
         Future.microtask(() => _ref.invalidate(projectCarouselSessionsProvider(projectId)));
         if (updated.isCompleted) {
           if (updated.kind == 'build_template') {

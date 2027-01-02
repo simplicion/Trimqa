@@ -588,12 +588,17 @@ router.post("/:id/outputs/:outputId/create-post", async (req: Request, res: Resp
     if (!item || !out) return res.status(404).json({ success: false, code: "NOT_FOUND", error: "Output not found" });
 
     const p = out.payloadJson || {};
+    const renderedMediaUrls: string[] = Array.isArray(p.renderedSlides)
+      ? p.renderedSlides.map((s: any) => String(s?.url || "").trim()).filter(Boolean)
+      : [];
     const post = await SocialPostService.createPost(
       {
         projectId: item.projectId,
         title: out.title || item.title || "Repurposed Post",
         content: String(p.caption || p.script || out.title || ""),
         mediaType: out.outputType === "carousel" ? "carousel" : out.outputType === "video_2d" ? "video" : "document",
+        mediaUrls: out.outputType === "carousel" ? renderedMediaUrls : undefined,
+        thumbnailUrl: out.outputType === "carousel" ? renderedMediaUrls[0] || undefined : undefined,
         metadata: {
           hashtags: Array.isArray(p.hashtags) ? p.hashtags : [],
           sourceSharedItemId: item.id,

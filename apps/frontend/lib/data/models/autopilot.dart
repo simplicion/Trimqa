@@ -498,9 +498,6 @@ class BrandConsciousness {
     this.description,
     this.ideation,
     this.ideology,
-    this.backgroundColor,
-    this.textColor,
-    this.secondaryColor,
     this.targetPlatforms = const [],
     this.watermarkEnabled,
     this.customGuidelines,
@@ -526,9 +523,6 @@ class BrandConsciousness {
   final String? description;
   final String? ideation;
   final String? ideology;
-  final String? backgroundColor;
-  final String? textColor;
-  final String? secondaryColor;
   final List<String> targetPlatforms;
   final bool? watermarkEnabled;
   final String? customGuidelines;
@@ -554,14 +548,12 @@ class BrandConsciousness {
     'brandType': 'Brand type',
     'positioning': 'Positioning',
     'description': 'What the brand does',
-    'colors.primary': 'Primary colour',
     'tone': 'Tone',
     'audience': 'Audience',
     'targetPlatforms': 'Target platforms',
   };
 
   factory BrandConsciousness.fromJson(Json j) {
-    final colors = jMap(j['colors']);
     final c = jMap(j['completeness']);
     final freq = jMap(j['postingFrequency']);
     final restr = jMap(j['restrictions']);
@@ -579,9 +571,6 @@ class BrandConsciousness {
       description: jStr(j['description']),
       ideation: jStr(j['ideation']),
       ideology: jStr(j['ideology']),
-      backgroundColor: jStr(colors['background']),
-      textColor: jStr(colors['text']),
-      secondaryColor: jStr(colors['secondary']),
       targetPlatforms: jStrList(j['targetPlatforms']),
       watermarkEnabled: j['watermarkEnabled'] is bool ? j['watermarkEnabled'] as bool : null,
       customGuidelines: jStr(j['customGuidelines']),

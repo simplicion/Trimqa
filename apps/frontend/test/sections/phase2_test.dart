@@ -158,11 +158,9 @@ void main() {
       await tester.ensureVisible(find.text('Design Carousel'));
       await tester.tap(find.text('Design Carousel'));
       await settle(tester);
-      expect(find.text('Choose Template'), findsOneWidget);
-      for (final sw in tester.widgetList<SwitchListTile>(find.byType(SwitchListTile))) {
-        expect(sw.value, isTrue);
-      }
-      await tester.tap(find.text('Design slides'));
+      expect(find.byKey(const Key('carouselSheet.pickTemplateBtn')), findsOneWidget);
+      expect(find.byKey(const Key('carouselSheet.modeToggle')), findsOneWidget);
+      await tester.tap(find.byKey(const Key('carouselSheet.generateBtn')));
       await settle(tester);
       expect(find.text('No image model is set up for this workspace'), findsOneWidget);
       expect(find.text('Use stock photos'), findsOneWidget);

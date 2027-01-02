@@ -26,7 +26,14 @@ async function startTestApp(userId: string, ownedProjectId: string) {
             findMany: async ({ where }: any) =>
                 customTemplates.filter((t) => t.userId === where.userId && t.projectId === where.projectId),
             findFirst: async ({ where }: any) =>
-                customTemplates.find((t) => t.id === where.id && t.userId === where.userId && t.projectId === where.projectId) || null,
+                customTemplates.find(
+                    (t) =>
+                        t.userId === where.userId &&
+                        t.projectId === where.projectId &&
+                        (where.id === undefined || t.id === where.id) &&
+                        (where.isSystem === undefined || t.isSystem === where.isSystem) &&
+                        (where.isDefault === undefined || t.isDefault === where.isDefault)
+                ) || null,
             create: async ({ data }: any) => {
                 const row = { id: `tpl_${customTemplates.length + 1}`, ...data, createdAt: new Date(), updatedAt: new Date() };
                 customTemplates.push(row);
@@ -35,7 +42,12 @@ async function startTestApp(userId: string, ownedProjectId: string) {
             updateMany: async ({ where, data }: any) => {
                 let count = 0;
                 for (const t of customTemplates) {
-                    if (t.id === where.id && t.userId === where.userId && t.projectId === where.projectId) {
+                    if (
+                        t.userId === where.userId &&
+                        t.projectId === where.projectId &&
+                        (where.id === undefined || t.id === where.id) &&
+                        (where.isSystem === undefined || t.isSystem === where.isSystem)
+                    ) {
                         Object.assign(t, data);
                         count++;
                     }
@@ -58,7 +70,7 @@ async function startTestApp(userId: string, ownedProjectId: string) {
             findFirst: async ({ where }: any) =>
                 sessions.find((s) => s.id === where.id && s.userId === where.userId && s.projectId === where.projectId) || null,
             create: async ({ data }: any) => {
-                const row = { id: `sess_${sessions.length + 1}`, ...data, slideUrlsJson: [], pdfUrl: null, createdAt: new Date() };
+                const row = { id: `sess_${sessions.length + 1}`, ...data, slideUrlsJson: data.slideUrlsJson || [], pdfUrl: null, createdAt: new Date() };
                 sessions.push(row);
                 return row;
             },
@@ -213,6 +225,76 @@ test('Carousel v2 routes isolate projects, list 10 flagship templates, favorite 
         assert.equal(ssrfRes.status, 400);
         const ssrfJson: any = await ssrfRes.json();
         assert.equal(ssrfJson.code, 'INVALID_REFERENCE_URL');
+
+        // 9. Non-AI in-place create + full PATCH edit + set-default + single-slide regen parent state inheritance
+        const directTplRes = await fetch(`${base}/projects/proj_alpha/creative/templates/custom`, {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({
+                name: 'Fast Editorial Custom',
+                prompt: 'Sharp minimalist layout',
+                colorGuidelines: 'Cream #FAF8F5 with Blue #2563EB accent',
+                renderTier: 'fast',
+                aspectRatio: '1:1',
+                slideCountDefault: 5,
+                defaultSkillIds: ['carousel-hook-psychology', 'carousel-cta-conversion'],
+                useBrandIdentity: false,
+                buildWithAi: false,
+            }),
+        });
+        assert.equal(directTplRes.status, 201);
+        const directTplJson: any = await directTplRes.json();
+        const customTplId = directTplJson.template.id;
+        assert.equal(directTplJson.template.renderTier, 'fast');
+        assert.equal(directTplJson.template.aspectRatio, '1:1');
+
+        const patchRes = await fetch(`${base}/projects/proj_alpha/creative/templates/${customTplId}`, {
+            method: 'PATCH',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({
+                name: 'Updated Editorial Custom',
+                slideCountDefault: 7,
+                useBrandIdentity: true,
+                toolOverrides: { rembg_cutout: 'force_off' },
+            }),
+        });
+        assert.equal(patchRes.status, 200);
+        const patchJson: any = await patchRes.json();
+        assert.equal(patchJson.updated.slideCountDefault, 7);
+
+        const defRes = await fetch(`${base}/projects/proj_alpha/creative/templates/${customTplId}/set-default`, {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({}),
+        });
+        assert.equal(defRes.status, 200);
+        const defJson: any = await defRes.json();
+        assert.equal(defJson.defaultTemplateId, customTplId);
+
+        // Enqueue session with omitted templateId -> automatically picks project default & its tier/slides/format
+        const autoSessRes = await fetch(`${base}/projects/proj_alpha/creative/sessions`, {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({
+                topicOrPrompt: 'Auto-default carousel test',
+            }),
+        });
+        assert.equal(autoSessRes.status, 202);
+        const autoSessJson: any = await autoSessRes.json();
+        assert.equal(autoSessJson.session.templateId, customTplId);
+        assert.equal(autoSessJson.session.format, 'square');
+        assert.equal(autoSessJson.session.slideCount, 7);
+
+        // Verify regenerate_slide preserves parentSessionId & regenerateSlideIndex
+        const regen2 = await fetch(`${base}/projects/proj_alpha/creative/sessions/${autoSessJson.session.id}/slides/1/regenerate`, {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({ instruction: 'Tighten headline' }),
+        });
+        assert.equal(regen2.status, 202);
+        const regen2Json: any = await regen2.json();
+        assert.equal(regen2Json.session.parentSessionId, autoSessJson.session.id);
+        assert.equal(regen2Json.session.regenerateSlideIndex, 1);
     } finally {
         server.closeAllConnections?.();
         await new Promise<void>((resolve) => server.close(() => resolve()));

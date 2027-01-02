@@ -21,6 +21,8 @@ import '../../../core/media/video_thumbnails.dart';
 import '../data/video_agent_api.dart';
 import '../models/video_agent_models.dart';
 import '../providers/video_agent_providers.dart';
+import '../../shared_content/carousel_template_picker_sheet.dart';
+import '../../shared_content/carousel_v2_models.dart';
 import 'advanced_video_settings_sheet.dart';
 import 'cli_agents_sheet.dart';
 import 'editing_style_sheet.dart';
@@ -138,6 +140,7 @@ class _Create2dVideoSheetState extends ConsumerState<Create2dVideoSheet> {
   String _studioType = '2d'; // '2d' | '3d'
   String _stylePreset = 'clean_white_orange';
   VideoAgentEditingStyle? _selectedCustomStyle;
+  CarouselTemplateV2? _selectedCarouselTemplate;
   bool _appliedDefaultStyle = false;
   bool _voiceCustomizedByUser = false;
   String _voiceMode = 'ai_voice';
@@ -1028,6 +1031,7 @@ class _Create2dVideoSheetState extends ConsumerState<Create2dVideoSheet> {
                 calendarPieceIds: cfg.pieces.map((p) => p.id).toList(),
                 provider: _calHasVideo ? _selectedProvider : null,
                 styleId: _selectedCustomStyle?.id,
+                carouselTemplateId: _selectedCarouselTemplate?.id,
                 skillIds: _selectedSkillIds.toList(),
                 voiceMode: _voiceMode,
                 voiceId: _voiceId,
@@ -1051,6 +1055,8 @@ class _Create2dVideoSheetState extends ConsumerState<Create2dVideoSheet> {
                   'useBackgroundMusic': _useBackgroundMusic,
                   'useSoundEffects': _useSoundEffects,
                   'useVideoEffects': _useVideoEffects,
+                  if (_calHasCarousel && _selectedCarouselTemplate != null)
+                    'carouselTemplateId': _selectedCarouselTemplate!.id,
                   if (_calHasCarousel && _slideCount != null) 'slideCount': _slideCount,
                   if (_calHasCarousel && _carouselNoteCtl.text.trim().isNotEmpty)
                     'designPrompt': _carouselNoteCtl.text.trim(),
@@ -1933,6 +1939,52 @@ class _Create2dVideoSheetState extends ConsumerState<Create2dVideoSheet> {
                       if (_calHasCarousel) ...[
                         const SizedBox(height: 14),
                         Text('Carousel Settings', style: TextStyle(color: textPrimary, fontWeight: FontWeight.w600, fontSize: 13)),
+                        const SizedBox(height: 8),
+                        InkWell(
+                          key: const Key('calendarAuto.carouselTemplateBtn'),
+                          borderRadius: BorderRadius.circular(12),
+                          onTap: () async {
+                            final picked = await showCarouselTemplatePickerV2(
+                              context,
+                              currentTemplateId: _selectedCarouselTemplate?.id,
+                            );
+                            if (picked != null && mounted) {
+                              setState(() {
+                                _selectedCarouselTemplate = picked;
+                                _slideCount ??= picked.slideCountDefault;
+                              });
+                            }
+                          },
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                            decoration: BoxDecoration(
+                              color: surface,
+                              borderRadius: BorderRadius.circular(12),
+                              border: Border.all(
+                                color: _selectedCarouselTemplate != null
+                                    ? AppTheme.primary.withValues(alpha: 0.45)
+                                    : border,
+                              ),
+                            ),
+                            child: Row(
+                              children: [
+                                Icon(Icons.view_carousel_rounded, size: 18, color: AppTheme.primary),
+                                const SizedBox(width: 8),
+                                Expanded(
+                                  child: Text(
+                                    _selectedCarouselTemplate != null
+                                        ? 'Carousel Template: ${_selectedCarouselTemplate!.name} (${_selectedCarouselTemplate!.aspectRatio})'
+                                        : 'Carousel Template: Auto (Project Default / Top Rated)',
+                                    style: TextStyle(color: textPrimary, fontSize: 12.5, fontWeight: FontWeight.w600),
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                  ),
+                                ),
+                                Icon(Icons.chevron_right_rounded, size: 18, color: textSecondary),
+                              ],
+                            ),
+                          ),
+                        ),
                         const SizedBox(height: 8),
                         Row(
                           children: [

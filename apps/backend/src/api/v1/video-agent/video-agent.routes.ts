@@ -630,6 +630,11 @@ router.post('/calendar-automation/batch', requirePlanFeature('auto_post'), async
             calendarPieceIds: Array.isArray(body.calendarPieceIds) ? body.calendarPieceIds.map(String) : [],
             provider: body.provider ? normalizeProvider(String(body.provider)) : undefined,
             styleId: body.styleId ? String(body.styleId) : null,
+            carouselTemplateId: body.carouselTemplateId
+                ? String(body.carouselTemplateId)
+                : body.productionConfig?.carouselTemplateId
+                ? String(body.productionConfig.carouselTemplateId)
+                : null,
             skillIds: Array.isArray(body.skillIds) ? body.skillIds.map(String) : [],
             voiceMode: body.voiceMode ? String(body.voiceMode) : undefined,
             voiceId: body.voiceId ? String(body.voiceId) : undefined,

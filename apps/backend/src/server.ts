@@ -37,6 +37,10 @@ import {
     buildOfficialPreviewR2Keys,
     findOfficialTemplateBySlug,
 } from './api/v1/video-agent/official-templates-catalog';
+import {
+    buildOfficialCarouselPreviewR2Keys,
+    findFlagshipTemplate,
+} from '@workspace/social-media';
 import { prisma } from '@workspace/db';
 import { redis } from './config/redis';
 
@@ -410,6 +414,26 @@ app.get(
             return res.redirect(302, createR2PresignedGetUrl(r2Key, 3600));
         } catch (err: any) {
             return res.status(500).json({ success: false, error: err?.message || 'Preview load failed' });
+        }
+    }
+);
+app.get(
+    ['/api/v1/social-media/creative/official/:archetypeKey/slides/:file', '/v1/social-media/creative/official/:archetypeKey/slides/:file'],
+    async (req: Request, res: Response) => {
+        try {
+            const key = String(req.params.archetypeKey || '').trim();
+            const def = findFlagshipTemplate(key);
+            if (!def) return res.status(404).json({ success: false, error: 'Official carousel template not found' });
+            if (!isR2Configured()) return res.status(404).json({ success: false, error: 'Preview storage unavailable' });
+            const fileRaw = String(req.params.file || '1.png');
+            const idx = Math.max(1, Math.min(12, parseInt(fileRaw.replace(/\D+/g, ''), 10) || 1));
+            const r2Key = buildOfficialCarouselPreviewR2Keys(def.archetypeKey, 12)[idx - 1];
+            const head = await headR2Object(r2Key).catch(() => null);
+            if (!head) return res.status(404).json({ success: false, error: 'Official carousel preview not uploaded yet' });
+            res.setHeader('Cache-Control', 'public, max-age=300');
+            return res.redirect(302, createR2PresignedGetUrl(r2Key, 3600));
+        } catch (err: any) {
+            return res.status(500).json({ success: false, error: err?.message || 'Carousel preview load failed' });
         }
     }
 );

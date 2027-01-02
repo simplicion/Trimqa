@@ -12,19 +12,25 @@ import '../../core/theme/app_theme.dart';
 import '../../core/util/poll_backoff.dart';
 import '../../core/widgets/common.dart';
 import '../../data/models/autopilot.dart';
+import '../../data/models/vault_item.dart';
+import '../library/library_asset_picker_sheet.dart';
 import '../library/vault_provider.dart';
 import '../shared_content/carousel_jobs_provider.dart';
 import '../shared_content/carousel_template_picker_sheet.dart';
 import '../shared_content/carousel_v2_models.dart';
+import '../video_agent/models/video_agent_models.dart';
+import '../video_agent/providers/video_agent_providers.dart';
+import '../video_agent/widgets/cli_agents_sheet.dart';
 
-/// Designs carousel slides for a calendar piece or post via Carousel Engine v2 (CLI Swarm +
-/// Playwright Chromium PNGs & vector PDF), with automatic fallback to legacy WS3 job API if needed.
+/// Carousel Studio sheet: 3 clean decisions (Mode + Engine -> Topic/Script + Media -> Template),
+/// backed by Carousel Engine v2 + Compiled Fast-Path Runtime + Private Capsules.
 Future<void> showCarouselSheet(
   BuildContext context, {
   required String projectId,
   String? pieceId,
   String? postId,
   String? title,
+  String? initialPrompt,
 }) =>
     showModalBottomSheet<void>(
       context: context,
@@ -34,16 +40,32 @@ Future<void> showCarouselSheet(
       backgroundColor: AppTheme.surfaceElevated,
       builder: (_) => FractionallySizedBox(
         heightFactor: 0.9,
-        child: CarouselSheet(projectId: projectId, pieceId: pieceId, postId: postId, title: title),
+        child: CarouselSheet(
+          projectId: projectId,
+          pieceId: pieceId,
+          postId: postId,
+          title: title,
+          initialPrompt: initialPrompt,
+        ),
       ),
     );
 
 class CarouselSheet extends ConsumerStatefulWidget {
-  const CarouselSheet({super.key, required this.projectId, this.pieceId, this.postId, this.title, this.pollInterval});
+  const CarouselSheet({
+    super.key,
+    required this.projectId,
+    this.pieceId,
+    this.postId,
+    this.title,
+    this.initialPrompt,
+    this.pollInterval,
+  });
+
   final String projectId;
   final String? pieceId;
   final String? postId;
   final String? title;
+  final String? initialPrompt;
 
   /// Test hook; defaults to 2 s.
   final Duration? pollInterval;
@@ -53,12 +75,12 @@ class CarouselSheet extends ConsumerStatefulWidget {
 }
 
 class _CarouselSheetState extends ConsumerState<CarouselSheet> {
-  String _format = 'portrait';
-  bool _useStockPhotos = true;
-  bool _useCutouts = true;
-  bool _usePanoramic = true;
-  bool _useBrandIdentity = true;
+  String _mode = 'topic'; // 'topic' | 'script'
+  VideoAgentProvider? _selectedProvider;
   CarouselTemplateV2? _selectedTemplate;
+  late final TextEditingController _promptCtl;
+  final List<_AttachedCarouselPhoto> _attachedPhotos = [];
+  bool _uploadingPhotos = false;
 
   // V2 session or legacy CreativeJob
   CarouselRenderSessionV2? _session;
@@ -72,7 +94,9 @@ class _CarouselSheetState extends ConsumerState<CarouselSheet> {
   @override
   void initState() {
     super.initState();
-    Future.microtask(() {
+    final seedPrompt = (widget.initialPrompt ?? widget.title ?? '').trim();
+    _promptCtl = TextEditingController(text: seedPrompt);
+    Future.microtask(() async {
       final existing = ref.read(carouselJobsProvider.notifier).latestForPieceOrPost(
             pieceId: widget.pieceId,
             postId: widget.postId,
@@ -80,32 +104,80 @@ class _CarouselSheetState extends ConsumerState<CarouselSheet> {
       if (existing != null && existing.projectId == widget.projectId && mounted) {
         setState(() => _session = existing.session);
       }
+      try {
+        final tpls = await ref.read(carouselTemplatesV2Provider.future);
+        if (!mounted || _selectedTemplate != null) return;
+        final def = tpls.templates.where((t) => t.isDefault).firstOrNull ??
+            (tpls.defaultTemplateId != null
+                ? tpls.templates.where((t) => t.id == tpls.defaultTemplateId).firstOrNull
+                : null) ??
+            tpls.templates.where((t) => t.isRecommended).firstOrNull ??
+            tpls.templates.firstOrNull;
+        if (def != null) setState(() => _selectedTemplate = def);
+      } catch (_) {}
     });
   }
 
   @override
   void dispose() {
+    _promptCtl.dispose();
     _timer?.cancel();
     super.dispose();
   }
 
   Future<void> _pickTemplate() async {
+    final titleText = widget.title?.isNotEmpty == true ? widget.title! : _promptCtl.text.trim();
     final picked = await showCarouselTemplatePickerV2(
       context,
       currentTemplateId: _selectedTemplate?.id,
-      sampleHeadline: widget.title?.isNotEmpty == true ? widget.title! : 'Stop losing viewers in 2 seconds',
+      sampleHeadline: titleText.isNotEmpty ? titleText : 'Stop losing viewers in 2 seconds',
     );
     if (picked != null && mounted) {
-      setState(() {
-        _selectedTemplate = picked;
-        if (picked.aspectRatio == '1:1') _format = 'square';
-        _usePanoramic = picked.supportsPanoramic;
-        _useCutouts = picked.supportsCutouts;
-      });
+      setState(() => _selectedTemplate = picked);
+    }
+  }
+
+  Future<void> _attachPhotos() async {
+    if (_attachedPhotos.length >= 6 || _uploadingPhotos) return;
+    final remaining = 6 - _attachedPhotos.length;
+    final picked = await LibraryAssetPickerSheet.show(
+      context,
+      allowedTypes: const {VaultItemType.image},
+      multiSelect: true,
+      maxSelection: remaining,
+      title: 'Attach Photos to Slides (${_attachedPhotos.length}/6)',
+    );
+    if (picked == null || picked.isEmpty || !mounted) return;
+    setState(() => _uploadingPhotos = true);
+    try {
+      for (final item in picked.take(remaining)) {
+        String? remote = item.r2Url?.isNotEmpty == true ? item.r2Url! : null;
+        if (remote == null) {
+          final activeFut = VaultItemsNotifier.activeUploadFor(item.id);
+          if (activeFut != null) {
+            final settled = await activeFut;
+            if (settled.r2Url?.isNotEmpty == true) remote = settled.r2Url!;
+          }
+        }
+        if (remote == null || _attachedPhotos.any((p) => p.url == remote)) continue;
+        if (mounted) {
+          setState(() {
+            _attachedPhotos.add(_AttachedCarouselPhoto(id: item.id, name: item.name, url: remote!));
+          });
+        }
+      }
+    } finally {
+      if (mounted) setState(() => _uploadingPhotos = false);
     }
   }
 
   Future<void> _start({bool stockPhotos = true}) async {
+    if (_uploadingPhotos) return;
+    final promptText = _promptCtl.text.trim();
+    final effectiveTopic = promptText.isNotEmpty
+        ? promptText
+        : (widget.title?.isNotEmpty == true ? widget.title! : 'High-retention creator carousel');
+
     setState(() {
       _starting = true;
       _error = null;
@@ -113,26 +185,34 @@ class _CarouselSheetState extends ConsumerState<CarouselSheet> {
       _legacyJob = null;
     });
 
+    final tpl = _selectedTemplate;
+    final effectiveFormat = tpl?.aspectRatio == '1:1' ? 'square' : 'portrait';
+    final effectiveMode = widget.pieceId != null ? 'calendar' : _mode;
+
     try {
       final session = await CarouselV2Api.startRenderSession(
         ref,
         projectId: widget.projectId,
-        topicOrPrompt: widget.title?.isNotEmpty == true ? widget.title! : 'High-retention creator carousel',
-        mode: widget.pieceId != null ? 'calendar' : 'topic',
-        templateId: _selectedTemplate?.id,
-        format: _format,
-        slideCount: _selectedTemplate?.slideCountDefault ?? 6,
-        useStockPhotos: stockPhotos && _useStockPhotos,
-        useCutouts: _useCutouts,
-        usePanoramic: _usePanoramic,
-        useBrandIdentity: _useBrandIdentity,
+        topicOrPrompt: effectiveTopic,
+        mode: effectiveMode,
+        templateId: tpl?.id,
+        renderTier: tpl?.renderTier,
+        format: effectiveFormat,
+        slideCount: tpl?.slideCountDefault,
+        useStockPhotos: stockPhotos && (tpl?.useStockPhotos ?? true),
+        useCutouts: tpl?.useCutouts,
+        usePanoramic: tpl?.usePanoramic,
+        useBrandIdentity: tpl?.useBrandIdentity,
+        provider: _selectedProvider?.apiValue,
+        attachedMediaUrls: [for (final p in _attachedPhotos) p.url],
+        attachedAssetIds: [for (final p in _attachedPhotos) p.id],
         pieceId: widget.pieceId,
         postId: widget.postId,
       );
       if (!mounted) return;
       ref.read(carouselJobsProvider.notifier).trackSession(
             projectId: widget.projectId,
-            title: widget.title?.isNotEmpty == true ? widget.title! : 'Carousel',
+            title: widget.title?.isNotEmpty == true ? widget.title! : effectiveTopic,
             session: session,
             pieceId: widget.pieceId,
             postId: widget.postId,
@@ -141,9 +221,19 @@ class _CarouselSheetState extends ConsumerState<CarouselSheet> {
         _session = session;
         _starting = false;
       });
+      if (!session.isFinished) _schedule();
       return;
-    } catch (_) {
-      // Fallback to legacy WS3 creative endpoint (also preserves mock unit tests that stub startCreative).
+    } catch (e) {
+      // Only fall back to legacy WS3 when V2 route is absent (404/501) or unit test mocks omit it
+      if (e is ApiException && e.statusCode != null && e.statusCode != 404 && e.statusCode != 501) {
+        if (mounted) {
+          setState(() {
+            _error = e;
+            _starting = false;
+          });
+        }
+        return;
+      }
     }
 
     try {
@@ -151,7 +241,7 @@ class _CarouselSheetState extends ConsumerState<CarouselSheet> {
             widget.projectId,
             pieceId: widget.pieceId,
             postId: widget.postId,
-            format: _format,
+            format: effectiveFormat,
             useImageModel: false,
             allowStockFallback: true,
           );
@@ -322,100 +412,158 @@ class _CarouselSheetState extends ConsumerState<CarouselSheet> {
     ]);
   }
 
-  List<Widget> _setup(BuildContext context) => [
-        ListTile(
-          key: const Key('carouselSheet.pickTemplateBtn'),
-          tileColor: AppTheme.surface,
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(14),
-            side: BorderSide(color: AppTheme.borderSubtle),
+  List<Widget> _setup(BuildContext context) {
+    final accountsSnap = ref.watch(videoAgentAccountsProvider).valueOrNull;
+    final activeProv = _selectedProvider ?? accountsSnap?.bestAvailableProvider;
+    final tpl = _selectedTemplate;
+
+    return [
+      Row(
+        children: [
+          Expanded(
+            flex: 3,
+            child: SegmentedButton<String>(
+              key: const Key('carouselSheet.modeToggle'),
+              segments: const [
+                ButtonSegment(value: 'topic', label: Text('Topic')),
+                ButtonSegment(value: 'script', label: Text('Script')),
+              ],
+              selected: {_mode},
+              onSelectionChanged: (s) => setState(() => _mode = s.first),
+            ),
           ),
-          leading: Icon(Icons.view_carousel_rounded, color: AppTheme.primary),
-          title: Text(_selectedTemplate?.name ?? 'Choose Template'),
-          subtitle: _selectedTemplate != null
-              ? Text(
-                  '${_selectedTemplate!.category} · ${_selectedTemplate!.slideCountDefault} slides',
-                  style: const TextStyle(fontSize: 12),
-                )
-              : null,
-          trailing: const Icon(Icons.chevron_right_rounded),
-          onTap: _pickTemplate,
-        ),
-        const SizedBox(height: 14),
-        SegmentedButton<String>(
-          segments: const [
-            ButtonSegment(value: 'portrait', label: Text('Portrait 4:5')),
-            ButtonSegment(value: 'square', label: Text('Square 1:1')),
-          ],
-          selected: {_format},
-          onSelectionChanged: (s) => setState(() => _format = s.first),
-        ),
-        const SizedBox(height: 10),
-        SwitchListTile.adaptive(
-          contentPadding: EdgeInsets.zero,
-          title: const Text('Use Free Stock Photos (Pexels / Pixabay)', style: TextStyle(fontSize: 13.5)),
-          value: _useStockPhotos,
-          onChanged: (v) => setState(() => _useStockPhotos = v),
-        ),
-        SwitchListTile.adaptive(
-          contentPadding: EdgeInsets.zero,
-          title: const Text('Transparent Subject Cutouts', style: TextStyle(fontSize: 13.5)),
-          value: _useCutouts,
-          onChanged: (v) => setState(() => _useCutouts = v),
-        ),
-        SwitchListTile.adaptive(
-          contentPadding: EdgeInsets.zero,
-          title: const Text('Panoramic Seamless Bridge Slides', style: TextStyle(fontSize: 13.5)),
-          value: _usePanoramic,
-          onChanged: (v) => setState(() => _usePanoramic = v),
-        ),
-        CheckboxListTile(
-          key: const Key('carouselSheet.useBrandIdentityCheckbox'),
-          dense: true,
-          contentPadding: EdgeInsets.zero,
-          visualDensity: VisualDensity.compact,
-          activeColor: AppTheme.primary,
-          controlAffinity: ListTileControlAffinity.trailing,
-          title: const Text('Brand Identity', style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w600)),
-          subtitle: Text(
-            _selectedTemplate != null
-                ? 'Template selected — follows template theme & typography'
-                : _useBrandIdentity
-                    ? 'Applies project niche, tone & language alongside prompt colors'
-                    : 'Off — using prompt / default styling only',
-            style: TextStyle(fontSize: 11.5, color: AppTheme.textSecondary),
-          ),
-          value: _useBrandIdentity,
-          onChanged: (v) => setState(() => _useBrandIdentity = v ?? true),
-        ),
-        Container(
-          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
-          decoration: BoxDecoration(
-            color: AppTheme.surface,
-            borderRadius: BorderRadius.circular(10),
-            border: Border.all(color: AppTheme.borderSubtle),
-          ),
-          child: Row(
-            children: [
-              Icon(Icons.photo_library_outlined, size: 16, color: AppTheme.primary),
-              const SizedBox(width: 8),
-              Expanded(
-                child: Text(
-                  'Photos: Pexels, Pixabay, Openverse & Your Library (No AI image gen)',
-                  style: TextStyle(fontSize: 11.5, color: AppTheme.textSecondary),
+          const SizedBox(width: 10),
+          Expanded(
+            flex: 2,
+            child: InkWell(
+              key: const Key('carouselSheet.engineBtn'),
+              borderRadius: BorderRadius.circular(12),
+              onTap: () async {
+                final picked = await CliAgentsManagerSheet.showSelector(
+                  context,
+                  projectId: widget.projectId,
+                  selectedProvider: activeProv,
+                );
+                if (picked != null && mounted) {
+                  setState(() => _selectedProvider = picked);
+                }
+              },
+              child: Container(
+                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 11),
+                decoration: BoxDecoration(
+                  color: AppTheme.surface,
+                  borderRadius: BorderRadius.circular(12),
+                  border: Border.all(color: AppTheme.borderSubtle),
+                ),
+                child: Row(
+                  children: [
+                    Icon(
+                      activeProv?.icon ?? Icons.bolt_rounded,
+                      size: 16,
+                      color: activeProv?.accentColor ?? AppTheme.primary,
+                    ),
+                    const SizedBox(width: 6),
+                    Expanded(
+                      child: Text(
+                        activeProv?.shortLabel ?? 'Auto Engine',
+                        style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ),
+                  ],
                 ),
               ),
-            ],
+            ),
           ),
+        ],
+      ),
+      const SizedBox(height: 12),
+      TextField(
+        key: const Key('carouselSheet.promptField'),
+        controller: _promptCtl,
+        maxLines: 4,
+        minLines: 2,
+        decoration: InputDecoration(
+          labelText: _mode == 'script' ? 'Slide-by-Slide Script / Copy' : 'Carousel Topic & Instructions',
+          hintText: _mode == 'script'
+              ? 'Paste your slide lines (Slide 1: ..., Slide 2: ...) or bullet outline...'
+              : 'Describe what this carousel should teach, prove, or showcase...',
+          alignLabelWithHint: true,
         ),
-        const SizedBox(height: 16),
-        ElevatedButton.icon(
-          key: const Key('carouselSheet.generateBtn'),
-          onPressed: _start,
-          icon: const Icon(Icons.auto_awesome_rounded),
-          label: const Text('Design slides'),
+      ),
+      const SizedBox(height: 10),
+      Row(
+        children: [
+          OutlinedButton.icon(
+            key: const Key('carouselSheet.attachMediaBtn'),
+            onPressed: _uploadingPhotos || _attachedPhotos.length >= 6 ? null : _attachPhotos,
+            icon: _uploadingPhotos
+                ? const SizedBox(width: 15, height: 15, child: CircularProgressIndicator(strokeWidth: 2))
+                : const Icon(Icons.add_photo_alternate_outlined, size: 17),
+            label: Text(
+              _attachedPhotos.isEmpty
+                  ? 'Attach Photos (Optional)'
+                  : 'Photos (${_attachedPhotos.length}/6)',
+              style: const TextStyle(fontSize: 12.5),
+            ),
+          ),
+        ],
+      ),
+      if (_attachedPhotos.isNotEmpty) ...[
+        const SizedBox(height: 8),
+        Wrap(
+          spacing: 8,
+          runSpacing: 6,
+          children: [
+            for (int i = 0; i < _attachedPhotos.length; i++)
+              Chip(
+                avatar: ClipRRect(
+                  borderRadius: BorderRadius.circular(4),
+                  child: Image.network(
+                    _attachedPhotos[i].url,
+                    width: 22,
+                    height: 22,
+                    fit: BoxFit.cover,
+                    errorBuilder: (_, _, _) => const Icon(Icons.image_outlined, size: 15),
+                  ),
+                ),
+                label: Text(_attachedPhotos[i].name, style: const TextStyle(fontSize: 11)),
+                onDeleted: () => setState(() => _attachedPhotos.removeAt(i)),
+              ),
+          ],
         ),
-      ];
+      ],
+      const SizedBox(height: 12),
+      ListTile(
+        key: const Key('carouselSheet.pickTemplateBtn'),
+        tileColor: AppTheme.surface,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(14),
+          side: BorderSide(color: AppTheme.borderSubtle),
+        ),
+        leading: Icon(Icons.view_carousel_rounded, color: AppTheme.primary),
+        title: Text(tpl?.name ?? 'Choose Template'),
+        subtitle: tpl != null
+            ? Text(
+                '${tpl.renderTierLabel} · ${tpl.aspectRatio} · ${tpl.slideCountDefault} slides${tpl.isDefault ? ' · Default' : ''}',
+                style: const TextStyle(fontSize: 12),
+              )
+            : const Text('Tap to pick Official or Custom Carousel Template', style: TextStyle(fontSize: 12)),
+        trailing: const Icon(Icons.chevron_right_rounded),
+        onTap: _pickTemplate,
+      ),
+      const SizedBox(height: 16),
+      ElevatedButton.icon(
+        key: const Key('carouselSheet.generateBtn'),
+        onPressed: _uploadingPhotos ? null : _start,
+        icon: const Icon(Icons.auto_awesome_rounded),
+        label: Text(
+          tpl?.renderTier == 'fast' ? 'Generate Fast Carousel' : 'Design Carousel',
+        ),
+      ),
+    ];
+  }
 
   Widget _progress(BuildContext context, CarouselRenderSessionV2? s, CreativeJob? job) {
     final msg = s?.progressMessage.isNotEmpty == true
@@ -512,6 +660,8 @@ class _CarouselSheetState extends ConsumerState<CarouselSheet> {
   List<Widget> _result(BuildContext context, CarouselRenderSessionV2? s, CreativeJob? job) {
     final urls = s != null ? s.slideUrls : (job?.slides.map((e) => e.url).toList() ?? const <String>[]);
     final pdfUrl = s?.pdfUrl;
+    final squareResult = (s?.format ?? _selectedTemplate?.aspectRatio) == 'square' ||
+        _selectedTemplate?.aspectRatio == '1:1';
 
     return [
       if (pdfUrl != null && pdfUrl.isNotEmpty)
@@ -532,7 +682,7 @@ class _CarouselSheetState extends ConsumerState<CarouselSheet> {
         physics: const NeverScrollableScrollPhysics(),
         mainAxisSpacing: 12,
         crossAxisSpacing: 12,
-        childAspectRatio: _format == 'square' ? 0.82 : 0.68,
+        childAspectRatio: squareResult ? 0.82 : 0.68,
         children: [
           for (int i = 0; i < urls.length; i++)
             Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
@@ -623,4 +773,11 @@ class _CarouselSheetState extends ConsumerState<CarouselSheet> {
       ),
     ];
   }
+}
+
+class _AttachedCarouselPhoto {
+  const _AttachedCarouselPhoto({required this.id, required this.name, required this.url});
+  final String id;
+  final String name;
+  final String url;
 }

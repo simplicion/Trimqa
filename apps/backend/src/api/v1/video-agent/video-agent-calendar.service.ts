@@ -61,6 +61,7 @@ export interface ScheduleCalendarAi2dInput {
     calendarPieceIds: string[];
     provider?: VideoAgentProvider;
     styleId?: string | null;
+    carouselTemplateId?: string | null;
     skillIds?: string[];
     voiceMode?: string;
     voiceId?: string;
@@ -153,6 +154,7 @@ function toPublicAutomation(row: any) {
         priorityOrder: Number(row.priorityOrder || 3),
         provider: row.provider || null,
         styleId: row.styleId || null,
+        carouselTemplateId: row.carouselTemplateId || row.productionConfig?.carouselTemplateId || null,
         skillIds: Array.isArray(row.skillIds) ? row.skillIds : [],
         voiceMode: row.voiceMode || 'ai_voice',
         voiceId: row.voiceId || 'auto',
@@ -498,6 +500,7 @@ export async function scheduleCalendarAi2dBatch(
                 priorityOrder,
                 provider,
                 styleId: input.styleId || null,
+                carouselTemplateId: input.carouselTemplateId || null,
                 skillIds,
                 voiceMode,
                 voiceId,
@@ -537,6 +540,7 @@ export async function scheduleCalendarAi2dBatch(
                 priorityOrder,
                 provider,
                 styleId: input.styleId || null,
+                carouselTemplateId: input.carouselTemplateId || null,
                 skillIds,
                 voiceMode,
                 voiceId,
@@ -733,18 +737,59 @@ async function produceNonVideoAutomation(
     let thumbnailUrl: string | null = null;
 
     if (kind === 'carousel') {
-        const slideCount = Math.min(10, Math.max(2, Number(prodCfg.slideCount || 6)));
+        const selectedCarouselTplId = String(row.carouselTemplateId || prodCfg.carouselTemplateId || '').trim() || null;
+        let carouselTpl: any = null;
+        if (selectedCarouselTplId) {
+            try {
+                // eslint-disable-next-line @typescript-eslint/no-var-requires
+                const { findFlagshipTemplate } = require('@workspace/social-media');
+                carouselTpl = findFlagshipTemplate(selectedCarouselTplId) || null;
+            } catch {}
+            if (!carouselTpl && typeof db.carouselTemplate?.findFirst === 'function') {
+                carouselTpl = await db.carouselTemplate
+                    .findFirst({
+                        where: { id: selectedCarouselTplId, userId: row.userId, ...(row.projectId ? { projectId: row.projectId } : {}) },
+                    })
+                    .catch(() => null);
+            }
+        }
+        const tplSlideDefault = Number(carouselTpl?.slideCountDefault || 0);
+        const slideCount = Math.min(12, Math.max(2, Number(prodCfg.slideCount || (tplSlideDefault >= 2 ? tplSlideDefault : 6))));
         let slides: Slide[] | null = extractSlidesFromPiece(piece, slideCount);
         const loadBrand = deps.loadBrandFn ?? ((pid, uid) => defaultLoadBrand(pid, uid, db));
-        const brand = await loadBrand(row.projectId, row.userId);
+        const loadedBrand = await loadBrand(row.projectId, row.userId);
+        const tokens = carouselTpl?.designTokens || carouselTpl?.designTokensJson || null;
+        const tplUseBrand = carouselTpl?.useBrandIdentity !== undefined ? Boolean(carouselTpl.useBrandIdentity) : true;
+        const brand = {
+            ...loadedBrand,
+            ...(tplUseBrand ? {} : { name: '', handle: '', tagline: undefined }),
+            ...(tokens && typeof tokens === 'object'
+                ? {
+                      colors: {
+                          primary: tokens.textHex || tokens.primary || loadedBrand?.colors?.primary || '#111111',
+                          accent: tokens.accentHex || tokens.accent || '#311B92',
+                          background: tokens.bgHex || tokens.background || '#FFFFFF',
+                          text: tokens.textHex || tokens.text || '#111111',
+                      },
+                      ...(tokens.headlineFont ? { font: tokens.headlineFont } : {}),
+                  }
+                : {}),
+        };
+        const carouselFormat = String(carouselTpl?.aspectRatio || '') === '1:1' ? 'square' : 'portrait';
+        const styleDesc = carouselTpl?.description || carouselTpl?.colorGuidelines || '';
 
         if (!slides) {
             const getLlm = deps.getLlmFn ?? defaultGetLlm;
             const llm = await getLlm(row.userId);
             if (llm) {
-                const styleHint = prodCfg.designPrompt ? `\nVisual/Tone note: ${prodCfg.designPrompt}` : '';
+                const styleHint = [
+                    styleDesc ? `Template Style: ${styleDesc}` : '',
+                    prodCfg.designPrompt ? `Visual/Tone note: ${prodCfg.designPrompt}` : '',
+                ]
+                    .filter(Boolean)
+                    .join('\n');
                 slides = await designCarousel(llm, {
-                    brandContext: `${brand.promptContext}${styleHint}`,
+                    brandContext: `${brand.promptContext || ''}${styleHint ? `\n${styleHint}` : ''}`,
                     headline: title || undefined,
                     brief: String(piece.visualAssetsBrief || piece.adCopyFull || piece.headline || 'Practical insights'),
                     caption: String(piece.adCopyFull || ''),
@@ -785,7 +830,7 @@ async function produceNonVideoAutomation(
         const compiled = await compileCarousel({
             slides,
             brand,
-            format: 'portrait',
+            format: carouselFormat,
             mode: 'carousel',
         });
         const folderKey = `social-media/ai-auto-post/${row.userId}/${row.calendarId}/${piece.id}_${crypto.randomUUID().slice(0, 6)}`;

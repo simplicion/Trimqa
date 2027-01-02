@@ -3,7 +3,7 @@ import 'package:flutter/material.dart';
 import '../../core/theme/app_theme.dart';
 import 'carousel_v2_models.dart';
 
-enum CarouselDetailActionType { useTemplate, editWithCli, deleteTemplate }
+enum CarouselDetailActionType { useTemplate, setDefault, editWithCli, deleteTemplate }
 
 class CarouselTemplateDetailResult {
   const CarouselTemplateDetailResult({
@@ -67,6 +67,7 @@ class _CarouselTemplateDetailSheetState extends State<CarouselTemplateDetailShee
   late final PageController _pageController;
   int _pageIndex = 0;
   late bool _isFavorite;
+  late bool _isDefault = widget.template.isDefault;
   bool _savingFav = false;
 
   @override
@@ -167,6 +168,23 @@ class _CarouselTemplateDetailSheetState extends State<CarouselTemplateDetailShee
                       ),
                     ],
                   ],
+                ),
+              ),
+              IconButton(
+                key: const Key('carouselDetail.setDefaultBtn'),
+                tooltip: _isDefault ? 'Default template' : 'Set as default template',
+                onPressed: () {
+                  setState(() => _isDefault = true);
+                  Navigator.of(context).pop(
+                    CarouselTemplateDetailResult(
+                      action: CarouselDetailActionType.setDefault,
+                      isFavorite: _isFavorite,
+                    ),
+                  );
+                },
+                icon: Icon(
+                  _isDefault ? Icons.push_pin_rounded : Icons.push_pin_outlined,
+                  color: _isDefault ? AppTheme.primary : AppTheme.textSecondary,
                 ),
               ),
               IconButton(

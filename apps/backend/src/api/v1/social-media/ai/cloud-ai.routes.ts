@@ -610,20 +610,26 @@ export function createCloudAiRouter(deps: CloudAiRouterDeps = {}): Router {
             }).catch(() => null);
             if (!skillRow) return res.status(404).json({ success: false, code: 'NOT_FOUND', error: 'Template not found' });
             const nextFav = typeof req.body?.favorite === 'boolean' ? req.body.favorite : true;
-            if (projectId && db.agentMemory?.upsert) {
-                await db.agentMemory.upsert({
-                    where: { userId_projectId_kind_key: { userId, projectId, kind: 'preference', key: `carousel:fav:${tplId}` } },
-                    create: {
-                        userId, projectId, kind: 'preference', scope: 'creative',
-                        key: `carousel:fav:${tplId}`,
-                        text: nextFav ? `Favorite carousel template ${tplId}` : `Unfavorited ${tplId}`,
-                        payload: { templateId: tplId, favorite: nextFav },
-                    },
-                    update: {
-                        text: nextFav ? `Favorite carousel template ${tplId}` : `Unfavorited ${tplId}`,
-                        payload: { templateId: tplId, favorite: nextFav },
-                    },
-                }).catch(() => {});
+            if (projectId && db.agentMemory?.findFirst) {
+                const memKey = `carousel:fav:${tplId}`;
+                const existingMem = await db.agentMemory.findFirst({
+                    where: { userId, projectId, kind: 'preference', key: memKey },
+                }).catch(() => null);
+                if (existingMem) {
+                    await db.agentMemory.updateMany({
+                        where: { id: existingMem.id, userId, projectId },
+                        data: { text: nextFav ? `Favorite carousel template ${tplId}` : `Unfavorited ${tplId}`, payload: { templateId: tplId, favorite: nextFav } },
+                    }).catch(() => {});
+                } else {
+                    await db.agentMemory.create({
+                        data: {
+                            userId, projectId, kind: 'preference', scope: 'creative',
+                            key: memKey,
+                            text: nextFav ? `Favorite carousel template ${tplId}` : `Unfavorited ${tplId}`,
+                            payload: { templateId: tplId, favorite: nextFav },
+                        },
+                    }).catch(() => {});
+                }
             }
             return res.json({ success: true, templateId: tplId, isFavorite: nextFav });
         } catch (err) {
@@ -642,9 +648,10 @@ export function createCloudAiRouter(deps: CloudAiRouterDeps = {}): Router {
             if (custom) {
                 const data: Record<string, any> = {};
                 if (typeof req.body?.name === 'string' && req.body.name.trim().length >= 2) data.name = req.body.name.trim().slice(0, 80);
-                if (typeof req.body?.prompt === 'string') data.promptText = req.body.prompt.trim().slice(0, 1000);
+                if (typeof req.body?.prompt === 'string') data.description = req.body.prompt.trim().slice(0, 600);
                 if (typeof req.body?.isFavorite === 'boolean') data.isFavorite = req.body.isFavorite;
-                const updated = await db.carouselTemplate.update({ where: { id: custom.id }, data });
+                await db.carouselTemplate.updateMany({ where: { id: custom.id, userId }, data });
+                const updated = await db.carouselTemplate.findFirst({ where: { id: custom.id, userId } });
                 return res.json({ success: true, template: updated });
             }
             const existing = await db.videoAgentSkill?.findFirst?.({

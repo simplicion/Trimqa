@@ -22,6 +22,7 @@ import '../../core/widgets/ai_command_edit_bar.dart';
 import '../../core/widgets/common.dart';
 import '../projects/project_provider.dart';
 import '../capture/teleprompter_setup_sheet.dart';
+import '../planner/carousel_sheet.dart';
 import '../video_agent/providers/video_agent_providers.dart';
 import 'carousel_slide_renderer.dart';
 import 'carousel_template_picker_sheet.dart';
@@ -978,13 +979,11 @@ class _SharedContentDetailSheetState extends ConsumerState<SharedContentDetailSh
     final brandVoice = ref.read(brandVoiceProvider(_item.projectId)).valueOrNull;
     final carouselLang = brandVoice?.contentLanguages.carousel;
     final isRtlCarousel = carouselLang?.isRtl ?? false;
-    final brandAccentColor = AppTheme.primary;
     final initialDesignMap = out.payload['designSpec'];
     CarouselDesignSpec activeDesign = initialDesignMap is Map
         ? CarouselDesignSpec.fromJson(Map<String, dynamic>.from(initialDesignMap)).copyWith(rtl: isRtlCarousel)
         : CarouselDesignSpec.presets.first.copyWith(
             creatorName: (activeProj?.name ?? '').trim().isNotEmpty ? activeProj!.name.trim() : null,
-            accent: brandAccentColor,
             rtl: isRtlCarousel,
           );
     final designPromptCtl = TextEditingController(text: activeDesign.userPrompt ?? '');
@@ -1335,6 +1334,27 @@ class _SharedContentDetailSheetState extends ConsumerState<SharedContentDetailSh
                                   ? 'Regenerate & Replace Slides ($previewCount)'
                                   : 'Apply Design & Render Slides (4:5)',
                         ),
+                      ),
+                      const SizedBox(height: 8),
+                      OutlinedButton.icon(
+                        key: const Key('shared.openCarouselStudioV2'),
+                        onPressed: rendering
+                            ? null
+                            : () {
+                                final slideLines = [
+                                  for (int i = 0; i < slides.length; i++)
+                                    'Slide ${i + 1}: ${slides[i]['headline'] ?? ''} ${slides[i]['body'] ?? ''}'.trim(),
+                                ].where((l) => l.length > 8).join('\n');
+                                Navigator.of(ctx).pop();
+                                showCarouselSheet(
+                                  context,
+                                  projectId: _item.projectId,
+                                  title: titleText,
+                                  initialPrompt: slideLines.isNotEmpty ? slideLines : caption,
+                                );
+                              },
+                        icon: const Icon(Icons.view_carousel_rounded, size: 17),
+                        label: const Text('Carousel Studio (Cutouts & PDF)'),
                       ),
                     ],
                   ),
