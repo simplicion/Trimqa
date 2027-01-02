@@ -9,13 +9,20 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 
-const ROOT = '/opt/template-remotion';
+function runNpxTsc(args, cwd) {
+  if (process.platform === 'win32') {
+    execFileSync(process.env.ComSpec || 'cmd.exe', ['/d', '/c', 'npx.cmd', ...args], { cwd, stdio: 'inherit' });
+  } else {
+    execFileSync('npx', args, { cwd, stdio: 'inherit' });
+  }
+}
+const ROOT = process.env.TRIMQA_TEMPLATE_REMOTION_ROOT || '/opt/template-remotion';
 const LIB_DIR = path.join(ROOT, 'src', 'lib');
 const RUNTIME_PKG_DIR = path.join(ROOT, 'node_modules', '@trimqa', 'runtime');
-const BACKUP_RAW_DIR = '/opt/trimqa-runtime-src';
+const BACKUP_RAW_DIR = process.env.TRIMQA_RUNTIME_BACKUP_DIR || '/opt/trimqa-runtime-src';
 
 if (!fs.existsSync(LIB_DIR)) {
-  console.error('[compile-runtime] Missing /opt/template-remotion/src/lib');
+  console.error(`[compile-runtime] Missing ${LIB_DIR}`);
   process.exit(1);
 }
 
@@ -46,7 +53,7 @@ const tsConfigRuntime = {
 const cfgPath = path.join(ROOT, 'tsconfig.runtime.json');
 fs.writeFileSync(cfgPath, JSON.stringify(tsConfigRuntime, null, 2));
 
-execFileSync('npx', ['tsc', '-p', cfgPath], { cwd: ROOT, stdio: 'inherit' });
+runNpxTsc(['tsc', '-p', cfgPath], ROOT);
 fs.rmSync(cfgPath, { force: true });
 
 // 3. Emit root barrel index.js + index.d.ts + package.json inside @trimqa/runtime for ESM/Bundler resolution
@@ -111,5 +118,5 @@ if (fs.existsSync(capComp)) {
 }
 
 // 5. Verify full template still typechecks cleanly against the @trimqa/runtime declarations
-execFileSync('npx', ['tsc', '--noEmit'], { cwd: ROOT, stdio: 'inherit' });
+runNpxTsc(['tsc', '--noEmit'], ROOT);
 console.log('[compile-runtime] Successfully compiled @trimqa/runtime and verified tsc.');

@@ -680,3 +680,129 @@ process.stdout.write(JSON.stringify({ pngPath }));
         fs.rmSync(tmpRoot, { recursive: true, force: true });
     }
 });
+
+test('Phase 5.6 — Real compile-runtime.mjs build, dual-root tsc verification & Warm Capsule non-clobbering seeding', (t) => {
+    const templateDir = path.join(SANDBOX_DIR, 'template-remotion');
+    const templateNm = path.join(templateDir, 'node_modules');
+    if (!fs.existsSync(templateNm)) {
+        t.skip('template-remotion/node_modules not installed on host');
+        return;
+    }
+
+    const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'trimqa-phase5-runtime-'));
+    const tmpTemplate = path.join(tmpRoot, 'template-remotion');
+    const tmpBackup = path.join(tmpRoot, 'trimqa-runtime-src');
+    try {
+        fs.mkdirSync(tmpTemplate, { recursive: true });
+        for (const entry of ['src', 'package.json', 'tsconfig.json', 'remotion.config.ts']) {
+            fs.cpSync(path.join(templateDir, entry), path.join(tmpTemplate, entry), { recursive: true });
+        }
+        // Link existing workspace dependencies cleanly without mutating repo node_modules
+        const dstNm = path.join(tmpTemplate, 'node_modules');
+        fs.mkdirSync(dstNm, { recursive: true });
+        for (const pkg of fs.readdirSync(templateNm)) {
+            if (pkg === '@trimqa' || pkg === '.bin') continue;
+            const srcPkg = path.join(templateNm, pkg);
+            const dstPkg = path.join(dstNm, pkg);
+            fs.symlinkSync(srcPkg, dstPkg, process.platform === 'win32' ? 'junction' : 'dir');
+        }
+        if (fs.existsSync(path.join(templateNm, '.bin'))) {
+            fs.cpSync(path.join(templateNm, '.bin'), path.join(dstNm, '.bin'), { recursive: true });
+        }
+
+        // 1. Execute compile-runtime.mjs end-to-end (builds @trimqa/runtime + replaces src/lib shims + runs tsc --noEmit across Root.tsx & CaptionEditorRoot.tsx)
+        const compileRes = spawnSync(process.execPath, [COMPILE_RUNTIME_PATH], {
+            env: {
+                ...process.env,
+                TRIMQA_TEMPLATE_REMOTION_ROOT: tmpTemplate,
+                TRIMQA_RUNTIME_BACKUP_DIR: tmpBackup,
+            },
+            encoding: 'utf8',
+            timeout: 120_000,
+        });
+        assert.equal(compileRes.status, 0, `compile-runtime.mjs failed:\n${compileRes.stdout}\n${compileRes.stderr}`);
+        assert.ok(fs.existsSync(path.join(tmpTemplate, 'node_modules', '@trimqa', 'runtime', 'package.json')));
+        assert.ok(fs.existsSync(path.join(tmpBackup, 'captionTemplates.ts')));
+
+        // 2. Measure post-compile workspace source line count (< 1,200 lines vs ~24,693 lines baseline)
+        let compiledSrcLines = 0;
+        const walkCount = (dir: string) => {
+            for (const d of fs.readdirSync(dir, { withFileTypes: true })) {
+                const full = path.join(dir, d.name);
+                if (d.isDirectory()) {
+                    walkCount(full);
+                } else if (
+                    /\.(ts|tsx)$/.test(d.name) &&
+                    !['CaptionEditorComp.tsx', 'CaptionEditorRoot.tsx', 'caption-editor-index.ts'].includes(d.name)
+                ) {
+                    compiledSrcLines += fs.readFileSync(full, 'utf8').split(/\r?\n/).length;
+                }
+            }
+        };
+        walkCount(path.join(tmpTemplate, 'src'));
+        const capShimLines = fs.readFileSync(path.join(tmpTemplate, 'src', 'lib', 'captionTemplates.ts'), 'utf8').split(/\r?\n/).length;
+        assert.ok(capShimLines <= 3, `captionTemplates.ts shim must be <=3 lines, got ${capShimLines}`);
+        assert.ok(compiledSrcLines < 1200, `Post-compile workspace src must stay <1200 lines, got ${compiledSrcLines}`);
+
+        // 3. Simulate Warm Capsule seeding (package.json already restored -> preserve user scenes & TEMPLATE_MEMORY.md; strip CaptionEditor* + 3D shims for 2d)
+        const proj = path.join(tmpRoot, 'warm-proj');
+        fs.mkdirSync(path.join(proj, 'src', 'scenes'), { recursive: true });
+        fs.writeFileSync(path.join(proj, 'package.json'), fs.readFileSync(path.join(tmpTemplate, 'package.json'), 'utf8'));
+        fs.writeFileSync(path.join(proj, 'TEMPLATE_MEMORY.md'), '# Learned\n- User hook card radius: 28px\n');
+        fs.writeFileSync(
+            path.join(proj, 'src', 'scenes', 'CustomHook.tsx'),
+            "import React from 'react';\nimport { AbsoluteFill } from 'remotion';\nimport { CaptionOverlay } from '../lib/CaptionOverlay';\nexport const CustomHook: React.FC = () => <AbsoluteFill><CaptionOverlay words={[]} templateId='SPOTLIGHT_WORD' /></AbsoluteFill>;\n"
+        );
+
+        // Non-clobbering merge (same contract as run-job.sh cp -rn)
+        const mergeNonClobber = (src: string, dst: string) => {
+            fs.mkdirSync(dst, { recursive: true });
+            for (const entry of fs.readdirSync(src, { withFileTypes: true })) {
+                if (entry.name === 'node_modules') continue;
+                const s = path.join(src, entry.name);
+                const d = path.join(dst, entry.name);
+                if (entry.isDirectory()) {
+                    mergeNonClobber(s, d);
+                } else if (!fs.existsSync(d)) {
+                    fs.copyFileSync(s, d);
+                }
+            }
+        };
+        mergeNonClobber(tmpTemplate, proj);
+
+        // Link @trimqa/runtime + deps into proj and apply run-job.sh 2d + AI Studio cleanup
+        fs.symlinkSync(dstNm, path.join(proj, 'node_modules'), process.platform === 'win32' ? 'junction' : 'dir');
+        for (const rmFile of [
+            'CaptionEditorComp.tsx',
+            'CaptionEditorRoot.tsx',
+            'caption-editor-index.ts',
+            path.join('lib', 'threeStage.ts'),
+            path.join('lib', 'threeCinematicFx.ts'),
+            path.join('lib', 'realStage.ts'),
+            path.join('lib', 'rapierRig.ts'),
+        ]) {
+            fs.rmSync(path.join(proj, 'src', rmFile), { force: true });
+        }
+
+        // Preserve user's Warm Capsule files and verify tsc --noEmit passes cleanly after CaptionEditor & 3D removal
+        assert.ok(fs.readFileSync(path.join(proj, 'TEMPLATE_MEMORY.md'), 'utf8').includes('28px'));
+        assert.ok(fs.existsSync(path.join(proj, 'src', 'scenes', 'CustomHook.tsx')));
+        assert.ok(!fs.existsSync(path.join(proj, 'src', 'CaptionEditorRoot.tsx')));
+        assert.ok(!fs.existsSync(path.join(proj, 'src', 'lib', 'threeStage.ts')));
+
+        const tscProj = process.platform === 'win32'
+            ? spawnSync(process.env.ComSpec || 'cmd.exe', ['/d', '/c', 'npx.cmd', 'tsc', '--noEmit'], {
+                cwd: proj,
+                encoding: 'utf8',
+                timeout: 60_000,
+            })
+            : spawnSync('npx', ['tsc', '--noEmit'], {
+                cwd: proj,
+                encoding: 'utf8',
+                timeout: 60_000,
+            });
+        assert.equal(tscProj.status, 0, `Warm Capsule + 2D stripped tsc failed:\n${tscProj.stdout}\n${tscProj.stderr}`);
+    } finally {
+        fs.rmSync(tmpRoot, { recursive: true, force: true });
+    }
+});
