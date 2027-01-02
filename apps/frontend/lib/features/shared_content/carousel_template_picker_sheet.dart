@@ -193,8 +193,16 @@ class _CarouselTemplatePickerSheetState extends ConsumerState<_CarouselTemplateP
       ),
     );
     if (confirmed != true || !mounted) return;
-    await CarouselV2Api.deleteCustomTemplate(ref, projectId: projectId, templateId: tpl.id);
-    ref.invalidate(carouselTemplatesV2Provider);
+    try {
+      await CarouselV2Api.deleteCustomTemplate(ref, projectId: projectId, templateId: tpl.id);
+      ref.invalidate(carouselTemplatesV2Provider);
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Could not delete template: $e')),
+        );
+      }
+    }
   }
 
   Future<void> _openCardMenu(CarouselTemplateV2 tpl) async {
@@ -286,6 +294,7 @@ class _CarouselTemplatePickerSheetState extends ConsumerState<_CarouselTemplateP
         ref.invalidate(carouselTemplatesV2Provider);
         return confirmed;
       },
+      onSetDefault: (picked) => _setAsDefault(picked),
     );
     if (res == null || !mounted) return;
 
@@ -304,9 +313,14 @@ class _CarouselTemplatePickerSheetState extends ConsumerState<_CarouselTemplateP
   List<CarouselTemplateV2> _filterTemplates(List<CarouselTemplateV2> all) {
     final q = _searchQuery.trim().toLowerCase();
     return all.where((t) {
-      if (_selectedCategory == 'Favorites' && !t.isFavorite) return false;
+      if ((_selectedCategory == 'Default / Favorites' || _selectedCategory == 'Favorites') &&
+          !t.isFavorite &&
+          !t.isDefault) {
+        return false;
+      }
       if (_selectedCategory == 'My Custom' && t.isSystem) return false;
       if (_selectedCategory != 'All' &&
+          _selectedCategory != 'Default / Favorites' &&
           _selectedCategory != 'Favorites' &&
           _selectedCategory != 'My Custom' &&
           t.category.toLowerCase() != _selectedCategory.toLowerCase()) {
@@ -407,7 +421,9 @@ class _CarouselTemplatePickerSheetState extends ConsumerState<_CarouselTemplateP
               final selected = _selectedCategory == cat;
               return ChoiceChip(
                 key: Key('carouselPicker.cat.$cat'),
-                avatar: cat == 'Favorites' ? const Icon(Icons.star_rounded, size: 14, color: Color(0xFFF59E0B)) : null,
+                avatar: (cat == 'Default / Favorites' || cat == 'Favorites')
+                    ? const Icon(Icons.star_rounded, size: 14, color: Color(0xFFF59E0B))
+                    : null,
                 label: Text(cat, style: const TextStyle(fontSize: 12)),
                 selected: selected,
                 onSelected: (_) => setState(() => _selectedCategory = cat),
@@ -489,6 +505,7 @@ class _TemplateGalleryCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final spec = template.toCarouselDesignSpec();
     final hasPreviewUrl = template.previewSlideUrls.isNotEmpty;
+    final hasCustomRefFallback = !template.isSystem && !hasPreviewUrl && template.referenceImageUrls.isNotEmpty;
     final bundledFirst = template.localPreviewAssets.firstOrNull;
     final fallbackWidget = Center(
       child: CarouselSlidePreviewCard(
@@ -534,6 +551,12 @@ class _TemplateGalleryCard extends StatelessWidget {
                                       errorBuilder: (_, _, _) => fallbackWidget,
                                     )
                                   : fallbackWidget,
+                            )
+                          : hasCustomRefFallback
+                          ? Image.network(
+                              template.referenceImageUrls.first,
+                              fit: BoxFit.cover,
+                              errorBuilder: (_, _, _) => fallbackWidget,
                             )
                           : (bundledFirst != null
                               ? Image.asset(
@@ -632,9 +655,70 @@ class _TemplateGalleryCard extends StatelessWidget {
               overflow: TextOverflow.ellipsis,
               style: TextStyle(fontSize: 10.5, color: AppTheme.textSecondary),
             ),
+            if (!template.isSystem) ...[
+              const SizedBox(height: 4),
+              Wrap(
+                spacing: 4,
+                runSpacing: 3,
+                children: [
+                  if (template.defaultSkillIds.isNotEmpty)
+                    _CardMiniBadge(label: '${template.defaultSkillIds.length} skills'),
+                  if (template.useBrandIdentity)
+                    const _CardMiniBadge(label: 'Brand ID', color: Color(0xFF0EA5E9)),
+                  if (template.hasCapsule || template.useCount > 0)
+                    _CardMiniBadge(
+                      label: template.hasCapsule ? 'Mem ${template.capsuleRenderCount}' : '${template.useCount}x',
+                      color: const Color(0xFF10B981),
+                    ),
+                ],
+              ),
+              if (template.referenceImageUrls.isNotEmpty) ...[
+                const SizedBox(height: 4),
+                SizedBox(
+                  height: 18,
+                  child: Row(
+                    children: [
+                      for (final refUrl in template.referenceImageUrls.take(4))
+                        Padding(
+                          padding: const EdgeInsets.only(right: 4),
+                          child: ClipRRect(
+                            borderRadius: BorderRadius.circular(4),
+                            child: Image.network(
+                              refUrl,
+                              width: 18,
+                              height: 18,
+                              fit: BoxFit.cover,
+                              errorBuilder: (_, _, _) => const SizedBox(width: 18, height: 18),
+                            ),
+                          ),
+                        ),
+                    ],
+                  ),
+                ),
+              ],
+            ],
           ],
         ),
       ),
+    );
+  }
+}
+
+class _CardMiniBadge extends StatelessWidget {
+  const _CardMiniBadge({required this.label, this.color});
+  final String label;
+  final Color? color;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = color ?? AppTheme.textSecondary;
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1.5),
+      decoration: BoxDecoration(
+        color: c.withValues(alpha: 0.14),
+        borderRadius: BorderRadius.circular(6),
+      ),
+      child: Text(label, style: TextStyle(fontSize: 9, fontWeight: FontWeight.w700, color: c)),
     );
   }
 }

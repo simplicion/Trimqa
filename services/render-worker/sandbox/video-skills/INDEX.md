@@ -61,3 +61,8 @@ Explore and `cat /opt/video-skills/<slug>.md` whenever the user prompt calls for
 | `audio-pacing-sfx-mastering` | `audio_voice` | auto/opt | Deterministic word timing (align-words), silence compression (tighten-pauses), voice checks (voice-check), and riser/whoosh/ambience mixing (mix-audio) over /opt/sfx-library. |
 | `visual-qa-and-contact-sheet` | `visuals_seo` | auto/opt | Automated post-render frame/cut/audio verification (verify-final), style/motion QA scoring (qa-score), storyboard labeling (board-sheet) & script pacing check (script-check). |
 | `ffmpeg-visual-fx` | `visuals_seo` | auto/opt | Audio beat-pulse zoom (BeatZoomEffect), privacy region censor boxblur, film grain, vignette, chromatic glitch, handheld camera shake & speed ramps. |
+| `carousel-hook-psychology` | `carousel` | auto/opt | Scroll-stopping Slide 1 cover framing, <=10-word bold hooks, highlighted tension phrase, and immediate Slide 2 payoff. |
+| `carousel-layout-grammar` | `carousel` | auto/opt | Safe 64px perimeter padding, >=58px H1 / >=26px body typography, <=45 words/slide, and alternating slide rhythms. |
+| `carousel-stock-cutouts` | `carousel` | auto/opt | Deduplicated Pexels/Pixabay/Openverse/Library visual selection, smart portrait cropping, and rembg MIT sticker cutouts. |
+| `carousel-qa-critique` | `carousel` | auto/opt | Inspect scrollHeight/scrollWidth overflow, WCAG contrast >=4.5:1, edge clipping, broken images, and cutout overlap. |
+| `carousel-cta-conversion` | `carousel` | auto/opt | Final slide single-focus save/bookmark/DM ask aligned with audience intent and brand CTAs. |

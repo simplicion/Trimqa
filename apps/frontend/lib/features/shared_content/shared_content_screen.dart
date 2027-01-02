@@ -1293,7 +1293,29 @@ class _SharedContentDetailSheetState extends ConsumerState<SharedContentDetailSh
                         style: const TextStyle(fontSize: 12.5),
                       ),
                       const SizedBox(height: 10),
-                      FilledButton.tonalIcon(
+                      FilledButton.icon(
+                        key: const Key('shared.openCarouselStudioV2'),
+                        onPressed: rendering
+                            ? null
+                            : () {
+                                final slideLines = [
+                                  for (int i = 0; i < slides.length; i++)
+                                    'Slide ${i + 1}: ${slides[i]['headline'] ?? ''} ${slides[i]['body'] ?? ''}'.trim(),
+                                ].where((l) => l.length > 8).join('\n');
+                                Navigator.of(ctx).pop();
+                                showCarouselSheet(
+                                  context,
+                                  projectId: _item.projectId,
+                                  title: titleText,
+                                  initialPrompt: slideLines.isNotEmpty ? slideLines : caption,
+                                  initialMode: slideLines.isNotEmpty ? 'script' : 'topic',
+                                );
+                              },
+                        icon: const Icon(Icons.view_carousel_rounded, size: 17),
+                        label: const Text('Open Carousel Studio (Templates, Cutouts & PDF)'),
+                      ),
+                      const SizedBox(height: 8),
+                      OutlinedButton.icon(
                         key: const Key('shared.generateSlideImages'),
                         onPressed: rendering || slides.isEmpty
                             ? null
@@ -1331,30 +1353,9 @@ class _SharedContentDetailSheetState extends ConsumerState<SharedContentDetailSh
                           rendering
                               ? 'Rendering & saving slides...'
                               : previewCount > 0
-                                  ? 'Regenerate & Replace Slides ($previewCount)'
-                                  : 'Apply Design & Render Slides (4:5)',
+                                  ? 'Regenerate Quick Preview ($previewCount)'
+                                  : 'Quick Offline Preview (4:5)',
                         ),
-                      ),
-                      const SizedBox(height: 8),
-                      OutlinedButton.icon(
-                        key: const Key('shared.openCarouselStudioV2'),
-                        onPressed: rendering
-                            ? null
-                            : () {
-                                final slideLines = [
-                                  for (int i = 0; i < slides.length; i++)
-                                    'Slide ${i + 1}: ${slides[i]['headline'] ?? ''} ${slides[i]['body'] ?? ''}'.trim(),
-                                ].where((l) => l.length > 8).join('\n');
-                                Navigator.of(ctx).pop();
-                                showCarouselSheet(
-                                  context,
-                                  projectId: _item.projectId,
-                                  title: titleText,
-                                  initialPrompt: slideLines.isNotEmpty ? slideLines : caption,
-                                );
-                              },
-                        icon: const Icon(Icons.view_carousel_rounded, size: 17),
-                        label: const Text('Carousel Studio (Cutouts & PDF)'),
                       ),
                     ],
                   ),
@@ -1390,9 +1391,8 @@ class _SharedContentDetailSheetState extends ConsumerState<SharedContentDetailSh
                       : () async {
                           setSheetState(() => creatingPost = true);
                           String? linkedPostId = out.linkedPostId;
-                          final hasAnyMedia = persistedSlides.isNotEmpty || slidePaths.isNotEmpty;
                           try {
-                            if (linkedPostId == null && !hasAnyMedia) {
+                            if (linkedPostId == null) {
                               final created = await ref.read(apiClientProvider).post(
                                 '/api/v1/social-media/shared-content/${_item.id}/outputs/${out.id}/create-post',
                                 body: {},

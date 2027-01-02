@@ -176,7 +176,13 @@ export function buildPublishInput(post: any, variant: any, account: any, platfor
         const pdf = pool.find((u) => isPdfUrl(u)) || pool[0];
         media = pdf ? [{ ...toItem(pdf), kind: 'document' }] : [];
     } else if (format === 'carousel') {
-        media = pool.map(toItem);
+        const liPdfUrl = platform === 'linkedin' && !custom.length ? String(asObj(post.metadata).carouselPdfUrl || '').trim() : '';
+        if (liPdfUrl) {
+            format = 'document';
+            media = [{ ...toItem(liPdfUrl), kind: 'document', mimeType: 'application/pdf' }];
+        } else {
+            media = pool.map(toItem);
+        }
     }
     if (!media.length && format !== 'video') format = 'text';
     if (format === 'image' && pool.length > 1) {

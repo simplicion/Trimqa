@@ -232,7 +232,9 @@ class _SkillsPickerSheetState extends ConsumerState<SkillsPickerSheet> {
               const SizedBox(width: 8),
               Expanded(
                 child: Text(
-                  'Video Editing Skills',
+                  (widget.compatibleContentTypes?.length == 1 && widget.compatibleContentTypes!.contains('carousel'))
+                      ? 'Carousel Editing Skills'
+                      : 'Video Editing Skills',
                   style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold, color: textPrimary),
                 ),
               ),
@@ -330,7 +332,9 @@ class _SkillsPickerSheetState extends ConsumerState<SkillsPickerSheet> {
             style: TextStyle(color: textPrimary, fontSize: 13.5),
             decoration: InputDecoration(
               prefixIcon: Icon(Icons.search_rounded, color: textSecondary),
-              hintText: 'Search skills (e.g. captions, hooks, blueprint, 3D)...',
+              hintText: (widget.compatibleContentTypes?.length == 1 && widget.compatibleContentTypes!.contains('carousel'))
+                  ? 'Search carousel skills (hooks, layout, cutouts, QA)...'
+                  : 'Search skills (e.g. captions, hooks, blueprint, 3D)...',
               hintStyle: TextStyle(color: textSecondary, fontSize: 12.5),
               filled: true,
               fillColor: surface,
@@ -349,15 +353,17 @@ class _SkillsPickerSheetState extends ConsumerState<SkillsPickerSheet> {
               data: (catalog) {
                 final types = widget.compatibleContentTypes;
                 final includesVideo = types == null || types.isEmpty || types.contains('video');
+                final isCarouselOnly = types != null && types.length == 1 && types.contains('carousel');
                 final videoOnlyCats = {'3d_cgi', '2d_animation', 'audio_voice', 'reel_engine'};
                 bool isCompatibleSkill(VideoAgentSkill s) {
                   if (includesVideo || s.isCustom) return true;
+                  if (isCarouselOnly) return s.category == 'carousel';
                   return !videoOnlyCats.contains(s.category);
                 }
 
                 final compatibleSkills = catalog.skills.where(isCompatibleSkill).toList();
                 final visibleCategories = catalog.categories
-                    .where((c) => includesVideo || !videoOnlyCats.contains(c.id))
+                    .where((c) => includesVideo || (isCarouselOnly ? (c.id == 'carousel' || c.id == 'custom') : !videoOnlyCats.contains(c.id)))
                     .toList();
 
                 final filtered = compatibleSkills.where((s) {
@@ -497,7 +503,9 @@ class _SkillsPickerSheetState extends ConsumerState<SkillsPickerSheet> {
                 shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
               ),
               child: Text(
-                'Apply Skills (${_selectedIds.length} extra + 6 base)',
+                (widget.compatibleContentTypes?.length == 1 && widget.compatibleContentTypes!.contains('carousel'))
+                    ? 'Apply Skills (${_selectedIds.length} selected)'
+                    : 'Apply Skills (${_selectedIds.length} extra + 6 base)',
                 style: const TextStyle(fontWeight: FontWeight.bold),
               ),
             ),

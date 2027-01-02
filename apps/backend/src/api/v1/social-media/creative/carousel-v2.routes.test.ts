@@ -295,6 +295,27 @@ test('Carousel v2 routes isolate projects, list 10 flagship templates, favorite 
         const regen2Json: any = await regen2.json();
         assert.equal(regen2Json.session.parentSessionId, autoSessJson.session.id);
         assert.equal(regen2Json.session.regenerateSlideIndex, 1);
+
+        // 10. Out-of-bounds slide index rejected with 400 + GET template/capsule + DELETE cleanup
+        const badIdx = await fetch(`${base}/projects/proj_alpha/creative/sessions/${autoSessJson.session.id}/slides/99/regenerate`, {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({ instruction: 'Out of bounds' }),
+        });
+        assert.equal(badIdx.status, 400);
+        const badIdxJson: any = await badIdx.json();
+        assert.equal(badIdxJson.code, 'INVALID_SLIDE_INDEX');
+
+        const getTplRes = await fetch(`${base}/projects/proj_alpha/creative/templates/${customTplId}`);
+        assert.equal(getTplRes.status, 200);
+
+        const capRes = await fetch(`${base}/projects/proj_alpha/creative/sessions/${autoSessJson.session.id}/capsule`);
+        assert.equal(capRes.status, 200);
+
+        const delRes = await fetch(`${base}/projects/proj_alpha/creative/templates/${customTplId}`, {
+            method: 'DELETE',
+        });
+        assert.equal(delRes.status, 200);
     } finally {
         server.closeAllConnections?.();
         await new Promise<void>((resolve) => server.close(() => resolve()));

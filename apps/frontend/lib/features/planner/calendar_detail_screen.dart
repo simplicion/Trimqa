@@ -2137,8 +2137,21 @@ class _PieceSheetState extends ConsumerState<PieceSheet> {
                   ),
                   onPressed: () {
                     final hostCtx = Navigator.of(context, rootNavigator: true).context;
+                    final seedCopy = [
+                      if (p.headline.trim().isNotEmpty) p.headline.trim(),
+                      if (p.adCopyFull.trim().isNotEmpty) p.adCopyFull.trim(),
+                      if (p.visualAssetsBrief.trim().isNotEmpty) p.visualAssetsBrief.trim(),
+                    ].join('\n\n');
+                    final isScript = RegExp(r'^Slide\s+\d+:', multiLine: true).hasMatch(seedCopy);
                     Navigator.pop(context);
-                    showCarouselSheet(hostCtx, projectId: projectId, pieceId: p.id, title: p.headline);
+                    showCarouselSheet(
+                      hostCtx,
+                      projectId: projectId,
+                      pieceId: p.id,
+                      title: p.headline,
+                      initialPrompt: seedCopy.isNotEmpty ? seedCopy : p.headline,
+                      initialMode: isScript ? 'script' : 'topic',
+                    );
                   },
                   icon: const Icon(Icons.view_carousel_rounded, size: 17),
                   label: const FittedBox(

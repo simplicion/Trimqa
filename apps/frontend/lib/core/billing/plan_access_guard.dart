@@ -183,6 +183,7 @@ String _titleForCodeOrFeature(String? code, String? feature) {
   if (code == 'PLAN_REVISION_LIMIT_REACHED') return 'Revision Limit Reached';
   return switch (feature) {
     'video_3d' => '3D AI Videos Locked',
+    'carousel_brand_custom' => 'Brand Custom Carousel Templates Locked',
     'auto_post' => 'Auto-Posting & Schedule Locked',
     'autopilot' || 'content_automation' => 'Automations Locked',
     'shared_content' => 'Shared Content Locked',

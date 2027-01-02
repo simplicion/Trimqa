@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:social_studio_mobile/features/planner/carousel_sheet.dart';
 import 'package:social_studio_mobile/features/shared_content/carousel_slide_renderer.dart';
 import 'package:social_studio_mobile/features/shared_content/carousel_template_detail_sheet.dart';
 import 'package:social_studio_mobile/features/shared_content/carousel_template_picker_sheet.dart';
@@ -20,6 +21,13 @@ void main() {
       expect(tpl.sampleSlides.length, greaterThanOrEqualTo(5));
       expect(tpl.localPreviewAssets.length, greaterThanOrEqualTo(5));
     }
+
+    final fastCount = list.where((t) => t.renderTier == 'fast').length;
+    final proCount = list.where((t) => t.renderTier == 'pro_visual').length;
+    final customCount = list.where((t) => t.renderTier == 'brand_custom').length;
+    expect(fastCount, 4);
+    expect(proCount, 4);
+    expect(customCount, 2);
   });
 
   testWidgets('CarouselTemplateDetailSheet supports horizontal 5-6 slide PageView swipe, Favorite star, and Use action', (tester) async {
@@ -65,6 +73,8 @@ void main() {
     await tester.pumpAndSettle();
     expect(favReturned, isTrue);
 
+    expect(find.byKey(const Key('carouselDetail.setDefaultBtn')), findsOneWidget);
+
     await tester.tap(find.byKey(const Key('carouselDetail.useTemplateBtn')));
     await tester.pumpAndSettle();
 
@@ -95,9 +105,12 @@ void main() {
 
     expect(find.text('Carousel Templates'), findsOneWidget);
     expect(find.byKey(const Key('carouselPicker.cat.All')), findsOneWidget);
-    expect(find.byKey(const Key('carouselPicker.cat.Favorites')), findsOneWidget);
+    expect(find.byKey(const Key('carouselPicker.cat.Default / Favorites')), findsOneWidget);
+    expect(find.byKey(const Key('carouselPicker.tier.fast')), findsOneWidget);
+    expect(find.byKey(const Key('carouselPicker.tier.pro_visual')), findsOneWidget);
+    expect(find.byKey(const Key('carouselPicker.tier.brand_custom')), findsOneWidget);
 
-    await tester.drag(find.byKey(const Key('carouselPicker.cat.All')), const Offset(-450, 0));
+    await tester.drag(find.byKey(const Key('carouselPicker.cat.All')), const Offset(-650, 0));
     await tester.pumpAndSettle();
     expect(find.byKey(const Key('carouselPicker.cat.Scrapbook')), findsOneWidget);
 
@@ -106,13 +119,12 @@ void main() {
     expect(find.text('Journal Scrapbook'), findsOneWidget);
     expect(find.text('Market Value Cutout'), findsNothing);
 
-    // Tapping Custom opens the unified CustomCarouselTemplateEditorSheet with tiers, Skills, Brand Identity & Library refs
+    // Tapping Custom opens the unified CustomCarouselTemplateEditorSheet with tiers, Skills, Brand Identity, Library & Device refs
     await tester.tap(find.byKey(const Key('carouselPicker.customBtn')));
     await tester.pumpAndSettle();
     expect(find.text('Create Custom Template'), findsOneWidget);
     expect(find.byKey(const Key('carouselCustom.tierToggle')), findsOneWidget);
     expect(find.byKey(const Key('carouselCustom.colorField')), findsOneWidget);
-    expect(find.byKey(const Key('carouselCustom.galleryBtn')), findsNothing);
     final editorScroll = find.descendant(
       of: find.byType(CustomCarouselTemplateSheet),
       matching: find.byType(Scrollable),
@@ -120,7 +132,7 @@ void main() {
     final libBtnFinder = find.byKey(const Key('carouselCustom.libraryBtn'));
     await tester.scrollUntilVisible(libBtnFinder, 200, scrollable: editorScroll);
     expect(libBtnFinder, findsOneWidget);
-    expect(find.text('From Library (0/5)'), findsOneWidget);
+    expect(find.byKey(const Key('carouselCustom.deviceBtn')), findsOneWidget);
     final cliBtnFinder = find.byKey(const Key('carouselCustom.cliSelectorBtn'));
     await tester.scrollUntilVisible(cliBtnFinder, 200, scrollable: editorScroll);
     expect(cliBtnFinder, findsOneWidget);
@@ -134,5 +146,29 @@ void main() {
 
     final spec = CarouselDesignSpec.presets.first;
     expect(spec.presetId, isNotEmpty);
+  });
+
+  testWidgets('CarouselSheet renders clean 3-decision studio (Topic/Script, Engine, Library+Device photos, Templates)', (tester) async {
+    await tester.pumpWidget(
+      const ProviderScope(
+        child: MaterialApp(
+          home: Scaffold(
+            body: CarouselSheet(
+              projectId: 'proj_1',
+              title: '5 Hooks That Double Saves',
+              initialPrompt: 'Slide 1: Stop scrolling\nSlide 2: Show proof fast',
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.byKey(const Key('carouselSheet.modeToggle')), findsOneWidget);
+    expect(find.byKey(const Key('carouselSheet.engineBtn')), findsOneWidget);
+    expect(find.byKey(const Key('carouselSheet.promptField')), findsOneWidget);
+    expect(find.byKey(const Key('carouselSheet.attachMediaBtn')), findsOneWidget);
+    expect(find.byKey(const Key('carouselSheet.attachDeviceBtn')), findsOneWidget);
+    expect(find.text('From Device'), findsOneWidget);
   });
 }

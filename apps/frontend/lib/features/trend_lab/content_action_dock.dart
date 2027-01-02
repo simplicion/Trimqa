@@ -125,7 +125,22 @@ class _ContentActionDockState extends ConsumerState<ContentActionDock> {
     }
     if (!mounted) return;
     if (targetPieceId != null && targetPieceId.isNotEmpty) {
-      await showCarouselSheet(context, projectId: widget.projectId, pieceId: targetPieceId, title: widget.title);
+      final rawSlides = (_calendarPiecePayload['carouselSlides'] is List)
+          ? (_calendarPiecePayload['carouselSlides'] as List)
+          : const [];
+      final slideLines = <String>[
+        for (int i = 0; i < rawSlides.length; i++)
+          if (rawSlides[i] is Map)
+            'Slide ${i + 1}: ${(rawSlides[i]['headline'] ?? rawSlides[i]['title'] ?? '').toString()} ${(rawSlides[i]['body'] ?? '').toString()}'.trim(),
+      ].where((l) => l.length > 8).join('\n');
+      await showCarouselSheet(
+        context,
+        projectId: widget.projectId,
+        pieceId: targetPieceId,
+        title: widget.title,
+        initialPrompt: slideLines.isNotEmpty ? slideLines : widget.caption,
+        initialMode: slideLines.isNotEmpty ? 'script' : 'topic',
+      );
     }
   }
 

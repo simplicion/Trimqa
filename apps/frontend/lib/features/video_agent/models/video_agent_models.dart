@@ -1592,6 +1592,8 @@ class VideoCalendarAutomation {
     this.priorityOrder = 3,
     this.provider,
     this.styleId,
+    this.carouselTemplateId,
+    this.productionConfig = const {},
     this.skillIds = const [],
     this.voiceMode = 'ai_voice',
     this.voiceId = 'auto',
@@ -1626,6 +1628,8 @@ class VideoCalendarAutomation {
   final int priorityOrder;
   final VideoAgentProvider? provider;
   final String? styleId;
+  final String? carouselTemplateId;
+  final Map<String, dynamic> productionConfig;
   final List<String> skillIds;
   final String voiceMode;
   final String voiceId;
@@ -1679,6 +1683,8 @@ class VideoCalendarAutomation {
       priorityOrder: priorityOrder,
       provider: provider,
       styleId: styleId,
+      carouselTemplateId: carouselTemplateId,
+      productionConfig: productionConfig,
       skillIds: skillIds,
       voiceMode: voiceMode,
       voiceId: voiceId,
@@ -1772,6 +1778,10 @@ class VideoCalendarAutomation {
       priorityOrder: (json['priorityOrder'] as num?)?.toInt() ?? 3,
       provider: json['provider'] != null ? VideoAgentProvider.fromApi(json['provider'].toString()) : null,
       styleId: json['styleId']?.toString(),
+      carouselTemplateId: json['carouselTemplateId']?.toString(),
+      productionConfig: json['productionConfig'] is Map
+          ? Map<String, dynamic>.from(json['productionConfig'] as Map)
+          : const {},
       skillIds: rawSkills.map((e) => e.toString()).toList(),
       voiceMode: json['voiceMode']?.toString() ?? 'ai_voice',
       voiceId: json['voiceId']?.toString() ?? 'auto',

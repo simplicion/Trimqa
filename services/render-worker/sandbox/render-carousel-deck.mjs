@@ -6,8 +6,10 @@
  *   - qa-report.json (overflow, contrast, edge-clip telemetry + single-pass CSS repair flag)
  */
 import fs from 'fs';
+import os from 'os';
 import path from 'path';
 import { createRequire } from 'module';
+import { buildCompiledCarouselDeck } from './carousel-runtime.mjs';
 
 const require = createRequire(import.meta.url);
 let chromium;
@@ -178,9 +180,13 @@ async function main() {
         throw new Error(`Input file not found: ${inputPath}`);
     }
     fs.mkdirSync(outDir, { recursive: true });
-    const tempHtmlDir = fs.mkdtempSync('/tmp/car_html_');
+    const tempHtmlDir = fs.mkdtempSync(path.join(os.tmpdir(), 'car_html_'));
 
-    const payload = JSON.parse(fs.readFileSync(inputPath, 'utf8'));
+    const rawPayload = JSON.parse(fs.readFileSync(inputPath, 'utf8'));
+    const payload =
+        rawPayload?.slotDeck && !Array.isArray(rawPayload?.slides)
+            ? buildCompiledCarouselDeck(rawPayload.slotDeck) || rawPayload
+            : rawPayload;
     const slidesHtml = Array.isArray(payload.slides) ? payload.slides : [];
     const globalCss = typeof payload.globalCss === 'string' ? payload.globalCss : '';
     const panoramicPairs = Array.isArray(payload.panoramicSpreads) ? payload.panoramicSpreads : [];
@@ -189,7 +195,13 @@ async function main() {
     }
 
     const browser = await chromium.launch({
-        executablePath: process.env.CHROME_PATH || '/usr/bin/chromium',
+        executablePath:
+            process.env.CHROME_PATH ||
+            (fs.existsSync('/usr/bin/chromium')
+                ? '/usr/bin/chromium'
+                : fs.existsSync('/usr/bin/google-chrome')
+                ? '/usr/bin/google-chrome'
+                : undefined),
         headless: true,
         args: [
             '--no-sandbox',
@@ -235,7 +247,7 @@ async function main() {
             renderedSlideDocs.push({ bodyHtml, slideCss });
             const fileName = `slide-${String(idx + 1).padStart(2, '0')}.png`;
             const outFile = path.join(outDir, fileName);
-            if (onlyIndex !== null && Number.isInteger(onlyIndex) && idx !== onlyIndex && fs.existsSync(outFile)) {
+            if (onlyIndex !== null && Number.isInteger(onlyIndex) && idx !== onlyIndex) {
                 continue;
             }
 
@@ -266,8 +278,6 @@ async function main() {
                 repaired = true;
             }
 
-            const fileName = `slide-${String(idx + 1).padStart(2, '0')}.png`;
-            const outFile = path.join(outDir, fileName);
             await page.screenshot({ path: outFile, type: 'png', fullPage: false });
             qaSlides.push({ index: idx, fileName, repaired, ...qa });
         }

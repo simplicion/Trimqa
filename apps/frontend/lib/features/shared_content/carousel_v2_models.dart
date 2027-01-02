@@ -19,7 +19,7 @@ String resolveCarouselMediaUrl(String raw) {
 
 const kCarouselCategoriesV2 = <String>[
   'All',
-  'Favorites',
+  'Default / Favorites',
   'Educational',
   'Storyteller',
   'Comparison',
@@ -443,6 +443,7 @@ List<CarouselTemplateV2> buildOfflineFlagshipTemplatesV2() {
       archetypeKey: 'business_colorblock_cutout',
       name: 'Market Value Cutout',
       category: 'Educational',
+      renderTier: 'brand_custom',
       description: 'Crisp white cards with royal cobalt & lime blocks, transparent cutout portrait, and swipe footer.',
       aspectRatio: '4:5',
       slideCountDefault: 6,
@@ -476,6 +477,7 @@ List<CarouselTemplateV2> buildOfflineFlagshipTemplatesV2() {
       archetypeKey: 'scrapbook_collage_panoramic',
       name: 'Journal Scrapbook',
       category: 'Scrapbook',
+      renderTier: 'brand_custom',
       description: 'Tactile tilted grid-paper sheets, binder clip accents, handwritten display headings, and pan cutouts.',
       aspectRatio: '4:5',
       slideCountDefault: 6,
@@ -509,6 +511,7 @@ List<CarouselTemplateV2> buildOfflineFlagshipTemplatesV2() {
       archetypeKey: 'editorial_bold',
       name: 'Clean Editorial',
       category: 'Educational',
+      renderTier: 'fast',
       description: 'High-contrast magazine typography with serif focal words and balanced whitespace.',
       aspectRatio: '4:5',
       slideCountDefault: 6,
@@ -542,6 +545,7 @@ List<CarouselTemplateV2> buildOfflineFlagshipTemplatesV2() {
       archetypeKey: 'tweet_thread_cards',
       name: 'Thread Story Cards',
       category: 'Storyteller',
+      renderTier: 'fast',
       description: 'Familiar minimalist social card frames with conversational pacing and crisp spacing.',
       aspectRatio: '4:5',
       slideCountDefault: 6,
@@ -575,6 +579,7 @@ List<CarouselTemplateV2> buildOfflineFlagshipTemplatesV2() {
       archetypeKey: 'comparison_split',
       name: 'Before vs After Split',
       category: 'Comparison',
+      renderTier: 'pro_visual',
       description: 'High-contrast two-column comparison pairing old friction against your modern system.',
       aspectRatio: '4:5',
       slideCountDefault: 6,
@@ -608,6 +613,7 @@ List<CarouselTemplateV2> buildOfflineFlagshipTemplatesV2() {
       archetypeKey: 'stat_impact_cover',
       name: 'Metric & Data Proof',
       category: 'Data',
+      renderTier: 'pro_visual',
       description: 'Bold numeric callout slides built for LinkedIn PDF reports and B2B evidence storytelling.',
       aspectRatio: '4:5',
       slideCountDefault: 6,
@@ -641,6 +647,7 @@ List<CarouselTemplateV2> buildOfflineFlagshipTemplatesV2() {
       archetypeKey: 'dark_gradient_minimal',
       name: 'Obsidian Neon Studio',
       category: 'Educational',
+      renderTier: 'pro_visual',
       description: 'Deep studio dark mode with crisp cobalt badges and bordered cards built for AI & tech.',
       aspectRatio: '4:5',
       slideCountDefault: 6,
@@ -674,6 +681,7 @@ List<CarouselTemplateV2> buildOfflineFlagshipTemplatesV2() {
       archetypeKey: 'quote_typographic',
       name: 'Minimal Quote Card',
       category: 'Quote',
+      renderTier: 'fast',
       description: 'Evergreen serif pull-quotes over calm linen paper tones with author pill attribution.',
       aspectRatio: '1:1',
       slideCountDefault: 5,
@@ -706,6 +714,7 @@ List<CarouselTemplateV2> buildOfflineFlagshipTemplatesV2() {
       archetypeKey: 'checklist_blueprint',
       name: 'Step-by-Step Checklist',
       category: 'Educational',
+      renderTier: 'fast',
       description: 'Numbered badge headers and tactical checkbox rows readers immediately bookmark.',
       aspectRatio: '4:5',
       slideCountDefault: 6,
@@ -739,6 +748,7 @@ List<CarouselTemplateV2> buildOfflineFlagshipTemplatesV2() {
       archetypeKey: 'product_spotlight',
       name: 'Product & SaaS UI',
       category: 'Product',
+      renderTier: 'pro_visual',
       description: 'Showcase frames with feature pills, clean focus blocks, and conversion CTA bar.',
       aspectRatio: '4:5',
       slideCountDefault: 6,
@@ -878,6 +888,7 @@ class CarouselV2Api {
     Map<String, dynamic> toolOverrides = const {},
     bool isDefault = false,
     bool buildWithAi = true,
+    String? rebuildTemplateId,
     String? provider,
     String? agentAccountId,
   }) async {
@@ -903,6 +914,7 @@ class CarouselV2Api {
         'toolOverrides': toolOverrides,
         'isDefault': isDefault,
         'buildWithAi': buildWithAi,
+        'rebuildTemplateId': ?rebuildTemplateId,
         'provider': ?provider,
         'agentAccountId': ?agentAccountId,
       },
@@ -913,32 +925,6 @@ class CarouselV2Api {
       session: rawSess is Map ? CarouselRenderSessionV2.fromJson(Map<String, dynamic>.from(rawSess)) : null,
       template: rawTpl is Map ? CarouselTemplateV2.fromJson(Map<String, dynamic>.from(rawTpl)) : null,
     );
-  }
-
-  static Future<CarouselRenderSessionV2> startCustomTemplateBuild(
-    WidgetRef ref, {
-    required String projectId,
-    required String name,
-    required String prompt,
-    required List<String> referenceUrls,
-    List<String> referenceAssetIds = const [],
-    String aspectRatio = '4:5',
-    String? provider,
-    String? agentAccountId,
-  }) async {
-    final out = await createCustomTemplate(
-      ref,
-      projectId: projectId,
-      name: name,
-      prompt: prompt,
-      referenceUrls: referenceUrls,
-      referenceAssetIds: referenceAssetIds,
-      aspectRatio: aspectRatio,
-      buildWithAi: true,
-      provider: provider,
-      agentAccountId: agentAccountId,
-    );
-    return out.session!;
   }
 
   static Future<void> updateCustomTemplate(
@@ -1075,11 +1061,29 @@ class CarouselV2Api {
     required String sessionId,
     required int index,
     required String instruction,
+    String? provider,
+    String? agentAccountId,
   }) async {
     final res = await ref.read(apiClientProvider).post(
       '/api/v1/social-media/projects/$projectId/creative/sessions/$sessionId/slides/$index/regenerate',
-      body: {'instruction': instruction},
+      body: {
+        'instruction': instruction,
+        'provider': ?provider,
+        'agentAccountId': ?agentAccountId,
+      },
     );
     return CarouselRenderSessionV2.fromJson(Map<String, dynamic>.from(res['session'] as Map));
+  }
+
+  static Future<Map<String, dynamic>> getSessionCapsule(
+    WidgetRef ref, {
+    required String projectId,
+    required String sessionId,
+  }) async {
+    final res = await ref.read(apiClientProvider).get(
+      '/api/v1/social-media/projects/$projectId/creative/sessions/$sessionId/capsule',
+    );
+    final raw = res['capsule'];
+    return raw is Map ? Map<String, dynamic>.from(raw) : <String, dynamic>{};
   }
 }

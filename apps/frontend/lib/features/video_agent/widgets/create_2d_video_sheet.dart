@@ -181,6 +181,7 @@ class _Create2dVideoSheetState extends ConsumerState<Create2dVideoSheet> {
   bool _calendarTzInitialized = false;
   bool _calendarDefaultsApplied = false;
   bool _calendarStyleRestored = false;
+  bool _calendarCarouselRestored = false;
   bool _calendarAccountsInitialized = false;
   final Set<String> _selectedAccountIds = {};
 
@@ -923,6 +924,57 @@ class _Create2dVideoSheetState extends ConsumerState<Create2dVideoSheet> {
             : null;
         _applyStyleFieldsOnly(def, linkedChar: linkedChar);
         _appliedDefaultStyle = true;
+      }
+    }
+
+    if (!_calendarCarouselRestored && _calHasCarousel) {
+      _calendarCarouselRestored = true;
+      final existingCarousel = overview == null
+          ? null
+          : cfg.pieces
+              .map((p) => overview.byPieceId[p.id])
+              .whereType<VideoCalendarAutomation>()
+              .where((a) => a.contentType == 'carousel')
+              .firstOrNull;
+      if (existingCarousel != null) {
+        final cfgSlide = (existingCarousel.productionConfig['slideCount'] as num?)?.toInt();
+        if (cfgSlide != null && cfgSlide >= 2) _slideCount ??= cfgSlide.clamp(2, 12);
+        final cfgPrompt = existingCarousel.productionConfig['designPrompt']?.toString();
+        if (cfgPrompt != null && cfgPrompt.isNotEmpty && _carouselNoteCtl.text.isEmpty) {
+          _carouselNoteCtl.text = cfgPrompt;
+        }
+      }
+      final savedCarouselTplId = existingCarousel?.carouselTemplateId ??
+          existingCarousel?.productionConfig['carouselTemplateId']?.toString();
+      final carCatalog = ref.read(carouselTemplatesV2Provider).valueOrNull;
+      if (carCatalog != null && carCatalog.templates.isNotEmpty && _selectedCarouselTemplate == null) {
+        final matched = savedCarouselTplId != null && savedCarouselTplId.isNotEmpty
+            ? carCatalog.templates.where((t) => t.id == savedCarouselTplId).firstOrNull
+            : (carCatalog.templates.where((t) => t.isDefault).firstOrNull ??
+                carCatalog.templates.where((t) => t.isRecommended).firstOrNull ??
+                carCatalog.templates.first);
+        if (matched != null) {
+          _selectedCarouselTemplate = matched;
+          _slideCount ??= matched.slideCountDefault;
+        }
+      } else if (_selectedCarouselTemplate == null) {
+        Future.microtask(() async {
+          try {
+            final loaded = await ref.read(carouselTemplatesV2Provider.future);
+            if (!mounted || _selectedCarouselTemplate != null) return;
+            final matched = savedCarouselTplId != null && savedCarouselTplId.isNotEmpty
+                ? loaded.templates.where((t) => t.id == savedCarouselTplId).firstOrNull
+                : (loaded.templates.where((t) => t.isDefault).firstOrNull ??
+                    loaded.templates.where((t) => t.isRecommended).firstOrNull ??
+                    loaded.templates.firstOrNull);
+            if (matched != null) {
+              setState(() {
+                _selectedCarouselTemplate = matched;
+                _slideCount ??= matched.slideCountDefault;
+              });
+            }
+          } catch (_) {}
+        });
       }
     }
 

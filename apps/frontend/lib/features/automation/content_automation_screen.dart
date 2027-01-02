@@ -51,6 +51,8 @@ class _ContentAutomationScreenState extends ConsumerState<ContentAutomationScree
   List<String> _carouselTimes = ['10:00'];
   Map<String, String> _carouselAccountIds = {};
   int _slideCount = 6;
+  String? _carouselTemplateId;
+  String _carouselTemplateLabel = '';
   String _designPresetId = 'obsidian_blue';
   final _designPromptCtl = TextEditingController();
 
@@ -127,7 +129,9 @@ class _ContentAutomationScreenState extends ConsumerState<ContentAutomationScree
         _carouselPlatforms = jStrList(car['platforms']).toSet();
         _carouselTimes = jStrList(car['times']).isNotEmpty ? jStrList(car['times']) : ['10:00'];
         _carouselAccountIds = jMap(car['accountIds']).map((k, v) => MapEntry(k, v.toString()));
-        _slideCount = (car['slideCount'] as num?)?.toInt().clamp(5, 10) ?? 6;
+        _slideCount = (car['slideCount'] as num?)?.toInt().clamp(3, 12) ?? 6;
+        _carouselTemplateId = jStr(car['carouselTemplateId']);
+        _carouselTemplateLabel = jStr(car['carouselTemplateLabel']) ?? _carouselTemplateId ?? '';
         _designPresetId = (car['designPresetId'] ?? 'obsidian_blue').toString();
         _designPromptCtl.text = (car['designPrompt'] ?? '').toString();
 
@@ -160,6 +164,8 @@ class _ContentAutomationScreenState extends ConsumerState<ContentAutomationScree
           'times': _carouselTimes,
           'accountIds': _carouselAccountIds,
           'slideCount': _slideCount,
+          if (_carouselTemplateId != null && _carouselTemplateId!.isNotEmpty) 'carouselTemplateId': _carouselTemplateId,
+          if (_carouselTemplateLabel.isNotEmpty) 'carouselTemplateLabel': _carouselTemplateLabel,
           'designPresetId': _designPresetId,
           'designPrompt': _designPromptCtl.text.trim(),
           'useImageModel': false,
@@ -453,17 +459,26 @@ class _ContentAutomationScreenState extends ConsumerState<ContentAutomationScree
                                 child: Text('Design Theme', style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600)),
                               ),
                               TextButton.icon(
+                                key: const Key('automation.browseCarouselGalleryBtn'),
                                 onPressed: () async {
                                   final picked = await showCarouselTemplatePickerV2(
                                     context,
-                                    currentTemplateId: _designPresetId,
+                                    currentTemplateId: _carouselTemplateId ?? _designPresetId,
                                   );
                                   if (picked != null && mounted) {
-                                    setState(() => _designPresetId = picked.archetypeKey == 'custom_html' ? picked.id : picked.archetypeKey);
+                                    setState(() {
+                                      _carouselTemplateId = picked.id;
+                                      _carouselTemplateLabel = picked.name;
+                                      _designPresetId = picked.archetypeKey == 'custom_html' ? picked.id : picked.archetypeKey;
+                                      _slideCount = picked.slideCountDefault.clamp(3, 12);
+                                    });
                                   }
                                 },
                                 icon: const Icon(Icons.view_carousel_outlined, size: 16),
-                                label: const Text('Browse Gallery', style: TextStyle(fontSize: 12)),
+                                label: Text(
+                                  _carouselTemplateLabel.isNotEmpty ? _carouselTemplateLabel : 'Browse Gallery',
+                                  style: const TextStyle(fontSize: 12),
+                                ),
                               ),
                             ],
                           ),

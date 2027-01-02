@@ -717,7 +717,7 @@ export class ContentAutomationRunner {
 
         const loadBrand = this.deps.loadBrand ?? defaultLoadBrand;
         const brandRaw = await loadBrand(projectId, userId);
-        let learnedArchetypeId = config.carousel.designPresetId;
+        let learnedArchetypeId = config.carousel.carouselTemplateId || config.carousel.designPresetId || null;
         if (!learnedArchetypeId && kind === 'carousel') {
             try {
                 const { CarouselLearningService } = require('../creative/carousel-learning.service');
@@ -726,10 +726,30 @@ export class ContentAutomationRunner {
                     learnedArchetypeId = rec.bestPick.archetypeKey;
                 }
             } catch {
-                // Keep default preset
+                // Keep neutral preset
             }
         }
-        const brand = applyDesignPreset(brandRaw, learnedArchetypeId);
+        let customTpl: any = null;
+        if (config.carousel.carouselTemplateId && typeof db.carouselTemplate?.findFirst === 'function') {
+            customTpl = await db.carouselTemplate
+                .findFirst({
+                    where: { id: config.carousel.carouselTemplateId, userId, ...(projectId ? { projectId } : {}) },
+                })
+                .catch(() => null);
+        }
+        const tplTokens = customTpl?.designTokensJson && typeof customTpl.designTokensJson === 'object' ? customTpl.designTokensJson : null;
+        const brandBase = applyDesignPreset(brandRaw, learnedArchetypeId || 'obsidian_blue');
+        const brand = tplTokens
+            ? {
+                  ...brandBase,
+                  colors: {
+                      primary: tplTokens.textHex || '#18181B',
+                      accent: tplTokens.accentHex || '#2563EB',
+                      background: tplTokens.bgHex || '#FFFFFF',
+                      text: tplTokens.textHex || '#18181B',
+                  },
+              }
+            : brandBase;
         const getLlm = this.deps.getLlm ?? defaultGetLlm;
 
         // 3. Resolve content & (for carousels) compile deterministic 1080×1350 4:5 JPEG slides
@@ -779,6 +799,16 @@ export class ContentAutomationRunner {
             for (const r of compiled.slides) {
                 const url = await store.put(`${jobKey}/slide-${String(r.index + 1).padStart(2, '0')}.jpg`, r.jpeg, 'image/jpeg');
                 mediaUrls.push(url);
+            }
+            if (customTpl?.generatePdf !== false && compiled.slides.length > 0) {
+                try {
+                    const { buildMultiPagePdfFromJpegs } = require('../creative/carousel-compiler');
+                    const pdfBuf = buildMultiPagePdfFromJpegs(compiled.slides.map((s: any) => s.jpeg), 1080, 1350);
+                    if (pdfBuf.length > 0) {
+                        const pdfUrl = await store.put(`${jobKey}/carousel.pdf`, pdfBuf, 'application/pdf');
+                        (params as any)._carouselPdfUrl = pdfUrl;
+                    }
+                } catch {}
             }
             caption = piece
                 ? formatTextCaption(piece.headline || title, piece.adCopyFull || '', piece.hashtagsResearched, piece.callToAction)
@@ -835,6 +865,8 @@ export class ContentAutomationRunner {
             automationSlotKey: params.slotKey,
             automationRunAt: this.deps.now().toISOString(),
             designPresetId: kind === 'carousel' ? config.carousel.designPresetId : undefined,
+            carouselTemplateId: kind === 'carousel' ? config.carousel.carouselTemplateId : undefined,
+            carouselPdfUrl: kind === 'carousel' ? (params as any)._carouselPdfUrl || undefined : undefined,
         };
 
         const existingDraft = piece?.socialPost && piece.socialPost.status === 'draft' ? piece.socialPost : null;

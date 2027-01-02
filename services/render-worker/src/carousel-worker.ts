@@ -28,10 +28,70 @@ const STALE_RUNNING_MS = 8 * 60 * 1000;
 const MAX_CONCURRENT_CAROUSELS = Math.max(1, Number(process.env.MAX_CONCURRENT_CAROUSELS || 2));
 
 let activeCarouselJobs = 0;
+const activeCarouselSessionIds = new Set<string>();
 let wakeCarouselTickFn: (() => void) | null = null;
 
 export function triggerCarouselWorkerTick(): void {
     wakeCarouselTickFn?.();
+}
+
+export function resolveDefaultCarouselCapsuleCacheDir(): string {
+    const base = ensurePersistentCapsuleCacheDir() || resolveDefaultCapsuleCacheDir();
+    const carDir = path.join(base, 'carousel');
+    try {
+        fs.mkdirSync(carDir, { recursive: true, mode: 0o700 });
+    } catch {
+        // Fallback safely
+    }
+    return carDir;
+}
+
+export async function verifyTarGzSafe(
+    filePath: string,
+    expectedSha?: string,
+): Promise<{ ok: boolean; actualSha: string; entries: string[]; reason?: string }> {
+    try {
+        const st = await fs.promises.stat(filePath);
+        if (!st.isFile() || st.size <= 32) {
+            return { ok: false, actualSha: '', entries: [], reason: 'empty_or_missing' };
+        }
+        const buf = await fs.promises.readFile(filePath);
+        const actualSha = crypto.createHash('sha256').update(buf).digest('hex');
+        if (expectedSha && expectedSha !== 'latest' && actualSha !== expectedSha) {
+            return { ok: false, actualSha, entries: [], reason: 'sha256_mismatch' };
+        }
+        const listed = await new Promise<{ code: number; stdout: string }>((resolve) => {
+            const t = spawn('tar', ['-tzf', filePath], { stdio: ['ignore', 'pipe', 'ignore'] });
+            let stdout = '';
+            t.stdout?.on('data', (chunk) => {
+                stdout += chunk.toString('utf8');
+            });
+            t.on('close', (c) => resolve({ code: typeof c === 'number' ? c : 1, stdout }));
+            t.on('error', () => resolve({ code: 1, stdout: '' }));
+        });
+        if (listed.code !== 0) {
+            return { ok: false, actualSha, entries: [], reason: 'corrupt_tar' };
+        }
+        const entries = listed.stdout
+            .split(/\r?\n/)
+            .map((e) => e.trim())
+            .filter(Boolean);
+        if (entries.length === 0) {
+            return { ok: false, actualSha, entries: [], reason: 'empty_archive' };
+        }
+        for (const entry of entries) {
+            if (
+                entry.startsWith('/') ||
+                entry.includes('\\') ||
+                entry.split('/').some((seg) => seg === '..')
+            ) {
+                return { ok: false, actualSha, entries, reason: `unsafe_path:${entry}` };
+            }
+        }
+        return { ok: true, actualSha, entries };
+    } catch {
+        return { ok: false, actualSha: '', entries: [], reason: 'verify_error' };
+    }
 }
 
 export function buildExpectedCarouselCapsuleR2Key(
@@ -349,27 +409,33 @@ export async function fetchHostStockAssets(params: {
         await fs.promises.mkdir(referencesDir, { recursive: true });
     }
 
-    // 1. Download user reference / library screenshots (up to 5)
-    for (let i = 0; i < Math.min(referenceUrls.length, 5); i++) {
-        const refUrl = String(referenceUrls[i] || '').trim();
-        if (!refUrl) continue;
-        const fileName = `ref-${String(i + 1).padStart(2, '0')}.png`;
-        const localFile = path.join(assetsDir, fileName);
-        if (await safeDownloadToFile(refUrl, localFile)) {
+    // 1. Download user reference / library screenshots in parallel (up to 5)
+    const cleanRefUrls = referenceUrls
+        .slice(0, 5)
+        .map((u, i) => ({ refUrl: String(u || '').trim(), idx: i + 1 }))
+        .filter((x) => Boolean(x.refUrl));
+    const refResults = await Promise.all(
+        cleanRefUrls.map(async ({ refUrl, idx }) => {
+            const fileName = `ref-${String(idx).padStart(2, '0')}.png`;
+            const localFile = path.join(assetsDir, fileName);
+            if (!(await safeDownloadToFile(refUrl, localFile))) return null;
             if (referencesDir) {
                 await fs.promises.copyFile(localFile, path.join(referencesDir, fileName)).catch(() => {});
             }
-            referenceAssets.push({
-                sourceId: `ref:${i + 1}`,
-                provider: 'reference',
-                title: `Reference Asset ${i + 1}`,
+            return {
+                sourceId: `ref:${idx}`,
+                provider: 'reference' as const,
+                title: `Reference Asset ${idx}`,
                 url: refUrl,
                 attribution: 'Creator Reference',
                 license: 'User Asset',
                 localFile,
                 containerPath: `/workspace/assets/${fileName}`,
-            });
-        }
+            };
+        }),
+    );
+    for (const r of refResults) {
+        if (r) referenceAssets.push(r);
     }
 
     if (count <= 0) return { stockAssets, referenceAssets };
@@ -402,99 +468,101 @@ export async function fetchHostStockAssets(params: {
     const pixabayKey = (process.env.PIXABAY_API_KEY || process.env.NEXT_PUBLIC_PIXABAY_API_KEY || '').trim();
     const perQuery = Math.max(3, Math.ceil((count * 2) / searchQueries.length));
 
-    for (const rawQ of searchQueries) {
-        if (candidates.length >= count * 3) break;
-        const q = encodeURIComponent(rawQ);
-
-        if (pexelsKey) {
-            try {
-                const pexRes = await fetch(
-                    `https://api.pexels.com/v1/search?query=${q}&per_page=${Math.min(10, perQuery)}&orientation=${orientation}`,
-                    { headers: { Authorization: pexelsKey }, signal: AbortSignal.timeout(10_000) }
-                );
-                if (pexRes.ok) {
-                    const json: any = await pexRes.json();
-                    for (const photo of json?.photos || []) {
-                        const sourceId = `pexels:${photo.id}`;
-                        if (usedIds.has(sourceId) || candidates.some((c) => c.sourceId === sourceId)) continue;
-                        const srcUrl = photo?.src?.large2x || photo?.src?.large || photo?.src?.original;
-                        if (!srcUrl) continue;
-                        candidates.push({
-                            sourceId,
-                            provider: 'pexels',
-                            title: String(photo.alt || rawQ).slice(0, 120),
-                            url: srcUrl,
-                            attribution: `Photo by ${photo.photographer || 'Pexels Contributor'} on Pexels`,
-                            license: 'Pexels License',
-                            width: Number(photo.width || 1080),
-                            height: Number(photo.height || 1350),
-                        });
+    // Execute search queries concurrently across Pexels -> Pixabay -> Openverse
+    const perQueryCandidates = await Promise.all(
+        searchQueries.map(async (rawQ) => {
+            const local: Array<Omit<HostStockAsset, 'localFile' | 'containerPath'>> = [];
+            const q = encodeURIComponent(rawQ);
+            if (pexelsKey) {
+                try {
+                    const pexRes = await fetch(
+                        `https://api.pexels.com/v1/search?query=${q}&per_page=${Math.min(10, perQuery)}&orientation=${orientation}`,
+                        { headers: { Authorization: pexelsKey }, signal: AbortSignal.timeout(10_000) }
+                    );
+                    if (pexRes.ok) {
+                        const json: any = await pexRes.json();
+                        for (const photo of json?.photos || []) {
+                            const srcUrl = photo?.src?.large2x || photo?.src?.large || photo?.src?.original;
+                            if (!srcUrl) continue;
+                            local.push({
+                                sourceId: `pexels:${photo.id}`,
+                                provider: 'pexels',
+                                title: String(photo.alt || rawQ).slice(0, 120),
+                                url: srcUrl,
+                                attribution: `Photo by ${photo.photographer || 'Pexels Contributor'} on Pexels`,
+                                license: 'Pexels License',
+                                width: Number(photo.width || 1080),
+                                height: Number(photo.height || 1350),
+                            });
+                        }
                     }
+                } catch {
+                    // Fall through
                 }
-            } catch {
-                // Fall through to Pixabay / Openverse
             }
-        }
-
-        if (candidates.length < count * 2 && pixabayKey) {
-            try {
-                const pixRes = await fetch(
-                    `https://pixabay.com/api/?key=${encodeURIComponent(pixabayKey)}&q=${q}&image_type=photo&safesearch=true&per_page=${Math.min(10, perQuery)}`,
-                    { signal: AbortSignal.timeout(10_000) }
-                );
-                if (pixRes.ok) {
-                    const json: any = await pixRes.json();
-                    for (const hit of json?.hits || []) {
-                        const sourceId = `pixabay:${hit.id}`;
-                        if (usedIds.has(sourceId) || candidates.some((c) => c.sourceId === sourceId)) continue;
-                        const srcUrl = hit.largeImageURL || hit.webformatURL;
-                        if (!srcUrl) continue;
-                        candidates.push({
-                            sourceId,
-                            provider: 'pixabay',
-                            title: String(hit.tags || rawQ).slice(0, 120),
-                            url: srcUrl,
-                            attribution: `Photo by ${hit.user || 'Pixabay Contributor'} on Pixabay`,
-                            license: 'Pixabay Content License',
-                            width: Number(hit.imageWidth || 1080),
-                            height: Number(hit.imageHeight || 1350),
-                        });
+            if (local.length < perQuery && pixabayKey) {
+                try {
+                    const pixRes = await fetch(
+                        `https://pixabay.com/api/?key=${encodeURIComponent(pixabayKey)}&q=${q}&image_type=photo&safesearch=true&per_page=${Math.min(10, perQuery)}`,
+                        { signal: AbortSignal.timeout(10_000) }
+                    );
+                    if (pixRes.ok) {
+                        const json: any = await pixRes.json();
+                        for (const hit of json?.hits || []) {
+                            const srcUrl = hit.largeImageURL || hit.webformatURL;
+                            if (!srcUrl) continue;
+                            local.push({
+                                sourceId: `pixabay:${hit.id}`,
+                                provider: 'pixabay',
+                                title: String(hit.tags || rawQ).slice(0, 120),
+                                url: srcUrl,
+                                attribution: `Photo by ${hit.user || 'Pixabay Contributor'} on Pixabay`,
+                                license: 'Pixabay Content License',
+                                width: Number(hit.imageWidth || 1080),
+                                height: Number(hit.imageHeight || 1350),
+                            });
+                        }
                     }
+                } catch {
+                    // Fall through
                 }
-            } catch {
-                // Fall through to Openverse
             }
-        }
-
-        if (candidates.length < count) {
-            try {
-                const ovRes = await fetch(
-                    `https://api.openverse.org/v1/images/?q=${q}&license_type=commercial&page_size=${Math.min(8, perQuery)}`,
-                    {
-                        headers: { 'User-Agent': 'TrimqaCarouselEngine/2.0' },
-                        signal: AbortSignal.timeout(10_000),
+            if (local.length === 0) {
+                try {
+                    const ovRes = await fetch(
+                        `https://api.openverse.org/v1/images/?q=${q}&license_type=commercial&page_size=${Math.min(8, perQuery)}`,
+                        {
+                            headers: { 'User-Agent': 'TrimqaCarouselEngine/2.0' },
+                            signal: AbortSignal.timeout(10_000),
+                        }
+                    );
+                    if (ovRes.ok) {
+                        const json: any = await ovRes.json();
+                        for (const item of json?.results || []) {
+                            if (!item.url) continue;
+                            local.push({
+                                sourceId: `openverse:${item.id}`,
+                                provider: 'openverse',
+                                title: String(item.title || rawQ).slice(0, 120),
+                                url: item.url,
+                                attribution: `${item.creator || 'Openverse Creator'} (${String(item.license || 'CC-BY').toUpperCase()})`,
+                                license: String(item.license || 'CC-BY').toUpperCase(),
+                                width: Number(item.width || 1080),
+                                height: Number(item.height || 1350),
+                            });
+                        }
                     }
-                );
-                if (ovRes.ok) {
-                    const json: any = await ovRes.json();
-                    for (const item of json?.results || []) {
-                        const sourceId = `openverse:${item.id}`;
-                        if (usedIds.has(sourceId) || candidates.some((c) => c.sourceId === sourceId) || !item.url) continue;
-                        candidates.push({
-                            sourceId,
-                            provider: 'openverse',
-                            title: String(item.title || rawQ).slice(0, 120),
-                            url: item.url,
-                            attribution: `${item.creator || 'Openverse Creator'} (${String(item.license || 'CC-BY').toUpperCase()})`,
-                            license: String(item.license || 'CC-BY').toUpperCase(),
-                            width: Number(item.width || 1080),
-                            height: Number(item.height || 1350),
-                        });
-                    }
+                } catch {
+                    // Continue
                 }
-            } catch {
-                // Continue
             }
+            return local;
+        }),
+    );
+    for (const group of perQueryCandidates) {
+        for (const item of group) {
+            if (usedIds.has(item.sourceId) || candidates.some((c) => c.sourceId === item.sourceId)) continue;
+            candidates.push(item);
         }
     }
 
@@ -995,7 +1063,7 @@ function buildCarouselShellScript(): string {
 set -euo pipefail
 mkdir -p /workspace/carousel /workspace/out /workspace/assets /workspace/references /tmp/.cache
 export XDG_CACHE_HOME="/tmp/.cache"
-export NODE_PATH="/opt/carousel-tools/node_modules"
+export NODE_PATH="/opt/carousel-tools/node_modules:/opt/carousel-runtime/node_modules"
 
 cd /workspace/carousel
 
@@ -1016,8 +1084,18 @@ if [ "\${GENERATE_PDF:-1}" = "0" ]; then
   NO_PDF_ARG="--no-pdf"
 fi
 
-# Run rembg cutout ONLY when Director + Template permit cutouts
-if [ "$DIRECTOR_CUTOUTS" = "1" ] && [ "\${USE_CUTOUTS:-1}" = "1" ] && [ -s /workspace/assets/stock-01.jpg ] && [ ! -s /workspace/assets/cutout-01.png ]; then
+# Restore cached cutouts from capsule if available
+if [ -d /workspace/carousel/cutouts ]; then
+  cp -rn /workspace/carousel/cutouts/*.png /workspace/assets/ 2>/dev/null || true
+fi
+
+# Single batched Python focal crop for stock/library visuals
+if [ -s /workspace/assets/crop_manifest.json ] && [ -x /usr/local/bin/carousel-crop ]; then
+  /usr/local/bin/carousel-crop --batch-manifest /workspace/assets/crop_manifest.json || true
+fi
+
+# Run rembg cutout ONLY when Director + Tool Overrides permit cutouts
+if [ "$DIRECTOR_CUTOUTS" = "1" ] && [ -s /workspace/assets/stock-01.jpg ] && [ ! -s /workspace/assets/cutout-01.png ]; then
   /usr/local/bin/carousel-cutout --input /workspace/assets/stock-01.jpg --output /workspace/assets/cutout-01.png --sticker-border || true
 fi
 
@@ -1040,10 +1118,18 @@ fi
 set -e
 
 if [ "$AGENT_EXIT" -ne 0 ]; then
-  exit "$AGENT_EXIT"
+  # Only exit immediately for failover when a backup CLI account exists; otherwise recover inside the SAME container
+  if [ "\${HAS_BACKUP_CLI:-0}" = "1" ] || [ ! -s /workspace/carousel/fallback-slides-html.json ]; then
+    exit "$AGENT_EXIT"
+  fi
+  echo "SAME_CONTAINER_CLI_EXIT_FALLBACK=1" > /workspace/out/fallback_used.flag
 fi
 
-if [ -s /workspace/carousel/slides-html.json ]; then
+if [ -s /workspace/carousel/slides-slots.json ] && [ ! -s /workspace/carousel/slides-html.json ]; then
+  cp /workspace/carousel/slides-slots.json /workspace/carousel/slides-html.json
+fi
+
+if [ "$AGENT_EXIT" -eq 0 ] && [ -s /workspace/carousel/slides-html.json ]; then
   CLI_PRODUCED_HTML=1
 elif [ -s /workspace/carousel/fallback-slides-html.json ]; then
   cp /workspace/carousel/fallback-slides-html.json /workspace/carousel/slides-html.json
@@ -1086,6 +1172,48 @@ fi
 `;
 }
 
+async function tryInProcessFastCarouselRender(params: {
+    workspaceDir: string;
+    carouselDir: string;
+    outDir: string;
+    width: number;
+    height: number;
+    generatePdf?: boolean;
+}): Promise<boolean> {
+    if (process.env.CAROUSEL_FAST_INPROCESS === '0') return false;
+    const chromeCandidates = [
+        process.env.CHROME_PATH,
+        '/usr/bin/chromium',
+        '/usr/bin/chromium-browser',
+        '/usr/bin/google-chrome',
+    ].filter((c): c is string => Boolean(c && fs.existsSync(c)));
+    if (chromeCandidates.length === 0) return false;
+    const scriptPath = path.resolve(__dirname, '../sandbox/render-carousel-deck.mjs');
+    if (!fs.existsSync(scriptPath)) return false;
+
+    const inputPath = path.join(params.carouselDir, 'fallback-slides-html.json');
+    const args = [
+        scriptPath,
+        '--input', inputPath,
+        '--out', params.outDir,
+        '--width', String(params.width),
+        '--height', String(params.height),
+        '--scale', '2',
+        ...(params.generatePdf === false ? ['--no-pdf'] : []),
+    ];
+    const code = await new Promise<number>((resolve) => {
+        const proc = spawn('node', args, {
+            cwd: params.workspaceDir,
+            env: { ...process.env, CHROME_PATH: chromeCandidates[0] },
+            stdio: 'ignore',
+        });
+        const t = setTimeout(() => { try { proc.kill('SIGKILL'); } catch {} resolve(124); }, 45_000);
+        proc.on('close', (c) => { clearTimeout(t); resolve(typeof c === 'number' ? c : 1); });
+        proc.on('error', () => { clearTimeout(t); resolve(1); });
+    });
+    return code === 0 && fs.existsSync(path.join(params.outDir, 'slide-01.png'));
+}
+
 async function runContainerCarouselPass(params: {
     session: any;
     account: any | null;
@@ -1095,17 +1223,19 @@ async function runContainerCarouselPass(params: {
     width: number;
     height: number;
     generatePdf?: boolean;
+    hasBackupCli?: boolean;
 }): Promise<{
     code: number;
     logs: string;
     updatedCredentialBundle?: { encrypted: string; keyId: string } | null;
 }> {
-    const { session, account, workspaceDir, homeDir, outDir, width, height, generatePdf = true } = params;
+    const { session, account, workspaceDir, homeDir, outDir, width, height, generatePdf = true, hasBackupCli = false } = params;
     let env: Record<string, string> = {
         CAROUSEL_WIDTH: String(width),
         CAROUSEL_HEIGHT: String(height),
         USE_CUTOUTS: session.useCutouts !== false ? '1' : '0',
         GENERATE_PDF: generatePdf ? '1' : '0',
+        HAS_BACKUP_CLI: hasBackupCli ? '1' : '0',
         AGENT_PROVIDER: 'FALLBACK_RENDER',
     };
     if (session.kind === 'regenerate_slide' && Number.isInteger(session.regenerateSlideIndex)) {
@@ -1188,6 +1318,7 @@ async function notifyCarouselBackend(sessionId: string): Promise<void> {
 
 export async function processCarouselSession(prisma: any, session: any): Promise<void> {
     activeCarouselJobs++;
+    activeCarouselSessionIds.add(String(session.id));
     const baseDir = await fs.promises.mkdtemp(path.join(os.tmpdir(), `trimqa-carousel-${session.id}-`));
     const workspaceDir = path.join(baseDir, 'workspace');
     const assetsDir = path.join(workspaceDir, 'assets');
@@ -1272,7 +1403,7 @@ export async function processCarouselSession(prisma: any, session: any): Promise
               }
             : null);
 
-        // Hydrate Private (userId, projectId, templateId) Carousel Capsule from NVMe LRU or R2
+        // Hydrate Private (userId, projectId, templateId) Carousel Capsule from dedicated NVMe LRU or R2
         const activeTemplateId = templateRow ? String(templateRow.id) : session.templateId ? String(session.templateId) : '';
         if (
             capsuleRow &&
@@ -1280,31 +1411,14 @@ export async function processCarouselSession(prisma: any, session: any): Promise
             typeof capsuleRow.capsuleR2Key === 'string' &&
             capsuleRow.capsuleR2Key === buildExpectedCarouselCapsuleR2Key(session.userId, scopedProjectId, activeTemplateId)
         ) {
-            const cacheDir = ensurePersistentCapsuleCacheDir() || resolveDefaultCapsuleCacheDir();
+            const cacheDir = resolveDefaultCarouselCapsuleCacheDir();
             const safeTpl = activeTemplateId.replace(/[^a-zA-Z0-9._-]/g, '_');
             const scopedPid = (scopedProjectId || '_root').replace(/[^a-zA-Z0-9._-]/g, '_');
             const sha = String(capsuleRow.capsuleSha256 || 'latest').replace(/[^a-zA-Z0-9._-]/g, '_');
             const cachedTar = path.join(cacheDir, session.userId, scopedPid, `car_${safeTpl}_${sha}.tar.gz`);
-            const verifyTarGz = async (filePath: string, expectedSha?: string) => {
-                try {
-                    const st = await fs.promises.stat(filePath);
-                    if (!st.isFile() || st.size <= 32) return { ok: false, actualSha: '' };
-                    const buf = await fs.promises.readFile(filePath);
-                    const actualSha = crypto.createHash('sha256').update(buf).digest('hex');
-                    if (expectedSha && expectedSha !== 'latest' && actualSha !== expectedSha) return { ok: false, actualSha };
-                    const code = await new Promise<number>((resolve) => {
-                        const t = spawn('tar', ['-tzf', filePath], { stdio: 'ignore' });
-                        t.on('close', (c) => resolve(typeof c === 'number' ? c : 1));
-                        t.on('error', () => resolve(1));
-                    });
-                    return { ok: code === 0, actualSha };
-                } catch {
-                    return { ok: false, actualSha: '' };
-                }
-            };
             let sourceTar: string | null = null;
             if (fs.existsSync(cachedTar)) {
-                const c = await verifyTarGz(cachedTar, sha);
+                const c = await verifyTarGzSafe(cachedTar, sha);
                 if (c.ok) {
                     sourceTar = cachedTar;
                     await fs.promises.utimes(cachedTar, new Date(), new Date()).catch(() => {});
@@ -1317,7 +1431,7 @@ export async function processCarouselSession(prisma: any, session: any): Promise
                 try {
                     await fs.promises.mkdir(path.dirname(cachedTar), { recursive: true, mode: 0o700 });
                     await downloadArtifactFromR2(capsuleRow.capsuleR2Key, tmpTar);
-                    const dl = await verifyTarGz(tmpTar);
+                    const dl = await verifyTarGzSafe(tmpTar, sha !== 'latest' ? sha : undefined);
                     if (dl.ok && dl.actualSha) {
                         const targetTar = path.join(cacheDir, session.userId, scopedPid, `car_${safeTpl}_${dl.actualSha}.tar.gz`);
                         await fs.promises.rename(tmpTar, targetTar);
@@ -1332,10 +1446,19 @@ export async function processCarouselSession(prisma: any, session: any): Promise
             }
             if (sourceTar) {
                 await new Promise<void>((resolve) => {
-                    const u = spawn('tar', ['-xzf', sourceTar!, '-C', workspaceDir], { stdio: 'ignore' });
+                    const u = spawn('tar', ['--no-same-owner', '-xzf', sourceTar!, '-C', workspaceDir], { stdio: 'ignore' });
                     u.on('close', () => resolve());
                     u.on('error', () => resolve());
                 });
+                const capsuleCutouts = path.join(carouselDir, 'cutouts');
+                if (fs.existsSync(capsuleCutouts)) {
+                    const cFiles = await fs.promises.readdir(capsuleCutouts).catch(() => []);
+                    for (const cf of cFiles) {
+                        if (/\.png$/i.test(cf)) {
+                            await fs.promises.copyFile(path.join(capsuleCutouts, cf), path.join(assetsDir, cf)).catch(() => {});
+                        }
+                    }
+                }
             }
         }
 
@@ -1372,26 +1495,36 @@ export async function processCarouselSession(prisma: any, session: any): Promise
         let referenceAssets: HostStockAsset[] = [];
         const priorStock: any[] = session.kind === 'regenerate_slide' && Array.isArray(session.stockAssetsJson) ? session.stockAssetsJson : [];
         if (session.kind === 'regenerate_slide' && priorStock.length > 0) {
-            for (let i = 0; i < priorStock.length; i++) {
-                const st = priorStock[i];
-                const url = String(st?.url || '').trim();
-                if (!url) continue;
-                const fileName = `stock-${String(i + 1).padStart(2, '0')}.jpg`;
-                const localFile = path.join(assetsDir, fileName);
-                if (await safeDownloadToFile(url, localFile)) {
-                    stockAssets.push({
-                        sourceId: String(st.sourceId || `restored:${i + 1}`),
-                        provider: (st.provider || 'library') as any,
-                        title: String(st.title || `Slide Asset ${i + 1}`),
-                        url,
-                        attribution: String(st.attribution || ''),
-                        license: String(st.license || 'Verified'),
-                        localFile,
-                        containerPath: `/workspace/assets/${fileName}`,
-                        width: Number(st.width || 1080),
-                        height: Number(st.height || 1350),
-                    });
-                }
+            const regenPool = 4;
+            const regenIndexed = priorStock
+                .map((st, idx) => ({ st, idx, url: String(st?.url || '').trim() }))
+                .filter((x) => Boolean(x.url));
+            const regenMap = new Map<number, HostStockAsset>();
+            for (let s = 0; s < regenIndexed.length; s += regenPool) {
+                await Promise.all(
+                    regenIndexed.slice(s, s + regenPool).map(async ({ st, idx, url }) => {
+                        const fileName = `stock-${String(idx + 1).padStart(2, '0')}.jpg`;
+                        const localFile = path.join(assetsDir, fileName);
+                        if (await safeDownloadToFile(url, localFile)) {
+                            regenMap.set(idx, {
+                                sourceId: String(st.sourceId || `restored:${idx + 1}`),
+                                provider: (st.provider || 'library') as any,
+                                title: String(st.title || `Slide Asset ${idx + 1}`),
+                                url,
+                                attribution: String(st.attribution || ''),
+                                license: String(st.license || 'Verified'),
+                                localFile,
+                                containerPath: `/workspace/assets/${fileName}`,
+                                width: Number(st.width || 1080),
+                                height: Number(st.height || 1350),
+                            });
+                        }
+                    }),
+                );
+            }
+            for (const x of regenIndexed) {
+                const hit = regenMap.get(x.idx);
+                if (hit) stockAssets.push(hit);
             }
             const refOut = await fetchHostStockAssets({
                 query: plan.coreTopic,
@@ -1432,6 +1565,23 @@ export async function processCarouselSession(prisma: any, session: any): Promise
             'utf8'
         );
 
+        // Emit batch crop manifest for single-call carousel-crop --batch-manifest in container
+        if (stockAssets.length > 0) {
+            const cropManifest = stockAssets.map((sa, idx) => ({
+                input: sa.containerPath,
+                output: sa.containerPath,
+                width: Math.min(width, 960),
+                height: isSquare ? 720 : 860,
+                focus: plan.slides[idx]?.cropFocus || 'upper_third',
+                radius: 0,
+            }));
+            await fs.promises.writeFile(
+                path.join(assetsDir, 'crop_manifest.json'),
+                JSON.stringify(cropManifest, null, 2),
+                'utf8'
+            );
+        }
+
         const brandIdentity = extractCarouselBrandIdentity(brandProfile);
         const useBrandIdentity =
             session.useBrandIdentity !== undefined
@@ -1469,6 +1619,33 @@ export async function processCarouselSession(prisma: any, session: any): Promise
             JSON.stringify(fallbackDeck, null, 2),
             'utf8'
         );
+
+        // Extract existing slides + globalCss cleanly for single-slide regeneration
+        const rawSpec: any = session.slidesSpecJson;
+        const parsedExistingSlides = Array.isArray(rawSpec)
+            ? rawSpec
+            : Array.isArray(rawSpec?.slides)
+            ? rawSpec.slides
+            : [];
+        const parsedExistingCss =
+            !Array.isArray(rawSpec) && typeof rawSpec?.globalCss === 'string'
+                ? rawSpec.globalCss
+                : String(templateRow?.cssTemplate || fallbackDeck.globalCss || '');
+
+        if (session.kind === 'regenerate_slide' && parsedExistingSlides.length > 0) {
+            await fs.promises.writeFile(
+                path.join(carouselDir, 'fallback-slides-html.json'),
+                JSON.stringify(
+                    {
+                        globalCss: parsedExistingCss,
+                        slides: parsedExistingSlides,
+                    },
+                    null,
+                    2,
+                ),
+                'utf8',
+            );
+        }
 
         const requestPayload: Record<string, any> = {
             kind: session.kind,
@@ -1529,7 +1706,8 @@ export async function processCarouselSession(prisma: any, session: any): Promise
                 languageDirective: colorPolicy.applyBrandLanguage ? brandIdentity.languageDirective : null,
             },
             creativeMemory: (memoryRows || []).map((m: any) => String(m.text || '')).filter(Boolean).slice(0, 10),
-            existingSlides: Array.isArray(session.slidesSpecJson) ? session.slidesSpecJson : [],
+            existingSlides: parsedExistingSlides,
+            existingGlobalCss: parsedExistingCss,
         };
 
         await fs.promises.writeFile(
@@ -1575,9 +1753,31 @@ export async function processCarouselSession(prisma: any, session: any): Promise
         let usedFallbackRenderer = false;
         let containerSuccess = false;
 
-        // Fast Deterministic Route: skip external CLI loops completely, render directly via compiled runtime in 1 pass
+        // Fast Deterministic Route: try in-process host Chromium (~1.5s, $0 Docker boot) before falling back to Container #1
+        if (directorPlan.executionRoute === 'fast_deterministic' && !session.usePanoramic) {
+            await safeUpdateSession(prisma, session.id, {
+                status: 'rendering_slides',
+                progressPercent: 60,
+                progressMessage: 'Fast-Path: Compiling & rendering slides in-process...',
+            });
+            const fastOk = await tryInProcessFastCarouselRender({
+                workspaceDir,
+                carouselDir,
+                outDir,
+                width,
+                height,
+                generatePdf: templateRow?.generatePdf !== false,
+            });
+            if (fastOk) {
+                containerSuccess = true;
+                usedFallbackRenderer = false;
+                usedProvider = 'TRIMQA_FAST_RUNTIME';
+            }
+        }
+
+        // Fast Deterministic Route skips external CLI loops; otherwise iterate connected CLIs with failover
         let candidate =
-            directorPlan.executionRoute === 'fast_deterministic'
+            containerSuccess || directorPlan.executionRoute === 'fast_deterministic'
                 ? null
                 : pickCarouselAccount(orderedAccounts, excludedIds);
         while (candidate) {
@@ -1589,6 +1789,7 @@ export async function processCarouselSession(prisma: any, session: any): Promise
                 progressMessage: `Pass 3: Coding slides & inspecting visuals (${getProviderDisplayName(candidate.provider)})...`,
             });
 
+            const nextBackup = pickCarouselAccount(orderedAccounts, new Set([...excludedIds, String(candidate.id)]));
             const res = await runContainerCarouselPass({
                 session,
                 account: candidate,
@@ -1598,6 +1799,7 @@ export async function processCarouselSession(prisma: any, session: any): Promise
                 width,
                 height,
                 generatePdf: templateRow?.generatePdf !== false,
+                hasBackupCli: Boolean(nextBackup),
             });
 
             if (res.updatedCredentialBundle) {
@@ -1763,6 +1965,7 @@ export async function processCarouselSession(prisma: any, session: any): Promise
                 Array.isArray(session.slidesSpecJson) && session.slidesSpecJson[0]?._templateMeta
                     ? session.slidesSpecJson[0]._templateMeta
                     : {};
+            const rebuildTplId = metaFromSpec?.rebuildTemplateId ? String(metaFromSpec.rebuildTemplateId) : '';
             if (metaFromSpec?.isDefault === true) {
                 await prisma.carouselTemplate
                     ?.updateMany?.({
@@ -1771,42 +1974,62 @@ export async function processCarouselSession(prisma: any, session: any): Promise
                     })
                     .catch(() => {});
             }
-            const createdTpl = await prisma.carouselTemplate?.create?.({
-                data: {
-                    userId: session.userId,
-                    projectId: scopedProjectId,
-                    name: String(metaFromSpec?.name || templateBundle?.name || session.topicOrPrompt || 'Custom Template').slice(0, 80),
-                    category: String(metaFromSpec?.category || templateBundle?.category || 'Custom'),
-                    archetypeKey: 'custom_html',
-                    renderTier: String(metaFromSpec?.renderTier || effectiveRenderTier || 'brand_custom'),
-                    description: String(templateBundle?.description || session.topicOrPrompt || '').slice(0, 600),
-                    colorGuidelines: String(metaFromSpec?.colorGuidelines || ''),
-                    aspectRatio: isSquare ? '1:1' : '4:5',
-                    slideCountDefault: slideUrls.length || effectiveSlideCount || 6,
-                    isSystem: false,
-                    isDefault: Boolean(metaFromSpec?.isDefault),
-                    useBrandIdentity,
-                    defaultSkillIds: Array.isArray(metaFromSpec?.defaultSkillIds) ? metaFromSpec.defaultSkillIds.map(String) : [],
-                    linkedCharacterId: metaFromSpec?.linkedCharacterId ? String(metaFromSpec.linkedCharacterId) : null,
-                    useStockPhotos: session.useStockPhotos !== false,
-                    useCutouts: session.useCutouts !== false,
-                    usePanoramic: Boolean(session.usePanoramic),
-                    generatePdf: metaFromSpec?.generatePdf !== false,
-                    toolOverridesJson: metaFromSpec?.toolOverridesJson && typeof metaFromSpec.toolOverridesJson === 'object' ? metaFromSpec.toolOverridesJson : {},
-                    designTokensJson: templateBundle?.designTokensJson || {},
-                    htmlTemplate: templateBundle?.htmlTemplate || null,
-                    cssTemplate: templateBundle?.cssTemplate || slidesSpec?.globalCss || null,
-                    referenceImageUrlsJson: refUrls,
-                    referenceAssetIdsJson: linkedRefIds,
-                    sampleSlidesJson: Array.isArray(templateBundle?.sampleSlides)
-                        ? templateBundle.sampleSlides
-                        : slidesSpec?.slides || [],
-                    previewSlideUrlsJson: slideUrls,
-                    generatedByProvider: usedFallbackRenderer ? 'TRIMQA_ENGINE' : usedProvider,
-                },
-            });
-            if (createdTpl?.id) {
-                await safeUpdateSession(prisma, session.id, { templateId: createdTpl.id });
+            const tplData: Record<string, any> = {
+                name: String(metaFromSpec?.name || templateBundle?.name || session.topicOrPrompt || 'Custom Template').slice(0, 80),
+                category: String(metaFromSpec?.category || templateBundle?.category || 'Custom'),
+                archetypeKey: 'custom_html',
+                renderTier: String(metaFromSpec?.renderTier || effectiveRenderTier || 'brand_custom'),
+                description: String(templateBundle?.description || session.topicOrPrompt || '').slice(0, 600),
+                colorGuidelines: String(metaFromSpec?.colorGuidelines || ''),
+                aspectRatio: isSquare ? '1:1' : '4:5',
+                slideCountDefault: slideUrls.length || effectiveSlideCount || 6,
+                isDefault: Boolean(metaFromSpec?.isDefault),
+                useBrandIdentity,
+                defaultSkillIds: Array.isArray(metaFromSpec?.defaultSkillIds) ? metaFromSpec.defaultSkillIds.map(String) : [],
+                linkedCharacterId: metaFromSpec?.linkedCharacterId ? String(metaFromSpec.linkedCharacterId) : null,
+                useStockPhotos: session.useStockPhotos !== false,
+                useCutouts: session.useCutouts !== false,
+                usePanoramic: Boolean(session.usePanoramic),
+                generatePdf: metaFromSpec?.generatePdf !== false,
+                toolOverridesJson: metaFromSpec?.toolOverridesJson && typeof metaFromSpec.toolOverridesJson === 'object' ? metaFromSpec.toolOverridesJson : {},
+                designTokensJson: templateBundle?.designTokensJson || {},
+                htmlTemplate: templateBundle?.htmlTemplate || null,
+                cssTemplate: templateBundle?.cssTemplate || slidesSpec?.globalCss || null,
+                referenceImageUrlsJson: refUrls,
+                referenceAssetIdsJson: linkedRefIds,
+                sampleSlidesJson: Array.isArray(templateBundle?.sampleSlides)
+                    ? templateBundle.sampleSlides
+                    : slidesSpec?.slides || [],
+                previewSlideUrlsJson: slideUrls,
+                generatedByProvider: usedFallbackRenderer ? 'TRIMQA_ENGINE' : usedProvider,
+            };
+            let resolvedBuiltTplId = rebuildTplId;
+            if (rebuildTplId && typeof prisma.carouselTemplate?.updateMany === 'function') {
+                const upRes = await prisma.carouselTemplate
+                    .updateMany({
+                        where: { id: rebuildTplId, userId: session.userId, projectId: scopedProjectId, isSystem: false },
+                        data: tplData,
+                    })
+                    .catch(() => ({ count: 0 }));
+                if (Number(upRes?.count || 0) === 0) {
+                    resolvedBuiltTplId = '';
+                }
+            } else {
+                resolvedBuiltTplId = '';
+            }
+            if (!resolvedBuiltTplId) {
+                const createdTpl = await prisma.carouselTemplate?.create?.({
+                    data: {
+                        userId: session.userId,
+                        projectId: scopedProjectId,
+                        isSystem: false,
+                        ...tplData,
+                    },
+                });
+                resolvedBuiltTplId = createdTpl?.id ? String(createdTpl.id) : '';
+            }
+            if (resolvedBuiltTplId) {
+                await safeUpdateSession(prisma, session.id, { templateId: resolvedBuiltTplId });
             }
         } else {
             if (session.templateId && dbTemplateRow) {
@@ -1818,12 +2041,13 @@ export async function processCarouselSession(prisma: any, session: any): Promise
                     .catch(() => {});
             }
 
-            // On regenerate_slide: update existing StudioMediaAsset entries in place inside parent Library folder
+            // On regenerate_slide: update existing StudioMediaAsset entries + PDF + cover in place inside parent Library folder
             if (session.kind === 'regenerate_slide' && createdLibraryFolderId) {
+                const baseId = String(session.parentSessionId || session.id).slice(0, 14);
                 for (const s of slideUploads) {
                     const m = s.fileName.match(/^slide-(\d+)\.png$/i);
                     const slideNo = m ? m[1] : '01';
-                    const existingAssetId = `car_${String(session.parentSessionId || session.id).slice(0, 14)}_s${slideNo}`;
+                    const existingAssetId = `car_${baseId}_s${slideNo}`;
                     await prisma.studioMediaAsset
                         ?.updateMany?.({
                             where: { id: existingAssetId, userId: session.userId, projectId: scopedProjectId },
@@ -1833,6 +2057,27 @@ export async function processCarouselSession(prisma: any, session: any): Promise
                                 fileSizeBytes: BigInt(s.sizeBytes || 0),
                                 compressedSizeBytes: BigInt(s.sizeBytes || 0),
                             },
+                        })
+                        .catch(() => {});
+                }
+                if (pdfUrl && pdfKey) {
+                    await prisma.studioMediaAsset
+                        ?.updateMany?.({
+                            where: { id: `car_${baseId}_pdf`, userId: session.userId, projectId: scopedProjectId },
+                            data: {
+                                r2Key: pdfKey,
+                                r2Url: pdfUrl,
+                                fileSizeBytes: BigInt(pdfSizeBytes || 0),
+                                compressedSizeBytes: BigInt(pdfSizeBytes || 0),
+                            },
+                        })
+                        .catch(() => {});
+                }
+                if (session.regenerateSlideIndex === 0 && slideUrls[0]) {
+                    await prisma.studioMediaFolder
+                        ?.updateMany?.({
+                            where: { id: createdLibraryFolderId, userId: session.userId, projectId: scopedProjectId },
+                            data: { coverImageUrl: slideUrls[0] },
                         })
                         .catch(() => {});
                 }
@@ -1914,28 +2159,48 @@ export async function processCarouselSession(prisma: any, session: any): Promise
                 }
             }
 
-            if (session.postId) {
-                const post = await prisma.socialPost?.findFirst?.({
+            const linkedPosts: any[] = [];
+            if (session.postId && prisma.socialPost?.findFirst) {
+                const p = await prisma.socialPost.findFirst({
                     where: { id: String(session.postId), userId: session.userId, projectId: scopedProjectId },
-                });
-                if (post) {
-                    const prevMeta = (post.metadata && typeof post.metadata === 'object' ? post.metadata : {}) as Record<string, any>;
-                    await prisma.socialPost.updateMany({
-                        where: { id: post.id, userId: session.userId, projectId: scopedProjectId },
-                        data: {
-                            mediaUrls: slideUrls,
-                            thumbnailUrl: slideUrls[0] || post.thumbnailUrl,
-                            metadata: {
-                                ...prevMeta,
-                                carouselSessionId: session.id,
-                                carouselPdfUrl: pdfUrl,
-                                libraryFolderId: createdLibraryFolderId,
-                                templateId: session.templateId || null,
-                                archetypeKey,
-                            },
+                }).catch(() => null);
+                if (p) linkedPosts.push(p);
+            }
+            if (linkedPosts.length === 0 && prisma.socialPost?.findMany && (session.parentSessionId || session.id)) {
+                const targetSessId = String(session.parentSessionId || session.id);
+                const matches = await prisma.socialPost.findMany({
+                    where: {
+                        userId: session.userId,
+                        projectId: scopedProjectId,
+                        metadata: { path: ['carouselSessionId'], equals: targetSessId },
+                    },
+                    take: 5,
+                }).catch(() => []);
+                for (const m of matches || []) linkedPosts.push(m);
+            }
+            for (const post of linkedPosts) {
+                const prevMeta = (post.metadata && typeof post.metadata === 'object' ? post.metadata : {}) as Record<string, any>;
+                await prisma.socialPost.updateMany({
+                    where: { id: post.id, userId: session.userId, projectId: scopedProjectId },
+                    data: {
+                        mediaUrls: slideUrls,
+                        thumbnailUrl: slideUrls[0] || post.thumbnailUrl,
+                        metadata: {
+                            ...prevMeta,
+                            carouselSessionId: session.parentSessionId || session.id,
+                            carouselPdfUrl: pdfUrl || prevMeta.carouselPdfUrl || null,
+                            libraryFolderId: createdLibraryFolderId,
+                            templateId: session.templateId || null,
+                            archetypeKey,
                         },
-                    });
-                }
+                    },
+                }).catch(() => {});
+                await prisma.socialPostVariant
+                    ?.updateMany?.({
+                        where: { postId: post.id },
+                        data: { customMediaUrls: slideUrls },
+                    })
+                    .catch(() => {});
             }
         }
 
@@ -1968,15 +2233,39 @@ export async function processCarouselSession(prisma: any, session: any): Promise
                     `- Aspect: ${isSquare ? '1:1' : '4:5'}, Slides: ${effectiveSlideCount}, Tier: ${effectiveRenderTier}`,
                     `- Typography/Contrast: ${repairedCount > 0 ? `Auto-tightened overflow on ${repairedCount} slide(s); keep copy <=38 words` : 'Passed clean WCAG AA DOM QA on first pass'}`,
                 ];
-                if (!fs.existsSync(memPath)) {
-                    await fs.promises.writeFile(memPath, noteLines.join('\n') + '\n', 'utf8');
-                }
+                await fs.promises.writeFile(memPath, noteLines.join('\n') + '\n', 'utf8');
+                await fs.promises.writeFile(
+                    path.join(carouselDir, 'layout-slots.json'),
+                    JSON.stringify(
+                        {
+                            archetypeKey,
+                            format: isSquare ? '1:1' : '4:5',
+                            slideCount: effectiveSlideCount,
+                            renderTier: effectiveRenderTier,
+                            designTokens: templateRow?.designTokensJson || {},
+                        },
+                        null,
+                        2,
+                    ),
+                    'utf8',
+                );
                 if (slidesSpec?.globalCss) {
                     await fs.promises.writeFile(path.join(carouselDir, 'slides-theme.css'), String(slidesSpec.globalCss), 'utf8');
                 }
                 const reusableRels: string[] = [];
                 for (const rel of ['carousel/TEMPLATE_MEMORY.md', 'carousel/slides-theme.css', 'carousel/layout-slots.json']) {
                     if (fs.existsSync(path.join(workspaceDir, rel))) reusableRels.push(rel);
+                }
+                // Persist reusable cutouts into carousel/cutouts/ for Warm Capsule runs
+                const assetFiles = await fs.promises.readdir(assetsDir).catch(() => []);
+                const cutoutFiles = assetFiles.filter((af) => /^cutout-\d+\.png$/i.test(af));
+                if (cutoutFiles.length > 0) {
+                    const capsuleCutoutDir = path.join(carouselDir, 'cutouts');
+                    await fs.promises.mkdir(capsuleCutoutDir, { recursive: true });
+                    for (const cf of cutoutFiles) {
+                        await fs.promises.copyFile(path.join(assetsDir, cf), path.join(capsuleCutoutDir, cf)).catch(() => {});
+                    }
+                    reusableRels.push('carousel/cutouts');
                 }
                 if (reusableRels.length > 0) {
                     const capTarPath = path.join(outDir, 'carousel_capsule.tar.gz');
@@ -1992,12 +2281,14 @@ export async function processCarouselSession(prisma: any, session: any): Promise
                             const r2Key = buildExpectedCarouselCapsuleR2Key(session.userId, scopedProjectId, persistTplId);
                             const upCap = await uploadArtifactToR2(capTarPath, r2Key, 'application/gzip').catch(() => null);
                             if (upCap) {
-                                const cacheDir = ensurePersistentCapsuleCacheDir() || resolveDefaultCapsuleCacheDir();
+                                const cacheDir = resolveDefaultCarouselCapsuleCacheDir();
                                 const safeTpl = persistTplId.replace(/[^a-zA-Z0-9._-]/g, '_');
                                 const scopedPid = (scopedProjectId || '_root').replace(/[^a-zA-Z0-9._-]/g, '_');
                                 const cachedPath = path.join(cacheDir, session.userId, scopedPid, `car_${safeTpl}_${sha}.tar.gz`);
+                                const tmpCachedPath = `${cachedPath}.tmp_${process.pid}_${Date.now()}`;
                                 await fs.promises.mkdir(path.dirname(cachedPath), { recursive: true, mode: 0o700 }).catch(() => {});
-                                await fs.promises.copyFile(capTarPath, cachedPath).catch(() => {});
+                                await fs.promises.copyFile(capTarPath, tmpCachedPath).catch(() => {});
+                                await fs.promises.rename(tmpCachedPath, cachedPath).catch(() => {});
                                 pruneCapsuleCacheLru(cacheDir);
 
                                 const summaryMd = noteLines.join('\n').slice(0, 1500);
@@ -2047,7 +2338,12 @@ export async function processCarouselSession(prisma: any, session: any): Promise
                 ? 'Carousel ready (saved to Library)'
                 : `Carousel ready (${getProviderDisplayName(usedProvider)})`,
             stockAssetsJson: stockAssets.map(({ localFile: _l, containerPath: _c, ...rest }) => rest),
-            slidesSpecJson: Array.isArray(slidesSpec?.slides) ? slidesSpec.slides : [],
+            slidesSpecJson: {
+                globalCss: String(slidesSpec?.globalCss || parsedExistingCss || ''),
+                slides: Array.isArray(slidesSpec?.slides)
+                    ? slidesSpec.slides
+                    : parsedExistingSlides,
+            },
             slideUrlsJson: slideUrls,
             pdfUrl,
             pdfKey,
@@ -2069,17 +2365,20 @@ export async function processCarouselSession(prisma: any, session: any): Promise
         await notifyCarouselBackend(session.id);
     } finally {
         activeCarouselJobs = Math.max(0, activeCarouselJobs - 1);
+        activeCarouselSessionIds.delete(String(session.id));
         await fs.promises.rm(baseDir, { recursive: true, force: true }).catch(() => {});
     }
 }
 
 export async function recoverOrphanedCarouselSessions(prisma: any): Promise<number> {
     if (!prisma?.carouselRenderSession?.updateMany) return 0;
+    const excludeIds = Array.from(activeCarouselSessionIds);
     const res = await prisma.carouselRenderSession
         .updateMany({
             where: {
                 status: { in: ['researching', 'sourcing_assets', 'building', 'rendering_slides', 'qa_checking', 'uploading'] },
-                updatedAt: { lt: new Date(Date.now() - 45_000) },
+                updatedAt: { lt: new Date(Date.now() - 5_000) },
+                ...(excludeIds.length > 0 ? { id: { notIn: excludeIds } } : {}),
             },
             data: {
                 status: 'queued',

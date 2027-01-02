@@ -101,14 +101,13 @@ export async function repurposeSharedContent(params: {
         companyId: params.userId,
         request: {
           prompt: params.request.designPrompt || "",
-          slides: rawSlides.map((s: any, i: number) => ({
+            slides: rawSlides.map((s: any, i: number) => ({
             index: i + 1,
             role: String(s?.role || "value"),
             headline: String(s?.headline || ""),
             body: String(s?.body || ""),
           })),
           creatorName: params.creatorName,
-          brandAccentHex: params.brandAccentHex,
         },
       });
       const validated = CarouselOutputPayloadSchema.parse({
@@ -146,7 +145,6 @@ export async function repurposeSharedContent(params: {
       prompt: params.request.designPrompt || "",
       slides: slides.map((s) => ({ index: s.index, role: s.role, headline: s.headline, body: s.body })),
       creatorName: params.creatorName,
-      brandAccentHex: params.brandAccentHex,
     });
     const fallback = CarouselOutputPayloadSchema.parse({
       title: `${params.sourceTitle.slice(0, 70)} (Carousel)`,

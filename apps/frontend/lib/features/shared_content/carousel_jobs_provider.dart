@@ -4,6 +4,7 @@ import 'dart:convert';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../../core/network/api_exception.dart';
 import '../../core/providers.dart';
 import '../../core/services/active_tasks_service.dart';
 import '../../core/widgets/common.dart';
@@ -44,6 +45,7 @@ class CarouselJobsNotifier extends StateNotifier<Map<String, TrackedCarouselJob>
 
   final Ref _ref;
   final Map<String, Timer> _timers = {};
+  final Map<String, int> _consecutiveErrors = {};
 
   Future<void> _restorePending() async {
     try {
@@ -159,6 +161,7 @@ class CarouselJobsNotifier extends StateNotifier<Map<String, TrackedCarouselJob>
       final raw = res['session'];
       if (raw is! Map) return;
       final updated = CarouselRenderSessionV2.fromJson(Map<String, dynamic>.from(raw));
+      _consecutiveErrors.remove(sessionId);
       final existing = state[sessionId];
       state = {
         ...state,
@@ -174,6 +177,7 @@ class CarouselJobsNotifier extends StateNotifier<Map<String, TrackedCarouselJob>
 
       if (updated.isFinished) {
         _timers.remove(sessionId)?.cancel();
+        _consecutiveErrors.remove(sessionId);
         unawaited(_persistPending());
         Future.microtask(() => _ref.invalidate(projectCarouselSessionsProvider(projectId)));
         if (updated.isCompleted) {
@@ -185,8 +189,15 @@ class CarouselJobsNotifier extends StateNotifier<Map<String, TrackedCarouselJob>
           unawaited(_ref.read(vaultFoldersProvider.notifier).refreshFromServer());
         }
       }
-    } catch (_) {
-      // Non-fatal network blip; keep timer alive
+    } catch (e) {
+      final count = (_consecutiveErrors[sessionId] ?? 0) + 1;
+      _consecutiveErrors[sessionId] = count;
+      final permanentHttp = e is ApiException &&
+          (e.statusCode == 401 || e.statusCode == 403 || e.statusCode == 404);
+      if (permanentHttp || count >= 5) {
+        _timers.remove(sessionId)?.cancel();
+        _consecutiveErrors.remove(sessionId);
+      }
     }
   }
 

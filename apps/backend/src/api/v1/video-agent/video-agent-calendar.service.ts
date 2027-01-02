@@ -737,8 +737,16 @@ async function produceNonVideoAutomation(
     let thumbnailUrl: string | null = null;
 
     if (kind === 'carousel') {
-        const selectedCarouselTplId = String(row.carouselTemplateId || prodCfg.carouselTemplateId || '').trim() || null;
+        let selectedCarouselTplId = String(row.carouselTemplateId || prodCfg.carouselTemplateId || '').trim() || null;
         let carouselTpl: any = null;
+        if (!selectedCarouselTplId) {
+            try {
+                // eslint-disable-next-line @typescript-eslint/no-var-requires
+                const { CarouselLearningService } = require('@workspace/social-media');
+                const rec = await CarouselLearningService.getProjectRecommendations(db, row.userId, row.projectId || '');
+                if (rec?.bestPick?.archetypeKey) selectedCarouselTplId = String(rec.bestPick.archetypeKey);
+            } catch {}
+        }
         if (selectedCarouselTplId) {
             try {
                 // eslint-disable-next-line @typescript-eslint/no-var-requires
@@ -760,20 +768,20 @@ async function produceNonVideoAutomation(
         const loadedBrand = await loadBrand(row.projectId, row.userId);
         const tokens = carouselTpl?.designTokens || carouselTpl?.designTokensJson || null;
         const tplUseBrand = carouselTpl?.useBrandIdentity !== undefined ? Boolean(carouselTpl.useBrandIdentity) : true;
+        // Option A: Never inject legacy loadedBrand.colors; colors follow CarouselTemplate -> Neutral clean paper.
         const brand = {
             ...loadedBrand,
             ...(tplUseBrand ? {} : { name: '', handle: '', tagline: undefined }),
-            ...(tokens && typeof tokens === 'object'
-                ? {
-                      colors: {
-                          primary: tokens.textHex || tokens.primary || loadedBrand?.colors?.primary || '#111111',
-                          accent: tokens.accentHex || tokens.accent || '#311B92',
-                          background: tokens.bgHex || tokens.background || '#FFFFFF',
-                          text: tokens.textHex || tokens.text || '#111111',
-                      },
-                      ...(tokens.headlineFont ? { font: tokens.headlineFont } : {}),
-                  }
-                : {}),
+            colors:
+                tokens && typeof tokens === 'object'
+                    ? {
+                          primary: tokens.textHex || '#18181B',
+                          accent: tokens.accentHex || '#2563EB',
+                          background: tokens.bgHex || '#FFFFFF',
+                          text: tokens.textHex || '#18181B',
+                      }
+                    : { primary: '#18181B', accent: '#2563EB', background: '#FFFFFF', text: '#18181B' },
+            ...(tokens && typeof tokens === 'object' && tokens.headlineFont ? { font: tokens.headlineFont } : {}),
         };
         const carouselFormat = String(carouselTpl?.aspectRatio || '') === '1:1' ? 'square' : 'portrait';
         const styleDesc = carouselTpl?.description || carouselTpl?.colorGuidelines || '';
@@ -839,6 +847,23 @@ async function produceNonVideoAutomation(
             mediaUrls.push(url);
         }
         thumbnailUrl = mediaUrls[0] || null;
+        // Generate & upload LinkedIn vector-container PDF document from slide JPEGs when enabled
+        var generatedCarouselPdfUrl: string | null = null;
+        if (carouselTpl?.generatePdf !== false && compiled.slides.length > 0) {
+            try {
+                const { buildMultiPagePdfFromJpegs } = require('@workspace/social-media');
+                if (typeof buildMultiPagePdfFromJpegs === 'function') {
+                    const pdfBuf: Buffer = buildMultiPagePdfFromJpegs(
+                        compiled.slides.map((s) => s.jpeg),
+                        carouselFormat === 'square' ? 1080 : 1080,
+                        carouselFormat === 'square' ? 1080 : 1350,
+                    );
+                    generatedCarouselPdfUrl = await uploadFn(`${folderKey}/carousel.pdf`, pdfBuf, 'application/pdf');
+                }
+            } catch {
+                // Non-fatal: slide JPEGs still publish cleanly
+            }
+        }
     } else {
         // Text Post: refine only if piece body is sparse and LLM is available, and honor optional maxTextLength
         const maxTextLenRaw = Number(prodCfg.maxTextLength || 0);
@@ -913,6 +938,15 @@ async function produceNonVideoAutomation(
         mediaUrls,
         thumbnailUrl,
         mediaType: kind === 'carousel' ? 'carousel' : 'text',
+        extraMetadata:
+            kind === 'carousel'
+                ? {
+                      ...(typeof generatedCarouselPdfUrl === 'string' && generatedCarouselPdfUrl
+                          ? { carouselPdfUrl: generatedCarouselPdfUrl }
+                          : {}),
+                      ...(row.carouselTemplateId ? { carouselTemplateId: row.carouselTemplateId } : {}),
+                  }
+                : undefined,
     });
 
     const isDelayed = new Date(row.scheduledPostAt).getTime() <= now.getTime();

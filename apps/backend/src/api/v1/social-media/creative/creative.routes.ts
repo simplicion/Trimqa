@@ -613,6 +613,37 @@ export function createCreativeRouter(getService: () => CreativeService = default
             : refUrls.length > 0
             ? 'brand_custom'
             : 'pro_visual';
+
+        if (renderTier === 'brand_custom') {
+            const ent = await getRequestEntitlements(req, db).catch(() => null);
+            if (ent && !ent.allowedFeatures.includes('carousel_brand_custom')) {
+                return res.status(403).json(
+                    serializePlanError(
+                        new (require('@workspace/social-media').PlanFeatureLockedError)({
+                            feature: 'carousel_brand_custom',
+                            currentPlanId: ent.planId,
+                            requiredPlanId: 'creator_1000',
+                            message: 'Cloning custom HTML/CSS carousel templates unlocks on Creator (₹999/mo) and Pro (₹1,499/mo).',
+                        }),
+                    ),
+                );
+            }
+            if (req.body?.requireCli === true && !cli) {
+                return res.status(400).json({
+                    success: false,
+                    code: 'CLI_REQUIRED',
+                    error: 'Connect an AI Coding Agent in Settings to build a Brand Custom AI template.',
+                });
+            }
+        }
+        const preferredProvider = typeof req.body?.preferredProvider === 'string' && req.body.preferredProvider.trim()
+            ? req.body.preferredProvider.trim()
+            : typeof req.body?.provider === 'string' && req.body.provider.trim()
+            ? req.body.provider.trim()
+            : null;
+        const rebuildTemplateId = typeof req.body?.rebuildTemplateId === 'string' && req.body.rebuildTemplateId.trim()
+            ? req.body.rebuildTemplateId.trim()
+            : null;
         const colorGuidelines = typeof req.body?.colorGuidelines === 'string' ? req.body.colorGuidelines.trim().slice(0, 600) : '';
         const useBrandIdentity = req.body?.useBrandIdentity !== false;
         const defaultSkillIds: string[] = Array.isArray(req.body?.defaultSkillIds)
@@ -665,6 +696,7 @@ export function createCreativeRouter(getService: () => CreativeService = default
                     toolOverridesJson,
                     referenceImageUrlsJson: refUrls,
                     referenceAssetIdsJson: linkedAssetIds,
+                    preferredProvider,
                     designTokensJson: req.body?.designTokens && typeof req.body.designTokens === 'object' ? req.body.designTokens : {},
                 },
             });
@@ -679,13 +711,14 @@ export function createCreativeRouter(getService: () => CreativeService = default
             data: {
                 userId: ctx.userId,
                 projectId: ctx.projectId,
+                templateId: rebuildTemplateId,
                 kind: 'build_template',
                 mode: 'custom_template',
                 renderTier,
                 status: 'queued',
                 progressPercent: 0,
                 progressMessage: 'Queued custom template builder...',
-                provider: String(cli?.provider || 'ANTIGRAVITY'),
+                provider: String(cli?.provider || preferredProvider || 'ANTIGRAVITY'),
                 agentAccountId: cli?.id || null,
                 topicOrPrompt: combinedPrompt || 'Custom Carousel Style Template',
                 format,
@@ -704,6 +737,8 @@ export function createCreativeRouter(getService: () => CreativeService = default
                         colorGuidelines,
                         defaultSkillIds,
                         linkedCharacterId,
+                        preferredProvider,
+                        rebuildTemplateId,
                         generatePdf,
                         toolOverridesJson,
                         isDefault: wantsDefault,
@@ -726,7 +761,7 @@ export function createCreativeRouter(getService: () => CreativeService = default
         await requireOwnedProject(db, ctx.userId, ctx.projectId);
         const existing = await db.carouselTemplate?.findFirst?.({
             where: { id: String(req.params.templateId), userId: ctx.userId, projectId: ctx.projectId, isSystem: false },
-            select: { id: true },
+            select: { id: true, referenceAssetIdsJson: true, referenceImageUrlsJson: true },
         });
         if (!existing) {
             return res.status(404).json({ success: false, code: 'NOT_FOUND', error: 'Custom template not found.' });
@@ -761,6 +796,9 @@ export function createCreativeRouter(getService: () => CreativeService = default
         if (req.body?.useCutouts !== undefined) patch.useCutouts = Boolean(req.body.useCutouts);
         if (req.body?.usePanoramic !== undefined) patch.usePanoramic = Boolean(req.body.usePanoramic);
         if (req.body?.generatePdf !== undefined) patch.generatePdf = Boolean(req.body.generatePdf);
+        if (req.body?.preferredProvider !== undefined) {
+            patch.preferredProvider = req.body.preferredProvider ? String(req.body.preferredProvider).trim() : null;
+        }
         if (Array.isArray(req.body?.defaultSkillIds)) {
             patch.defaultSkillIds = req.body.defaultSkillIds.map((s: any) => String(s || '').trim()).filter(Boolean).slice(0, 20);
         }
@@ -782,7 +820,20 @@ export function createCreativeRouter(getService: () => CreativeService = default
             patch.referenceImageUrlsJson = refUrls;
         }
         if (Array.isArray(req.body?.referenceAssetIds)) {
-            patch.referenceAssetIdsJson = req.body.referenceAssetIds.map((s: any) => String(s || '').trim()).filter(Boolean).slice(0, 5);
+            const nextIds = req.body.referenceAssetIds.map((s: any) => String(s || '').trim()).filter(Boolean).slice(0, 5);
+            const nextUrls = Array.isArray(patch.referenceImageUrlsJson) ? patch.referenceImageUrlsJson : [];
+            const linkedIds = await StudioLibraryService.linkAssetsToRequiredFolder(
+                ctx.userId,
+                ctx.projectId,
+                [...nextIds, ...nextUrls],
+                db,
+            ).catch(() => nextIds);
+            patch.referenceAssetIdsJson = linkedIds;
+            const prevIds: string[] = Array.isArray(existing.referenceAssetIdsJson) ? existing.referenceAssetIdsJson.map(String) : [];
+            const removedIds = prevIds.filter((id) => !linkedIds.includes(id));
+            if (removedIds.length > 0) {
+                await StudioLibraryService.cleanupOrphanRequiredAssets?.(ctx.userId, ctx.projectId, removedIds, db).catch(() => {});
+            }
         }
         if (req.body?.designTokens && typeof req.body.designTokens === 'object') {
             patch.designTokensJson = req.body.designTokens;
@@ -793,8 +844,14 @@ export function createCreativeRouter(getService: () => CreativeService = default
                 data: { isDefault: false },
             }).catch(() => {});
             patch.isDefault = true;
+            await db.agentMemory?.deleteMany?.({
+                where: { userId: ctx.userId, projectId: ctx.projectId, kind: 'preference', key: 'carousel:default' },
+            }).catch(() => {});
         } else if (req.body?.isDefault === false) {
             patch.isDefault = false;
+            await db.agentMemory?.deleteMany?.({
+                where: { userId: ctx.userId, projectId: ctx.projectId, kind: 'preference', key: 'carousel:default' },
+            }).catch(() => {});
         }
         await db.carouselTemplate.updateMany({
             where: { id: existing.id, userId: ctx.userId, projectId: ctx.projectId },
@@ -1072,13 +1129,28 @@ export function createCreativeRouter(getService: () => CreativeService = default
             where: { id: String(req.params.sessionId), userId: ctx.userId, projectId: ctx.projectId },
         });
         if (!orig) return res.status(404).json({ success: false, code: 'NOT_FOUND', error: 'Carousel session not found.' });
-        const slideIdx = Math.max(0, Number(req.params.index || 0));
+        const rawIdx = Number(req.params.index);
+        const maxSlideIdx = Math.max(0, Number(orig.slideCount || 6) - 1);
+        if (!Number.isInteger(rawIdx) || rawIdx < 0 || rawIdx > maxSlideIdx) {
+            return res.status(400).json({
+                success: false,
+                code: 'INVALID_SLIDE_INDEX',
+                error: `Slide index must be an integer between 0 and ${maxSlideIdx}.`,
+            });
+        }
+        const slideIdx = rawIdx;
         const instruction = String(req.body?.instruction || '').trim();
         if (instruction.length < 2) {
             return res.status(400).json({ success: false, code: 'INVALID_INPUT', error: 'Provide a slide revision instruction.' });
         }
 
-        const cli = await pickPreferredProjectCli(db, ctx.userId, ctx.projectId);
+        const cli = await pickPreferredProjectCli(
+            db,
+            ctx.userId,
+            ctx.projectId,
+            req.body?.agentAccountId,
+            req.body?.provider,
+        );
         const regenSession = await db.carouselRenderSession.create({
             data: {
                 userId: ctx.userId,

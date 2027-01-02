@@ -588,9 +588,26 @@ router.post("/:id/outputs/:outputId/create-post", async (req: Request, res: Resp
     if (!item || !out) return res.status(404).json({ success: false, code: "NOT_FOUND", error: "Output not found" });
 
     const p = out.payloadJson || {};
-    const renderedMediaUrls: string[] = Array.isArray(p.renderedSlides)
+    const bodyMediaUrls: string[] = Array.isArray(req.body?.mediaUrls)
+      ? req.body.mediaUrls.map((u: any) => String(u || "").trim()).filter(Boolean)
+      : [];
+    const renderedMediaUrls: string[] = bodyMediaUrls.length
+      ? bodyMediaUrls
+      : Array.isArray(p.renderedSlides)
       ? p.renderedSlides.map((s: any) => String(s?.url || "").trim()).filter(Boolean)
       : [];
+    const carouselPdfUrl =
+      typeof req.body?.carouselPdfUrl === "string" && req.body.carouselPdfUrl.trim()
+        ? req.body.carouselPdfUrl.trim()
+        : typeof p.carouselPdfUrl === "string"
+        ? p.carouselPdfUrl
+        : null;
+    const carouselSessionId =
+      typeof req.body?.carouselSessionId === "string" && req.body.carouselSessionId.trim()
+        ? req.body.carouselSessionId.trim()
+        : typeof p.carouselSessionId === "string"
+        ? p.carouselSessionId
+        : null;
     const post = await SocialPostService.createPost(
       {
         projectId: item.projectId,
@@ -603,6 +620,8 @@ router.post("/:id/outputs/:outputId/create-post", async (req: Request, res: Resp
           hashtags: Array.isArray(p.hashtags) ? p.hashtags : [],
           sourceSharedItemId: item.id,
           sourceOutputId: out.id,
+          ...(carouselPdfUrl ? { carouselPdfUrl } : {}),
+          ...(carouselSessionId ? { carouselSessionId } : {}),
           ...(Array.isArray(req.body?.platforms) ? { platforms: req.body.platforms } : {}),
         },
       },
@@ -825,6 +844,59 @@ router.post("/:id/outputs/:outputId/carousel-media", async (req: Request, res: R
     return res.json({ success: true, renderedSlides: uploadedSlides, output: updated });
   } catch (err) {
     return sendRouteError(res, err, "shared-content:carousel-media");
+  }
+});
+
+// POST /api/v1/social-media/shared-content/:id/outputs/:outputId/enqueue-carousel-v2
+router.post("/:id/outputs/:outputId/enqueue-carousel-v2", async (req: Request, res: Response) => {
+  try {
+    const userId = userOfRequest(req);
+    if (!userId) return res.status(401).json({ success: false, code: "UNAUTHORIZED", error: "Authentication required" });
+    const scopeProjectId = requestedProjectId(req);
+    const item = await db().sharedContentItem.findFirst({
+      where: { id: String(req.params.id), userId, ...(scopeProjectId ? { projectId: scopeProjectId } : {}) },
+    });
+    if (!item) return res.status(404).json({ success: false, code: "NOT_FOUND", error: "Shared content item not found" });
+    const existing = await db().sharedContentOutput.findFirst({
+      where: { id: String(req.params.outputId), sharedItemId: item.id, userId },
+    });
+    if (!existing) return res.status(404).json({ success: false, code: "NOT_FOUND", error: "Carousel output not found" });
+
+    const prevPayload = existing.payloadJson && typeof existing.payloadJson === "object" ? existing.payloadJson : {};
+    const rawSlides = Array.isArray(prevPayload.slides) ? prevPayload.slides : [];
+    const scriptText = rawSlides
+      .map((s: any, i: number) => `Slide ${i + 1}: ${s?.headline || ""} — ${s?.body || ""}`.trim())
+      .join("\n");
+    const session = await db().carouselRenderSession.create({
+      data: {
+        userId,
+        projectId: item.projectId || "",
+        templateId: typeof req.body?.templateId === "string" && req.body.templateId.trim() ? req.body.templateId.trim() : null,
+        renderTier: typeof req.body?.renderTier === "string" ? req.body.renderTier : "pro_visual",
+        kind: "render_carousel",
+        mode: "script",
+        status: "queued",
+        progressPercent: 0,
+        progressMessage: "Queued Shared Content Carousel Engine v2 render...",
+        provider: typeof req.body?.provider === "string" ? req.body.provider : "ANTIGRAVITY",
+        agentAccountId: typeof req.body?.agentAccountId === "string" ? req.body.agentAccountId : null,
+        topicOrPrompt: String(req.body?.prompt || scriptText || existing.title || item.title || "Shared Carousel").slice(0, 6000),
+        format: req.body?.format === "square" ? "square" : "portrait",
+        slideCount: Math.max(2, Math.min(12, Number(req.body?.slideCount || rawSlides.length || 6))),
+        useStockPhotos: req.body?.useStockPhotos !== false,
+        useCutouts: req.body?.useCutouts !== false,
+        usePanoramic: Boolean(req.body?.usePanoramic),
+        useBrandIdentity: req.body?.useBrandIdentity !== false,
+        expiresAt: new Date(Date.now() + 24 * 3600 * 1000),
+      },
+    });
+    await db().sharedContentOutput.update({
+      where: { id: existing.id },
+      data: { payloadJson: { ...prevPayload, carouselSessionId: session.id } },
+    });
+    return res.status(202).json({ success: true, session });
+  } catch (err) {
+    return sendRouteError(res, err, "shared-content:enqueue-carousel-v2");
   }
 });
 

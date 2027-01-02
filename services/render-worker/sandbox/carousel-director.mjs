@@ -56,26 +56,35 @@ export function buildCarouselDirectorPlan({
         executionRoute = 'capsule_delta';
     }
 
-    const customSkillIds = Array.isArray(request.defaultSkillIds) ? request.defaultSkillIds.map(String) : [];
-    const skillsSet = new Set();
+    const customSkillIds = Array.isArray(request.defaultSkillIds)
+        ? request.defaultSkillIds.map((s) => String(s).trim()).filter(Boolean)
+        : [];
+    const userCustomSkills = [];
+    const builtinSet = new Set();
     if (kind === 'regenerate_slide') {
-        skillsSet.add('carousel-qa-critique');
+        builtinSet.add('carousel-qa-critique');
     } else if (executionRoute === 'capsule_delta') {
-        skillsSet.add('carousel-hook-psychology');
-        if (useCutouts) skillsSet.add('carousel-stock-cutouts');
+        builtinSet.add('carousel-hook-psychology');
+        if (useCutouts) builtinSet.add('carousel-stock-cutouts');
     } else {
-        skillsSet.add('carousel-hook-psychology');
-        skillsSet.add('carousel-layout-grammar');
-        skillsSet.add('carousel-cta-conversion');
-        if (useCutouts) skillsSet.add('carousel-stock-cutouts');
+        builtinSet.add('carousel-hook-psychology');
+        builtinSet.add('carousel-layout-grammar');
+        builtinSet.add('carousel-cta-conversion');
+        if (useCutouts) builtinSet.add('carousel-stock-cutouts');
     }
     for (const s of customSkillIds) {
-        if (/^carousel-/.test(s)) skillsSet.add(s);
+        if (/^carousel-/.test(s)) builtinSet.add(s);
+        else if (!userCustomSkills.includes(s)) userCustomSkills.push(s);
     }
 
-    const skillsToRead = Array.from(skillsSet)
-        .slice(0, executionRoute === 'capsule_delta' ? 2 : 4)
-        .map((slug) => `${SKILLS_DIR}/${slug}.md`);
+    const builtinCap = executionRoute === 'capsule_delta' ? 2 : 4;
+    const mergedSkills = [
+        ...userCustomSkills,
+        ...Array.from(builtinSet).slice(0, builtinCap),
+    ];
+    const skillsToRead = mergedSkills.map((slug) =>
+        /^carousel-/.test(slug) ? `${SKILLS_DIR}/${slug}.md` : `/workspace/skills/${slug}.md`,
+    );
 
     const toolsAllowed = ['playwright_render', 'compiled_carousel_runtime'];
     if (useStock) toolsAllowed.push('stock_search');
@@ -141,7 +150,7 @@ export function buildCarouselAgentPrompt({
             `Workspace /workspace/carousel/ ALREADY contains proven TEMPLATE_MEMORY.md & reusable theme slots.`,
             `Read: /workspace/CAROUSEL_REQUEST.json, /workspace/CAROUSEL_PLAN.json, /workspace/carousel/TEMPLATE_MEMORY.md, /workspace/assets/manifest.json.`,
             `Selected Skills:\n${skillsList}`,
-            `Rules: Keep proven visual grammar & tokens from stylePolicy + TEMPLATE_MEMORY.md; write fresh ${slideCount}-slide HTML/CSS into /workspace/carousel/slides-html.json using ONLY local /workspace/assets/* files (NO AI image gen). Honor brand language/tone/forbiddenWords when useBrandIdentity=true.`,
+            `Rules: Keep proven visual grammar & tokens from stylePolicy + TEMPLATE_MEMORY.md; write fresh ${slideCount}-slide HTML/CSS into /workspace/carousel/slides-html.json (or compact { slotDeck } into slides-slots.json for @trimqa/carousel-runtime) using ONLY local /workspace/assets/* files (NO AI image gen). Honor brand language/tone/forbiddenWords when useBrandIdentity=true.`,
             `Run: /usr/local/bin/render-carousel-deck --input /workspace/carousel/slides-html.json --out /workspace/out --width ${width} --height ${height} --scale 2`,
         ].join('\n');
     }

@@ -4,7 +4,9 @@ import 'dart:io';
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:image_picker/image_picker.dart';
 
+import '../../core/billing/plan_access_guard.dart';
 import '../../core/theme/app_theme.dart';
 import '../../data/models/vault_item.dart';
 import '../library/library_asset_picker_sheet.dart';
@@ -195,7 +197,17 @@ class _CustomCarouselTemplateSheetState extends ConsumerState<CustomCarouselTemp
     }
   }
 
-  void _onTierChanged(String tier) {
+  Future<void> _onTierChanged(String tier) async {
+    if (tier == 'brand_custom') {
+      final allowed = await guardPlanFeature(
+        context,
+        ref,
+        featureKey: 'carousel_brand_custom',
+        title: 'Brand Custom AI Carousel Templates',
+        message: 'Cloning custom HTML/CSS carousel templates from your screenshots unlocks on Creator (₹999/mo) and Pro (₹1,499/mo).',
+      );
+      if (!allowed || !mounted) return;
+    }
     setState(() {
       _renderTier = tier;
       if (tier == 'fast') {
@@ -212,6 +224,47 @@ class _CustomCarouselTemplateSheetState extends ConsumerState<CustomCarouselTemp
         _skillIds = _defaultSkillsForTier(tier);
       }
     });
+  }
+
+  Future<void> _pickDeviceReferences() async {
+    if (_references.length >= _maxRefs || _uploadingRef) return;
+    final remaining = _maxRefs - _references.length;
+    final projectId = ref.read(activeProjectProvider).valueOrNull?.id;
+    if (projectId == null || projectId.isEmpty) {
+      setState(() => _error = 'Select a project first.');
+      return;
+    }
+    final files = await ImagePicker().pickMultiImage(limit: remaining, imageQuality: 92);
+    if (files.isEmpty || !mounted) return;
+    setState(() {
+      _error = null;
+      _uploadingRef = true;
+    });
+    try {
+      for (final xfile in files.take(remaining)) {
+        final bytes = await xfile.readAsBytes();
+        final url = await CarouselV2Api.uploadReferenceImageBytes(
+          ref,
+          projectId: projectId,
+          bytes: bytes,
+          filename: xfile.name.isNotEmpty ? xfile.name : 'ref.png',
+        );
+        if (url != null && mounted && !_references.any((r) => r.remoteUrl == url)) {
+          setState(() {
+            _references.add(
+              _CustomTemplateRef(
+                label: xfile.name.isNotEmpty ? xfile.name : 'Device Photo',
+                remoteUrl: url,
+              ),
+            );
+          });
+        }
+      }
+    } catch (e) {
+      if (mounted) setState(() => _error = 'Device upload failed: $e');
+    } finally {
+      if (mounted) setState(() => _uploadingRef = false);
+    }
   }
 
   @override
@@ -289,11 +342,21 @@ class _CustomCarouselTemplateSheetState extends ConsumerState<CustomCarouselTemp
   }
 
   Future<void> _openSkillsPicker() async {
+    final chars = ref.read(videoAgentCharactersProvider).valueOrNull ?? const <VideoAgentCharacter>[];
+    final initialChar = _linkedCharacterId != null
+        ? chars.where((c) => c.id == _linkedCharacterId).firstOrNull
+        : null;
     final res = await SkillsPickerSheet.show(
       context,
       initialSelectedIds: _skillIds,
       compatibleContentTypes: const {'carousel'},
       enableCharacterSelection: true,
+      selectedCharacter: initialChar,
+      onCharacterChanged: (picked) {
+        if (mounted) {
+          setState(() => _linkedCharacterId = picked?.id);
+        }
+      },
     );
     if (res != null && mounted) {
       setState(() => _skillIds = res);
@@ -372,6 +435,16 @@ class _CustomCarouselTemplateSheetState extends ConsumerState<CustomCarouselTemp
         return;
       }
 
+      if (_renderTier == 'brand_custom') {
+        final allowed = await guardPlanFeature(
+          context,
+          ref,
+          featureKey: 'carousel_brand_custom',
+          title: 'Brand Custom AI Carousel Templates',
+          message: 'Cloning custom HTML/CSS carousel templates from your screenshots unlocks on Creator (₹999/mo) and Pro (₹1,499/mo).',
+        );
+        if (!allowed || !mounted) return;
+      }
       final created = await CarouselV2Api.createCustomTemplate(
         ref,
         projectId: projectId,
@@ -396,6 +469,7 @@ class _CustomCarouselTemplateSheetState extends ConsumerState<CustomCarouselTemp
         toolOverrides: overridesPayload,
         isDefault: _isDefault,
         buildWithAi: buildWithAi,
+        rebuildTemplateId: widget.rebuildWithAi ? widget.existingTemplate?.id : null,
         provider: _selectedProvider?.apiValue,
       );
       if (!mounted) return;
@@ -553,15 +627,33 @@ class _CustomCarouselTemplateSheetState extends ConsumerState<CustomCarouselTemp
                 ],
               ),
               const SizedBox(height: 12),
-              OutlinedButton.icon(
-                key: const Key('carouselCustom.libraryBtn'),
-                onPressed: (_references.length >= _maxRefs || _submitting || _uploadingRef || locked)
-                    ? null
-                    : _pickLibraryReferences,
-                icon: _uploadingRef
-                    ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2))
-                    : const Icon(Icons.folder_copy_outlined, size: 17),
-                label: Text(_uploadingRef ? 'Uploading Reference...' : 'From Library (${_references.length}/$_maxRefs)'),
+              Row(
+                children: [
+                  Expanded(
+                    child: OutlinedButton.icon(
+                      key: const Key('carouselCustom.libraryBtn'),
+                      onPressed: (_references.length >= _maxRefs || _submitting || _uploadingRef || locked)
+                          ? null
+                          : _pickLibraryReferences,
+                      icon: _uploadingRef
+                          ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2))
+                          : const Icon(Icons.folder_copy_outlined, size: 17),
+                      label: Text(_uploadingRef ? 'Uploading...' : 'Library (${_references.length}/$_maxRefs)',
+                          maxLines: 1, overflow: TextOverflow.ellipsis),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: OutlinedButton.icon(
+                      key: const Key('carouselCustom.deviceBtn'),
+                      onPressed: (_references.length >= _maxRefs || _submitting || _uploadingRef || locked)
+                          ? null
+                          : _pickDeviceReferences,
+                      icon: const Icon(Icons.add_photo_alternate_outlined, size: 17),
+                      label: const Text('From Device', maxLines: 1, overflow: TextOverflow.ellipsis),
+                    ),
+                  ),
+                ],
               ),
               if (_references.isNotEmpty) ...[
                 const SizedBox(height: 10),
@@ -613,7 +705,7 @@ class _CustomCarouselTemplateSheetState extends ConsumerState<CustomCarouselTemp
                       isExpanded: true,
                       decoration: const InputDecoration(labelText: 'Slides', isDense: true),
                       items: [
-                        for (final c in const [3, 4, 5, 6, 7, 8, 10, 12])
+                        for (int c = 3; c <= 12; c++)
                           DropdownMenuItem(value: c, child: Text('$c')),
                       ],
                       onChanged: locked ? null : (v) => setState(() => _slideCount = v ?? 6),

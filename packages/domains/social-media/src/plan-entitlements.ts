@@ -6,6 +6,7 @@ export type ExternalPlanTier = 'STARTER' | 'PRO' | 'SCALE';
 export type PlanFeatureKey =
     | 'video_2d'
     | 'video_3d'
+    | 'carousel_brand_custom'
     | 'shorts_caption_editing'
     | 'auto_post'
     | 'autopilot'
@@ -60,6 +61,7 @@ export const STARTER_ALLOWED_FEATURES: ReadonlySet<PlanFeatureKey> = new Set<Pla
 export const CREATOR_AND_PRO_ALLOWED_FEATURES: ReadonlySet<PlanFeatureKey> = new Set<PlanFeatureKey>([
     'video_2d',
     'video_3d',
+    'carousel_brand_custom',
     'shorts_caption_editing',
     'auto_post',
     'autopilot',
@@ -280,6 +282,7 @@ export function getLockedFeaturesForPlan(planId: PlanId): PlanFeatureKey[] {
 const FEATURE_LABELS: Record<PlanFeatureKey, { title: string; message: string }> = {
     video_2d: { title: '2D AI Video Studio', message: '2D AI video creation requires an active Trimqa plan.' },
     video_3d: { title: '3D AI Videos', message: '3D AI videos (Three.js, Blender & PBR scenes) unlock on Creator (₹999/mo) and Pro (₹1,499/mo).' },
+    carousel_brand_custom: { title: 'Brand Custom AI Carousel Templates', message: 'Cloning custom HTML/CSS carousel templates from your screenshots unlocks on Creator (₹999/mo) and Pro (₹1,499/mo).' },
     shorts_caption_editing: { title: 'Shorts Caption Editing', message: 'Shorts Caption Editing requires an active Trimqa plan.' },
     auto_post: { title: 'Direct Auto-Posting & Scheduling', message: 'Direct Auto-Posting and scheduled queues unlock on Creator (₹999/mo) and Pro (₹1,499/mo).' },
     autopilot: { title: 'Autopilot Swarm', message: 'Autonomous Autopilot campaigns unlock on Creator (₹999/mo) and Pro (₹1,499/mo).' },

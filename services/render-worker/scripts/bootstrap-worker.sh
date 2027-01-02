@@ -197,7 +197,7 @@ COPY video-skills /opt/video-skills
 COPY carousel-skills /opt/carousel-skills
 COPY official-templates /opt/templates
 COPY audio-qa /opt/audio-qa
-COPY tts-generate.sh whisper-transcribe.py enhance-media.py normal-fast-render.py director-plan.mjs carousel-director.mjs carousel-runtime.mjs sfx-synth.mjs hyperframes-cli.mjs openverse-fetch.mjs render-final.mjs carousel-cutout.py carousel-crop.py render-carousel-deck.mjs run-agent-cli.sh run-job.sh rbx-render.sh caption-editor-job.sh caption_editor_runner.py /tmp/sandbox-bin/
+COPY tts-generate.sh whisper-transcribe.py enhance-media.py normal-fast-render.py director-plan.mjs carousel-director.mjs carousel-runtime.mjs compile-carousel-runtime.mjs sfx-synth.mjs hyperframes-cli.mjs openverse-fetch.mjs render-final.mjs carousel-cutout.py carousel-crop.py render-carousel-deck.mjs run-agent-cli.sh run-job.sh rbx-render.sh caption-editor-job.sh caption_editor_runner.py /tmp/sandbox-bin/
 
 RUN node /tmp/compile-runtime.mjs \
     && rm -f /tmp/compile-runtime.mjs \
@@ -205,8 +205,12 @@ RUN node /tmp/compile-runtime.mjs \
     && if [ ! -d /opt/rbx-studio/node_modules ]; then cd /opt/rbx-studio && npm install --no-audit --no-fund && npm cache clean --force; fi \
     && cd /opt/rbx-studio && npm run typecheck && ln -sfn /opt/sfx-library /opt/rbx-studio/sfx && chown -R renderuser:renderuser /opt/rbx-studio \
     && chmod -R a+rX /opt/3d-assets /opt/sfx-library \
-    && mkdir -p /opt/video-tools /opt/carousel-runtime \
+    && mkdir -p /opt/video-tools /opt/carousel-runtime/node_modules/@trimqa \
     && mv /tmp/sandbox-bin/carousel-runtime.mjs /opt/carousel-runtime/carousel-runtime.mjs \
+    && mv /tmp/sandbox-bin/compile-carousel-runtime.mjs /tmp/compile-carousel-runtime.mjs \
+    && CAROUSEL_RUNTIME_OUT=/opt/carousel-runtime node /tmp/compile-carousel-runtime.mjs \
+    && rm -f /tmp/compile-carousel-runtime.mjs \
+    && ln -sfn /opt/carousel-runtime /opt/carousel-runtime/node_modules/@trimqa/carousel-runtime \
     && mv /tmp/sandbox-bin/tts-generate.sh /usr/local/bin/tts-generate \
     && mv /tmp/sandbox-bin/whisper-transcribe.py /usr/local/bin/whisper-transcribe \
     && mv /tmp/sandbox-bin/enhance-media.py /usr/local/bin/enhance-media \

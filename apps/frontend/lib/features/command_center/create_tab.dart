@@ -278,6 +278,7 @@ class _DraftResult extends ConsumerWidget {
                   projectId: projectId!,
                   title: title?.isNotEmpty == true ? title! : 'Carousel Post',
                   initialPrompt: slideLines.isNotEmpty ? slideLines : caption,
+                  initialMode: slideLines.isNotEmpty ? 'script' : 'topic',
                 );
               },
               icon: const Icon(Icons.view_carousel_rounded, size: 16),

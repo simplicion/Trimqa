@@ -139,7 +139,7 @@ RUN curl -fsSL "https://github.com/Rikorose/DeepFilterNet/releases/download/v0.5
 # Carousel Engine v2 heavy dependencies: Playwright Core + MIT rembg (pre-cached u2netp) + variable web fonts
 # Placed BEFORE volatile repo COPYs so script/skill edits never trigger multi-minute pip/font rebuilds.
 ENV U2NET_HOME=/opt/carousel-u2net
-ENV NODE_PATH=/opt/carousel-tools/node_modules
+ENV NODE_PATH=/opt/carousel-tools/node_modules:/opt/carousel-runtime/node_modules
 RUN mkdir -p /opt/carousel-tools /opt/carousel-fonts /opt/carousel-u2net \
     && npm install --prefix /opt/carousel-tools --no-audit --no-fund playwright-core \
     && python3 -m venv /opt/carousel-venv \
@@ -213,10 +213,14 @@ COPY video-skills /opt/video-skills
 COPY carousel-skills /opt/carousel-skills
 COPY official-templates /opt/templates
 COPY audio-qa /opt/audio-qa
-COPY tts-generate.sh whisper-transcribe.py enhance-media.py normal-fast-render.py director-plan.mjs carousel-director.mjs carousel-runtime.mjs sfx-synth.mjs hyperframes-cli.mjs openverse-fetch.mjs render-final.mjs carousel-cutout.py carousel-crop.py render-carousel-deck.mjs run-agent-cli.sh run-job.sh rbx-render.sh caption-editor-job.sh caption_editor_runner.py /tmp/sandbox-bin/
+COPY tts-generate.sh whisper-transcribe.py enhance-media.py normal-fast-render.py director-plan.mjs carousel-director.mjs carousel-runtime.mjs compile-carousel-runtime.mjs sfx-synth.mjs hyperframes-cli.mjs openverse-fetch.mjs render-final.mjs carousel-cutout.py carousel-crop.py render-carousel-deck.mjs run-agent-cli.sh run-job.sh rbx-render.sh caption-editor-job.sh caption_editor_runner.py /tmp/sandbox-bin/
 
-RUN mkdir -p /opt/video-tools /opt/carousel-runtime \
+RUN mkdir -p /opt/video-tools /opt/carousel-runtime/node_modules/@trimqa \
     && mv /tmp/sandbox-bin/carousel-runtime.mjs /opt/carousel-runtime/carousel-runtime.mjs \
+    && mv /tmp/sandbox-bin/compile-carousel-runtime.mjs /tmp/compile-carousel-runtime.mjs \
+    && CAROUSEL_RUNTIME_OUT=/opt/carousel-runtime node /tmp/compile-carousel-runtime.mjs \
+    && rm -f /tmp/compile-carousel-runtime.mjs \
+    && ln -sfn /opt/carousel-runtime /opt/carousel-runtime/node_modules/@trimqa/carousel-runtime \
     && mv /tmp/sandbox-bin/tts-generate.sh /usr/local/bin/tts-generate \
     && mv /tmp/sandbox-bin/whisper-transcribe.py /usr/local/bin/whisper-transcribe \
     && mv /tmp/sandbox-bin/enhance-media.py /usr/local/bin/enhance-media \

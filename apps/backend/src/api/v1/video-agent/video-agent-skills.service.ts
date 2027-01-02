@@ -22,6 +22,7 @@ export interface PublicVideoSkill {
 }
 
 export const SKILL_CATEGORIES = [
+    { id: 'carousel', label: 'Carousel Studio' },
     { id: 'base', label: 'Base Building Blocks' },
     { id: '2d_animation', label: '2D Animation' },
     { id: '3d_cgi', label: '3D Objects & PBR' },

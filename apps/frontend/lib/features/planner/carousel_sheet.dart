@@ -1,8 +1,11 @@
 import 'dart:async';
+import 'dart:io';
 
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
+import 'package:image_picker/image_picker.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../../core/network/api_exception.dart';
@@ -31,6 +34,7 @@ Future<void> showCarouselSheet(
   String? postId,
   String? title,
   String? initialPrompt,
+  String? initialMode,
 }) =>
     showModalBottomSheet<void>(
       context: context,
@@ -46,6 +50,7 @@ Future<void> showCarouselSheet(
           postId: postId,
           title: title,
           initialPrompt: initialPrompt,
+          initialMode: initialMode,
         ),
       ),
     );
@@ -58,6 +63,7 @@ class CarouselSheet extends ConsumerStatefulWidget {
     this.postId,
     this.title,
     this.initialPrompt,
+    this.initialMode,
     this.pollInterval,
   });
 
@@ -66,6 +72,7 @@ class CarouselSheet extends ConsumerStatefulWidget {
   final String? postId;
   final String? title;
   final String? initialPrompt;
+  final String? initialMode;
 
   /// Test hook; defaults to 2 s.
   final Duration? pollInterval;
@@ -95,6 +102,11 @@ class _CarouselSheetState extends ConsumerState<CarouselSheet> {
   void initState() {
     super.initState();
     final seedPrompt = (widget.initialPrompt ?? widget.title ?? '').trim();
+    if (widget.initialMode == 'script' || widget.initialMode == 'topic') {
+      _mode = widget.initialMode!;
+    } else if (RegExp(r'^Slide\s+\d+:', multiLine: true).hasMatch(seedPrompt)) {
+      _mode = 'script';
+    }
     _promptCtl = TextEditingController(text: seedPrompt);
     Future.microtask(() async {
       final existing = ref.read(carouselJobsProvider.notifier).latestForPieceOrPost(
@@ -157,6 +169,16 @@ class _CarouselSheetState extends ConsumerState<CarouselSheet> {
           if (activeFut != null) {
             final settled = await activeFut;
             if (settled.r2Url?.isNotEmpty == true) remote = settled.r2Url!;
+          } else if (!kIsWeb &&
+              item.localPath != null &&
+              File(item.localPath!).existsSync()) {
+            final bytes = await File(item.localPath!).readAsBytes();
+            remote = await CarouselV2Api.uploadReferenceImageBytes(
+              ref,
+              projectId: widget.projectId,
+              bytes: bytes,
+              filename: item.name,
+            );
           }
         }
         if (remote == null || _attachedPhotos.any((p) => p.url == remote)) continue;
@@ -166,6 +188,43 @@ class _CarouselSheetState extends ConsumerState<CarouselSheet> {
           });
         }
       }
+    } catch (e) {
+      if (mounted) showError(context, e);
+    } finally {
+      if (mounted) setState(() => _uploadingPhotos = false);
+    }
+  }
+
+  Future<void> _attachDevicePhotos() async {
+    if (_attachedPhotos.length >= 6 || _uploadingPhotos) return;
+    final remaining = 6 - _attachedPhotos.length;
+    final picker = ImagePicker();
+    final files = await picker.pickMultiImage(limit: remaining, imageQuality: 92);
+    if (files.isEmpty || !mounted) return;
+    setState(() => _uploadingPhotos = true);
+    try {
+      for (final xfile in files.take(remaining)) {
+        final bytes = await xfile.readAsBytes();
+        final url = await CarouselV2Api.uploadReferenceImageBytes(
+          ref,
+          projectId: widget.projectId,
+          bytes: bytes,
+          filename: xfile.name.isNotEmpty ? xfile.name : 'slide-photo.jpg',
+        );
+        if (url != null && mounted && !_attachedPhotos.any((p) => p.url == url)) {
+          setState(() {
+            _attachedPhotos.add(
+              _AttachedCarouselPhoto(
+                id: 'dev_${DateTime.now().millisecondsSinceEpoch}_${_attachedPhotos.length}',
+                name: xfile.name.isNotEmpty ? xfile.name : 'Device Photo',
+                url: url,
+              ),
+            );
+          });
+        }
+      }
+    } catch (e) {
+      if (mounted) showError(context, e);
     } finally {
       if (mounted) setState(() => _uploadingPhotos = false);
     }
@@ -224,8 +283,9 @@ class _CarouselSheetState extends ConsumerState<CarouselSheet> {
       if (!session.isFinished) _schedule();
       return;
     } catch (e) {
-      // Only fall back to legacy WS3 when V2 route is absent (404/501) or unit test mocks omit it
-      if (e is ApiException && e.statusCode != null && e.statusCode != 404 && e.statusCode != 501) {
+      // Only fall back to legacy WS3 when V2 route is absent (404/501)
+      final isMissingV2 = e is ApiException && (e.statusCode == 404 || e.statusCode == 501);
+      if (!isMissingV2) {
         if (mounted) {
           setState(() {
             _error = e;
@@ -311,21 +371,26 @@ class _CarouselSheetState extends ConsumerState<CarouselSheet> {
   Future<void> _regenerate(int index) async {
     if (_session != null) {
       final ctl = TextEditingController(text: 'Make slide ${index + 1} punchier with cleaner contrast.');
-      final instruction = await showDialog<String>(
-        context: context,
-        builder: (dCtx) => AlertDialog(
-          title: Text('Revise Slide ${index + 1}'),
-          content: TextField(
-            controller: ctl,
-            maxLines: 3,
-            decoration: const InputDecoration(hintText: 'Describe the change...'),
+      String? instruction;
+      try {
+        instruction = await showDialog<String>(
+          context: context,
+          builder: (dCtx) => AlertDialog(
+            title: Text('Revise Slide ${index + 1}'),
+            content: TextField(
+              controller: ctl,
+              maxLines: 3,
+              decoration: const InputDecoration(hintText: 'Describe the change...'),
+            ),
+            actions: [
+              TextButton(onPressed: () => Navigator.of(dCtx).pop(), child: const Text('Cancel')),
+              FilledButton(onPressed: () => Navigator.of(dCtx).pop(ctl.text.trim()), child: const Text('Regenerate')),
+            ],
           ),
-          actions: [
-            TextButton(onPressed: () => Navigator.of(dCtx).pop(), child: const Text('Cancel')),
-            FilledButton(onPressed: () => Navigator.of(dCtx).pop(ctl.text.trim()), child: const Text('Regenerate')),
-          ],
-        ),
-      );
+        );
+      } finally {
+        ctl.dispose();
+      }
       if (instruction == null || instruction.isEmpty || !mounted) return;
       setState(() => _regenerating = index);
       try {
@@ -464,11 +529,25 @@ class _CarouselSheetState extends ConsumerState<CarouselSheet> {
                     ),
                     const SizedBox(width: 6),
                     Expanded(
-                      child: Text(
-                        activeProv?.shortLabel ?? 'Auto Engine',
-                        style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700),
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Text(
+                            activeProv?.shortLabel ?? (tpl?.renderTier == 'fast' ? 'Free Fast' : 'Auto Engine'),
+                            style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                          Text(
+                            activeProv != null
+                                ? 'Connected'
+                                : (tpl?.renderTier == 'fast' ? 'No credits' : 'Fallback ready'),
+                            style: TextStyle(fontSize: 9.5, color: AppTheme.textSecondary),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        ],
                       ),
                     ),
                   ],
@@ -493,20 +572,28 @@ class _CarouselSheetState extends ConsumerState<CarouselSheet> {
         ),
       ),
       const SizedBox(height: 10),
-      Row(
+      Wrap(
+        spacing: 8,
+        runSpacing: 6,
         children: [
           OutlinedButton.icon(
             key: const Key('carouselSheet.attachMediaBtn'),
             onPressed: _uploadingPhotos || _attachedPhotos.length >= 6 ? null : _attachPhotos,
             icon: _uploadingPhotos
                 ? const SizedBox(width: 15, height: 15, child: CircularProgressIndicator(strokeWidth: 2))
-                : const Icon(Icons.add_photo_alternate_outlined, size: 17),
+                : const Icon(Icons.folder_copy_outlined, size: 16),
             label: Text(
               _attachedPhotos.isEmpty
-                  ? 'Attach Photos (Optional)'
-                  : 'Photos (${_attachedPhotos.length}/6)',
-              style: const TextStyle(fontSize: 12.5),
+                  ? 'Library Photos (0/6)'
+                  : 'Library (${_attachedPhotos.length}/6)',
+              style: const TextStyle(fontSize: 12),
             ),
+          ),
+          OutlinedButton.icon(
+            key: const Key('carouselSheet.attachDeviceBtn'),
+            onPressed: _uploadingPhotos || _attachedPhotos.length >= 6 ? null : _attachDevicePhotos,
+            icon: const Icon(Icons.add_photo_alternate_outlined, size: 16),
+            label: const Text('From Device', style: TextStyle(fontSize: 12)),
           ),
         ],
       ),
@@ -753,6 +840,8 @@ class _CarouselSheetState extends ConsumerState<CarouselSheet> {
                       'title': widget.title?.isNotEmpty == true ? widget.title! : 'Carousel Post',
                       'mediaType': 'carousel',
                       'mediaUrls': urls,
+                      if (s?.pdfUrl != null && s!.pdfUrl!.isNotEmpty) 'carouselPdfUrl': s.pdfUrl,
+                      if (s?.id != null && s!.id.isNotEmpty) 'carouselSessionId': s.id,
                     },
                   );
                 },

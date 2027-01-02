@@ -559,9 +559,34 @@ export function createCloudAiRouter(deps: CloudAiRouterDeps = {}): Router {
                 });
             await finalizeSpend(gate, req.body?.designSpec ? 0 : 0.001);
 
+            const db = prisma as any;
+            if (typeof db.carouselTemplate?.create === 'function') {
+                const created = await db.carouselTemplate.create({
+                    data: {
+                        userId,
+                        projectId,
+                        name: name.slice(0, 80),
+                        category: 'Custom',
+                        archetypeKey: 'custom_html',
+                        renderTier: 'pro_visual',
+                        description: rawPrompt.slice(0, 600) || name,
+                        designTokensJson: designSpec || {},
+                        isSystem: false,
+                    },
+                });
+                return res.status(201).json({
+                    success: true,
+                    template: {
+                        id: String(created.id),
+                        name: String(created.name),
+                        prompt: String(created.description || ''),
+                        designSpec: { ...designSpec, presetId: created.id, designSummary: name },
+                        createdAt: created.createdAt,
+                    },
+                });
+            }
             const slugBase = name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 48) || 'carousel-tpl';
             const slug = `${slugBase}-${Date.now().toString(36).slice(-4)}`;
-            const db = prisma as any;
             const created = await db.videoAgentSkill.create({
                 data: {
                     userId,
@@ -691,16 +716,26 @@ export function createCloudAiRouter(deps: CloudAiRouterDeps = {}): Router {
             const userId = (req as any).user?.id;
             if (!userId) return res.status(401).json({ success: false, code: 'UNAUTHORIZED', error: 'Authentication required' });
             const projectId = typeof req.query.projectId === 'string' ? req.query.projectId.trim() : '';
+            const tplId = String(req.params.id);
             const db = prisma as any;
-            const existing = await db.videoAgentSkill.findFirst({
+            const custom = await db.carouselTemplate?.findFirst?.({
+                where: { id: tplId, userId, ...(projectId ? { projectId } : {}), isSystem: false },
+                select: { id: true },
+            }).catch(() => null);
+            if (custom) {
+                await db.carouselTemplate.deleteMany({ where: { id: custom.id, userId } });
+                await db.carouselTemplateCapsule?.deleteMany?.({ where: { userId, templateId: custom.id } }).catch(() => {});
+                return res.json({ success: true, deletedId: custom.id });
+            }
+            const existing = await db.videoAgentSkill?.findFirst?.({
                 where: {
-                    id: String(req.params.id),
+                    id: tplId,
                     userId,
                     category: 'carousel_template',
                     ...(projectId ? { projectId } : {}),
                 },
                 select: { id: true },
-            });
+            }).catch(() => null);
             if (!existing) return res.status(404).json({ success: false, code: 'NOT_FOUND', error: 'Template not found' });
             await db.videoAgentSkill.delete({ where: { id: existing.id } });
             return res.json({ success: true, deletedId: existing.id });

@@ -820,21 +820,8 @@ export function extractBrandVisualColors(profileOrRow: any): {
             ? (profileOrRow.metadata as Record<string, any>)
             : {};
     const metaBrand = meta.brand && typeof meta.brand === 'object' ? (meta.brand as Record<string, any>) : {};
-    const nestedColors =
-        profileOrRow.colors && typeof profileOrRow.colors === 'object'
-            ? profileOrRow.colors
-            : metaBrand.colors && typeof metaBrand.colors === 'object'
-            ? metaBrand.colors
-            : meta.colors && typeof meta.colors === 'object'
-            ? meta.colors
-            : {};
 
-    const cleanHex = (v: unknown): string | null => {
-        const s = String(v || '').trim().toUpperCase();
-        return /^#[0-9A-F]{6}$/.test(s) ? s : null;
-    };
-
-    // Project brand colors are deprecated — visual palettes live strictly inside Templates & Styles.
+    // Project brand colors are deprecated (Option A) — visual palettes live strictly inside Templates & Styles.
     const font = str(profileOrRow.font) || str(metaBrand.font) || str(meta.brandFont);
     const captionStylePreset =
         str(profileOrRow.captionStylePreset) || str(metaBrand.captionStylePreset) || str(meta.captionStylePreset);

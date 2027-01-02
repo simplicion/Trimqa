@@ -1,7 +1,7 @@
 export interface BuiltInVideoSkill {
     slug: string;
     name: string;
-    category: 'base' | '2d_animation' | '3d_cgi' | 'reel_engine' | 'scripting' | 'audio_voice' | 'visuals_seo';
+    category: 'base' | '2d_animation' | '3d_cgi' | 'reel_engine' | 'scripting' | 'audio_voice' | 'visuals_seo' | 'carousel';
     source: 'core_base' | 'video_editing' | 'rahul_vidat';
     isBase: boolean;
     description: string;
@@ -937,6 +937,78 @@ export const BUILT_IN_VIDEO_SKILLS: BuiltInVideoSkill[] = [
             '  - Chromatic VHS glitch pulse: `-vf "rgbashift=rh=-3:bh=3:enable=\'between(t,2.0,2.25)\'"`',
             '  - Handheld camera micro-shake: `-vf "crop=iw*0.95:ih*0.95:(iw*0.025)+sin(t*18)*4:(ih*0.025)+cos(t*14)*4,scale=1080:1920"`',
             '  - Speed ramp highlight: `-vf "setpts=\'if(between(T,1.0,2.5),0.5*PTS,PTS)\'"`',
+        ].join('\n'),
+    },
+    // ── CAROUSEL STUDIO SKILLS (/opt/carousel-skills) ────────────────────────
+    {
+        slug: 'carousel-hook-psychology',
+        name: 'Carousel Hook & Cover Psychology',
+        category: 'carousel',
+        source: 'core_base',
+        isBase: false,
+        description: 'Scroll-stopping Slide 1 cover framing, <=10-word bold hooks, highlighted tension phrase, and immediate Slide 2 payoff.',
+        tags: ['carousel', 'hook', 'cover', 'copy'],
+        instructionsMd: [
+            '# Carousel Hook & Cover Psychology',
+            '- Keep Slide 1 headline <=10 words with a crisp visual/contrast highlight on 1-2 anchor words.',
+            '- Slide 2 must immediately validate the Slide 1 promise without fluff or throat-clearing.',
+            '- Pair a clear swipe cue with consistent top/bottom identity markers.',
+        ].join('\n'),
+    },
+    {
+        slug: 'carousel-layout-grammar',
+        name: 'Carousel Editorial Layout & Type Grammar',
+        category: 'carousel',
+        source: 'core_base',
+        isBase: false,
+        description: 'Safe 64px perimeter padding, >=58px H1 / >=26px body typography, <=45 words/slide, and alternating slide rhythms.',
+        tags: ['carousel', 'layout', 'typography', 'contrast'],
+        instructionsMd: [
+            '# Carousel Editorial Layout & Type Grammar',
+            '- Enforce >=64px outer padding on 1080x1350 (4:5) or 1080x1080 (1:1) slides and <=45 words per card.',
+            '- Use high-contrast >=4.5:1 text over clean surfaces and alternate slide rhythm (cover -> bullets -> split -> proof -> CTA).',
+        ].join('\n'),
+    },
+    {
+        slug: 'carousel-stock-cutouts',
+        name: 'Zero-AI Stock Sourcing & Subject Cutouts',
+        category: 'carousel',
+        source: 'core_base',
+        isBase: false,
+        description: 'Deduplicated Pexels/Pixabay/Openverse/Library visual selection, smart portrait cropping, and rembg MIT sticker cutouts.',
+        tags: ['carousel', 'stock', 'cutouts', 'rembg', 'panoramic'],
+        instructionsMd: [
+            '# Zero-AI Stock Sourcing & Subject Cutouts',
+            '- Never invoke image generators. Use verified local /workspace/assets/* stock photos, Library media, and cutout PNGs.',
+            '- Place transparent cutouts cleanly with zero overlap against headline/body containers.',
+        ].join('\n'),
+    },
+    {
+        slug: 'carousel-qa-critique',
+        name: 'Carousel Playwright DOM & Contrast QA',
+        category: 'carousel',
+        source: 'core_base',
+        isBase: false,
+        description: 'Inspect scrollHeight/scrollWidth overflow, WCAG contrast >=4.5:1, edge clipping, broken images, and cutout overlap.',
+        tags: ['carousel', 'qa', 'accessibility', 'pdf'],
+        instructionsMd: [
+            '# Carousel Playwright DOM & Contrast QA',
+            '- Zero overflowX / overflowY, zero broken <img> tags, zero edge clipping inside 16px safe box, and >=4.5:1 contrast.',
+            '- Ensure single-slide revisions preserve all unaffected slides and rebuild vector carousel.pdf cleanly.',
+        ].join('\n'),
+    },
+    {
+        slug: 'carousel-cta-conversion',
+        name: 'Carousel Closing CTA & Save Conversion',
+        category: 'carousel',
+        source: 'core_base',
+        isBase: false,
+        description: 'Final slide single-focus save/bookmark/DM ask aligned with audience intent and brand CTAs.',
+        tags: ['carousel', 'cta', 'conversion', 'growth'],
+        instructionsMd: [
+            '# Carousel Closing CTA & Save Conversion',
+            '- End with 1 clear recap question + 1 high-contrast action pill (`Save`, `Share`, or brand CTA).',
+            '- Keep bottom 100px clutter-free so mobile platform overlays never cover the primary CTA.',
         ].join('\n'),
     },
 ];

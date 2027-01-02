@@ -23,6 +23,7 @@ Future<CarouselTemplateDetailResult?> showCarouselTemplateDetailSheet(
   String? customHeadline,
   String? customBrandLabel,
   Future<bool> Function(bool nextFavorite)? onToggleFavorite,
+  Future<void> Function(CarouselTemplateV2 template)? onSetDefault,
 }) {
   return showModalBottomSheet<CarouselTemplateDetailResult>(
     context: context,
@@ -40,6 +41,7 @@ Future<CarouselTemplateDetailResult?> showCarouselTemplateDetailSheet(
         customHeadline: customHeadline,
         customBrandLabel: customBrandLabel,
         onToggleFavorite: onToggleFavorite,
+        onSetDefault: onSetDefault,
       ),
     ),
   );
@@ -52,12 +54,14 @@ class CarouselTemplateDetailSheet extends StatefulWidget {
     this.customHeadline,
     this.customBrandLabel,
     this.onToggleFavorite,
+    this.onSetDefault,
   });
 
   final CarouselTemplateV2 template;
   final String? customHeadline;
   final String? customBrandLabel;
   final Future<bool> Function(bool nextFavorite)? onToggleFavorite;
+  final Future<void> Function(CarouselTemplateV2 template)? onSetDefault;
 
   @override
   State<CarouselTemplateDetailSheet> createState() => _CarouselTemplateDetailSheetState();
@@ -173,14 +177,18 @@ class _CarouselTemplateDetailSheetState extends State<CarouselTemplateDetailShee
               IconButton(
                 key: const Key('carouselDetail.setDefaultBtn'),
                 tooltip: _isDefault ? 'Default template' : 'Set as default template',
-                onPressed: () {
+                onPressed: () async {
                   setState(() => _isDefault = true);
-                  Navigator.of(context).pop(
-                    CarouselTemplateDetailResult(
-                      action: CarouselDetailActionType.setDefault,
-                      isFavorite: _isFavorite,
-                    ),
-                  );
+                  if (widget.onSetDefault != null) {
+                    await widget.onSetDefault!(tpl);
+                  } else if (mounted) {
+                    Navigator.of(context).pop(
+                      CarouselTemplateDetailResult(
+                        action: CarouselDetailActionType.setDefault,
+                        isFavorite: _isFavorite,
+                      ),
+                    );
+                  }
                 },
                 icon: Icon(
                   _isDefault ? Icons.push_pin_rounded : Icons.push_pin_outlined,
