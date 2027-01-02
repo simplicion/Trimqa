@@ -202,7 +202,7 @@ class VideoDownloadManager {
     final fileName = 'trimqa_2d_${shortId}_${DateTime.now().millisecondsSinceEpoch}.mp4';
     final displayTitle = (job.socialTitle != null && job.socialTitle!.trim().isNotEmpty)
         ? job.socialTitle!.trim()
-        : 'Trimqa 2D Video';
+        : 'Trimqa AI Video';
 
     final token = ref != null ? await ref.read(tokenStoreProvider).accessToken : null;
     final fallbackUrl = hasFallback ? '${AppConfig.apiBaseUrl}/api/v1/video-agent/jobs/${job.id}/media' : null;

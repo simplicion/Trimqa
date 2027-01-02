@@ -130,6 +130,7 @@ class Create2dVideoSheet extends ConsumerStatefulWidget {
 
 class _Create2dVideoSheetState extends ConsumerState<Create2dVideoSheet> {
   late VideoAgentProvider _selectedProvider;
+  bool _providerCustomizedByUser = false;
   late Create2dInputMode _inputMode;
   late final TextEditingController _promptController;
   String _aspectRatio = '9:16';
@@ -142,6 +143,8 @@ class _Create2dVideoSheetState extends ConsumerState<Create2dVideoSheet> {
   String _voiceMode = 'ai_voice';
   String _voiceId = 'auto';
   bool _enhanceMedia = true;
+  bool _denoiseVoice = true;
+  bool _enhanceBeauty = true;
   bool _stabilizeVolume = true;
   bool _stabilizeVideo = false;
   String _upscaleQuality = 'hd_1080';
@@ -316,6 +319,17 @@ class _Create2dVideoSheetState extends ConsumerState<Create2dVideoSheet> {
           _enqueueLocalPaths(preAttachments);
         }
       });
+    }
+  }
+
+  @override
+  void didUpdateWidget(covariant Create2dVideoSheet oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (!_providerCustomizedByUser && widget.snapshot != oldWidget.snapshot) {
+      final best = widget.snapshot.bestAvailableProvider;
+      if (best != null && best != _selectedProvider) {
+        _selectedProvider = best;
+      }
     }
   }
 
@@ -738,6 +752,8 @@ class _Create2dVideoSheetState extends ConsumerState<Create2dVideoSheet> {
       _stylePreset = style.name;
       _useBrandIdentity = style.useBrandIdentity;
       _enhanceMedia = style.enhanceMedia;
+      _denoiseVoice = style.denoiseVoice;
+      _enhanceBeauty = style.enhanceBeauty;
       _stabilizeVolume = style.stabilizeVolume;
       _stabilizeVideo = style.stabilizeVideo;
       _upscaleQuality = style.upscaleQuality;
@@ -828,7 +844,10 @@ class _Create2dVideoSheetState extends ConsumerState<Create2dVideoSheet> {
         if (firstExisting.provider != null) _selectedProvider = firstExisting.provider!;
         if (firstExisting.styleId != null) {
           final found = visibleStyles.where((s) => s.id == firstExisting.styleId).firstOrNull;
-          if (found != null) _selectedCustomStyle = found;
+          if (found != null) {
+            _applyCustomStyle(found);
+            _appliedDefaultStyle = true;
+          }
         }
       }
     }
@@ -839,8 +858,11 @@ class _Create2dVideoSheetState extends ConsumerState<Create2dVideoSheet> {
         _selectedProvider = accountsSnap.defaultProvider!;
       }
       if (_selectedCustomStyle == null && visibleStyles.isNotEmpty) {
-        final def = visibleStyles.where((s) => s.isDefault).firstOrNull;
-        if (def != null) _applyCustomStyle(def);
+        final def = visibleStyles.where((s) => s.isDefault).firstOrNull ??
+            visibleStyles.where((s) => s.isOfficial).firstOrNull ??
+            visibleStyles.first;
+        _applyCustomStyle(def);
+        _appliedDefaultStyle = true;
       }
     }
 
@@ -963,6 +985,8 @@ class _Create2dVideoSheetState extends ConsumerState<Create2dVideoSheet> {
                   'stylePreset': _stylePreset,
                   'useBrandIdentity': _useBrandIdentity,
                   'enhanceMedia': _enhanceMedia,
+                  'denoiseVoice': _denoiseVoice,
+                  'enhanceBeauty': _enhanceBeauty,
                   'stabilizeVolume': _stabilizeVolume,
                   'stabilizeVideo': _stabilizeVideo,
                   'upscaleQuality': _upscaleQuality,
@@ -1023,7 +1047,10 @@ class _Create2dVideoSheetState extends ConsumerState<Create2dVideoSheet> {
     );
     if (picked != null && mounted) {
       ref.invalidate(videoAgentAccountsProvider);
-      setState(() => _selectedProvider = picked);
+      setState(() {
+        _selectedProvider = picked;
+        _providerCustomizedByUser = true;
+      });
     }
   }
 
@@ -1378,8 +1405,8 @@ class _Create2dVideoSheetState extends ConsumerState<Create2dVideoSheet> {
         'voiceMode': _voiceMode,
         'voiceId': _voiceId,
         'enhanceMedia': _enhanceMedia,
-        'denoiseVoice': _enhanceMedia,
-        'enhanceBeauty': _enhanceMedia,
+        'denoiseVoice': _denoiseVoice,
+        'enhanceBeauty': _enhanceBeauty,
         'stabilizeVolume': _stabilizeVolume,
         'stabilizeVideo': _stabilizeVideo,
         'upscaleQuality': _upscaleQuality,
@@ -1592,67 +1619,69 @@ class _Create2dVideoSheetState extends ConsumerState<Create2dVideoSheet> {
                       },
                     ),
                   ] else ...[
-                    // 3-Way Creation Mode Switcher (Video | Script | Audio)
-                    Container(
-                      key: const Key('videoAgent.modeSelector'),
-                      padding: const EdgeInsets.all(4),
-                      decoration: BoxDecoration(
-                        color: surface,
-                        borderRadius: BorderRadius.circular(14),
-                        border: Border.all(color: border),
+                    if (!_isCalendarMode) ...[
+                      // 3-Way Creation Mode Switcher (Video | Script | Audio)
+                      Container(
+                        key: const Key('videoAgent.modeSelector'),
+                        padding: const EdgeInsets.all(4),
+                        decoration: BoxDecoration(
+                          color: surface,
+                          borderRadius: BorderRadius.circular(14),
+                          border: Border.all(color: border),
+                        ),
+                        child: Row(
+                          children: [
+                            Expanded(
+                              child: _ModePillButton(
+                                key: const Key('videoAgent.mode.video'),
+                                icon: Icons.video_file_rounded,
+                                label: 'Video',
+                                selected: _inputMode == Create2dInputMode.video,
+                                textPrimary: textPrimary,
+                                textSecondary: textSecondary,
+                                onTap: () => _selectInputMode(Create2dInputMode.video),
+                              ),
+                            ),
+                            Expanded(
+                              child: _ModePillButton(
+                                key: const Key('videoAgent.mode.script'),
+                                icon: Icons.edit_note_rounded,
+                                label: 'Script',
+                                selected: _inputMode == Create2dInputMode.script,
+                                textPrimary: textPrimary,
+                                textSecondary: textSecondary,
+                                onTap: () => _selectInputMode(Create2dInputMode.script),
+                              ),
+                            ),
+                            Expanded(
+                              child: _ModePillButton(
+                                key: const Key('videoAgent.mode.voice'),
+                                icon: Icons.mic_rounded,
+                                label: 'Audio',
+                                selected: _inputMode == Create2dInputMode.voice,
+                                textPrimary: textPrimary,
+                                textSecondary: textSecondary,
+                                onTap: () => _selectInputMode(Create2dInputMode.voice),
+                              ),
+                            ),
+                          ],
+                        ),
                       ),
-                      child: Row(
-                        children: [
-                          Expanded(
-                            child: _ModePillButton(
-                              key: const Key('videoAgent.mode.video'),
-                              icon: Icons.video_file_rounded,
-                              label: 'Video',
-                              selected: _inputMode == Create2dInputMode.video,
-                              textPrimary: textPrimary,
-                              textSecondary: textSecondary,
-                              onTap: () => _selectInputMode(Create2dInputMode.video),
-                            ),
-                          ),
-                          Expanded(
-                            child: _ModePillButton(
-                              key: const Key('videoAgent.mode.script'),
-                              icon: Icons.edit_note_rounded,
-                              label: 'Script',
-                              selected: _inputMode == Create2dInputMode.script,
-                              textPrimary: textPrimary,
-                              textSecondary: textSecondary,
-                              onTap: () => _selectInputMode(Create2dInputMode.script),
-                            ),
-                          ),
-                          Expanded(
-                            child: _ModePillButton(
-                              key: const Key('videoAgent.mode.voice'),
-                              icon: Icons.mic_rounded,
-                              label: 'Audio',
-                              selected: _inputMode == Create2dInputMode.voice,
-                              textPrimary: textPrimary,
-                              textSecondary: textSecondary,
-                              onTap: () => _selectInputMode(Create2dInputMode.voice),
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                    const SizedBox(height: 10),
+                      const SizedBox(height: 10),
+                    ],
 
                     // Apply user's default saved Template (or first official template) silently if available
                     Consumer(
                       builder: (_, ref, _) {
                         final visibleStyles =
                             ref.watch(videoAgentStylesProvider).valueOrNull ?? const <VideoAgentEditingStyle>[];
-                        if (!_appliedDefaultStyle && visibleStyles.isNotEmpty) {
+                        if (!_isCalendarMode && !_appliedDefaultStyle && visibleStyles.isNotEmpty) {
                           _appliedDefaultStyle = true;
                           final def = visibleStyles.where((s) => s.isDefault).firstOrNull ??
                               visibleStyles.where((s) => s.isOfficial).firstOrNull ??
                               visibleStyles.first;
                           WidgetsBinding.instance.addPostFrameCallback((_) {
-                            if (mounted) _applyCustomStyle(def);
+                            if (mounted && _selectedCustomStyle == null) _applyCustomStyle(def);
                           });
                         }
                         return const SizedBox.shrink();
@@ -2314,7 +2343,7 @@ class _SameScreenJobTracker extends ConsumerWidget {
                   const SizedBox(width: 8),
                   Expanded(
                     child: Text(
-                      job.isCompleted ? 'Your 2D video is ready!' : job.stageLabel,
+                      job.isCompleted ? 'Your AI video is ready!' : job.stageLabel,
                       style: TextStyle(color: color, fontWeight: FontWeight.bold, fontSize: 15),
                     ),
                   ),

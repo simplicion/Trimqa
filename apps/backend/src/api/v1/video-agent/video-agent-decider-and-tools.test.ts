@@ -264,16 +264,19 @@ test('Sandbox simulation: Remotion templates, Dockerfile.sandbox wrappers, & run
     }
 
     const runJob = fs.readFileSync(path.join(sandboxDir, 'run-job.sh'), 'utf8');
+    const directorPlan = fs.readFileSync(path.join(sandboxDir, 'director-plan.mjs'), 'utf8');
     for (const ref of [
         'REQUEST.json',
         'toolPlan',
-        'CAPABILITIES.json',
+        'director_capabilities.json',
+        'director-plan',
         'gsapTimeline.ts',
         'motionPrimitives.tsx',
         'shortcraftPrimitives.tsx',
     ]) {
         assert.ok(runJob.includes(ref), `run-job.sh missing reference to ${ref}`);
     }
+    assert.ok(directorPlan.includes('CAPABILITIES.json'), 'director-plan.mjs missing reference to CAPABILITIES.json');
 
     // Verify GSAP timeline helper enforces deterministic frame-locked seeking without wall-clock RAF
     const gsapHelper = fs.readFileSync(

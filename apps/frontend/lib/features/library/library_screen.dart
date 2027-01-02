@@ -95,7 +95,7 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
         ref,
         projectId: activeProjectId,
         calendarPieceId: item.pieceId,
-        initialPrompt: 'Create an animated 2D video incorporating "${item.name}".',
+        initialPrompt: 'Create an AI video incorporating "${item.name}".',
         initialAttachmentPaths: canAttachAsLibraryItem ? null : [localPath!],
         initialLibraryItems: canAttachAsLibraryItem ? [item] : null,
         initialVoiceMode: item.type == VaultItemType.audio ? 'audio_file' : null,

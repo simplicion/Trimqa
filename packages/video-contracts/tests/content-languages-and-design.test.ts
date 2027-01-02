@@ -151,10 +151,8 @@ test("resolveCarouselBrandPolicy enforces template > prompt color > brand identi
     brandPrimaryHex: "#4F46E5",
     brandSecondaryHex: "#06B6D4",
   });
-  assert.equal(brandWins.colorSource, "brand");
-  assert.equal(brandWins.applyBrandColors, true);
-  assert.equal(brandWins.accentHex, "#4F46E5");
-  assert.equal(brandWins.secondaryHex, "#06B6D4");
+  assert.equal(brandWins.colorSource, "neutral");
+  assert.equal(brandWins.applyBrandColors, false);
   assert.equal(brandWins.applyBrandLanguage, true);
 
   const optOut = resolveCarouselBrandPolicy({

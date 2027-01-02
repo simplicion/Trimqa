@@ -772,7 +772,7 @@ class _SharedContentDetailSheetState extends ConsumerState<SharedContentDetailSh
     final cleanScript = (script ?? '').trim();
     final cleanArt = (artDirection ?? '').trim();
     final prompt = [
-      if (cleanTitle.isNotEmpty) 'Create a 2D animated video for: $cleanTitle',
+      if (cleanTitle.isNotEmpty) 'Create an AI video for: $cleanTitle',
       if (cleanHook.isNotEmpty) 'Hook: $cleanHook',
       if (cleanScript.isNotEmpty) 'Script:\n$cleanScript',
       if (cleanArt.isNotEmpty) 'Visual direction:\n$cleanArt',
@@ -1274,9 +1274,9 @@ class _SharedContentDetailSheetState extends ConsumerState<SharedContentDetailSh
                           ),
                           subtitle: Text(
                             selectedTemplate
-                                ? 'Template selected — template colors override brand colors'
+                                ? 'Template selected — follows template theme & layout'
                                 : useBrandIdentity
-                                    ? 'Uses brand colors & language unless prompt mentions colors'
+                                    ? 'Applies project niche, tone & language alongside prompt colors'
                                     : 'Off — customize palette & style in prompt',
                             style: TextStyle(fontSize: 11, color: AppTheme.textSecondary),
                           ),
@@ -1444,7 +1444,7 @@ class _SharedContentDetailSheetState extends ConsumerState<SharedContentDetailSh
               controller: ctl,
               padding: const EdgeInsets.fromLTRB(20, 0, 20, 28),
               children: [
-                const Text('2D Animation Direction Plan', style: TextStyle(fontSize: 18, fontWeight: FontWeight.w700)),
+                const Text('AI Video Direction Plan', style: TextStyle(fontSize: 18, fontWeight: FontWeight.w700)),
                 const SizedBox(height: 4),
                 Text('${tpl.name} · ${cards.length} choreographed scenes',
                     style: TextStyle(color: AppTheme.primary, fontWeight: FontWeight.w600, fontSize: 12.5)),

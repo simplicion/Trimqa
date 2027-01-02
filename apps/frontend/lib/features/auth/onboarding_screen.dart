@@ -273,7 +273,7 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen> {
                     ),
                     const SizedBox(height: 6),
                     Text(
-                      'Trimqa uses this Brand DNA for AI scripts, 2D motion styles, and auto-calendars.',
+                      'Trimqa uses this Brand DNA for AI scripts, motion styles, and auto-calendars.',
                       style: TextStyle(color: AppTheme.textSecondary, fontSize: 13.5),
                     ),
                     const SizedBox(height: 16),

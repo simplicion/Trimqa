@@ -192,8 +192,9 @@ COPY sfx-library /opt/sfx-library
 COPY rbx-studio /opt/rbx-studio
 COPY video-skills /opt/video-skills
 COPY carousel-skills /opt/carousel-skills
+COPY official-templates /opt/templates
 COPY audio-qa /opt/audio-qa
-COPY tts-generate.sh whisper-transcribe.py enhance-media.py normal-fast-render.py sfx-synth.mjs hyperframes-cli.mjs openverse-fetch.mjs render-final.mjs carousel-cutout.py carousel-crop.py render-carousel-deck.mjs run-agent-cli.sh run-job.sh rbx-render.sh caption-editor-job.sh caption_editor_runner.py /tmp/sandbox-bin/
+COPY tts-generate.sh whisper-transcribe.py enhance-media.py normal-fast-render.py director-plan.mjs sfx-synth.mjs hyperframes-cli.mjs openverse-fetch.mjs render-final.mjs carousel-cutout.py carousel-crop.py render-carousel-deck.mjs run-agent-cli.sh run-job.sh rbx-render.sh caption-editor-job.sh caption_editor_runner.py /tmp/sandbox-bin/
 
 RUN node /tmp/compile-runtime.mjs \
     && rm -f /tmp/compile-runtime.mjs \
@@ -206,6 +207,7 @@ RUN node /tmp/compile-runtime.mjs \
     && mv /tmp/sandbox-bin/whisper-transcribe.py /usr/local/bin/whisper-transcribe \
     && mv /tmp/sandbox-bin/enhance-media.py /usr/local/bin/enhance-media \
     && mv /tmp/sandbox-bin/normal-fast-render.py /usr/local/bin/normal-fast-render \
+    && mv /tmp/sandbox-bin/director-plan.mjs /usr/local/bin/director-plan \
     && mv /tmp/sandbox-bin/sfx-synth.mjs /usr/local/bin/sfx-synth \
     && mv /tmp/sandbox-bin/hyperframes-cli.mjs /usr/local/bin/hyperframe-render \
     && mv /tmp/sandbox-bin/openverse-fetch.mjs /usr/local/bin/openverse-fetch \
@@ -220,13 +222,13 @@ RUN node /tmp/compile-runtime.mjs \
     && mv /tmp/sandbox-bin/caption_editor_runner.py /usr/local/bin/caption_editor_runner.py \
     && rmdir /tmp/sandbox-bin \
     && cp /opt/video-skills/CAPABILITIES.json /opt/video-tools/CAPABILITIES.json \
-    && sed -i 's/\r$//' /opt/audio-qa/*.py /usr/local/bin/tts-generate /usr/local/bin/whisper-transcribe /usr/local/bin/enhance-media /usr/local/bin/normal-fast-render /usr/local/bin/sfx-synth /usr/local/bin/hyperframe-render /usr/local/bin/openverse-fetch /usr/local/bin/render-final /usr/local/bin/carousel-cutout.py /usr/local/bin/carousel-crop.py /usr/local/bin/render-carousel-deck /usr/local/bin/run-agent-cli /usr/local/bin/run-job.sh /usr/local/bin/rbx-render /usr/local/bin/caption-editor-job /usr/local/bin/caption_editor_runner.py \
+    && sed -i 's/\r$//' /opt/audio-qa/*.py /usr/local/bin/tts-generate /usr/local/bin/whisper-transcribe /usr/local/bin/enhance-media /usr/local/bin/normal-fast-render /usr/local/bin/director-plan /usr/local/bin/sfx-synth /usr/local/bin/hyperframe-render /usr/local/bin/openverse-fetch /usr/local/bin/render-final /usr/local/bin/carousel-cutout.py /usr/local/bin/carousel-crop.py /usr/local/bin/render-carousel-deck /usr/local/bin/run-agent-cli /usr/local/bin/run-job.sh /usr/local/bin/rbx-render /usr/local/bin/caption-editor-job /usr/local/bin/caption_editor_runner.py \
     && for pytool in align-words tighten-pauses cut-retakes mix-audio voice-profile voice-check sfx-split sfx-adopt sfx-fetch qa-score verify-final board-sheet script-check gl-html-render; do \
          printf '#!/bin/sh\nexec /opt/motion-venv/bin/python /opt/audio-qa/%s.py "$@"\n' "$pytool" > "/usr/local/bin/$pytool"; \
          chmod +x "/usr/local/bin/$pytool"; \
        done \
-    && chmod +x /usr/local/bin/tts-generate /usr/local/bin/whisper-transcribe /usr/local/bin/enhance-media /usr/local/bin/normal-fast-render /usr/local/bin/sfx-synth /usr/local/bin/hyperframe-render /usr/local/bin/openverse-fetch /usr/local/bin/render-final /usr/local/bin/carousel-cutout /usr/local/bin/carousel-crop /usr/local/bin/carousel-cutout.py /usr/local/bin/carousel-crop.py /usr/local/bin/render-carousel-deck /usr/local/bin/run-agent-cli /usr/local/bin/run-job.sh /usr/local/bin/rbx-render /usr/local/bin/caption-editor-job /usr/local/bin/caption_editor_runner.py /usr/local/bin/manim /usr/local/bin/auto-editor /usr/local/bin/motion-python \
-    && chmod -R a+rX /opt/video-skills /opt/carousel-skills /opt/video-tools /opt/audio-qa
+    && chmod +x /usr/local/bin/tts-generate /usr/local/bin/whisper-transcribe /usr/local/bin/enhance-media /usr/local/bin/normal-fast-render /usr/local/bin/director-plan /usr/local/bin/sfx-synth /usr/local/bin/hyperframe-render /usr/local/bin/openverse-fetch /usr/local/bin/render-final /usr/local/bin/carousel-cutout /usr/local/bin/carousel-crop /usr/local/bin/carousel-cutout.py /usr/local/bin/carousel-crop.py /usr/local/bin/render-carousel-deck /usr/local/bin/run-agent-cli /usr/local/bin/run-job.sh /usr/local/bin/rbx-render /usr/local/bin/caption-editor-job /usr/local/bin/caption_editor_runner.py /usr/local/bin/manim /usr/local/bin/auto-editor /usr/local/bin/motion-python \
+    && chmod -R a+rX /opt/video-skills /opt/carousel-skills /opt/templates /opt/video-tools /opt/audio-qa
 
 USER renderuser
 WORKDIR /workspace/project
@@ -245,7 +247,7 @@ OVERLAY_EOF
   fi
 
   sudo docker run --rm --entrypoint /bin/sh "${STAGING_IMAGE}" -c \
-    'node --version && ffmpeg -version >/dev/null && test -x /usr/local/bin/run-job.sh && test -x /usr/local/bin/tts-generate && test -x /usr/local/bin/normal-fast-render && test -x /usr/local/bin/render-final && test -x /usr/local/bin/cut-retakes && /usr/local/bin/cut-retakes --help >/dev/null && tail -n 1 /usr/local/bin/cut-retakes | grep -Fq "@" && test -f /opt/template-remotion/src/lib/threeCinematicFx.ts && test -f /opt/template-remotion/node_modules/@trimqa/runtime/package.json && test -f /opt/trimqa-runtime-src/captionTemplates.ts && test "$(wc -l < /opt/template-remotion/src/lib/captionTemplates.ts)" -le 5 && test -f /opt/video-tools/CAPABILITIES.json'
+    'node --version && ffmpeg -version >/dev/null && test -x /usr/local/bin/run-job.sh && test -x /usr/local/bin/tts-generate && test -x /usr/local/bin/normal-fast-render && test -x /usr/local/bin/director-plan && test -d /opt/templates/official_2d_editorial_white_orange && test -x /usr/local/bin/render-final && test -x /usr/local/bin/cut-retakes && /usr/local/bin/cut-retakes --help >/dev/null && tail -n 1 /usr/local/bin/cut-retakes | grep -Fq "@" && test -f /opt/template-remotion/src/lib/threeCinematicFx.ts && test -f /opt/template-remotion/node_modules/@trimqa/runtime/package.json && test -f /opt/trimqa-runtime-src/captionTemplates.ts && test "$(wc -l < /opt/template-remotion/src/lib/captionTemplates.ts)" -le 5 && test -f /opt/video-tools/CAPABILITIES.json'
 
   sudo docker tag "${STAGING_IMAGE}" "${SANDBOX_IMAGE}"
   if [ -n "${RENDER_SANDBOX_ECR_URI:-}" ] && command -v aws >/dev/null 2>&1; then
@@ -258,9 +260,9 @@ OVERLAY_EOF
 fi
 df -h /
 
-echo "=== [5/5] Preparing Webpack cache dir & starting render-worker (and media-worker if enabled) via PM2 ==="
-sudo mkdir -p "${RENDER_WEBPACK_CACHE_DIR:-/var/cache/trimqa-webpack}"
-sudo chmod 0777 "${RENDER_WEBPACK_CACHE_DIR:-/var/cache/trimqa-webpack}" 2>/dev/null || true
+echo "=== [5/5] Preparing Webpack & Capsule caches & starting render-worker (and media-worker if enabled) via PM2 ==="
+sudo mkdir -p "${RENDER_WEBPACK_CACHE_DIR:-/var/cache/trimqa-webpack}" "${RENDER_CAPSULE_CACHE_DIR:-/var/cache/trimqa-capsules}"
+sudo chmod 0777 "${RENDER_WEBPACK_CACHE_DIR:-/var/cache/trimqa-webpack}" "${RENDER_CAPSULE_CACHE_DIR:-/var/cache/trimqa-capsules}" 2>/dev/null || true
 if [ ! -f "${APP_DIR}/apps/backend/.env" ]; then
   echo "WARNING: ${APP_DIR}/apps/backend/.env not found. Populate DATABASE_URL, VIDEO_AGENT_VAULT_KEY, RENDER_WORKER_SECRET, and R2_* before starting PM2."
   exit 0

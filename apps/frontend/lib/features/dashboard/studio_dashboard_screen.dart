@@ -639,10 +639,10 @@ void showProfileAndAccountsSheet(BuildContext context, WidgetRef ref) {
                                 ref: ref,
                                 targetType: 'creator_invite',
                                 targetId: project?.id ?? 'trimqa',
-                                title: 'Create 2D animations & automate socials on Trimqa',
+                                title: 'Create AI videos & automate socials on Trimqa',
                                 subtitle: 'Turn scripts, reels & trends into studio posts — 48-hour trial for ₹1.',
                                 fallbackShareText:
-                                    'Create 2D animations & automate socials on Trimqa: https://play.google.com/store/apps/details?id=$kTrimqaPackageId',
+                                    'Create AI videos & automate socials on Trimqa: https://play.google.com/store/apps/details?id=$kTrimqaPackageId',
                               );
                             },
                           ),

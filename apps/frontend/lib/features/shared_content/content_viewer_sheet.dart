@@ -555,11 +555,11 @@ class _ContentViewerSheetState extends ConsumerState<ContentViewerSheet> {
       case _VideoJobTarget t:
         final jobs = ref.watch(optimisticVideoRenderJobsProvider).valueOrNull ?? const <VideoRenderJob>[];
         final j = jobs.where((e) => e.id == t.jobId).firstOrNull ?? t.initialJob;
-        final label = (j?.socialTitle?.trim().isNotEmpty == true ? j!.socialTitle! : j?.prompt) ?? '2D Studio Video';
+        final label = (j?.socialTitle?.trim().isNotEmpty == true ? j!.socialTitle! : j?.prompt) ?? 'AI Studio Video';
         final sub = j == null
             ? 'Loading render…'
             : j.isCompleted
-                ? '2D Video · Ready'
+                ? 'AI Video · Ready'
                 : j.isFailed
                     ? 'Render failed'
                     : 'Rendering Video · ${j.progressPercent}%';
@@ -669,7 +669,7 @@ class _ContentViewerSheetState extends ConsumerState<ContentViewerSheet> {
           return _buildInProgressView(
             context,
             title: j.socialTitle?.trim().isNotEmpty == true ? j.socialTitle! : j.prompt,
-            stage: j.progressMessage?.isNotEmpty == true ? j.progressMessage! : 'Rendering 2D animation frames…',
+            stage: j.progressMessage?.isNotEmpty == true ? j.progressMessage! : 'Rendering AI video frames…',
             progress: j.progressPercent,
             badge: 'AI Studio · ${j.provider.name}',
           );
@@ -677,7 +677,7 @@ class _ContentViewerSheetState extends ConsumerState<ContentViewerSheet> {
         if (j.isFailed) {
           return _buildFailureView(
             context,
-            title: '2D Video render failed',
+            title: 'AI Video render failed',
             error: j.errorMessage ?? 'Open Studio Player for full details and retry.',
             retryLabel: 'Open Studio Player',
             onRetry: () {

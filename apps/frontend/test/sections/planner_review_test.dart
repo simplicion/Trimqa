@@ -478,14 +478,14 @@ void main() {
       expect(find.text('Record with teleprompter'), findsNothing);
     });
 
-    appTest('reel day card keeps only 3 buttons: Brief, Shoot, and Create with 2D Studio', (tester) async {
+    appTest('reel day card keeps only 3 buttons: Brief, Shoot, and Create with AI Studio', (tester) async {
       final b = seededBackend();
       await pumpApp(tester, b, location: '/planner/cal1');
       await tester.tap(find.text('2').first);
       await settle(tester);
       expect(find.text('Brief'), findsOneWidget);
       expect(find.text('Shoot'), findsOneWidget);
-      expect(find.text('Create with 2D Studio'), findsOneWidget);
+      expect(find.text('Create with AI Studio'), findsOneWidget);
       expect(find.text('Full script'), findsNothing);
       expect(find.text('Shoot with Teleprompter'), findsNothing);
     });
@@ -507,7 +507,7 @@ void main() {
       await settle(tester);
       expect(find.text('Brief'), findsOneWidget);
       expect(find.text('Shoot'), findsNothing);
-      expect(find.text('Create with 2D Studio'), findsNothing);
+      expect(find.text('Create with AI Studio'), findsNothing);
       expect(find.text('Full script'), findsNothing);
 
       await tester.tap(find.text('3 Lessons from 100 Shipped Features'));
@@ -551,7 +551,7 @@ void main() {
       expect(b.calls('DELETE', '$sm/content-calendar/cal1/pieces/piece_del_1'), hasLength(1));
     });
 
-    appTest('day sheet "Create with 2D Studio" opens Create2dVideoSheet prefilled with calendar piece script', (tester) async {
+    appTest('day sheet "Create with AI Studio" opens Create2dVideoSheet prefilled with calendar piece script', (tester) async {
       final b = seededBackend()
         ..json('GET', '/api/v1/video-agent/accounts', {
           'success': true,
@@ -571,7 +571,7 @@ void main() {
       await tester.tap(find.text('2').first);
       await settle(tester);
 
-      await tester.tap(find.text('Create with 2D Studio'));
+      await tester.tap(find.text('Create with AI Studio'));
       await settle(tester);
 
       expect(find.text('AI Studio'), findsOneWidget);

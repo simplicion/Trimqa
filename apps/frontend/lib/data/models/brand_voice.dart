@@ -20,9 +20,6 @@ class BrandVoice {
     this.hookStyle = '',
     this.hooks = const [],
     this.logoUrl,
-    this.primaryColor,
-    this.secondaryColor,
-    this.accentColor,
     this.font,
     this.captionStylePreset,
     this.brandType,
@@ -47,9 +44,6 @@ class BrandVoice {
   final String hookStyle;
   final List<String> hooks;
   final String? logoUrl;
-  final String? primaryColor;
-  final String? secondaryColor;
-  final String? accentColor;
   final String? font;
   final String? captionStylePreset;
   final String? brandType;
@@ -71,15 +65,10 @@ class BrandVoice {
     return forbiddenWords.join(', ');
   }
 
-  /// Effective secondary color (prefers explicit `secondaryColor`, falls back to legacy `accentColor`).
-  String? get effectiveSecondaryColor => secondaryColor ?? accentColor;
-
   factory BrandVoice.fromJson(Json j, {String? projectId}) {
     final meta = jMap(j['metadata']);
     final brand = jMap(meta['brand']);
-    final colors = jMap(j['colors'] ?? meta['colors'] ?? brand['colors']);
     final objectives = jMap(meta['objectives'] ?? brand['objectives']);
-    final secondaryHex = jStr(colors['secondary'] ?? meta['secondaryColor'] ?? colors['accent'] ?? meta['accentColor']);
     return BrandVoice(
       id: jStr(j['id']),
       projectId: jStr(j['projectId']) ?? projectId ?? '',
@@ -93,9 +82,6 @@ class BrandVoice {
       hookStyle: jStr(meta['hookStyle']) ?? '',
       hooks: jStrList(meta['hooks']),
       logoUrl: jStr(j['logoUrl'] ?? meta['logoUrl'] ?? brand['logoUrl']),
-      primaryColor: jStr(colors['primary'] ?? meta['primaryColor']),
-      secondaryColor: secondaryHex,
-      accentColor: jStr(colors['accent'] ?? meta['accentColor']) ?? secondaryHex,
       font: jStr(j['font'] ?? meta['font'] ?? brand['font']),
       captionStylePreset: jStr(j['captionStylePreset'] ?? meta['captionStylePreset'] ?? brand['captionStylePreset']),
       brandType: jStr(j['brandType'] ?? meta['brandType'] ?? brand['brandType']),
@@ -128,11 +114,6 @@ class BrandVoice {
         },
         if (primaryGoal != null && primaryGoal!.isNotEmpty)
           'objectives': {'primary': primaryGoal},
-        'colors': {
-          if (primaryColor != null) 'primary': primaryColor,
-          if (effectiveSecondaryColor != null) 'secondary': effectiveSecondaryColor,
-          'accent': ?(accentColor ?? secondaryColor),
-        },
         'metadata': {
           ...metadata,
           'contentPillars': contentPillars,
@@ -143,9 +124,6 @@ class BrandVoice {
           if (mission != null && mission!.isNotEmpty) 'mission': mission,
           if (primaryGoal != null && primaryGoal!.isNotEmpty) 'primaryGoal': primaryGoal,
           if (logoUrl != null) 'logoUrl': logoUrl,
-          if (primaryColor != null) 'primaryColor': primaryColor,
-          if (effectiveSecondaryColor != null) 'secondaryColor': effectiveSecondaryColor,
-          'accentColor': ?(accentColor ?? secondaryColor),
           if (font != null) 'font': font,
           if (captionStylePreset != null) 'captionStylePreset': captionStylePreset,
           'contentLanguages': contentLanguages.toJson(),
@@ -175,9 +153,6 @@ class BrandVoice {
     String? hookStyle,
     List<String>? hooks,
     Object? logoUrl = _keep,
-    Object? primaryColor = _keep,
-    Object? secondaryColor = _keep,
-    Object? accentColor = _keep,
     Object? font = _keep,
     Object? captionStylePreset = _keep,
     Object? brandType = _keep,
@@ -200,9 +175,6 @@ class BrandVoice {
         hookStyle: hookStyle ?? this.hookStyle,
         hooks: hooks ?? this.hooks,
         logoUrl: identical(logoUrl, _keep) ? this.logoUrl : logoUrl as String?,
-        primaryColor: identical(primaryColor, _keep) ? this.primaryColor : primaryColor as String?,
-        secondaryColor: identical(secondaryColor, _keep) ? this.secondaryColor : secondaryColor as String?,
-        accentColor: identical(accentColor, _keep) ? this.accentColor : accentColor as String?,
         font: identical(font, _keep) ? this.font : font as String?,
         captionStylePreset: identical(captionStylePreset, _keep) ? this.captionStylePreset : captionStylePreset as String?,
         brandType: identical(brandType, _keep) ? this.brandType : brandType as String?,

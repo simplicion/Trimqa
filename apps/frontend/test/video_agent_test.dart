@@ -800,10 +800,11 @@ void main() {
       expect(find.byKey(const Key('templateEditor.mode.2d')), findsOneWidget);
       expect(find.byKey(const Key('templateEditor.mode.3d')), findsOneWidget);
       expect(find.text('Aspect Ratio'), findsOneWidget);
-      expect(find.text('Script Length'), findsOneWidget);
+      expect(find.textContaining('Script Length'), findsOneWidget);
       expect(find.text('Skills'), findsOneWidget);
       expect(find.text('Upscale & Beauty Polish'), findsOneWidget);
-      expect(find.text('Auto Volume (-14 LUFS) & Clean Audio'), findsOneWidget);
+      expect(find.text('Clean Audio (Denoise Voice)'), findsOneWidget);
+      expect(find.text('Auto Volume (-14 LUFS)'), findsOneWidget);
       expect(find.text('1080p'), findsOneWidget);
       expect(find.text('2K'), findsOneWidget);
     });
@@ -1195,7 +1196,8 @@ void main() {
       expect(find.byKey(const Key('videoAgent.revise.checkpointBadge')), findsOneWidget);
       expect(find.text('Checkpoint Ready'), findsOneWidget);
       expect(find.byKey(const Key('videoAgent.revise.customizeButton')), findsOneWidget);
-      expect(find.textContaining('White & Orange (Default)'), findsOneWidget);
+      expect(find.byKey(const Key('videoAgent.revise.templatesButton')), findsOneWidget);
+      expect(find.textContaining('White & Orange (Default)'), findsWidgets);
       expect(find.textContaining('9:16'), findsWidgets);
 
       // Open Customize Settings (shared AdvancedVideoSettingsSheet) and switch Aspect Ratio + Background Music

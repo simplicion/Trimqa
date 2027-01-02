@@ -93,9 +93,6 @@ async function loadBrandContext(
   projectId: string
 ): Promise<{
   text: string;
-  primaryColor?: string;
-  secondaryColor?: string;
-  accent?: string;
   brandName?: string;
   contentLanguages: ProjectContentLanguages;
 }> {
@@ -125,25 +122,9 @@ async function loadBrandContext(
         ? `Avoid words: ${profile.forbiddenWords.join(", ")}`
         : "",
     ].filter(Boolean);
-    const metaColors = metaBrand.colors || profile.metadata?.colors;
-    const normHex = (v: unknown): string | undefined => {
-      const s = String(v || "").trim().toUpperCase();
-      return /^#[0-9A-F]{6}$/.test(s) ? s : undefined;
-    };
-    const primaryColor =
-      normHex(metaColors?.primary) || normHex(profile.primaryColor) || normHex(profile.metadata?.primaryColor);
-    const secondaryColor =
-      normHex(metaColors?.secondary) ||
-      normHex(profile.secondaryColor) ||
-      normHex(profile.metadata?.secondaryColor) ||
-      normHex(metaColors?.accent);
-    const accent = primaryColor || secondaryColor;
     return {
       text: lines.join("\n"),
       brandName: metaBrand.brandName || profile.brandName || project?.name || undefined,
-      primaryColor,
-      secondaryColor,
-      accent,
       contentLanguages,
     };
   } catch {
@@ -515,7 +496,6 @@ router.post("/:id/repurpose", async (req: Request, res: Response) => {
       analysis: item.analysisJson || null,
       request: parsed.data,
       brandContext: brand.text,
-      brandAccentHex: brand.accent,
       creatorName: brand.brandName,
       language: parsed.data.language ?? brand.contentLanguages[formatKey],
     });
@@ -568,7 +548,6 @@ router.post("/:id/outputs/:outputId/choreograph-2d", async (req: Request, res: R
       title: String(req.body?.title || scriptOut.title || item.title || "2D Video"),
       scriptLines: lines,
       brandContext: brand.text,
-      brandAccentHex: brand.accent,
       templateId: typeof req.body?.templateId === "string" ? req.body.templateId : undefined,
       aspectRatio: ["9:16", "16:9", "1:1"].includes(req.body?.aspectRatio) ? req.body.aspectRatio : "9:16",
       sourceVisualStyle: item.analysisJson?.visualStyle,

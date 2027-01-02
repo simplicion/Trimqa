@@ -151,7 +151,6 @@ void main() {
           body: CaptionCustomizeSheet(
             template: t,
             initial: const CaptionOverrides(),
-            brandColors: const ['#123ABC'],
             onApply: onApply ?? (_, _) {},
             onReset: onReset ?? () {},
           ),

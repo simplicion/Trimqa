@@ -290,7 +290,7 @@ class _Ready extends ConsumerWidget {
             child: FilledButton.tonalIcon(
               key: const Key('trendScript.make2dBtn'),
               icon: const Icon(Icons.movie_creation_rounded, size: 18),
-              label: const Text('2D Video'),
+              label: const Text('AI Video'),
               onPressed: () {
                 final hostCtx = Navigator.of(context, rootNavigator: true).context;
                 if (inBottomSheet) Navigator.of(context).pop();

@@ -411,7 +411,7 @@ class _HookScorerBottomSheetState extends ConsumerState<_HookScorerBottomSheet> 
                               initialPrompt: jStrOr(after['hook'], ''),
                             ),
                             icon: const Icon(Icons.movie_creation_rounded, size: 16),
-                            label: const Text('2D Video'),
+                            label: const Text('AI Video'),
                           ),
                         ),
                       ],

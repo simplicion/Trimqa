@@ -553,13 +553,13 @@ class _UnifiedWorkCard extends StatelessWidget {
   static (IconData, String, String, String, int?, Color) _describeVideo(VideoRenderJob j) {
     final title = j.socialTitle?.trim().isNotEmpty == true
         ? j.socialTitle!.trim()
-        : (j.prompt.trim().isNotEmpty ? j.prompt.trim() : '2D Studio Video');
+        : (j.prompt.trim().isNotEmpty ? j.prompt.trim() : 'AI Studio Video');
     if (j.isActive) {
       return (
         Icons.movie_creation_rounded,
-        '2D VIDEO',
+        'AI VIDEO',
         title,
-        j.progressMessage?.isNotEmpty == true ? j.progressMessage! : 'Rendering 2D frames…',
+        j.progressMessage?.isNotEmpty == true ? j.progressMessage! : 'Rendering AI video frames…',
         j.progressPercent,
         AppTheme.primary,
       );
@@ -567,7 +567,7 @@ class _UnifiedWorkCard extends StatelessWidget {
     if (j.isFailed || j.isCancelled) {
       return (
         Icons.movie_creation_rounded,
-        '2D VIDEO · FAILED',
+        'AI VIDEO · FAILED',
         title,
         j.errorMessage ?? 'Render stopped — tap for details',
         null,
@@ -576,7 +576,7 @@ class _UnifiedWorkCard extends StatelessWidget {
     }
     return (
       Icons.movie_creation_rounded,
-      '2D VIDEO · READY',
+      'AI VIDEO · READY',
       title,
       'Video ready · Tap to watch & post',
       null,

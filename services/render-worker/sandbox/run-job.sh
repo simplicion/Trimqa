@@ -11,17 +11,44 @@ export XDG_CACHE_HOME="/workspace/.cache"
 export npm_config_cache="/workspace/.npm"
 printf '{"percent":18,"status":"PLANNING","message":"Preparing workspace & pre-flight media..."}\n' > "${OUT_DIR:-/workspace/out}/progress.json" || true
 
+# Resolve active capability tier ('normal' | '2d' | '3d') & Official Layer-1 slug
+RENDER_MODE=$(node -e 'const fs=require("fs"); try{const r=JSON.parse(fs.readFileSync("/workspace/REQUEST.json","utf8")); const m=String(r?.instructions?.renderMode||r?.instructions?.toolPlan?.renderMode||"2d").toLowerCase(); console.log(["normal","2d","3d"].includes(m)?m:"2d");}catch{console.log("2d");}' 2>/dev/null || echo "2d")
+TEMPLATE_SLUG=$(node -e 'const fs=require("fs"); try{const r=JSON.parse(fs.readFileSync("/workspace/REQUEST.json","utf8")); console.log(String(r?.instructions?.editingStyle?.officialSlug||r?.instructions?.styleId||""));}catch{console.log("");}' 2>/dev/null || echo "")
+
 # Seed starter Remotion template without overwriting restored revision/capsule files
 if [ ! -f /workspace/project/package.json ] && [ -d /opt/template-remotion ]; then
   cp -rn /opt/template-remotion/package.json /opt/template-remotion/tsconfig.json /opt/template-remotion/remotion.config.ts /opt/template-remotion/src /workspace/project/
-elif [ -d /opt/template-remotion/src/lib ]; then
+fi
+
+# Sync compiled 1-line @trimqa/runtime shims cleanly (zero 25k-line bloat & zero 3D leakage on normal/2d!)
+if [ -d /opt/template-remotion/src/lib ]; then
   mkdir -p /workspace/project/src/lib
-  # Sync compiled 1-line @trimqa/runtime shims cleanly (zero 25k-line bloat inside CWD!)
-  for helper in SpeakingCharacter.tsx gsapTimeline.ts motionPrimitives.tsx shortcraftPrimitives.tsx CaptionOverlay.tsx HyperFrameCards.tsx proTemplatesCatalog.ts captionTemplates.ts threeStage.ts threeCinematicFx.ts realStage.ts rapierRig.ts; do
+  for helper in SpeakingCharacter.tsx gsapTimeline.ts motionPrimitives.tsx shortcraftPrimitives.tsx CaptionOverlay.tsx HyperFrameCards.tsx proTemplatesCatalog.ts captionTemplates.ts; do
     if [ -f "/opt/template-remotion/src/lib/${helper}" ]; then
       cp -f "/opt/template-remotion/src/lib/${helper}" "/workspace/project/src/lib/${helper}"
     fi
   done
+  if [ "$RENDER_MODE" = "3d" ]; then
+    for helper3d in threeStage.ts threeCinematicFx.ts realStage.ts rapierRig.ts; do
+      if [ -f "/opt/template-remotion/src/lib/${helper3d}" ]; then
+        cp -f "/opt/template-remotion/src/lib/${helper3d}" "/workspace/project/src/lib/${helper3d}"
+      fi
+    done
+  else
+    rm -f /workspace/project/src/lib/threeStage.ts /workspace/project/src/lib/threeCinematicFx.ts /workspace/project/src/lib/realStage.ts /workspace/project/src/lib/rapierRig.ts
+  fi
+fi
+rm -f /workspace/project/src/CaptionEditorComp.tsx
+
+# Seed Layer 1 Official Base Template (/opt/templates/<slug>/) without overwriting unpacked Layer 2 capsule tokens
+if [ -n "${TEMPLATE_SLUG:-}" ] && [ -d "/opt/templates/${TEMPLATE_SLUG}" ]; then
+  mkdir -p /workspace/style /workspace/project/src
+  if [ -f "/opt/templates/${TEMPLATE_SLUG}/TEMPLATE.md" ]; then
+    cp -f "/opt/templates/${TEMPLATE_SLUG}/TEMPLATE.md" /workspace/style/TEMPLATE.md
+  fi
+  if [ ! -f /workspace/project/src/theme.tokens.ts ] && [ -f "/opt/templates/${TEMPLATE_SLUG}/src/theme.tokens.ts" ]; then
+    cp -f "/opt/templates/${TEMPLATE_SLUG}/src/theme.tokens.ts" /workspace/project/src/theme.tokens.ts
+  fi
 fi
 
 if [ -f /opt/template-remotion/remotion.config.ts ]; then
@@ -66,6 +93,23 @@ if [ -f /workspace/assets/MANIFEST.json ] && ! grep -q '"reuseCachedMedia": true
   /usr/local/bin/enhance-media --pre --assets-dir /workspace/assets --public-dir /workspace/project/public --request /workspace/REQUEST.json || true
 fi
 
+# Phase 1 Script Mode Pre-Flight: When explicit/concise narration exists, synthesize vo.wav + captions.json upfront
+if [ ! -s /workspace/project/vo.wav ] && [ ! -s /workspace/project/captions.json ] && [ -x /usr/local/bin/director-plan ]; then
+  /usr/local/bin/director-plan --prep-script || true
+  if [ -s /workspace/project/script.txt ] && [ ! -s /workspace/project/vo.wav ]; then
+    VOICE_ARG=$(node -e 'const fs=require("fs"); try{const r=JSON.parse(fs.readFileSync("/workspace/REQUEST.json","utf8")); console.log(String(r?.instructions?.voiceId||"auto"));}catch{console.log("auto");}' 2>/dev/null || echo "auto")
+    VOICE_STYLE_ARG=$(node -e 'const fs=require("fs"); try{const r=JSON.parse(fs.readFileSync("/workspace/REQUEST.json","utf8")); console.log(String(r?.instructions?.voiceStyle||""));}catch{console.log("");}' 2>/dev/null || echo "")
+    if [ -n "${VOICE_STYLE_ARG:-}" ]; then
+      /usr/local/bin/tts-generate --voice "${VOICE_ARG:-auto}" --style "${VOICE_STYLE_ARG}" --text-file /workspace/project/script.txt --out /workspace/project/vo.wav >/dev/null 2>&1 || true
+    else
+      /usr/local/bin/tts-generate --voice "${VOICE_ARG:-auto}" --text-file /workspace/project/script.txt --out /workspace/project/vo.wav >/dev/null 2>&1 || true
+    fi
+    if [ -s /workspace/project/vo.wav ]; then
+      /usr/local/bin/whisper-transcribe --audio /workspace/project/vo.wav --out /workspace/project/captions.json >/dev/null 2>&1 || true
+    fi
+  fi
+fi
+
 # Pre-Flight Audio Whisper Transcription when Audio/Video mode uploaded speech without existing captions.json
 if [ ! -s /workspace/project/captions.json ] && [ -f /workspace/assets/merged_transcript.json ]; then
   cp -f /workspace/assets/merged_transcript.json /workspace/project/captions.json || true
@@ -77,9 +121,14 @@ if [ ! -s /workspace/project/captions.json ] && [ -d /workspace/project/public ]
   fi
 fi
 
+# Phase 1.5 Surgical Director Plan (computes executionRoute, tier-filtered capabilities, exact 2-4 skills, and Whisper-aligned beatSheet!)
+if [ -x /usr/local/bin/director-plan ]; then
+  /usr/local/bin/director-plan --plan || true
+fi
+
 # Mirror key context manifests into CWD (/workspace/project/.trimqa)
 mkdir -p /workspace/project/.trimqa
-for ctx_src in /workspace/REQUEST.json /workspace/PROJECT_CONTEXT.md /workspace/style/STYLE.md /workspace/assets/MANIFEST.json /workspace/assets/ENHANCEMENT_REPORT.json /workspace/assets/CLIPS_ANALYSIS.json /workspace/assets/merged_transcript.json /workspace/assets/VIDEO_ANALYSIS.md /workspace/assets/ASSET_ANALYSIS.md /workspace/assets/stock/STOCK_MANIFEST.json; do
+for ctx_src in /workspace/REQUEST.json /workspace/director_plan.json /workspace/director_capabilities.json /workspace/PROJECT_CONTEXT.md /workspace/style/STYLE.md /workspace/style/TEMPLATE.md /workspace/assets/MANIFEST.json /workspace/assets/ENHANCEMENT_REPORT.json /workspace/assets/CLIPS_ANALYSIS.json /workspace/assets/merged_transcript.json /workspace/assets/VIDEO_ANALYSIS.md /workspace/assets/ASSET_ANALYSIS.md /workspace/assets/stock/STOCK_MANIFEST.json; do
   if [ -f "$ctx_src" ]; then
     cp -f "$ctx_src" "/workspace/project/.trimqa/$(basename "$ctx_src")" || true
   fi
@@ -90,8 +139,9 @@ if [ -d /workspace/style/references ]; then
 fi
 chmod -R a+r /workspace/project/.trimqa 2>/dev/null || true
 
-# Fast-Path deterministic render for simple 'Normal' tier Video/Audio Reels (zero CLI/Chromium needed!)
-if grep -q '"executionRoute": "fast_ffmpeg_ass"' /workspace/REQUEST.json 2>/dev/null; then
+# Fast-Path deterministic render when Director selects 'fast_ffmpeg_ass' (zero CLI/Chromium!)
+EXEC_ROUTE=$(node -e 'const fs=require("fs"); try{if(fs.existsSync("/workspace/director_plan.json")){console.log(JSON.parse(fs.readFileSync("/workspace/director_plan.json","utf8")).executionRoute||"");}else{const r=JSON.parse(fs.readFileSync("/workspace/REQUEST.json","utf8")); console.log(r?.instructions?.toolPlan?.executionRoute||"");}}catch{console.log("");}' 2>/dev/null || echo "")
+if [ "$EXEC_ROUTE" = "fast_ffmpeg_ass" ]; then
   printf '{"percent":38,"status":"RENDERING","message":"Fast-rendering Reel with captions & audio mastering..."}\n' > "${OUT_DIR:-/workspace/out}/progress.json" || true
   if /usr/local/bin/normal-fast-render; then
     exit 0
@@ -104,73 +154,9 @@ if [ -f /opt/template-remotion/src/Composition.tsx ] && [ -f /workspace/project/
   STARTER_COMP_SHA=$(sha256sum /opt/template-remotion/src/Composition.tsx | awk '{print $1}' || true)
 fi
 
-# Phase 2: Build Tiered & Capsule-Aware Slim Prompt (~1.2–3.2 KB instead of 21 KB monolith!)
+# Phase 2: Build Surgical Tiered & Capsule-Aware Slim Prompt (~1.2–3.2 KB!)
 PROMPT_FILE="/workspace/agent_prompt.txt"
-node - <<'NODE' > "$PROMPT_FILE"
-const fs = require('node:fs');
-const req = JSON.parse(fs.readFileSync('/workspace/REQUEST.json', 'utf8'));
-const ins = req.instructions || {};
-const toolPlan = ins.toolPlan || {};
-const rev = ins.revisionPlan || null;
-const cap = ins.capsuleMeta || null;
-const renderMode = String(ins.renderMode || toolPlan.renderMode || '2d');
-const inputMode = String(ins.inputMode || 'script');
-const hasCapsule = Boolean(cap && cap.hasCapsule && fs.existsSync('/workspace/project/TEMPLATE_MEMORY.md'));
-const skillSlugs = Array.isArray(toolPlan.skillSlugs) ? toolPlan.skillSlugs.slice(0, 6) : [];
-const allowedTools = Array.isArray(toolPlan.selectedTools) ? toolPlan.selectedTools : ['remotion', 'ffmpeg'];
-
-const lines = [];
-if (hasCapsule && !req.isRevision && !req.isResume) {
-  lines.push(
-    `You are inside an established private Template workspace in /workspace/project (used ${cap.renderCount}x).`,
-    `Proven reusable scene components already live in src/ and layout preferences in /workspace/project/TEMPLATE_MEMORY.md.`,
-    `Keep the template visual grammar & reusable components intact — update ONLY scenes/timeline/script/assets for this new topic in /workspace/REQUEST.json.`
-  );
-} else {
-  lines.push(
-    `Build a studio-grade ${renderMode.toUpperCase()} video inside /workspace/project matching /workspace/REQUEST.json.`
-  );
-}
-
-lines.push(
-  '',
-  'CRITICAL INPUTS:',
-  `- Mode: inputMode="${inputMode}", renderMode="${renderMode}", aspectRatio="${ins.aspectRatio || (inputMode === 'video' ? 'original' : '9:16')}"`,
-  `- Config & Director Plan: /workspace/REQUEST.json (check instructions.toolPlan, assetsManifest, styleGuide, projectContext)`,
-  req.styleGuide ? `- Active Template Rules & Color Prompt: ${req.styleGuide} (and references in /workspace/style/references/)` : '',
-  req.characterGuide ? `- Speaking Character: ${req.characterGuide} (use { CustomCharacter } or { SpeakingCharacter } synced to captions.json)` : '',
-  ins.useBrandIdentity !== false
-    ? `- Brand Identity: ENABLED — apply Niche, Tone, Audience, Content Language & Restrictions from /workspace/PROJECT_CONTEXT.md; take COLORS strictly from Template/prompt.`
-    : `- Brand Identity: DISABLED — follow ONLY Template guidelines/colors and prompt.`,
-  fs.existsSync('/workspace/project/captions.json') ? `- Pre-Flight Captions READY: /workspace/project/captions.json (use its exact word timestamps!)` : '',
-  '',
-  'ACTIVE TOOLKIT & ON-DEMAND SKILLS (read only matching skills you need):',
-  `- Allowed Tools: ${allowedTools.join(', ')}`,
-  `- Tool Index: /opt/video-tools/CAPABILITIES.json`,
-  ...skillSlugs.map((s) => `  - Read /opt/video-skills/${s}.md if unfamiliar`),
-  fs.existsSync('/workspace/skills/INDEX.md') ? `- Custom/Active Skill Index: /workspace/skills/INDEX.md` : '',
-  '',
-  'NON-NEGOTIABLE GUARDRAILS:',
-  '1. Zero-Blank Frame 0 (t=0.00s): frame === 0 MUST be fully visible (opacity >= 0.90) with hero visual & headline. Never start on blank screen or <Sequence from={15}> fades.',
-  '2. Audio Rules: In "video" mode preserve original speech & match source aspect if aspectRatio="original". In "voice" mode preserve uploaded audio (NO TTS override) & match audio duration. In "script" mode run `/usr/local/bin/tts-generate --voice <auto|...> --text-file /workspace/project/script.txt --out /workspace/project/vo.wav` then `/usr/local/bin/whisper-transcribe --audio /workspace/project/vo.wav --out /workspace/project/captions.json` BEFORE locking Composition duration.',
-  '3. Headless Speed: Zero CSS filter/backdropFilter blur, boxShadow >12px blur, or radial dot grids (stalls software Chromium). Use solid fills, crisp hairline borders, static SVG patterns.',
-  '4. Opt-Ins: Respect useStockImages/useBackgroundMusic/useSoundEffects/useVideoEffects strictly from REQUEST.json.',
-  renderMode === '3d'
-    ? '5. 3D Engine: Init createStudioStage/Three.js inside React.useLayoutEffect, use recommendRenderQuality(), --gl=swangle, or Blender/rbx-render per skill docs.'
-    : '5. Keep visual layout clean (>=35% whitespace, mobile safe zones: avoid top 140px / bottom 280px on 9:16).',
-  rev
-    ? `6. Revision Tier="${rev.tier}": Keep existing working assets/scenes intact; patch ONLY requested changes cleanly.`
-    : '',
-  '',
-  'FINALIZE STEPS:',
-  '- Update src/Composition.tsx / src/Root.tsx cleanly (reusable components under src/scenes/).',
-  '- Run `npx tsc --noEmit` and verify frame 0 via `npx remotion still src/index.ts Main --frame=0 /workspace/out/still_0.png --log=error`.',
-  '- Write a concise <=25 line reusable design note into /workspace/project/TEMPLATE_MEMORY.md (and /workspace/out/style_notes.md).',
-  '- Run `/usr/local/bin/render-final src/index.ts Main` synchronously so /workspace/out/final.mp4 & thumb.jpg are produced.'
-);
-
-process.stdout.write(lines.filter((l) => l !== '').join('\n') + '\n');
-NODE
+/usr/local/bin/director-plan --prompt > "$PROMPT_FILE"
 
 AGENT_EXIT=0
 set +e

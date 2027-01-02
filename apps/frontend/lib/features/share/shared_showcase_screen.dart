@@ -286,7 +286,7 @@ class _SharedShowcaseViewerScreenState extends ConsumerState<SharedShowcaseViewe
                               ),
                               const SizedBox(height: 10),
                               Text(
-                                'AI 2D Video Studio · 30-Day Auto Content Calendar · Automated DMs & Publishing',
+                                'AI Video Studio · 30-Day Auto Content Calendar · Automated DMs & Publishing',
                                 style: TextStyle(fontSize: 12.5, color: AppTheme.textSecondary, height: 1.4),
                               ),
                             ],

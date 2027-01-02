@@ -221,6 +221,7 @@ void main() {
     );
     await tester.pumpAndSettle();
     expect(find.text('Watch / Edit Video'), findsOneWidget);
+    expect(find.text('Create with AI Studio'), findsNothing);
     expect(find.text('Create with 2D Studio'), findsNothing);
   });
 }

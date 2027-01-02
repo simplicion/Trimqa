@@ -82,7 +82,7 @@ List<WelcomeTourStep> buildWelcomeTourSteps(TourAnchors anchors) => [
       WelcomeTourStep(
         id: 'video_studio',
         title: 'Create & Edit Videos',
-        description: 'Shoot with the teleprompter, edit timeline clips, or render AI 2D animated videos here.',
+        description: 'Shoot with the teleprompter, edit timeline clips, or render AI Studio videos here.',
         targetKey: anchors.studioNavKey,
       ),
       WelcomeTourStep(

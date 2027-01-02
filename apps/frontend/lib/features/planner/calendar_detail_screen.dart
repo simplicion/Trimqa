@@ -1467,7 +1467,7 @@ class DayPieceCard extends StatelessWidget {
                     (piece.finalVideoUrl?.trim().isNotEmpty == true ||
                             (automation?.renderJobId?.trim().isNotEmpty == true && !(automation?.isFailed ?? false)))
                         ? 'Watch / Edit Video'
-                        : 'Create with 2D Studio',
+                        : 'Create with AI Studio',
                     maxLines: 1,
                     softWrap: false,
                     style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700),
@@ -2623,7 +2623,7 @@ Future<void> openCalendarPieceIn2dStudio(
       await VideoRenderPlayerScreen.open(context, existingJob);
       return;
     }
-    showInfo(context, 'Video for this piece is already building in 2D Studio.');
+    showInfo(context, 'Video for this piece is already building in AI Studio.');
     context.go('/studio');
     return;
   }

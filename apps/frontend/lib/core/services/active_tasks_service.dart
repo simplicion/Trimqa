@@ -757,7 +757,7 @@ class _NotificationPreferencesSheetState extends ConsumerState<NotificationPrefe
             else ...[
               SwitchListTile.adaptive(
                 contentPadding: EdgeInsets.zero,
-                title: const Text('2D Studio & Renders', style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600)),
+                title: const Text('AI Studio & Renders', style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600)),
                 subtitle: const Text('Video ready, quota exhausted, and render failures', style: TextStyle(fontSize: 12)),
                 value: _prefs['videoRenders'] ?? true,
                 onChanged: (v) => _toggle('videoRenders', v),

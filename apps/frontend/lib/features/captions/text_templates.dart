@@ -1,28 +1,12 @@
-/// Brand look applied on top of a text template.
+/// Typography look applied on top of a text template (no project brand colors).
 class BrandLook {
-  BrandLook({this.font, String? primaryColor, String? accentColor})
-      : primaryColor = hex6(primaryColor),
-        accentColor = hex6(accentColor);
+  const BrandLook({this.font});
 
-  const BrandLook._none()
-      : font = null,
-        primaryColor = null,
-        accentColor = null;
+  const BrandLook._none() : font = null;
 
   final String? font;
-  final String? primaryColor;
-  final String? accentColor;
 
   static const none = BrandLook._none();
-
-  static String? hex6(String? v) {
-    var h = v?.trim().replaceFirst('#', '') ?? '';
-    if (h.length == 3) h = h.split('').map((c) => '$c$c').join();
-    if ((h.length != 6 && h.length != 8) || int.tryParse(h, radix: 16) == null) {
-      return null;
-    }
-    return '#${h.substring(0, 6).toUpperCase()}';
-  }
 }
 
 /// Ready-made animated text template built from caption-style fields shared across
@@ -52,7 +36,7 @@ class TextTemplate {
         'fontSizePx': 72.0,
         'fontWeight': 800,
         'textColor': '#FFFFFF',
-        'highlightColor': b.accentColor ?? '#EA580C',
+        'highlightColor': '#EA580C',
         'strokeColor': '#000000',
         'strokeWidthPx': 4,
         'shadow': true,
@@ -93,7 +77,7 @@ class TextTemplate {
         'strokeWidthPx': 0,
         'shadow': false,
         'background': {
-          'color': '${b.primaryColor ?? '#121214'}EB',
+          'color': '#121214EB',
           'paddingPx': 18,
           'radiusPx': 12,
         },
@@ -115,7 +99,7 @@ class TextTemplate {
         'strokeWidthPx': 0,
         'shadow': false,
         'background': {
-          'color': b.accentColor ?? '#EA580C',
+          'color': '#EA580C',
           'paddingPx': 20,
           'radiusPx': 28,
         },
@@ -172,7 +156,7 @@ class TextTemplate {
         'fontFamily': b.font ?? 'Bebas Neue',
         'fontSizePx': 140.0,
         'fontWeight': 900,
-        'textColor': b.accentColor ?? '#EA580C',
+        'textColor': '#EA580C',
         'strokeColor': '#FFFFFF',
         'strokeWidthPx': 6,
         'enter': {'type': 'zoom', 'durationMs': 350},

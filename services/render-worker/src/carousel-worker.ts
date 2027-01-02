@@ -818,8 +818,6 @@ export function extractCarouselBrandIdentity(brandProfile: any): {
 } {
     const meta = brandProfile?.metadata && typeof brandProfile.metadata === 'object' ? brandProfile.metadata : {};
     const metaBrand = meta?.brand && typeof meta.brand === 'object' ? meta.brand : {};
-    const nestedColors = metaBrand?.colors || meta?.colors || {};
-    const legacyColors = Array.isArray(brandProfile?.colors) ? brandProfile.colors : [];
     // Project brand colors are deprecated — visual colors come strictly from templates, prompt, or neutral defaults.
     const primaryColor: string | null = null;
     const secondaryColor: string | null = null;
@@ -864,11 +862,9 @@ export function resolveCarouselBrandPolicyWorker(params: {
     hasTemplate: boolean;
     useBrandIdentity: boolean;
     topicOrPrompt: string;
-    brandPrimary?: string | null;
-    brandSecondary?: string | null;
     templateTokens?: any;
 }): {
-    colorSource: 'template' | 'prompt' | 'brand' | 'neutral';
+    colorSource: 'template' | 'prompt' | 'neutral';
     applyBrandColors: boolean;
     applyBrandLanguage: boolean;
     accentColor: string;
@@ -947,9 +943,9 @@ STRICT ENGINEERING & DESIGN RULES:
 1. NEVER use AI image generators (no DALL-E, no FLUX). ONLY use files listed in /workspace/assets/manifest.json plus transparent PNG cutouts (/usr/local/bin/carousel-cutout --input <src> --output <dest> [--sticker-border]) and smart aspect crops (/usr/local/bin/carousel-crop --input <src> --output <dest> --width W --height H --focus upper_third --radius 28).
 2. TEMPLATE & BRAND IDENTITY PRECEDENCE (STRICT):
    - Read \`stylePolicy\` and \`brand\` inside /workspace/CAROUSEL_REQUEST.json carefully:
-     * If \`stylePolicy.colorSource === "template"\`: a template or reference style was explicitly chosen — STRICTLY preserve the template's colors, typography, pill geometry, and layout grammar, IGNORING \`brand.colors\`. Adapt 100% of copy and visuals to the user's topic.
-     * If \`stylePolicy.colorSource === "prompt"\`: the user explicitly specified colors in \`topicOrPrompt\` — PRIORITIZE the prompt's requested colors over Brand Identity colors.
-     * If \`stylePolicy.colorSource === "brand"\`: NO template and NO explicit prompt colors were given while \`useBrandIdentity\` is ON — you MUST use \`brand.primaryColor\`, \`brand.secondaryColor\`, \`brand.name\`, \`brand.handle\`, and \`brand.tone\` as the primary slide palette and styling across the entire deck.
+     * If \`stylePolicy.colorSource === "template"\`: a template or reference style was explicitly chosen — STRICTLY preserve the template's colors, typography, pill geometry, and layout grammar. Adapt 100% of copy and visuals to the user's topic.
+     * If \`stylePolicy.colorSource === "prompt"\`: the user explicitly specified colors in \`topicOrPrompt\` — PRIORITIZE those requested colors for the slide palette.
+     * If \`stylePolicy.colorSource === "neutral"\`: use the carousel's curated neutral studio palette alongside \`brand.name\`, \`brand.handle\`, and \`brand.tone\`.
      * If \`stylePolicy.applyBrandLanguage === true\` and \`brand.languageDirective\` exists: write ALL headlines, slide body text, badges, and CTA in \`brand.languageLabel\` following \`brand.languageDirective\` strictly. If \`useBrandIdentity === false\`, follow ONLY the prompt's language and colors.
 3. Safe typography margins: >=64px side padding, >=58px Slide 1 H1, >=26px body copy, <=45 words/slide, WCAG contrast >=4.5:1, zero repeated adjacent slide layouts, ZERO broken <img> URLs (verify file:///workspace/assets/... filenames exist!).
 4. For \`kind = "build_template"\`:
@@ -1222,8 +1218,6 @@ export async function processCarouselSession(prisma: any, session: any): Promise
             hasTemplate,
             useBrandIdentity,
             topicOrPrompt: String(session.topicOrPrompt || ''),
-            brandPrimary: brandIdentity.primaryColor,
-            brandSecondary: brandIdentity.secondaryColor,
             templateTokens: templateRow?.designTokensJson,
         });
         const archetypeKey = templateRow?.archetypeKey || 'editorial_bold';

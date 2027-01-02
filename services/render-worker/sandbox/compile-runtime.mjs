@@ -49,7 +49,27 @@ fs.writeFileSync(cfgPath, JSON.stringify(tsConfigRuntime, null, 2));
 execFileSync('npx', ['tsc', '-p', cfgPath], { cwd: ROOT, stdio: 'inherit' });
 fs.rmSync(cfgPath, { force: true });
 
-// 3. Emit package.json inside @trimqa/runtime for ESM/Bundler resolution
+// 3. Emit root barrel index.js + index.d.ts + package.json inside @trimqa/runtime for ESM/Bundler resolution
+const BARREL_STEMS = [
+  'CaptionOverlay',
+  'captionTemplates',
+  'gsapTimeline',
+  'HyperFrameCards',
+  'motionPrimitives',
+  'proTemplatesCatalog',
+  'shortcraftPrimitives',
+  'SpeakingCharacter',
+];
+fs.writeFileSync(
+  path.join(RUNTIME_PKG_DIR, 'index.js'),
+  BARREL_STEMS.map((s) => `export * from './lib/${s}.js';`).join('\n') + '\n',
+  'utf8'
+);
+fs.writeFileSync(
+  path.join(RUNTIME_PKG_DIR, 'index.d.ts'),
+  BARREL_STEMS.map((s) => `export * from './lib/${s}';`).join('\n') + '\n',
+  'utf8'
+);
 fs.writeFileSync(
   path.join(RUNTIME_PKG_DIR, 'package.json'),
   JSON.stringify(
@@ -57,7 +77,13 @@ fs.writeFileSync(
       name: '@trimqa/runtime',
       version: '1.0.0',
       type: 'module',
+      types: './index.d.ts',
+      main: './index.js',
       exports: {
+        '.': {
+          types: './index.d.ts',
+          default: './index.js',
+        },
         './*': {
           types: './*.d.ts',
           default: './*.js',

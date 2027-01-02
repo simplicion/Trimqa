@@ -186,7 +186,7 @@ class _ContentActionDockState extends ConsumerState<ContentActionDock> {
                       initialDurationSec: widget.durationSec,
                     ),
                     icon: const Icon(Icons.movie_creation_rounded, size: 17),
-                    label: const Text('2D Video', maxLines: 1, overflow: TextOverflow.ellipsis),
+                    label: const Text('AI Video', maxLines: 1, overflow: TextOverflow.ellipsis),
                   ),
                 ),
               ],

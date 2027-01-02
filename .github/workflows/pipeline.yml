@@ -256,7 +256,11 @@ jobs:
             apps/backend/src/services/infra/worker-autoscaler.test.ts \
             services/render-worker/src/host-container-semaphore.test.ts \
             services/render-worker/src/spot-drain.test.ts \
-            services/render-worker/src/isolation-simulation.test.ts
+            services/render-worker/src/isolation-simulation.test.ts \
+            apps/backend/src/api/v1/video-agent/video-agent-guard.test.ts \
+            apps/backend/src/api/v1/social-media/projects/brand-consciousness.test.ts \
+            services/render-worker/src/carousel-worker.test.ts \
+            services/render-worker/src/ai-studio-phase5-simulation.test.ts
 
   # ---------------------------------------------------------------------------
   # 3. AI Director Replay Regression Gate (Pull Requests)

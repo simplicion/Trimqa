@@ -105,6 +105,82 @@ export async function resolveLibraryKeyForRender(
     }
 }
 
+export const MAX_CAPSULE_CACHE_BYTES = Math.max(
+    512 * 1024 * 1024,
+    Number(process.env.RENDER_CAPSULE_CACHE_MAX_MB || 5120) * 1024 * 1024,
+);
+
+export function resolveDefaultCapsuleCacheDir(env: Record<string, string | undefined> = process.env): string {
+    const explicit = env.RENDER_CAPSULE_CACHE_DIR?.trim();
+    if (explicit) return explicit;
+    const nvmeDir = '/var/cache/trimqa-capsules';
+    try {
+        if (process.platform !== 'win32' && (fs.existsSync(nvmeDir) || fs.existsSync('/var/cache'))) {
+            fs.mkdirSync(nvmeDir, { recursive: true, mode: 0o777 });
+            return nvmeDir;
+        }
+    } catch {}
+    return path.join(os.tmpdir(), 'trimqa-capsules');
+}
+
+export function buildExpectedCapsuleR2Key(
+    userId: string,
+    projectId: string | null | undefined,
+    templateId: string,
+): string {
+    const safeUser = String(userId || '').trim();
+    const scopedPid = String(projectId || '_root').trim().replace(/[^a-zA-Z0-9._-]/g, '_') || '_root';
+    const safeTpl = String(templateId || 'tpl').trim().replace(/[^a-zA-Z0-9._-]/g, '_') || 'tpl';
+    return `video-agent/capsules/${safeUser}/${scopedPid}/${safeTpl}/capsule.tar.gz`;
+}
+
+export function pruneCapsuleCacheLru(cacheDir: string, maxBytes: number = MAX_CAPSULE_CACHE_BYTES): number {
+    if (!cacheDir || !fs.existsSync(cacheDir)) return 0;
+    const files: Array<{ full: string; mtimeMs: number; size: number }> = [];
+    let total = 0;
+    const walk = (dir: string, depth = 0) => {
+        if (depth > 3) return;
+        for (const ent of fs.readdirSync(dir, { withFileTypes: true })) {
+            const full = path.join(dir, ent.name);
+            try {
+                if (ent.isDirectory()) walk(full, depth + 1);
+                else if (ent.isFile()) {
+                    const st = fs.statSync(full);
+                    total += st.size;
+                    files.push({ full, mtimeMs: st.mtimeMs, size: st.size });
+                }
+            } catch {}
+        }
+    };
+    walk(cacheDir);
+    if (total <= maxBytes) return 0;
+    files.sort((a, b) => a.mtimeMs - b.mtimeMs);
+    let evicted = 0;
+    const targetBytes = Math.floor(maxBytes * 0.8);
+    for (const f of files) {
+        if (total <= targetBytes) break;
+        try {
+            fs.rmSync(f.full, { force: true });
+            total -= f.size;
+            evicted += f.size;
+        } catch {}
+    }
+    return evicted;
+}
+
+export function ensurePersistentCapsuleCacheDir(
+    cacheDir: string = resolveDefaultCapsuleCacheDir(),
+    maxBytes: number = MAX_CAPSULE_CACHE_BYTES,
+): string | null {
+    try {
+        fs.mkdirSync(cacheDir, { recursive: true, mode: 0o777 });
+        pruneCapsuleCacheLru(cacheDir, maxBytes);
+        return cacheDir;
+    } catch {
+        return null;
+    }
+}
+
 export const SANDBOX_IMAGE = process.env.RENDER_SANDBOX_IMAGE || 'trimqa/render-sandbox:latest';
 const SANDBOX_PIDS_LIMIT = process.env.RENDER_SANDBOX_PIDS_LIMIT || '2048';
 const SANDBOX_TIMEOUT_MS = Number(process.env.RENDER_SANDBOX_TIMEOUT_MS || 30 * 60 * 1000);
@@ -969,25 +1045,33 @@ export async function runIsolatedRenderJob(input: RunRenderJobInput): Promise<Ru
             instructionsObj.capsuleMeta && typeof instructionsObj.capsuleMeta === 'object'
                 ? (instructionsObj.capsuleMeta as Record<string, unknown>)
                 : null;
+        const restoreTplId = String(capsuleMeta?.templateId || input.job.styleId || '').trim();
+        const expectedRestoreKey = restoreTplId
+            ? buildExpectedCapsuleR2Key(input.job.userId, input.job.projectId, restoreTplId)
+            : '';
         if (
             !checkpointRestored &&
             capsuleMeta?.hasCapsule === true &&
             typeof capsuleMeta.capsuleR2Key === 'string' &&
-            capsuleMeta.capsuleR2Key.startsWith(`video-agent/capsules/${input.job.userId}/`)
+            expectedRestoreKey &&
+            capsuleMeta.capsuleR2Key === expectedRestoreKey
         ) {
-            const capsuleCacheDir =
-                process.env.RENDER_CAPSULE_CACHE_DIR || path.join(os.tmpdir(), 'trimqa-capsules');
-            const safeTpl = String(capsuleMeta.templateId || 'tpl').replace(/[^a-zA-Z0-9._-]/g, '_');
+            const capsuleCacheDir = ensurePersistentCapsuleCacheDir() || resolveDefaultCapsuleCacheDir();
+            const safeTpl = restoreTplId.replace(/[^a-zA-Z0-9._-]/g, '_');
+            const scopedPid = String(input.job.projectId || '_root').replace(/[^a-zA-Z0-9._-]/g, '_') || '_root';
             const sha = String(capsuleMeta.capsuleSha256 || 'latest').replace(/[^a-zA-Z0-9._-]/g, '_');
-            const cachedTar = path.join(capsuleCacheDir, input.job.userId, `${safeTpl}_${sha}.tar.gz`);
+            const cachedTar = path.join(capsuleCacheDir, input.job.userId, scopedPid, `${safeTpl}_${sha}.tar.gz`);
             let capsuleSourcePath: string | null = null;
             if (fs.existsSync(cachedTar)) {
                 capsuleSourcePath = cachedTar;
+                const nowTouch = new Date();
+                await fs.promises.utimes(cachedTar, nowTouch, nowTouch).catch(() => {});
             } else {
                 try {
                     await fs.promises.mkdir(path.dirname(cachedTar), { recursive: true, mode: 0o700 });
                     await downloadArtifactFromR2(capsuleMeta.capsuleR2Key, cachedTar);
                     capsuleSourcePath = cachedTar;
+                    pruneCapsuleCacheLru(capsuleCacheDir);
                 } catch {
                     await fs.promises.rm(cachedTar, { force: true }).catch(() => {});
                 }
@@ -1801,11 +1885,11 @@ export async function runIsolatedRenderJob(input: RunRenderJobInput): Promise<Ru
                 }
 
                 const reusableDirs: string[] = [];
-                for (const rel of ['src/scenes', 'src/theme.tokens.ts', 'TEMPLATE_MEMORY.md']) {
+                for (const rel of ['src/scenes', 'src/theme.tokens.ts', 'TEMPLATE_MEMORY.md', 'package.json']) {
                     if (fs.existsSync(path.join(projectDir, rel))) reusableDirs.push(rel);
                 }
 
-                if (reusableDirs.length > 0) {
+                if (reusableDirs.length > 0 && reusableDirs.some((r) => r !== 'package.json')) {
                     const capTarPath = path.join(outDir, 'capsule.tar.gz');
                     await new Promise<void>((resolve) => {
                         const pack = spawn(
@@ -1820,16 +1904,16 @@ export async function runIsolatedRenderJob(input: RunRenderJobInput): Promise<Ru
                         const capBuf = await fs.promises.readFile(capTarPath);
                         if (capBuf.length > 64 && capBuf.length <= 20 * 1024 * 1024) {
                             const sha = crypto.createHash('sha256').update(capBuf).digest('hex');
-                            const scopedPid = String(input.job.projectId || '_root').replace(/[^a-zA-Z0-9._-]/g, '_');
+                            const scopedPid = String(input.job.projectId || '_root').replace(/[^a-zA-Z0-9._-]/g, '_') || '_root';
                             const safeTpl = activeTemplateId.replace(/[^a-zA-Z0-9._-]/g, '_');
-                            const r2Key = `video-agent/capsules/${input.job.userId}/${scopedPid}/${safeTpl}/capsule.tar.gz`;
+                            const r2Key = buildExpectedCapsuleR2Key(input.job.userId, input.job.projectId, activeTemplateId);
                             const uploadedCap = await uploadArtifactToR2(capTarPath, r2Key, 'application/gzip').catch(() => null);
                             if (uploadedCap) {
-                                const capsuleCacheDir =
-                                    process.env.RENDER_CAPSULE_CACHE_DIR || path.join(os.tmpdir(), 'trimqa-capsules');
-                                const localCached = path.join(capsuleCacheDir, input.job.userId, `${safeTpl}_${sha}.tar.gz`);
+                                const capsuleCacheDir = ensurePersistentCapsuleCacheDir() || resolveDefaultCapsuleCacheDir();
+                                const localCached = path.join(capsuleCacheDir, input.job.userId, scopedPid, `${safeTpl}_${sha}.tar.gz`);
                                 await fs.promises.mkdir(path.dirname(localCached), { recursive: true, mode: 0o700 }).catch(() => {});
                                 await fs.promises.copyFile(capTarPath, localCached).catch(() => {});
+                                pruneCapsuleCacheLru(capsuleCacheDir);
                                 capsuleResult = {
                                     templateId: activeTemplateId,
                                     capsuleR2Key: uploadedCap.key,

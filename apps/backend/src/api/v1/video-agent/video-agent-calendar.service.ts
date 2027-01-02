@@ -1189,6 +1189,35 @@ async function queueVideoAutomationRender(
         }).catch(() => null);
     }
 
+    let capsuleMeta: Record<string, unknown> | null = null;
+    if (editingStyle && typeof db.videoAgentTemplateCapsule?.findUnique === 'function') {
+        const capRow = await db.videoAgentTemplateCapsule
+            .findUnique({
+                where: {
+                    userId_projectId_templateId: {
+                        userId: row.userId,
+                        projectId: scopedProjectId,
+                        templateId: editingStyle.id,
+                    },
+                },
+            })
+            .catch(() => null);
+        capsuleMeta = capRow
+            ? {
+                  templateId: editingStyle.id,
+                  hasCapsule: Number(capRow.renderCount || 0) > 0,
+                  capsuleR2Key: String(capRow.capsuleR2Key || ''),
+                  capsuleSha256: String(capRow.capsuleSha256 || ''),
+                  renderCount: Number(capRow.renderCount || 0),
+                  learnedSummaryMd: capRow.learnedSummaryMd ? String(capRow.learnedSummaryMd) : '',
+              }
+            : {
+                  templateId: editingStyle.id,
+                  hasCapsule: false,
+                  renderCount: 0,
+              };
+    }
+
     const decideTools = deps.decideToolsFn ?? decideToolsForVideoJob;
     const renderMode = editingStyle?.renderMode || '2d';
     const toolPlan = await decideTools({
@@ -1204,6 +1233,8 @@ async function queueVideoAutomationRender(
         enhanceMedia: editingStyle?.enhanceMedia !== false,
         voiceMode: row.voiceMode || editingStyle?.preferredVoiceMode || 'ai_voice',
         hasSpeakingCharacter: Boolean(editingStyle?.linkedCharacterId && inputMode !== 'video'),
+        hasCapsule: Boolean(capsuleMeta?.hasCapsule),
+        toolOverrides: editingStyle?.toolOverridesJson || null,
     });
 
     const resolvedSkills = await resolveSkillsForJob({
@@ -1238,12 +1269,14 @@ async function queueVideoAutomationRender(
             denoiseVoice: editingStyle ? editingStyle.denoiseVoice : true,
             enhanceBeauty: editingStyle ? editingStyle.enhanceBeauty : true,
             stabilizeVolume: editingStyle ? editingStyle.stabilizeVolume : true,
+            stabilizeVideo: editingStyle ? editingStyle.stabilizeVideo : false,
             useStockImages: editingStyle?.useStockImages === true,
             useBackgroundMusic: editingStyle?.useBackgroundMusic === true,
             useSoundEffects: editingStyle?.useSoundEffects === true,
             useVideoEffects: editingStyle?.useVideoEffects === true,
             selectedSkills: resolvedSkills,
             toolPlan,
+            ...(capsuleMeta ? { capsuleMeta } : {}),
             ...(editingStyle ? { editingStyle, style: editingStyle.name } : {}),
             ...(billingSnapshot ? { billingSnapshot } : {}),
             autoCalendarPost: true,

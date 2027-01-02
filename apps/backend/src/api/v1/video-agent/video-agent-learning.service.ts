@@ -9,9 +9,6 @@ export interface ProjectVideoBrandContext {
     projectName: string;
     tone: string;
     targetAudience: string;
-    primaryColor?: string;
-    secondaryColor?: string;
-    brandFont?: string;
     spokenLanguage?: { code: string; label: string; script: string; scriptMode?: string; directive?: string };
     textLanguage?: { code: string; label: string; script: string; scriptMode?: string; directive?: string };
     forbiddenWords: string[];
@@ -169,7 +166,7 @@ async function loadProjectVideoContextAndMemoryUncached(
             try {
                 // Reuse canonical @workspace/social-media & @workspace/ai brand consciousness helpers when loaded
                 // eslint-disable-next-line @typescript-eslint/no-var-requires
-                const { getProjectBrandConsciousness, extractBrandVisualColors } = require('@workspace/social-media');
+                const { getProjectBrandConsciousness } = require('@workspace/social-media');
                 // eslint-disable-next-line @typescript-eslint/no-var-requires
                 const { getProjectContentLanguages } = require('@workspace/ai/content/multilingual');
                 // eslint-disable-next-line @typescript-eslint/no-var-requires

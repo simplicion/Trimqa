@@ -147,8 +147,8 @@ void main() {
     await settle(tester);
 
     expect(find.text('Notification Preferences'), findsOneWidget);
-    expect(find.text('2D Studio & Renders'), findsOneWidget);
-    await tester.tap(find.text('2D Studio & Renders'));
+    expect(find.text('AI Studio & Renders'), findsOneWidget);
+    await tester.tap(find.text('AI Studio & Renders'));
     await settle(tester);
     expect(prefs['videoRenders'], false);
   });

@@ -379,9 +379,9 @@ class _CarouselSheetState extends ConsumerState<CarouselSheet> {
           title: const Text('Brand Identity', style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w600)),
           subtitle: Text(
             _selectedTemplate != null
-                ? 'Template selected — uses template colors instead of brand colors'
+                ? 'Template selected — follows template theme & typography'
                 : _useBrandIdentity
-                    ? 'Uses brand colors & language unless prompt specifies colors'
+                    ? 'Applies project niche, tone & language alongside prompt colors'
                     : 'Off — using prompt / default styling only',
             style: TextStyle(fontSize: 11.5, color: AppTheme.textSecondary),
           ),

@@ -213,7 +213,7 @@ void main() {
     expect(api.lastIdentityRequest?['outputType'], 'short_video');
     expect(find.text('Live Industry Context (1)'), findsOneWidget);
     expect(find.text('Shoot'), findsOneWidget);
-    expect(find.text('2D Video'), findsOneWidget);
+    expect(find.text('AI Video'), findsOneWidget);
     expect(find.text('Add to Calendar'), findsOneWidget);
     expect(find.text('Save to Library'), findsOneWidget);
     expect(find.text('Copy'), findsOneWidget);
@@ -269,7 +269,7 @@ void main() {
     await tester.drag(find.byType(ListView).first, const Offset(0, -350));
     await tester.pumpAndSettle();
     expect(find.text('Shoot'), findsOneWidget);
-    expect(find.text('2D Video'), findsOneWidget);
+    expect(find.text('AI Video'), findsOneWidget);
     expect(find.text('Add to Calendar'), findsOneWidget);
     expect(find.text('Save to Library'), findsOneWidget);
 
@@ -287,7 +287,7 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text('Shoot'), findsOneWidget);
-    expect(find.text('2D Video'), findsOneWidget);
+    expect(find.text('AI Video'), findsOneWidget);
     expect(find.text('Add to Calendar'), findsOneWidget);
     expect(find.text('Save to Library'), findsOneWidget);
   });

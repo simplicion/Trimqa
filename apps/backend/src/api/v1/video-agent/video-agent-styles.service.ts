@@ -528,6 +528,7 @@ export async function setDefaultTemplate(params: {
             data: {
                 billingMetadata: {
                     ...curMeta,
+                    defaultTemplateId: official.slug,
                     defaultOfficialTemplateSlug: official.slug,
                     defaultTemplatesByProject: byProject,
                 },

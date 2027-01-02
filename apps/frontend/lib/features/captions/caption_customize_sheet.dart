@@ -18,7 +18,6 @@ class CaptionCustomizeSheet extends StatefulWidget {
     required this.initial,
     required this.onApply,
     required this.onReset,
-    this.brandColors = const [],
     this.safeZone = SafeZonePlatform.tiktok,
     this.sampleText = 'Your captions here',
     this.scopeLabel = 'all captions',
@@ -33,8 +32,6 @@ class CaptionCustomizeSheet extends StatefulWidget {
   final void Function(CaptionOverrides overrides, SafeZonePlatform safeZone) onApply;
   final VoidCallback onReset;
 
-  /// Brand kit colours (`#RRGGBB`), offered before the standard palette.
-  final List<String> brandColors;
   final SafeZonePlatform safeZone;
 
   /// Used to size the block for the drag clamp.
@@ -267,13 +264,13 @@ class _CaptionCustomizeSheetState extends State<CaptionCustomizeSheet> {
     child: Text(s, style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: Theme.of(context).colorScheme.onSurfaceVariant)),
   );
 
-  Widget _swatch(String role, String hex, {bool brand = false}) {
+  Widget _swatch(String role, String hex) {
     final current = (o.colors[role] ?? _templateColor(role))?.toUpperCase();
     final on = current != null && current.startsWith(hex.toUpperCase());
     return Semantics(
       button: true,
       selected: on,
-      label: '${brand ? 'Brand colour' : 'Colour'} $hex',
+      label: 'Colour $hex',
       child: GestureDetector(
         key: ValueKey('swatch-$role-$hex'),
         onTap: () => _set(CaptionOverrides(colors: {role: hex})),
@@ -283,8 +280,7 @@ class _CaptionCustomizeSheetState extends State<CaptionCustomizeSheet> {
           margin: const EdgeInsets.only(right: 6),
           decoration: BoxDecoration(
             color: _color(hex),
-            shape: brand ? BoxShape.rectangle : BoxShape.circle,
-            borderRadius: brand ? BorderRadius.circular(6) : null,
+            shape: BoxShape.circle,
             border: Border.all(color: on ? AppTheme.primary : Theme.of(context).colorScheme.outline, width: on ? 3 : 1),
           ),
         ),

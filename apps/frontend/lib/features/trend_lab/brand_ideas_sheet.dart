@@ -239,7 +239,7 @@ class _BrandIdeasSheetState extends ConsumerState<BrandIdeasSheet> {
           icon: Icons.videocam_rounded,
           color: AppTheme.primary,
           title: 'Video Script (Short or Long)',
-          subtitle: 'Reels / Shorts (15–90s) or Deep Video (2–10m), ready to Shoot or 2D Video',
+          subtitle: 'Reels / Shorts (15–90s) or Deep Video (2–10m), ready to Shoot or AI Video',
           onTap: () => _pickGoal('short_video'),
         ),
         const SizedBox(height: 10),

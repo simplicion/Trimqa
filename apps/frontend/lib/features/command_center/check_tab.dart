@@ -635,7 +635,7 @@ class _CheckTabState extends ConsumerState<CheckTab> with AutomaticKeepAliveClie
 
     return ToolCard(
       title: 'Script evaluation',
-      subtitle: 'Times every spoken beat, checks the 3s hook & replay loop, then tightens your script for 2D Video or Teleprompter.',
+      subtitle: 'Times every spoken beat, checks the 3s hook & replay loop, then tightens your script for AI Video or Teleprompter.',
       children: [
         TextField(controller: _script, minLines: 4, maxLines: 12, decoration: fieldDecoration('Script, one beat per line')),
         const SizedBox(height: 12),
@@ -1169,7 +1169,7 @@ class _UseAnywhereBar extends StatelessWidget {
               style: OutlinedButton.styleFrom(visualDensity: VisualDensity.compact),
               onPressed: on2dVideo,
               icon: const Icon(Icons.movie_creation_rounded, size: 15),
-              label: const Text('2D Video'),
+              label: const Text('AI Video'),
             ),
         ],
       );

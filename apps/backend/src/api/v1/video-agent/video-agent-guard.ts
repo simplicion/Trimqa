@@ -254,7 +254,13 @@ export function validateJobInstructionsAndAssets(params: {
         raw.durationMaxSec = Math.min(VIDEO_DURATION_MAX_SEC, rounded + 30);
     }
 
-    const voiceMode = String(raw.voiceMode || 'ai_voice').toLowerCase();
+    const voiceModeRaw =
+        raw.inputMode === 'video'
+            ? 'original_audio'
+            : raw.inputMode === 'voice'
+              ? 'custom_audio'
+              : String(raw.voiceMode || 'ai_voice').toLowerCase();
+    const voiceMode = voiceModeRaw;
     if (!['ai_voice', 'custom_audio', 'original_audio', 'silent'].includes(voiceMode)) {
         throw new VideoAgentGuardError(
             400,
@@ -285,7 +291,7 @@ export function validateJobInstructionsAndAssets(params: {
     // Auto Volume Stabilization (-14 LUFS) defaults to ON unless explicitly disabled by user
     raw.stabilizeVolume = raw.stabilizeVolume !== false;
     // Video optical-flow stabilization (Video mode only when requested by template)
-    raw.stabilizeVideo = raw.stabilizeVideo === true;
+    raw.stabilizeVideo = raw.inputMode === 'video' && raw.stabilizeVideo === true;
 
     const rawUpscale = String(raw.upscaleQuality || 'hd_1080').toLowerCase().trim();
     if (!['hd_1080', 'uhd_2k'].includes(rawUpscale)) {

@@ -1,25 +1,30 @@
 #!/usr/bin/env python3
 """
-Fast-Path Deterministic Renderer for 'Normal' Capability Templates (simple Video / Audio Reels).
-Skips headless Chromium / Remotion boot (~180s -> ~20-40s):
-  - Picks enhanced primary clip (or generates crisp dark/light canvas with uploaded audio in audio mode)
+Fast-Path Deterministic Renderer for 'Normal' Capability Templates across Video, Audio, and Script modes.
+Skips headless Chromium / Remotion boot (~180s -> ~15-40s):
+  - Handles multi-clip video concatenation, image Ken Burns slides, and pre-flight Script vo.wav narration
   - Optional optical-flow deshake & Auto-Editor silence trim
-  - Burns crisp Whisper word-level ASS kinetic spotlight subtitles inside 9:16 safe zones
-  - Normalizes audio to -14 LUFS & mixes optional BGM/SFX from STOCK_MANIFEST.json
-  - Outputs /workspace/out/final.mp4 + thumb.jpg + probe.json
-Exits non-zero cleanly so run-job.sh falls back to AI CLI if a prompt requires custom visuals/B-roll.
+  - Optional HyperFrames vector SVG callout card PNG overlays driven by director_plan.json beats
+  - Burns Whisper word-level ASS spotlight subtitles inside mobile safe zones
+  - Mixes STOCK_MANIFEST.json ducked BGM (-22dB) + SFX pops & normalizes to -14 LUFS
+  - Outputs /workspace/out/final.mp4 + thumb.jpg + probe.json + TEMPLATE_MEMORY.md
+Exits non-zero cleanly so run-job.sh falls back to AI CLI if a prompt requires custom Remotion/3D.
 """
 import json
-import math
 import os
 import subprocess
 import sys
 from pathlib import Path
 
-WORKSPACE = Path("/workspace")
+WORKSPACE = Path(os.environ.get("TRIMQA_WORKSPACE", "/workspace"))
 PROJECT_DIR = WORKSPACE / "project"
-OUT_DIR = Path(os.environ.get("OUT_DIR", "/workspace/out"))
-REQUEST_PATH = Path(os.environ.get("REQUEST_JSON", "/workspace/REQUEST.json"))
+OUT_DIR = Path(os.environ.get("OUT_DIR", str(WORKSPACE / "out")))
+REQUEST_PATH = Path(os.environ.get("REQUEST_JSON", str(WORKSPACE / "REQUEST.json")))
+DIRECTOR_PLAN_PATH = WORKSPACE / "director_plan.json"
+CAPTION_FONTS_DIR = os.environ.get("CAPTION_FONTS_DIR", "/opt/caption-fonts")
+WHISPER_BIN = os.environ.get("WHISPER_BIN", "/usr/local/bin/whisper-transcribe")
+AUTO_EDITOR_BIN = os.environ.get("AUTO_EDITOR_BIN", "/usr/local/bin/auto-editor")
+HYPERFRAME_BIN = os.environ.get("HYPERFRAME_BIN", "/usr/local/bin/hyperframe-render")
 
 
 def run(cmd, check=True):
@@ -34,7 +39,39 @@ def ass_time(sec: float) -> str:
     return f"{h}:{m:02d}:{s:05.2f}"
 
 
-def build_ass_subtitles(captions_json: Path, width: int, height: int, out_ass: Path, accent_hex: str = "&H000BEBFF"):
+def resolve_dimensions(aspect: str, upscale: bool, first_video: Path | None) -> tuple[int, int]:
+    ratios = {
+        "9:16": (1440, 2560) if upscale else (1080, 1920),
+        "16:9": (2560, 1440) if upscale else (1920, 1080),
+        "1:1": (1440, 1440) if upscale else (1080, 1080),
+        "4:3": (1440, 1080),
+        "3:4": (1080, 1440),
+        "4:5": (1080, 1350),
+    }
+    if aspect in ratios:
+        return ratios[aspect]
+    if first_video and aspect == "original":
+        p = run(["ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries", "stream=width,height", "-of", "json", str(first_video)], check=False)
+        try:
+            info = json.loads(p.stdout or "{}")
+            sw = int(info["streams"][0]["width"])
+            sh = int(info["streams"][0]["height"])
+            if min(sw, sh) < 720:
+                scale = 1080.0 / max(1, min(sw, sh))
+                sw = int(round(sw * scale / 2) * 2)
+                sh = int(round(sh * scale / 2) * 2)
+            return max(2, sw - (sw % 2)), max(2, sh - (sh % 2))
+        except Exception:
+            pass
+    return ratios["9:16"]
+
+
+def has_audio_stream(media_path: Path) -> bool:
+    res = run(["ffprobe", "-v", "error", "-select_streams", "a:0", "-show_entries", "stream=codec_type", "-of", "default=noprint_wrappers=1:nokey=1", str(media_path)], check=False)
+    return bool((res.stdout or "").strip())
+
+
+def build_ass_subtitles(captions_json: Path, width: int, height: int, out_ass: Path, accent_hex: str = "&H000BEBFF") -> bool:
     if not captions_json.exists():
         return False
     data = json.loads(captions_json.read_text(encoding="utf-8"))
@@ -42,7 +79,6 @@ def build_ass_subtitles(captions_json: Path, width: int, height: int, out_ass: P
     if not words:
         return False
 
-    # Group words cleanly in 3-word phrases for high-retention mobile captions
     groups = []
     cur = []
     for w in words:
@@ -59,7 +95,7 @@ def build_ass_subtitles(captions_json: Path, width: int, height: int, out_ass: P
         groups.append(cur)
 
     font_size = max(42, int(width * 0.056))
-    margin_v = int(height * 0.19)  # Safely above TikTok/Reels bottom 280px UI
+    margin_v = int(height * 0.19)
     header = f"""[Script Info]
 ScriptType: v4.00+
 PlayResX: {width}
@@ -75,9 +111,6 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
 """
     lines = [header]
     for grp in groups:
-        g_start = grp[0][1]
-        g_end = grp[-1][2]
-        # Build per-word active highlight line via {\k} karaoke sweep + crisp color tag
         for idx, (_, wst, wen) in enumerate(grp):
             parts = []
             for j, (wtxt, _, _) in enumerate(grp):
@@ -91,132 +124,277 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
     return True
 
 
+def concat_video_clips(clips: list[Path], width: int, height: int, out_path: Path) -> Path:
+    if len(clips) == 1:
+        return clips[0]
+    norm_paths = []
+    for idx, clip in enumerate(clips):
+        norm_p = OUT_DIR / f"_norm_clip_{idx}.mp4"
+        cmd = [
+            "ffmpeg", "-y", "-i", str(clip),
+        ]
+        if not has_audio_stream(clip):
+            cmd += ["-f", "lavfi", "-i", "anullsrc=channel_layout=stereo:sample_rate=44100", "-shortest"]
+        cmd += [
+            "-vf", f"scale={width}:{height}:force_original_aspect_ratio=increase,crop={width}:{height},fps=30,format=yuv420p",
+            "-c:v", "libx264", "-preset", "veryfast", "-crf", "21",
+            "-c:a", "aac", "-ar", "44100", "-ac", "2", "-b:a", "160k",
+            str(norm_p),
+        ]
+        run(cmd)
+        norm_paths.append(norm_p)
+
+    concat_list = OUT_DIR / "_concat.txt"
+    concat_list.write_text("".join(f"file '{p.as_posix()}'\n" for p in norm_paths), encoding="utf-8")
+    run(["ffmpeg", "-y", "-f", "concat", "-safe", "0", "-i", str(concat_list), "-c", "copy", str(out_path)])
+    return out_path
+
+
+def maybe_generate_hyperframe_card(director_plan: dict, prompt: str, width: int, height: int) -> tuple[Path, float, float] | None:
+    tools = set(director_plan.get("toolsAllowedForThisJob") or [])
+    if "hyperframes" not in tools:
+        return None
+    if not (os.path.exists(HYPERFRAME_BIN) or os.environ.get("HYPERFRAME_NODE_SCRIPT")):
+        return None
+    beats = director_plan.get("beatSheet") or []
+    target_beat = next((b for b in beats if b.get("toolHint") == "hyperframes"), beats[0] if beats else None)
+    title = (target_beat.get("headline") if isinstance(target_beat, dict) else None) or prompt[:44] or "Key Insight"
+    start_s = float(target_beat.get("startSec", 0.5)) if isinstance(target_beat, dict) else 0.5
+    dur_s = max(1.5, min(4.0, float(target_beat.get("endSec", start_s + 2.8)) - start_s)) if isinstance(target_beat, dict) else 2.8
+    cards_dir = PROJECT_DIR / "public" / "cards"
+    cards_dir.mkdir(parents=True, exist_ok=True)
+    cmd = (
+        ["node", os.environ["HYPERFRAME_NODE_SCRIPT"]]
+        if os.environ.get("HYPERFRAME_NODE_SCRIPT")
+        else [HYPERFRAME_BIN]
+    ) + [
+        "--template", "explainer-card",
+        "--title", str(title)[:48],
+        "--out-dir", str(cards_dir),
+        "--canvas-width", str(width),
+        "--canvas-height", str(height),
+        "--start", str(start_s),
+        "--duration", str(dur_s),
+    ]
+    res = run(cmd, check=False)
+    if res.returncode != 0:
+        return None
+    try:
+        meta = json.loads(res.stdout or "{}")
+        png_p = Path(meta.get("pngPath") or "")
+        if png_p.exists() and png_p.stat().st_size > 0:
+            return png_p, start_s, start_s + dur_s
+    except Exception:
+        pass
+    return None
+
+
 def main():
     if not REQUEST_PATH.exists():
         sys.exit(2)
     req = json.loads(REQUEST_PATH.read_text(encoding="utf-8"))
     ins = req.get("instructions") or {}
-    tool_plan = ins.get("toolPlan") or {}
-    if tool_plan.get("executionRoute") != "fast_ffmpeg_ass":
+    director_plan = json.loads(DIRECTOR_PLAN_PATH.read_text(encoding="utf-8")) if DIRECTOR_PLAN_PATH.exists() else {}
+    route = director_plan.get("executionRoute") or (ins.get("toolPlan") or {}).get("executionRoute")
+    if route != "fast_ffmpeg_ass":
         sys.exit(3)
 
     OUT_DIR.mkdir(parents=True, exist_ok=True)
     report_path = WORKSPACE / "assets" / "ENHANCEMENT_REPORT.json"
     report = json.loads(report_path.read_text(encoding="utf-8")) if report_path.exists() else {}
     assets = report.get("assets") or ins.get("sourceAssets") or []
-    input_mode = str(ins.get("inputMode") or "video").lower()
+    raw_mode = str(ins.get("inputMode") or "video").lower().strip()
+    input_mode = "voice" if raw_mode == "audio" else raw_mode
 
-    # Check if multi-clip or prompt demands complex custom overlays -> delegate cleanly to AI CLI
     prompt_lower = str(req.get("prompt") or "").lower()
     if any(k in prompt_lower for k in ("bento", "dashboard", "3d", "blender", "manim", "character", "recreate")):
         sys.exit(4)
 
     captions_json = PROJECT_DIR / "captions.json"
-    primary_video = None
-    primary_audio = None
+    video_clips: list[Path] = []
+    image_files: list[Path] = []
+    primary_audio: Path | None = None
+
+    merged_cand = PROJECT_DIR / "public" / "merged_clips.mp4"
+    if merged_cand.exists():
+        video_clips.append(merged_cand)
 
     for a in assets:
         cat = str(a.get("category") or "").lower()
         enh = a.get("enhancedPath") or a.get("publicFile") or a.get("path")
-        if enh and not str(enh).startswith("/"):
-            cand = PROJECT_DIR / "public" / enh
-        elif enh:
-            cand = Path(enh)
-        else:
-            cand = None
+        cand = (PROJECT_DIR / "public" / enh) if (enh and not str(enh).startswith("/")) else (Path(enh) if enh else None)
         if cand and cand.exists():
-            if cat == "video" and not primary_video:
-                primary_video = cand
+            if cat == "video" and not merged_cand.exists():
+                video_clips.append(cand)
             elif cat == "audio" and not primary_audio:
                 primary_audio = cand
+            elif cat == "image":
+                image_files.append(cand)
 
-    if input_mode == "video" and not primary_video:
+    if not primary_audio and (PROJECT_DIR / "vo.wav").exists():
+        primary_audio = PROJECT_DIR / "vo.wav"
+
+    stock_manifest_path = WORKSPACE / "assets" / "stock" / "STOCK_MANIFEST.json"
+    stock_manifest = json.loads(stock_manifest_path.read_text(encoding="utf-8")) if stock_manifest_path.exists() else {}
+    if not image_files and ins.get("useStockImages") is True:
+        for img_entry in stock_manifest.get("images") or []:
+            lp = img_entry.get("localPath")
+            if lp and Path(lp).exists():
+                image_files.append(Path(lp))
+
+    bgm_file: Path | None = None
+    if ins.get("useBackgroundMusic") is True:
+        for m in stock_manifest.get("music") or []:
+            lp = m.get("localPath")
+            if lp and Path(lp).exists():
+                bgm_file = Path(lp)
+                break
+
+    sfx_file: Path | None = None
+    if ins.get("useSoundEffects") is True:
+        for s in stock_manifest.get("sfx") or []:
+            lp = s.get("localPath")
+            if lp and Path(lp).exists():
+                sfx_file = Path(lp)
+                break
+
+    if input_mode == "video" and not video_clips:
         sys.exit(5)
-    if input_mode == "voice" and not primary_audio:
+    if input_mode in ("voice", "script") and not primary_audio:
         sys.exit(5)
 
-    # Determine target resolution from template aspectRatio / original source
     aspect = str(ins.get("aspectRatio") or ("original" if input_mode == "video" else "9:16"))
     upscale = ins.get("upscaleQuality") == "uhd_2k"
-    width, height = (1440, 2560) if upscale else (1080, 1920)
-    if aspect == "16:9":
-        width, height = (2560, 1440) if upscale else (1920, 1080)
-    elif aspect == "1:1":
-        width, height = (1440, 1440) if upscale else (1080, 1080)
+    width, height = resolve_dimensions(aspect, upscale, video_clips[0] if video_clips else None)
 
-    if primary_video and aspect == "original":
-        p = run(["ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries", "stream=width,height", "-of", "json", str(primary_video)])
-        info = json.loads(p.stdout)
-        sw = int(info["streams"][0]["width"])
-        sh = int(info["streams"][0]["height"])
-        # Ensure even dimensions >= 720p min axis
-        if min(sw, sh) < 720:
-            scale = 1080.0 / max(1, min(sw, sh))
-            sw = int(round(sw * scale / 2) * 2)
-            sh = int(round(sh * scale / 2) * 2)
-        width, height = sw - (sw % 2), sh - (sh % 2)
-
-    # Transcribe audio into captions.json if not already produced by pre-flight
-    audio_src_for_stt = primary_audio or primary_video
-    if audio_src_for_stt and not captions_json.exists():
-        run(["/usr/local/bin/whisper-transcribe", "--audio", str(audio_src_for_stt), "--out", str(captions_json)], check=False)
+    audio_src_for_stt = primary_audio or (video_clips[0] if video_clips else None)
+    if audio_src_for_stt and not captions_json.exists() and os.path.exists(WHISPER_BIN):
+        run([WHISPER_BIN, "--audio", str(audio_src_for_stt), "--out", str(captions_json)], check=False)
 
     ass_path = OUT_DIR / "captions.ass"
     has_ass = build_ass_subtitles(captions_json, width, height, ass_path)
+    hf_card = maybe_generate_hyperframe_card(director_plan, str(req.get("prompt") or ""), width, height)
 
-    if primary_video:
-        work_vid = primary_video
-        # Smart silence jump-cut via auto-editor when prompt asks or default for clean talking-head Normal tier
-        if ins.get("autoCutSilences", True) and os.path.exists("/usr/local/bin/auto-editor"):
+    # Assemble base visual track
+    base_video: Path
+    has_main_audio = False
+    if video_clips:
+        joined = concat_video_clips(video_clips, width, height, OUT_DIR / "_concat.mp4")
+        work_vid = joined
+        if ins.get("autoCutSilences", True) and os.path.exists(AUTO_EDITOR_BIN):
             cut_vid = OUT_DIR / "cut.mp4"
-            res = run(["/usr/local/bin/auto-editor", str(primary_video), "--margin", "0.10s", "--silent-speed", "99999", "-o", str(cut_vid)], check=False)
+            res = run([AUTO_EDITOR_BIN, str(joined), "--margin", "0.10s", "--silent-speed", "99999", "-o", str(cut_vid)], check=False)
             if res.returncode == 0 and cut_vid.exists() and cut_vid.stat().st_size > 10000:
                 work_vid = cut_vid
-                # Re-transcribe trimmed output so captions align 100% cleanly after jump-cuts
-                run(["/usr/local/bin/whisper-transcribe", "--audio", str(work_vid), "--out", str(captions_json)], check=False)
-                has_ass = build_ass_subtitles(captions_json, width, height, ass_path)
-
-        vf_parts = [f"scale={width}:{height}:force_original_aspect_ratio=increase,crop={width}:{height}"]
-        if ins.get("stabilizeVideo") is True:
-            vf_parts.append("deshake")
-        if has_ass:
-            vf_parts.append(f"ass={str(ass_path)}:fontsdir=/opt/caption-fonts")
-        vf = ",".join(vf_parts)
-        af = "loudnorm=I=-14:TP=-1:LRA=11" if ins.get("stabilizeVolume", True) else "anull"
-        out_mp4 = OUT_DIR / "final.mp4"
-        run([
-            "ffmpeg", "-y", "-i", str(work_vid),
-            "-vf", vf,
-            "-af", af,
-            "-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-pix_fmt", "yuv420p",
-            "-r", "30", "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart",
-            str(out_mp4),
-        ])
+                if os.path.exists(WHISPER_BIN):
+                    run([WHISPER_BIN, "--audio", str(work_vid), "--out", str(captions_json)], check=False)
+                    has_ass = build_ass_subtitles(captions_json, width, height, ass_path)
+        base_video = work_vid
+        has_main_audio = has_audio_stream(base_video)
     else:
-        # Audio mode Normal tier: crisp minimal studio wave/dark canvas + kinetic captions driven by uploaded audio
-        p = run(["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "default=noprint_wrappers=1:nokey=1", str(primary_audio)])
-        dur = max(2.0, float(p.stdout.strip() or "10.0"))
-        vf_parts = [f"color=c=#0B0E14:s={width}x{height}:r=30:d={dur:.2f}"]
-        vf = ",".join(vf_parts)
-        post_vf = f"ass={str(ass_path)}:fontsdir=/opt/caption-fonts" if has_ass else "null"
-        af = "loudnorm=I=-14:TP=-1:LRA=11" if ins.get("stabilizeVolume", True) else "anull"
-        out_mp4 = OUT_DIR / "final.mp4"
-        run([
-            "ffmpeg", "-y",
-            "-f", "lavfi", "-i", vf,
-            "-i", str(primary_audio),
-            "-vf", post_vf,
-            "-af", af,
-            "-shortest",
-            "-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-pix_fmt", "yuv420p",
-            "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart",
-            str(out_mp4),
-        ])
+        p = run(["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "default=noprint_wrappers=1:nokey=1", str(primary_audio)], check=False)
+        dur = max(2.0, float((p.stdout or "8.0").strip() or "8.0"))
+        canvas_mp4 = OUT_DIR / "_canvas.mp4"
+        if image_files:
+            img0 = image_files[0]
+            run([
+                "ffmpeg", "-y", "-loop", "1", "-t", f"{dur:.2f}", "-i", str(img0),
+                "-vf", f"scale={width}:{height}:force_original_aspect_ratio=increase,crop={width}:{height},zoompan=z='min(zoom+0.0008,1.08)':d={int(dur * 30)}:s={width}x{height}:fps=30,eq=brightness=-0.08:contrast=1.06,format=yuv420p",
+                "-c:v", "libx264", "-preset", "veryfast", "-crf", "20", str(canvas_mp4),
+            ])
+        else:
+            run([
+                "ffmpeg", "-y", "-f", "lavfi", "-i", f"color=c=#0B0E14:s={width}x{height}:r=30:d={dur:.2f}",
+                "-vf", "format=yuv420p", "-c:v", "libx264", "-preset", "veryfast", "-crf", "20", str(canvas_mp4),
+            ])
+        base_video = canvas_mp4
+
+    # Compose final FFmpeg graph: Visual + Optional HyperFrame Overlay + Captions + Audio + Ducked BGM/SFX
+    cmd = ["ffmpeg", "-y", "-i", str(base_video)]
+    extra_inputs = 1
+    speech_idx = 0
+    if primary_audio and not video_clips:
+        cmd += ["-i", str(primary_audio)]
+        speech_idx = extra_inputs
+        extra_inputs += 1
+        has_main_audio = True
+    elif not has_main_audio:
+        cmd += ["-f", "lavfi", "-i", "anullsrc=channel_layout=stereo:sample_rate=44100"]
+        speech_idx = extra_inputs
+        extra_inputs += 1
+
+    hf_idx = None
+    if hf_card:
+        cmd += ["-i", str(hf_card[0])]
+        hf_idx = extra_inputs
+        extra_inputs += 1
+
+    bgm_idx = None
+    if bgm_file:
+        cmd += ["-stream_loop", "-1", "-i", str(bgm_file)]
+        bgm_idx = extra_inputs
+        extra_inputs += 1
+
+    sfx_idx = None
+    if sfx_file:
+        cmd += ["-i", str(sfx_file)]
+        sfx_idx = extra_inputs
+        extra_inputs += 1
+
+    v_filters = [f"[0:v]scale={width}:{height}:force_original_aspect_ratio=increase,crop={width}:{height}"]
+    if video_clips and ins.get("stabilizeVideo") is True:
+        v_filters.append("deshake")
+    v_chain = ",".join(v_filters)
+    if hf_idx is not None:
+        _, s_t, e_t = hf_card  # type: ignore[misc]
+        y_top = 170
+        v_chain += f"[vbase];[{hf_idx}:v]format=rgba[card];[vbase][card]overlay=(W-w)/2:{y_top}:enable='between(t,{s_t:.2f},{e_t:.2f})'"
+    if has_ass:
+        escaped_ass = str(ass_path).replace("\\", "/").replace(":", "\\:")
+        escaped_fonts = CAPTION_FONTS_DIR.replace("\\", "/").replace(":", "\\:")
+        v_chain += f",ass='{escaped_ass}':fontsdir='{escaped_fonts}'"
+    v_chain += "[vout]"
+
+    norm_cmd = "loudnorm=I=-14:TP=-1:LRA=11" if ins.get("stabilizeVolume", True) else "anull"
+    a_chains = [f"[{speech_idx}:a]aformat=sample_fmts=fltp:sample_rates=44100:channel_layouts=stereo,{norm_cmd}[speech]"]
+    mix_labels = ["[speech]"]
+    if bgm_idx is not None:
+        a_chains.append(f"[{bgm_idx}:a]aformat=sample_fmts=fltp:sample_rates=44100:channel_layouts=stereo,volume=0.09[bgm]")
+        mix_labels.append("[bgm]")
+    if sfx_idx is not None:
+        a_chains.append(f"[{sfx_idx}:a]aformat=sample_fmts=fltp:sample_rates=44100:channel_layouts=stereo,adelay=500|500,volume=0.35[sfx]")
+        mix_labels.append("[sfx]")
+
+    if len(mix_labels) > 1:
+        a_chains.append(f"{''.join(mix_labels)}amix=inputs={len(mix_labels)}:duration=first:dropout_transition=2[aout]")
+    else:
+        a_chains = [a_chains[0].replace("[speech]", "[aout]")]
+
+    filter_complex = ";".join([v_chain, *a_chains])
+    out_mp4 = OUT_DIR / "final.mp4"
+    cmd += [
+        "-filter_complex", filter_complex,
+        "-map", "[vout]", "-map", "[aout]",
+        "-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-pix_fmt", "yuv420p",
+        "-r", "30", "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart",
+        str(out_mp4),
+    ]
+    run(cmd)
 
     thumb = OUT_DIR / "thumb.jpg"
-    run(["ffmpeg", "-y", "-ss", "00:00:01", "-i", str(OUT_DIR / "final.mp4"), "-frames:v", "1", "-q:v", "2", str(thumb)], check=False)
-    probe = run(["ffprobe", "-v", "quiet", "-print_format", "json", "-show_format", "-show_streams", str(OUT_DIR / "final.mp4")])
+    run(["ffmpeg", "-y", "-ss", "00:00:01", "-i", str(out_mp4), "-frames:v", "1", "-q:v", "2", str(thumb)], check=False)
+    if not thumb.exists():
+        run(["ffmpeg", "-y", "-ss", "00:00:00", "-i", str(out_mp4), "-frames:v", "1", "-q:v", "2", str(thumb)], check=False)
+    probe = run(["ffprobe", "-v", "quiet", "-print_format", "json", "-show_format", "-show_streams", str(out_mp4)])
     (OUT_DIR / "probe.json").write_text(probe.stdout, encoding="utf-8")
+
+    # Record capsule memory cleanly even for fast-path Normal Reels
+    mem_path = PROJECT_DIR / "TEMPLATE_MEMORY.md"
+    if not mem_path.exists():
+        mem_path.write_text(
+            f"# Normal Fast-Path Template Memory\n- Aspect Ratio: {aspect}\n- Mode: {input_mode}\n- Last Render: Fast FFmpeg + ASS Spotlight Captions (-14 LUFS)\n",
+            encoding="utf-8",
+        )
     (OUT_DIR / "progress.json").write_text('{"percent":95,"status":"UPLOADING","message":"Fast-path Reel complete!"}\n', encoding="utf-8")
     print("[normal-fast-render] Completed Normal fast-path render cleanly.")
 

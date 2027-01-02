@@ -484,9 +484,9 @@ function normalizePlatforms(v: unknown): BrandPlatform[] {
     );
 }
 
-export const REQUIRED_BRAND_FIELDS = ['brandType', 'positioning', 'description', 'tone', 'audience', 'colors.primary', 'targetPlatforms'] as const;
+export const REQUIRED_BRAND_FIELDS = ['brandType', 'positioning', 'description', 'tone', 'audience', 'targetPlatforms'] as const;
 export const RECOMMENDED_BRAND_FIELDS = [
-    'brandName', 'tagline', 'ideology', 'colors.secondary', 'colors.accent', 'colors.background', 'colors.text', 'logoUrl', 'font', 'ctas',
+    'brandName', 'tagline', 'ideology', 'logoUrl', 'font', 'ctas',
     'hashtags', 'contentPillars', 'captionStylePreset', 'website', 'industry', 'country', 'language', 'objectives.primary',
     'postingFrequency.perWeek',
 ] as const;

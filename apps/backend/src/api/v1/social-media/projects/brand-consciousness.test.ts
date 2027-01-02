@@ -121,7 +121,7 @@ test('create: an empty brand stores nothing invented and reports every required 
 
     const b = readBrandConsciousness({ id: 'p1', name: 'Acme' }, { ...columns, metadata });
     assert.equal(b.completeness.isComplete, false);
-    assert.deepEqual(b.completeness.missingRequired, ['brandType', 'positioning', 'description', 'tone', 'audience', 'colors.primary', 'targetPlatforms']);
+    assert.deepEqual(b.completeness.missingRequired, ['brandType', 'positioning', 'description', 'tone', 'audience', 'targetPlatforms']);
     assert.equal(b.completeness.percent, 0);
 });
 

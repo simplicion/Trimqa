@@ -127,7 +127,7 @@ class _ConfettiCelebrationModalState extends State<ConfettiCelebrationModal>
                         ),
                         const SizedBox(height: 8),
                         Text(
-                          'Full access to AI 2D videos, smart content calendars, auto-DMs & direct publishing across all your channels.',
+                          'Full access to AI Studio videos, smart content calendars, auto-DMs & direct publishing across all your channels.',
                           textAlign: TextAlign.center,
                           style: TextStyle(
                             fontSize: 13.5,
@@ -142,7 +142,7 @@ class _ConfettiCelebrationModalState extends State<ConfettiCelebrationModal>
                           alignment: WrapAlignment.center,
                           children: [
                             for (final tag in const [
-                              '2D AI Studio',
+                              'AI Studio',
                               'AI Calendar',
                               'Auto-DM',
                               'Cloud Library',

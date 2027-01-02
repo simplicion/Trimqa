@@ -688,7 +688,7 @@ Future<void> showCreateNoteDialog(
               decoration: fieldDecoration(
                 isScript ? 'Write your script...' : 'Write your note...',
                 hint: isScript
-                    ? 'Hook, body beats, and CTA for teleprompter or 2D studio...'
+                    ? 'Hook, body beats, and CTA for teleprompter or AI Studio...'
                     : 'Drop notes, hooks, captions, or ideas here...',
               ),
             ),

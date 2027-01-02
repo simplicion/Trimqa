@@ -154,11 +154,11 @@ class _VideoAgentJobLoader extends ConsumerWidget {
       future: ref.read(videoAgentApiProvider).getJob(jobId),
       builder: (context, snapshot) {
         if (snapshot.connectionState != ConnectionState.done) {
-          return const Scaffold(body: LoadingView(label: 'Opening your 2D video...'));
+          return const Scaffold(body: LoadingView(label: 'Opening your AI video...'));
         }
         if (snapshot.hasError || !snapshot.hasData) {
           return Scaffold(
-            appBar: AppBar(title: const Text('2D Video')),
+            appBar: AppBar(title: const Text('AI Video')),
             body: Center(
               child: Text('Could not load render job: ${snapshot.error ?? "Not found"}'),
             ),

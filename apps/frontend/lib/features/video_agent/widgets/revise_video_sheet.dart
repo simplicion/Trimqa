@@ -8,6 +8,7 @@ import '../models/video_agent_models.dart';
 import '../providers/video_agent_providers.dart';
 import 'advanced_video_settings_sheet.dart';
 import 'cli_agents_sheet.dart';
+import 'editing_style_sheet.dart';
 
 /// Full-featured Revise bottom sheet supporting both surgical frame tweaks and complete style/setting overhauls.
 class ReviseVideoSheet extends ConsumerStatefulWidget {
@@ -514,6 +515,60 @@ class _ReviseVideoSheetState extends ConsumerState<ReviseVideoSheet> {
               ),
             ),
             const SizedBox(height: 12),
+            InkWell(
+              key: const Key('videoAgent.revise.templatesButton'),
+              onTap: () async {
+                final picked = await EditingStylesManagerSheet.show(
+                  context,
+                  selectedStyleId: _selectedCustomStyle?.id ?? widget.job.styleId,
+                );
+                if (picked != null && mounted) {
+                  setState(() {
+                    _selectedCustomStyle = picked;
+                    _customStyleCleared = false;
+                    _stylePreset = picked.name;
+                    if (picked.defaultSkillIds.isNotEmpty) {
+                      _selectedSkillIds = {..._selectedSkillIds, ...picked.defaultSkillIds};
+                    }
+                  });
+                }
+              },
+              borderRadius: BorderRadius.circular(12),
+              child: Container(
+                width: double.infinity,
+                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
+                margin: const EdgeInsets.only(bottom: 8),
+                decoration: BoxDecoration(
+                  color: surface,
+                  borderRadius: BorderRadius.circular(12),
+                  border: Border.all(
+                    color: _selectedCustomStyle != null ? AppTheme.primary.withValues(alpha: 0.45) : border,
+                  ),
+                ),
+                child: Row(
+                  children: [
+                    Icon(Icons.auto_awesome_mosaic_rounded, size: 18, color: AppTheme.primary),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text('Template', style: TextStyle(color: textSecondary, fontSize: 11)),
+                          Text(
+                            _activeStyleDisplayName(),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(color: textPrimary, fontSize: 13.5, fontWeight: FontWeight.w600),
+                          ),
+                        ],
+                      ),
+                    ),
+                    Text('Switch', style: TextStyle(color: AppTheme.primary, fontSize: 12, fontWeight: FontWeight.w600)),
+                    Icon(Icons.chevron_right_rounded, size: 18, color: AppTheme.primary),
+                  ],
+                ),
+              ),
+            ),
             InkWell(
               key: const Key('videoAgent.revise.customizeButton'),
               onTap: _openCustomizeSettings,

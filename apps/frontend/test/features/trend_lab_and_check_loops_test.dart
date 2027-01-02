@@ -376,7 +376,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Your Video Script'), findsOneWidget);
     expect(find.text('Shoot'), findsOneWidget);
-    expect(find.text('2D Video'), findsOneWidget);
+    expect(find.text('AI Video'), findsOneWidget);
     expect(find.text('Improve Hook'), findsOneWidget);
     expect(find.text('Check Script'), findsOneWidget);
     expect(find.text('Save to Library'), findsOneWidget);
@@ -554,6 +554,6 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('FIX HOOK'), findsOneWidget);
     expect(find.text('Draft Post'), findsOneWidget);
-    expect(find.text('2D Video'), findsOneWidget);
+    expect(find.text('AI Video'), findsOneWidget);
   });
 }

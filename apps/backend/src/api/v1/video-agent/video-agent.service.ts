@@ -1715,7 +1715,7 @@ export async function createRenderJob(params: {
         : [];
     const effectivePrompt = rawPrompt.length >= 5
         ? rawPrompt
-        : rawMode === 'voice' || rawSourceAssets.some((a) => String(a?.category || '') === 'audio')
+        : rawMode === 'voice' || rawMode === 'audio' || rawSourceAssets.some((a) => String(a?.category || '') === 'audio')
             ? 'Create crisp 2D animated visuals, kinetic typography captions, and motion cards synced accurately to my uploaded voiceover audio.'
             : rawMode === 'video' || rawSourceAssets.some((a) => String(a?.category || '') === 'video')
                 ? 'Enhance my attached video clip with crisp 2D motion graphics, dynamic hook framing, animated visual callout cards, and synchronized high-contrast captions while keeping my spoken voice clear.'

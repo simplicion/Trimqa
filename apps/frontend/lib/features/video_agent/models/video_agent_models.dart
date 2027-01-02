@@ -1014,7 +1014,7 @@ class VideoRenderJob {
         .toList();
     String picked = '';
     for (final line in rawLines) {
-      if (RegExp(r'^Create a polished \d+-second 2D animated video matching this content calendar entry\.?$',
+      if (RegExp(r'^Create a polished \d+-second (?:2D animated|AI) video matching this content calendar entry\.?$',
               caseSensitive: false)
           .hasMatch(line)) {
         continue;
@@ -1030,7 +1030,7 @@ class VideoRenderJob {
     final cleaned = picked.replaceAll(RegExp(r'\s+'), ' ').trim();
     if (cleaned.isNotEmpty) return cleaned;
     final social = socialTitle?.trim() ?? '';
-    return social.isNotEmpty ? social : '2D Studio Video';
+    return social.isNotEmpty ? social : 'AI Studio Video';
   }
 
   String get inputMode => (instructions['inputMode']?.toString().toLowerCase().trim() ?? 'script');
@@ -1105,7 +1105,7 @@ class VideoRenderJob {
       case 'PLANNING':
         return 'Planning storyboard';
       case 'GENERATING_SCENES':
-        return 'Animating 2D scenes';
+        return 'Animating scenes';
       case 'RENDERING':
         return 'Rendering MP4';
       case 'UPLOADING':

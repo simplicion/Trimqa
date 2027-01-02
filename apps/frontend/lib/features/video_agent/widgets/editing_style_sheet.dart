@@ -1339,6 +1339,8 @@ class _EditingStyleEditorSheetState extends ConsumerState<EditingStyleEditorShee
     final textPrimary = isLight ? const Color(0xFF09090B) : const Color(0xFFFAFAFA);
     final textSecondary = isLight ? const Color(0xFF52525B) : const Color(0xFFA1A1AA);
     final has3d = hasPlanFeature(ref, 'video_3d');
+    final billing = watchCreatorBilling(ref);
+    final maxDur = billing?.effectiveMaxDurationSec ?? 180;
 
     InputDecoration deco(String hint, {String? label}) => InputDecoration(
           labelText: label,
@@ -1659,17 +1661,29 @@ class _EditingStyleEditorSheetState extends ConsumerState<EditingStyleEditorShee
                     isExpanded: true,
                     dropdownColor: surface,
                     style: TextStyle(color: textPrimary, fontSize: 12.5),
-                    decoration: deco('', label: 'Script Length'),
-                    items: const [
-                      DropdownMenuItem<int?>(value: null, child: Text('Auto')),
-                      DropdownMenuItem<int?>(value: 15, child: Text('15s')),
-                      DropdownMenuItem<int?>(value: 30, child: Text('30s')),
-                      DropdownMenuItem<int?>(value: 60, child: Text('60s')),
-                      DropdownMenuItem<int?>(value: 90, child: Text('90s')),
-                      DropdownMenuItem<int?>(value: 120, child: Text('120s')),
-                      DropdownMenuItem<int?>(value: 180, child: Text('180s')),
+                    decoration: deco('', label: 'Script Length (max ${maxDur}s)'),
+                    items: [
+                      const DropdownMenuItem<int?>(value: null, child: Text('Auto')),
+                      for (final sec in const [15, 30, 60, 90, 120, 180])
+                        DropdownMenuItem<int?>(
+                          value: sec,
+                          child: Text(sec > maxDur ? '${sec}s (Pro)' : '${sec}s'),
+                        ),
                     ],
-                    onChanged: (v) => setState(() => _durationSec = v),
+                    onChanged: (v) async {
+                      if (v != null && v > maxDur) {
+                        await showPlanUpgradeBottomSheet(
+                          context,
+                          ref,
+                          title: 'Duration Locked',
+                          message:
+                              'Your current plan supports up to ${maxDur}s videos. Upgrade to Creator or Pro for 120s–180s renders.',
+                          requiredPlanId: 'creator_1000',
+                        );
+                        return;
+                      }
+                      setState(() => _durationSec = v);
+                    },
                   ),
                 ),
               ],
@@ -1749,12 +1763,12 @@ class _EditingStyleEditorSheetState extends ConsumerState<EditingStyleEditorShee
                   children: [
                   Text('Enhancements & Effects', style: TextStyle(color: textPrimary, fontSize: 12.5, fontWeight: FontWeight.w700)),
                   SwitchListTile.adaptive(
+                    key: const Key('templateEditor.enhanceMediaSwitch'),
                     dense: true,
                     contentPadding: EdgeInsets.zero,
                     value: _enhanceMedia,
                     onChanged: (v) => setState(() {
                       _enhanceMedia = v;
-                      _denoiseVoice = v;
                       _enhanceBeauty = v;
                     }),
                     title: Text('Upscale & Beauty Polish', style: TextStyle(color: textPrimary, fontSize: 12.5)),
@@ -1768,13 +1782,23 @@ class _EditingStyleEditorSheetState extends ConsumerState<EditingStyleEditorShee
                     ),
                   ),
                   SwitchListTile.adaptive(
+                    key: const Key('templateEditor.denoiseVoiceSwitch'),
+                    dense: true,
+                    contentPadding: EdgeInsets.zero,
+                    value: _denoiseVoice,
+                    onChanged: (v) => setState(() => _denoiseVoice = v),
+                    title: Text('Clean Audio (Denoise Voice)', style: TextStyle(color: textPrimary, fontSize: 12.5)),
+                  ),
+                  SwitchListTile.adaptive(
+                    key: const Key('templateEditor.stabilizeVolumeSwitch'),
                     dense: true,
                     contentPadding: EdgeInsets.zero,
                     value: _stabilizeVolume,
                     onChanged: (v) => setState(() => _stabilizeVolume = v),
-                    title: Text('Auto Volume (-14 LUFS) & Clean Audio', style: TextStyle(color: textPrimary, fontSize: 12.5)),
+                    title: Text('Auto Volume (-14 LUFS)', style: TextStyle(color: textPrimary, fontSize: 12.5)),
                   ),
                   SwitchListTile.adaptive(
+                    key: const Key('templateEditor.stabilizeVideoSwitch'),
                     dense: true,
                     contentPadding: EdgeInsets.zero,
                     value: _stabilizeVideo,
@@ -1839,29 +1863,63 @@ class _EditingStyleEditorSheetState extends ConsumerState<EditingStyleEditorShee
                 padding: const EdgeInsets.all(10),
                 margin: const EdgeInsets.only(bottom: 8),
                 decoration: BoxDecoration(color: surface, borderRadius: BorderRadius.circular(10), border: Border.all(color: border)),
-                child: Wrap(
-                  spacing: 8,
-                  runSpacing: 6,
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    for (final item in const [
-                      ('auto_editor', 'Silence Jump-Cut'),
-                      ('hyperframes', 'Vector Callout Cards'),
-                      ('gsap', 'GSAP Timelines'),
-                      ('manim', 'Manim Math'),
-                      ('openverse', 'Openverse Stock'),
-                      ('blender', 'Blender 3D'),
-                    ])
-                      FilterChip(
-                        label: Text(item.$2, style: const TextStyle(fontSize: 11)),
-                        selected: _toolOverrides[item.$1] == true,
-                        onSelected: (v) => setState(() {
-                          if (!v) {
-                            _toolOverrides.remove(item.$1);
-                          } else {
-                            _toolOverrides[item.$1] = true;
-                          }
-                        }),
-                      ),
+                    Text(
+                      'Tap to cycle: Auto -> Allow -> Block',
+                      style: TextStyle(color: textSecondary, fontSize: 10.5),
+                    ),
+                    const SizedBox(height: 6),
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 6,
+                      children: [
+                        for (final item in const [
+                          ('auto_editor', 'Silence Jump-Cut'),
+                          ('hyperframes', 'Vector Callout Cards'),
+                          ('gsap', 'GSAP Timelines'),
+                          ('manim', 'Manim Math'),
+                          ('openverse', 'Openverse Stock'),
+                          ('blender', 'Blender 3D'),
+                        ])
+                          Builder(builder: (_) {
+                            final stateVal = _toolOverrides[item.$1];
+                            final isAllow = stateVal == true;
+                            final isBlock = stateVal == false;
+                            return FilterChip(
+                              key: Key('templateEditor.toolOverride.${item.$1}'),
+                              avatar: Icon(
+                                isAllow
+                                    ? Icons.check_circle_rounded
+                                    : isBlock
+                                        ? Icons.block_rounded
+                                        : Icons.auto_awesome_rounded,
+                                size: 14,
+                                color: isBlock ? AppTheme.error : (isAllow ? AppTheme.primary : textSecondary),
+                              ),
+                              label: Text(
+                                '${item.$2}${isAllow ? " (On)" : isBlock ? " (Off)" : ""}',
+                                style: TextStyle(
+                                  fontSize: 11,
+                                  color: isBlock ? AppTheme.error : textPrimary,
+                                ),
+                              ),
+                              selected: isAllow || isBlock,
+                              selectedColor: (isBlock ? AppTheme.error : AppTheme.primary).withValues(alpha: 0.14),
+                              onSelected: (_) => setState(() {
+                                if (stateVal == null) {
+                                  _toolOverrides[item.$1] = true;
+                                } else if (stateVal == true) {
+                                  _toolOverrides[item.$1] = false;
+                                } else {
+                                  _toolOverrides.remove(item.$1);
+                                }
+                              }),
+                            );
+                          }),
+                      ],
+                    ),
                   ],
                 ),
               ),
@@ -1873,7 +1931,7 @@ class _EditingStyleEditorSheetState extends ConsumerState<EditingStyleEditorShee
               activeTrackColor: AppTheme.primary,
               title: Text('Set as default template', style: TextStyle(color: textPrimary, fontSize: 13)),
             ),
-            if (learned != null && learned.isNotEmpty) ...[
+            if ((learned != null && learned.isNotEmpty) || widget.existing?.hasCapsule == true) ...[
               Container(
                 width: double.infinity,
                 padding: const EdgeInsets.all(10),
@@ -1882,9 +1940,26 @@ class _EditingStyleEditorSheetState extends ConsumerState<EditingStyleEditorShee
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Text('Template Memory (Auto-Learned)', style: TextStyle(color: textPrimary, fontSize: 11.5, fontWeight: FontWeight.w700)),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: Text('Template Memory (Auto-Learned)',
+                              style: TextStyle(color: textPrimary, fontSize: 11.5, fontWeight: FontWeight.w700)),
+                        ),
+                        if ((widget.existing?.usageCount ?? 0) > 0)
+                          Text('${widget.existing!.usageCount} renders cached',
+                              style: TextStyle(color: AppTheme.success, fontSize: 10.5, fontWeight: FontWeight.w600)),
+                      ],
+                    ),
                     const SizedBox(height: 4),
-                    Text(learned, maxLines: 3, overflow: TextOverflow.ellipsis, style: TextStyle(color: textSecondary, fontSize: 11)),
+                    Text(
+                      (learned != null && learned.isNotEmpty)
+                          ? learned
+                          : 'Private workspace capsule active — reusable scenes & visual tokens synced for fast repeat renders.',
+                      maxLines: 3,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(color: textSecondary, fontSize: 11),
+                    ),
                   ],
                 ),
               ),
