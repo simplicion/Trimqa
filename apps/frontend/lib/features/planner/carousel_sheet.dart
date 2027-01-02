@@ -199,12 +199,25 @@ class _CarouselSheetState extends ConsumerState<CarouselSheet> {
     if (_attachedPhotos.length >= 6 || _uploadingPhotos) return;
     final remaining = 6 - _attachedPhotos.length;
     final picker = ImagePicker();
-    final files = await picker.pickMultiImage(limit: remaining, imageQuality: 92);
+    List<XFile> files = const [];
+    try {
+      files = await picker.pickMultiImage(limit: remaining, imageQuality: 92);
+    } catch (e) {
+      if (mounted) showError(context, e);
+      return;
+    }
     if (files.isEmpty || !mounted) return;
     setState(() => _uploadingPhotos = true);
     try {
+      const maxBytes = 15 * 1024 * 1024;
       for (final xfile in files.take(remaining)) {
         final bytes = await xfile.readAsBytes();
+        if (bytes.length > maxBytes) {
+          if (mounted) {
+            showError(context, '${xfile.name.isNotEmpty ? xfile.name : 'Selected photo'} exceeds the 15 MB upload limit.');
+          }
+          continue;
+        }
         final url = await CarouselV2Api.uploadReferenceImageBytes(
           ref,
           projectId: widget.projectId,

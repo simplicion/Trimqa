@@ -72,6 +72,29 @@ export async function verifyTarGzSafe(
         if (listed.code !== 0) {
             return { ok: false, actualSha, entries: [], reason: 'corrupt_tar' };
         }
+        // Inspect verbose tar listing to reject symlinks, hardlinks, FIFOs, and block/char device nodes
+        const verboseListed = await new Promise<{ code: number; stdout: string }>((resolve) => {
+            const tv = spawn('tar', ['-tvzf', filePath], { stdio: ['ignore', 'pipe', 'ignore'] });
+            let stdout = '';
+            tv.stdout?.on('data', (chunk) => {
+                stdout += chunk.toString('utf8');
+            });
+            tv.on('close', (c) => resolve({ code: typeof c === 'number' ? c : 1, stdout }));
+            tv.on('error', () => resolve({ code: 1, stdout: '' }));
+        });
+        if (verboseListed.code !== 0) {
+            return { ok: false, actualSha, entries: [], reason: 'corrupt_tar_verbose' };
+        }
+        const verboseLines = verboseListed.stdout
+            .split(/\r?\n/)
+            .map((l) => l.trim())
+            .filter(Boolean);
+        for (const line of verboseLines) {
+            const firstChar = line.charAt(0);
+            if (['l', 'b', 'c', 'p', 'h'].includes(firstChar) || line.includes(' -> ')) {
+                return { ok: false, actualSha, entries: [], reason: `unsafe_tar_entry_type:${line.slice(0, 80)}` };
+            }
+        }
         const entries = listed.stdout
             .split(/\r?\n/)
             .map((e) => e.trim())
@@ -103,6 +126,42 @@ export function buildExpectedCarouselCapsuleR2Key(
     const scopedPid = String(projectId || '_root').trim().replace(/[^a-zA-Z0-9._-]/g, '_') || '_root';
     const safeTpl = String(templateId || 'tpl').trim().replace(/[^a-zA-Z0-9._-]/g, '_') || 'tpl';
     return `carousel/capsules/${safeUser}/${scopedPid}/${safeTpl}/capsule.tar.gz`;
+}
+
+export function buildPatchedRegenerateSlides(params: {
+    existingSlides: any[];
+    fallbackSlides?: any[];
+    regenerateIndex: number;
+    instruction?: string;
+}): any[] {
+    const existing = Array.isArray(params.existingSlides) ? params.existingSlides : [];
+    const fallback = Array.isArray(params.fallbackSlides) ? params.fallbackSlides : [];
+    const idx = Math.max(0, Math.min(existing.length - 1, Number(params.regenerateIndex) || 0));
+    const instruction = String(params.instruction || '').trim();
+
+    return existing.map((slide, i) => {
+        if (i !== idx) return slide;
+        const clone = slide && typeof slide === 'object' ? { ...slide } : {};
+        const fbCandidate = fallback[idx] || fallback[0];
+        if (typeof clone.html === 'string' && clone.html.trim().length > 0) {
+            if (fbCandidate && typeof fbCandidate.html === 'string' && fbCandidate.html.trim().length > 0) {
+                clone.html = fbCandidate.html;
+            } else if (instruction) {
+                clone.html = clone.html.replace(/<h[12]([^>]*)>[\s\S]*?<\/h[12]>/i, `<h1$1>${instruction.slice(0, 90)}</h1>`);
+            }
+            clone.regeneratedInstruction = instruction || clone.regeneratedInstruction;
+            return clone;
+        }
+        const fbHeadline = fbCandidate?.headline || fbCandidate?.title;
+        const fbBody = fbCandidate?.body || fbCandidate?.subtitle;
+        return {
+            ...clone,
+            ...(fbHeadline ? { headline: fbHeadline, title: fbHeadline } : {}),
+            ...(fbBody ? { body: fbBody } : {}),
+            ...(instruction ? { headline: instruction.slice(0, 90), title: instruction.slice(0, 90) } : {}),
+            regeneratedAt: new Date().toISOString(),
+        };
+    });
 }
 
 export interface HostStockAsset {
@@ -1172,13 +1231,14 @@ fi
 `;
 }
 
-async function tryInProcessFastCarouselRender(params: {
+export async function tryInProcessFastCarouselRender(params: {
     workspaceDir: string;
     carouselDir: string;
     outDir: string;
     width: number;
     height: number;
     generatePdf?: boolean;
+    onlyIndex?: number | null;
 }): Promise<boolean> {
     if (process.env.CAROUSEL_FAST_INPROCESS === '0') return false;
     const chromeCandidates = [
@@ -1191,14 +1251,29 @@ async function tryInProcessFastCarouselRender(params: {
     const scriptPath = path.resolve(__dirname, '../sandbox/render-carousel-deck.mjs');
     if (!fs.existsSync(scriptPath)) return false;
 
-    const inputPath = path.join(params.carouselDir, 'fallback-slides-html.json');
+    const rawInputPath = path.join(params.carouselDir, 'fallback-slides-html.json');
+    if (!fs.existsSync(rawInputPath)) return false;
+    const hostInputPath = path.join(params.carouselDir, 'fallback-slides-host.json');
+    const hostWorkspacePrefix = `file://${params.workspaceDir.replace(/\\/g, '/').replace(/\/+$/, '')}/`;
+    const rawJsonText = await fs.promises.readFile(rawInputPath, 'utf8');
+    const rewrittenJsonText = rawJsonText
+        .replaceAll('file:///workspace/', hostWorkspacePrefix)
+        .replaceAll('"/workspace/', `"${params.workspaceDir.replace(/\\/g, '/').replace(/\/+$/, '')}/`);
+    await fs.promises.writeFile(hostInputPath, rewrittenJsonText, 'utf8');
+
+    const onlyIdx =
+        typeof params.onlyIndex === 'number' && Number.isInteger(params.onlyIndex) && params.onlyIndex >= 0
+            ? params.onlyIndex
+            : null;
+
     const args = [
         scriptPath,
-        '--input', inputPath,
+        '--input', hostInputPath,
         '--out', params.outDir,
         '--width', String(params.width),
         '--height', String(params.height),
         '--scale', '2',
+        ...(onlyIdx !== null ? ['--only-index', String(onlyIdx)] : []),
         ...(params.generatePdf === false ? ['--no-pdf'] : []),
     ];
     const code = await new Promise<number>((resolve) => {
@@ -1211,7 +1286,24 @@ async function tryInProcessFastCarouselRender(params: {
         proc.on('close', (c) => { clearTimeout(t); resolve(typeof c === 'number' ? c : 1); });
         proc.on('error', () => { clearTimeout(t); resolve(1); });
     });
-    return code === 0 && fs.existsSync(path.join(params.outDir, 'slide-01.png'));
+    const expectedPng = onlyIdx !== null
+        ? path.join(params.outDir, `slide-${String(onlyIdx + 1).padStart(2, '0')}.png`)
+        : path.join(params.outDir, 'slide-01.png');
+    if (code !== 0 || !fs.existsSync(expectedPng)) return false;
+
+    const qaPath = path.join(params.outDir, 'qa-report.json');
+    if (fs.existsSync(qaPath)) {
+        try {
+            const qa = JSON.parse(await fs.promises.readFile(qaPath, 'utf8'));
+            const slides = Array.isArray(qa?.slides) ? qa.slides : [];
+            if (slides.some((s: any) => Number(s?.brokenImageCount || 0) > 0)) {
+                return false;
+            }
+        } catch {
+            // If QA report cannot be parsed, let Docker fallback handle if needed
+        }
+    }
+    return true;
 }
 
 async function runContainerCarouselPass(params: {
@@ -1633,12 +1725,21 @@ export async function processCarouselSession(prisma: any, session: any): Promise
                 : String(templateRow?.cssTemplate || fallbackDeck.globalCss || '');
 
         if (session.kind === 'regenerate_slide' && parsedExistingSlides.length > 0) {
+            const regenIdx = Number.isInteger(session.regenerateSlideIndex)
+                ? Number(session.regenerateSlideIndex)
+                : 0;
+            const patchedSlides = buildPatchedRegenerateSlides({
+                existingSlides: parsedExistingSlides,
+                fallbackSlides: Array.isArray(fallbackDeck?.slides) ? fallbackDeck.slides : [],
+                regenerateIndex: regenIdx,
+                instruction: String(session.topicOrPrompt || '').trim(),
+            });
             await fs.promises.writeFile(
                 path.join(carouselDir, 'fallback-slides-html.json'),
                 JSON.stringify(
                     {
                         globalCss: parsedExistingCss,
-                        slides: parsedExistingSlides,
+                        slides: patchedSlides,
                     },
                     null,
                     2,
@@ -1754,7 +1855,7 @@ export async function processCarouselSession(prisma: any, session: any): Promise
         let containerSuccess = false;
 
         // Fast Deterministic Route: try in-process host Chromium (~1.5s, $0 Docker boot) before falling back to Container #1
-        if (directorPlan.executionRoute === 'fast_deterministic' && !session.usePanoramic) {
+        if (directorPlan.executionRoute === 'fast_deterministic' && !session.usePanoramic && session.kind !== 'regenerate_slide') {
             await safeUpdateSession(prisma, session.id, {
                 status: 'rendering_slides',
                 progressPercent: 60,

@@ -884,6 +884,8 @@ class _ComposerFormState extends ConsumerState<_ComposerForm> {
       'hook': _hook.text.trim().isEmpty ? null : _hook.text.trim(),
       'visibility': _visibility,
       'firstComment': _firstComment.text.trim().isEmpty ? null : _firstComment.text.trim(),
+      'carouselPdfUrl': _p?.metadata['carouselPdfUrl'] ?? jStr(widget.prefill['carouselPdfUrl']),
+      'carouselSessionId': _p?.metadata['carouselSessionId'] ?? jStr(widget.prefill['carouselSessionId']),
     });
 
     final body = compact({

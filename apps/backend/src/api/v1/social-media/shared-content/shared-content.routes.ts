@@ -5,7 +5,10 @@ import path from "path";
 import { Router, Request, Response } from "express";
 import multer from "multer";
 import { prisma } from "@workspace/db";
-import { SocialPostService } from "@workspace/social-media";
+import { assertSafeMediaUrl, findFlagshipTemplate, SocialPostService } from "@workspace/social-media";
+import { redis } from "../../../../config/redis";
+import { WorkerAutoscalerService } from "../../../../services/infra/worker-autoscaler.service";
+import { decrementCycleCounterOnFailure, getRequestEntitlements, incrementCycleCounter, serializePlanError } from "../../../../middleware/plan-feature-guard";
 import { choreograph2DBlueprint, designCarouselFromPrompt, getProjectContentLanguages } from "@workspace/ai";
 import {
   BridgeVisionInjectionSchema,
@@ -591,6 +594,13 @@ router.post("/:id/outputs/:outputId/create-post", async (req: Request, res: Resp
     const bodyMediaUrls: string[] = Array.isArray(req.body?.mediaUrls)
       ? req.body.mediaUrls.map((u: any) => String(u || "").trim()).filter(Boolean)
       : [];
+    for (const u of bodyMediaUrls) {
+      try {
+        await assertSafeMediaUrl("carousel", u);
+      } catch {
+        return res.status(400).json({ success: false, code: "INVALID_MEDIA_URL", error: "Media URLs must be valid public HTTPS URLs." });
+      }
+    }
     const renderedMediaUrls: string[] = bodyMediaUrls.length
       ? bodyMediaUrls
       : Array.isArray(p.renderedSlides)
@@ -602,6 +612,13 @@ router.post("/:id/outputs/:outputId/create-post", async (req: Request, res: Resp
         : typeof p.carouselPdfUrl === "string"
         ? p.carouselPdfUrl
         : null;
+    if (carouselPdfUrl) {
+      try {
+        await assertSafeMediaUrl("carousel", carouselPdfUrl);
+      } catch {
+        return res.status(400).json({ success: false, code: "INVALID_MEDIA_URL", error: "PDF URL must be a valid public HTTPS URL." });
+      }
+    }
     const carouselSessionId =
       typeof req.body?.carouselSessionId === "string" && req.body.carouselSessionId.trim()
         ? req.body.carouselSessionId.trim()
@@ -867,33 +884,78 @@ router.post("/:id/outputs/:outputId/enqueue-carousel-v2", async (req: Request, r
     const scriptText = rawSlides
       .map((s: any, i: number) => `Slide ${i + 1}: ${s?.headline || ""} — ${s?.body || ""}`.trim())
       .join("\n");
-    const session = await db().carouselRenderSession.create({
-      data: {
-        userId,
-        projectId: item.projectId || "",
-        templateId: typeof req.body?.templateId === "string" && req.body.templateId.trim() ? req.body.templateId.trim() : null,
-        renderTier: typeof req.body?.renderTier === "string" ? req.body.renderTier : "pro_visual",
-        kind: "render_carousel",
-        mode: "script",
-        status: "queued",
-        progressPercent: 0,
-        progressMessage: "Queued Shared Content Carousel Engine v2 render...",
-        provider: typeof req.body?.provider === "string" ? req.body.provider : "ANTIGRAVITY",
-        agentAccountId: typeof req.body?.agentAccountId === "string" ? req.body.agentAccountId : null,
-        topicOrPrompt: String(req.body?.prompt || scriptText || existing.title || item.title || "Shared Carousel").slice(0, 6000),
-        format: req.body?.format === "square" ? "square" : "portrait",
-        slideCount: Math.max(2, Math.min(12, Number(req.body?.slideCount || rawSlides.length || 6))),
-        useStockPhotos: req.body?.useStockPhotos !== false,
-        useCutouts: req.body?.useCutouts !== false,
-        usePanoramic: Boolean(req.body?.usePanoramic),
-        useBrandIdentity: req.body?.useBrandIdentity !== false,
-        expiresAt: new Date(Date.now() + 24 * 3600 * 1000),
-      },
-    });
+    const reqTplId = typeof req.body?.templateId === "string" && req.body.templateId.trim() ? req.body.templateId.trim() : null;
+    const sysTpl = reqTplId ? findFlagshipTemplate(reqTplId) : null;
+    let customTpl: any = null;
+    if (reqTplId && !sysTpl) {
+      customTpl = await db().carouselTemplate?.findFirst?.({
+        where: { id: reqTplId, userId, projectId: item.projectId || "" },
+      });
+      if (!customTpl) {
+        return res.status(404).json({ success: false, code: "TEMPLATE_NOT_FOUND", error: "Carousel template not found in this project." });
+      }
+    }
+
+    const ent = await getRequestEntitlements(req, db()).catch(() => null);
+    let incremented = false;
+    if (ent && ent.maxCarouselsPerMonth != null) {
+      try {
+        await incrementCycleCounter(userId, ent.cycleKey, ent.planId, "carouselsCount", ent.maxCarouselsPerMonth, db());
+        incremented = true;
+      } catch (err: any) {
+        if (err?.name === "PlanFeatureLockedError" || String(err?.code || "").startsWith("PLAN_")) {
+          return res.status(403).json(serializePlanError(err));
+        }
+        throw err;
+      }
+    }
+
+    const resolvedFormat = req.body?.format === "square" || req.body?.format === "portrait"
+      ? req.body.format
+      : (customTpl?.aspectRatio || sysTpl?.aspectRatio) === "1:1"
+      ? "square"
+      : "portrait";
+    const resolvedTier = String(req.body?.renderTier || customTpl?.renderTier || sysTpl?.renderTier || "pro_visual").toLowerCase();
+    let session: any;
+    try {
+      session = await db().carouselRenderSession.create({
+        data: {
+          userId,
+          projectId: item.projectId || "",
+          templateId: sysTpl ? sysTpl.id : reqTplId,
+          renderTier: resolvedTier,
+          kind: "render_carousel",
+          mode: "script",
+          status: "queued",
+          progressPercent: 0,
+          progressMessage: "Queued Shared Content Carousel Engine v2 render...",
+          provider: typeof req.body?.provider === "string" ? req.body.provider : "ANTIGRAVITY",
+          agentAccountId: typeof req.body?.agentAccountId === "string" ? req.body.agentAccountId : null,
+          topicOrPrompt: String(req.body?.prompt || scriptText || existing.title || item.title || "Shared Carousel").slice(0, 6000),
+          format: resolvedFormat,
+          slideCount: Math.max(2, Math.min(12, Number(req.body?.slideCount || customTpl?.slideCountDefault || sysTpl?.slideCountDefault || rawSlides.length || 6))),
+          useStockPhotos: req.body?.useStockPhotos !== undefined ? req.body.useStockPhotos !== false : (customTpl?.useStockPhotos ?? sysTpl?.useStockPhotos ?? true),
+          useCutouts: req.body?.useCutouts !== undefined ? req.body.useCutouts !== false : (customTpl?.useCutouts ?? sysTpl?.supportsCutouts ?? true),
+          usePanoramic: req.body?.usePanoramic !== undefined ? Boolean(req.body.usePanoramic) : Boolean(customTpl?.usePanoramic ?? sysTpl?.supportsPanoramic),
+          useBrandIdentity: req.body?.useBrandIdentity !== undefined ? req.body.useBrandIdentity !== false : (customTpl?.useBrandIdentity ?? true),
+          expiresAt: new Date(Date.now() + 24 * 3600 * 1000),
+        },
+      });
+    } catch (err) {
+      if (incremented && ent) {
+        await decrementCycleCounterOnFailure(userId, ent.cycleKey, "carouselsCount", db());
+      }
+      throw err;
+    }
+
     await db().sharedContentOutput.update({
       where: { id: existing.id },
       data: { payloadJson: { ...prevPayload, carouselSessionId: session.id } },
     });
+    void WorkerAutoscalerService.wakeForRenderDemand("carousel_render").catch(() => {});
+    if (redis && redis.status === "ready") {
+      void redis.publish("carousel:job-queued", String(session.id)).catch(() => {});
+    }
     return res.status(202).json({ success: true, session });
   } catch (err) {
     return sendRouteError(res, err, "shared-content:enqueue-carousel-v2");

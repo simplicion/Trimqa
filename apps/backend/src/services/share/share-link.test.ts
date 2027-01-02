@@ -191,7 +191,7 @@ test('ShareLinkService creates opt-in links, reuses active links, blocks non-own
             targetType: 'video_render',
             targetId: 'job_directive',
         });
-        assert.equal(dirShare.title, 'AI 2D Video by Riya');
+        assert.equal(dirShare.title, 'AI Video by Riya');
         assert.ok(dirShare.shareUrl.startsWith('https://180workspace.com/s/Dir12345'));
 
         // Blocks non-owner minting

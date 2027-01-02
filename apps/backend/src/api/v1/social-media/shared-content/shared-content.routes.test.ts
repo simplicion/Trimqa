@@ -99,6 +99,9 @@ test("shared-content routes enforce 401 auth, tenant isolation 404, PATCH edit, 
   const origIntel = (prisma as any).postVideoIntelligence;
   const origItem = (prisma as any).sharedContentItem;
   const origOut = (prisma as any).sharedContentOutput;
+  const origTpl = (prisma as any).carouselTemplate;
+  const origCarSess = (prisma as any).carouselRenderSession;
+  const carouselSessions: any[] = [];
   let seq = 1;
   let deletedIntelIds: string[] = [];
 
@@ -156,6 +159,17 @@ test("shared-content routes enforce 401 auth, tenant isolation 404, PATCH edit, 
     update: async ({ where, data }: any) => {
       const row = { ...(outputs.get(where.id) || {}), ...data, updatedAt: new Date() };
       outputs.set(where.id, row);
+      return row;
+    },
+  };
+
+  (prisma as any).carouselTemplate = {
+    findFirst: async () => null,
+  };
+  (prisma as any).carouselRenderSession = {
+    create: async ({ data }: any) => {
+      const row = { id: `car_sess_${carouselSessions.length + 1}`, ...data, createdAt: new Date() };
+      carouselSessions.push(row);
       return row;
     },
   };
@@ -318,6 +332,41 @@ test("shared-content routes enforce 401 auth, tenant isolation 404, PATCH edit, 
     const authedBody: any = await authedBridge.json();
     assert.equal(authedBody.code, "NO_FRAMES");
 
+    // Breaker checks: foreign template rejected 404, valid flagship enqueues 202 with template defaults, SSRF media/PDF URLs rejected 400
+    const foreignTplEnq = await fetch(`${base}/seed_a/outputs/out_a/enqueue-carousel-v2`, {
+      method: "POST",
+      headers: { "content-type": "application/json", "x-test-user": "u_A" },
+      body: JSON.stringify({ templateId: "tpl_foreign_missing" }),
+    });
+    assert.equal(foreignTplEnq.status, 404);
+    assert.equal(((await foreignTplEnq.json()) as any).code, "TEMPLATE_NOT_FOUND");
+
+    const okEnq = await fetch(`${base}/seed_a/outputs/out_a/enqueue-carousel-v2`, {
+      method: "POST",
+      headers: { "content-type": "application/json", "x-test-user": "u_A" },
+      body: JSON.stringify({ templateId: "sys_business_colorblock_cutout" }),
+    });
+    assert.equal(okEnq.status, 202);
+    const okEnqJson: any = await okEnq.json();
+    assert.equal(okEnqJson.session.templateId, "sys_business_colorblock_cutout");
+    assert.equal(okEnqJson.session.renderTier, "brand_custom");
+
+    const ssrfPostMedia = await fetch(`${base}/seed_a/outputs/out_a/create-post`, {
+      method: "POST",
+      headers: { "content-type": "application/json", "x-test-user": "u_A" },
+      body: JSON.stringify({ mediaUrls: ["http://127.0.0.1:8080/internal.png"] }),
+    });
+    assert.equal(ssrfPostMedia.status, 400);
+    assert.equal(((await ssrfPostMedia.json()) as any).code, "INVALID_MEDIA_URL");
+
+    const ssrfPostPdf = await fetch(`${base}/seed_a/outputs/out_a/create-post`, {
+      method: "POST",
+      headers: { "content-type": "application/json", "x-test-user": "u_A" },
+      body: JSON.stringify({ carouselPdfUrl: "http://169.254.169.254/latest/meta-data/" }),
+    });
+    assert.equal(ssrfPostPdf.status, 400);
+    assert.equal(((await ssrfPostPdf.json()) as any).code, "INVALID_MEDIA_URL");
+
     const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "sc-route-"));
     fs.rmSync(tmp, { recursive: true, force: true });
   } finally {
@@ -327,6 +376,8 @@ test("shared-content routes enforce 401 auth, tenant isolation 404, PATCH edit, 
     (prisma as any).postVideoIntelligence = origIntel;
     (prisma as any).sharedContentItem = origItem;
     (prisma as any).sharedContentOutput = origOut;
+    (prisma as any).carouselTemplate = origTpl;
+    (prisma as any).carouselRenderSession = origCarSess;
     await new Promise<void>((r) => server.close(() => r()));
   }
 });

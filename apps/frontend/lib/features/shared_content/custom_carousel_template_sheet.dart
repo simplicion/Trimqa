@@ -234,15 +234,30 @@ class _CustomCarouselTemplateSheetState extends ConsumerState<CustomCarouselTemp
       setState(() => _error = 'Select a project first.');
       return;
     }
-    final files = await ImagePicker().pickMultiImage(limit: remaining, imageQuality: 92);
+    List<XFile> files = const [];
+    try {
+      files = await ImagePicker().pickMultiImage(limit: remaining, imageQuality: 92);
+    } catch (e) {
+      if (mounted) {
+        setState(() => _error = 'Could not access photo library: $e');
+      }
+      return;
+    }
     if (files.isEmpty || !mounted) return;
     setState(() {
       _error = null;
       _uploadingRef = true;
     });
     try {
+      const maxBytes = 15 * 1024 * 1024;
       for (final xfile in files.take(remaining)) {
         final bytes = await xfile.readAsBytes();
+        if (bytes.length > maxBytes) {
+          if (mounted) {
+            setState(() => _error = '${xfile.name.isNotEmpty ? xfile.name : 'Selected image'} exceeds the 15 MB limit.');
+          }
+          continue;
+        }
         final url = await CarouselV2Api.uploadReferenceImageBytes(
           ref,
           projectId: projectId,

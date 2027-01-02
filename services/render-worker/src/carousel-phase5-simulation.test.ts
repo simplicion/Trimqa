@@ -7,7 +7,8 @@ import { execFileSync, spawnSync } from 'node:child_process';
 import test from 'node:test';
 import { FLAGSHIP_CAROUSEL_TEMPLATES } from '../../../packages/domains/social-media/src/creative/flagship-templates';
 import { buildMultiPagePdfFromJpegs } from '../../../packages/domains/social-media/src/creative/carousel-compiler';
-import { buildExpectedCarouselCapsuleR2Key, verifyTarGzSafe } from './carousel-worker';
+import { buildPublishInput } from '../../../packages/domains/social-media/src/publishing/publish-dispatcher';
+import { buildExpectedCarouselCapsuleR2Key, buildPatchedRegenerateSlides, verifyTarGzSafe } from './carousel-worker';
 // eslint-disable-next-line @typescript-eslint/no-var-requires
 const { buildCompiledCarouselDeck } = require('../sandbox/carousel-runtime.mjs');
 // eslint-disable-next-line @typescript-eslint/no-var-requires
@@ -149,6 +150,23 @@ test('Phase C5 Simulation 4: Capsule tar-tzf traversal rejection, SHA-256 verifi
         assert.equal(badShaCheck.ok, false);
         assert.equal(badShaCheck.reason, 'sha256_mismatch');
 
+        // Verify symlink entry inside a capsule tarball is rejected by verifyTarGzSafe (-tvzf check)
+        const pySymlinkTar = path.join(tmp, 'symlink.tar.gz');
+        const pyCmd = spawnSync('python', ['--version'], { stdio: 'ignore' }).status === 0
+            ? 'python'
+            : spawnSync('python3', ['--version'], { stdio: 'ignore' }).status === 0
+            ? 'python3'
+            : null;
+        if (pyCmd) {
+            execFileSync(pyCmd, [
+                '-c',
+                `import tarfile; tf=tarfile.open('${pySymlinkTar.replace(/\\/g, '\\\\')}','w:gz'); ti=tarfile.TarInfo('carousel/escape'); ti.type=tarfile.SYMTYPE; ti.linkname='/etc/passwd'; tf.addfile(ti); tf.close()`,
+            ]);
+            const symCheck = await verifyTarGzSafe(pySymlinkTar);
+            assert.equal(symCheck.ok, false);
+            assert.ok(String(symCheck.reason || '').startsWith('unsafe_tar_entry_type'), `Unexpected reason: ${symCheck.reason}`);
+        }
+
         // Verify pure zero-dep multi-page PDF builder emits valid multi-page %PDF-1.4 header & trailer
         const fakeJpg1 = Buffer.from('ffd8ffe000104a46494600010101004800480000ffd9', 'hex');
         const fakeJpg2 = Buffer.from('ffd8ffe000104a46494600010101004800480000ffd9', 'hex');
@@ -217,4 +235,44 @@ test('Phase C5 Simulation 5: Batched carousel-crop.py & Real Headless Chromium r
     } finally {
         fs.rmSync(tmp, { recursive: true, force: true });
     }
+});
+
+test('Phase C5 Breaker Simulation 6: buildPatchedRegenerateSlides updates ONLY target slide & LinkedIn buildPublishInput upgrades carouselPdfUrl to document', () => {
+    const existingSlides = [
+        { slideNumber: 1, headline: 'Keep Slide 1', body: 'Intro stays intact' },
+        { slideNumber: 2, headline: 'Old Weak Slide 2', body: 'Old body' },
+        { slideNumber: 3, headline: 'Keep Slide 3 CTA', body: 'Save this post' },
+    ];
+    const patched = buildPatchedRegenerateSlides({
+        existingSlides,
+        fallbackSlides: [
+            { headline: 'Alt 1', body: 'Alt B1' },
+            { headline: 'Sharp New Hook', body: 'Concrete proof points here' },
+            { headline: 'Alt 3', body: 'Alt B3' },
+        ],
+        regenerateIndex: 1,
+        instruction: 'Make slide 2 punchier',
+    });
+    assert.deepEqual(patched[0], existingSlides[0]);
+    assert.deepEqual(patched[2], existingSlides[2]);
+    assert.equal(patched[1].headline, 'Make slide 2 punchier');
+    assert.equal(patched[1].body, 'Concrete proof points here');
+
+    const liInput = buildPublishInput(
+        {
+            id: 'post_1',
+            mediaType: 'carousel',
+            mediaUrls: ['https://cdn.example.com/s1.png', 'https://cdn.example.com/s2.png'],
+            content: 'Carousel caption',
+            metadata: { carouselPdfUrl: 'https://cdn.example.com/deck.pdf' },
+        },
+        { id: 'var_1', platform: 'linkedin', customMediaUrls: [], platformMeta: {} },
+        { id: 'acc_li', platform: 'linkedin', username: 'creator', externalAccountId: 'urn:li:person:1' },
+        'linkedin',
+    );
+    assert.equal(liInput.format, 'document');
+    assert.equal(liInput.media.length, 1);
+    assert.equal(liInput.media[0].kind, 'document');
+    assert.equal(liInput.media[0].mimeType, 'application/pdf');
+    assert.equal(liInput.media[0].url, 'https://cdn.example.com/deck.pdf');
 });

@@ -518,4 +518,38 @@ void main() {
     expect(delReq, isNotNull);
     expect(delReq!.json['ids'], containsAll(['sh_1', 'sh_2']));
   });
+
+  appTest('PostComposerScreen preserves carouselPdfUrl and carouselSessionId metadata from prefill on save', (tester) async {
+    final b = seededBackend()
+      ..json('POST', '$sm/projects/p1/posts', {'success': true, 'post': postJson(id: 'post_car_1', title: 'Carousel Title')})
+      ..json('POST', '$sm/posts', {'success': true, 'post': postJson(id: 'post_car_1', title: 'Carousel Title')});
+    final h = await pumpApp(tester, b, location: '/projects/p1/content');
+    h.router.push(
+      '/posts/new?projectId=p1',
+      extra: const {
+        'title': 'Carousel Title',
+        'content': 'Carousel Caption Body',
+        'mediaType': 'carousel',
+        'mediaUrls': ['https://cdn.example.com/s1.png', 'https://cdn.example.com/s2.png'],
+        'carouselPdfUrl': 'https://cdn.example.com/deck.pdf',
+        'carouselSessionId': 'sess_car_1',
+      },
+    );
+    await settle(tester);
+
+    expect(find.byType(PostComposerScreen), findsOneWidget);
+    await tapVisible(tester, find.text('Instagram'));
+    if (find.text('Save Instagram Settings').evaluate().isNotEmpty) {
+      await tapVisible(tester, find.text('Save Instagram Settings'));
+    }
+    await tapVisible(tester, find.widgetWithText(ElevatedButton, 'Next'));
+    await tapVisible(tester, find.text('Create Post'));
+
+    final req = b.last('POST', '$sm/projects/p1/posts') ?? b.last('POST', '$sm/posts');
+    expect(req, isNotNull);
+    final meta = (req!.json['metadata'] as Map?)?.cast<String, dynamic>();
+    expect(meta, isNotNull);
+    expect(meta!['carouselPdfUrl'], 'https://cdn.example.com/deck.pdf');
+    expect(meta['carouselSessionId'], 'sess_car_1');
+  });
 }

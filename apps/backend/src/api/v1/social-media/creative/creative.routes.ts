@@ -531,16 +531,27 @@ export function createCreativeRouter(getService: () => CreativeService = default
         const filename = String(req.body?.filename || 'reference.png').replace(/[^a-zA-Z0-9._-]/g, '_');
         const ext = (path.extname(filename) || '.png').toLowerCase();
         const safeExt = ['.png', '.jpg', '.jpeg', '.webp'].includes(ext) ? ext : '.png';
-        const contentType = String(req.body?.contentType || 'image/png');
+        const contentType = String(req.body?.contentType || 'image/png').toLowerCase().split(';')[0].trim();
+        const allowedMimes = new Set(['image/png', 'image/jpeg', 'image/jpg', 'image/webp']);
+        if (!allowedMimes.has(contentType)) {
+            return res.status(400).json({
+                success: false,
+                code: 'INVALID_IMAGE_TYPE',
+                error: 'Only PNG, JPEG, and WebP images are allowed as carousel references.',
+            });
+        }
         const key = `carousel-templates/${ctx.userId}/${ctx.projectId}/refs/${crypto.randomUUID()}${safeExt}`;
 
         if (typeof req.body?.dataBase64 === 'string' && req.body.dataBase64.length > 0) {
             const cleaned = req.body.dataBase64.replace(/^data:[^;]+;base64,/, '');
             const buf = Buffer.from(cleaned, 'base64');
+            if (buf.length < 32) {
+                return res.status(400).json({ success: false, code: 'INVALID_IMAGE', error: 'Uploaded reference image is empty or invalid.' });
+            }
             if (buf.length > 15 * 1024 * 1024) {
                 return res.status(413).json({ success: false, code: 'FILE_TOO_LARGE', error: 'Reference image must be <= 15 MB.' });
             }
-            const publicUrl = await r2AssetStore.put(key, buf, contentType);
+            const publicUrl = await r2AssetStore.put(key, buf, contentType === 'image/jpg' ? 'image/jpeg' : contentType);
             return res.status(201).json({ success: true, key, publicUrl, uploadUrl: null });
         }
 
@@ -644,6 +655,19 @@ export function createCreativeRouter(getService: () => CreativeService = default
         const rebuildTemplateId = typeof req.body?.rebuildTemplateId === 'string' && req.body.rebuildTemplateId.trim()
             ? req.body.rebuildTemplateId.trim()
             : null;
+        if (rebuildTemplateId) {
+            const ownedRebuild = await db.carouselTemplate?.findFirst?.({
+                where: { id: rebuildTemplateId, userId: ctx.userId, projectId: ctx.projectId, isSystem: false },
+                select: { id: true },
+            });
+            if (!ownedRebuild) {
+                return res.status(404).json({
+                    success: false,
+                    code: 'NOT_FOUND',
+                    error: 'Target custom template to rebuild was not found in this project.',
+                });
+            }
+        }
         const colorGuidelines = typeof req.body?.colorGuidelines === 'string' ? req.body.colorGuidelines.trim().slice(0, 600) : '';
         const useBrandIdentity = req.body?.useBrandIdentity !== false;
         const defaultSkillIds: string[] = Array.isArray(req.body?.defaultSkillIds)
@@ -782,7 +806,23 @@ export function createCreativeRouter(getService: () => CreativeService = default
             patch.category = req.body.category.trim().slice(0, 40);
         }
         if (typeof req.body?.renderTier === 'string' && ['fast', 'pro_visual', 'brand_custom'].includes(req.body.renderTier.toLowerCase())) {
-            patch.renderTier = req.body.renderTier.toLowerCase();
+            const requestedTier = req.body.renderTier.toLowerCase();
+            if (requestedTier === 'brand_custom') {
+                const ent = await getRequestEntitlements(req, db).catch(() => null);
+                if (ent && !ent.allowedFeatures.includes('carousel_brand_custom')) {
+                    return res.status(403).json(
+                        serializePlanError(
+                            new (require('@workspace/social-media').PlanFeatureLockedError)({
+                                feature: 'carousel_brand_custom',
+                                currentPlanId: ent.planId,
+                                requiredPlanId: 'creator_1000',
+                                message: 'Cloning custom HTML/CSS carousel templates unlocks on Creator (₹999/mo) and Pro (₹1,499/mo).',
+                            }),
+                        ),
+                    );
+                }
+            }
+            patch.renderTier = requestedTier;
         }
         if (typeof req.body?.aspectRatio === 'string' && ['4:5', '1:1'].includes(req.body.aspectRatio)) {
             patch.aspectRatio = req.body.aspectRatio;
@@ -1129,6 +1169,15 @@ export function createCreativeRouter(getService: () => CreativeService = default
             where: { id: String(req.params.sessionId), userId: ctx.userId, projectId: ctx.projectId },
         });
         if (!orig) return res.status(404).json({ success: false, code: 'NOT_FOUND', error: 'Carousel session not found.' });
+        if (orig.kind === 'build_template' || orig.status !== 'completed') {
+            return res.status(400).json({
+                success: false,
+                code: 'INVALID_SESSION_STATE',
+                error: orig.kind === 'build_template'
+                    ? 'Cannot regenerate single slide of a template build session.'
+                    : 'Wait until the carousel finishes rendering before editing a single slide.',
+            });
+        }
         const rawIdx = Number(req.params.index);
         const maxSlideIdx = Math.max(0, Number(orig.slideCount || 6) - 1);
         if (!Number.isInteger(rawIdx) || rawIdx < 0 || rawIdx > maxSlideIdx) {

@@ -74,6 +74,10 @@ async function startTestApp(userId: string, ownedProjectId: string) {
                 sessions.push(row);
                 return row;
             },
+            _setRowState: (id: string, patch: Record<string, any>) => {
+                const hit = sessions.find((s) => s.id === id);
+                if (hit) Object.assign(hit, patch);
+            },
         },
         carouselPerformanceRecord: {
             findMany: async ({ where }: any) => perfRecords.filter((r) => r.userId === where.userId && r.projectId === where.projectId),
@@ -107,9 +111,29 @@ async function startTestApp(userId: string, ownedProjectId: string) {
     };
 
     const app = express();
-    app.use(express.json({ limit: '5mb' }));
+    app.use(express.json({ limit: '25mb' }));
     app.use((req, _res, next) => {
         (req as any).user = { id: req.headers['x-test-user'] || userId };
+        if (req.headers['x-test-plan'] === 'starter') {
+            (req as any).__planEntitlements = {
+                planId: 'starter_500',
+                planName: 'Starter',
+                cycleKey: 'test_cycle',
+                includedProjects: 1,
+                activeExtraProjectsCount: 0,
+                maxVideosPerMonth: 5,
+                maxVideoDurationSec: 60,
+                maxRevisionsPerVideo: 2,
+                maxConnectedPlatforms: 2,
+                maxCalendarsPerMonth: 1,
+                maxCarouselsPerMonth: 10,
+                maxTextPostsPerMonth: 10,
+                allowDeleteCreatedVideos: false,
+                allowedFeatures: ['carousel_fast', 'carousel_pro_visual'],
+                lockedFeatures: ['carousel_brand_custom'],
+                usage: { videosCreatedCount: 0, carouselsCount: 0, textPostsCount: 0, calendarsCreated: 0 },
+            };
+        }
         next();
     });
     app.use('/projects/:id/creative', createCreativeRouter(() => ({} as any), mockDb));
@@ -119,11 +143,11 @@ async function startTestApp(userId: string, ownedProjectId: string) {
     });
     const addr = server.address() as { port: number };
     const base = `http://127.0.0.1:${addr.port}`;
-    return { server, base };
+    return { server, base, mockDb };
 }
 
 test('Carousel v2 routes isolate projects, list 10 flagship templates, favorite toggles, and session lifecycle', async () => {
-    const { server, base } = await startTestApp('u_owner', 'proj_alpha');
+    const { server, base, mockDb } = await startTestApp('u_owner', 'proj_alpha');
     try {
         // 1. List flagship templates for owned project
         const listRes = await fetch(`${base}/projects/proj_alpha/creative/templates`);
@@ -177,6 +201,16 @@ test('Carousel v2 routes isolate projects, list 10 flagship templates, favorite 
         const sessJson: any = await sessRes.json();
         assert.equal(sessJson.session.kind, 'render_carousel');
 
+        // Regenerate on incomplete (queued) session must return 400 INVALID_SESSION_STATE
+        const incompleteRedo = await fetch(`${base}/projects/proj_alpha/creative/sessions/${sessJson.session.id}/slides/2/regenerate`, {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({ instruction: 'Too early' }),
+        });
+        assert.equal(incompleteRedo.status, 400);
+        assert.equal(((await incompleteRedo.json()) as any).code, 'INVALID_SESSION_STATE');
+
+        mockDb.carouselRenderSession._setRowState(sessJson.session.id, { status: 'completed' });
         const redoRes = await fetch(`${base}/projects/proj_alpha/creative/sessions/${sessJson.session.id}/slides/2/regenerate`, {
             method: 'POST',
             headers: { 'content-type': 'application/json' },
@@ -286,6 +320,7 @@ test('Carousel v2 routes isolate projects, list 10 flagship templates, favorite 
         assert.equal(autoSessJson.session.slideCount, 7);
 
         // Verify regenerate_slide preserves parentSessionId & regenerateSlideIndex
+        mockDb.carouselRenderSession._setRowState(autoSessJson.session.id, { status: 'completed' });
         const regen2 = await fetch(`${base}/projects/proj_alpha/creative/sessions/${autoSessJson.session.id}/slides/1/regenerate`, {
             method: 'POST',
             headers: { 'content-type': 'application/json' },
@@ -311,6 +346,73 @@ test('Carousel v2 routes isolate projects, list 10 flagship templates, favorite 
 
         const capRes = await fetch(`${base}/projects/proj_alpha/creative/sessions/${autoSessJson.session.id}/capsule`);
         assert.equal(capRes.status, 200);
+
+        // 11. Adversarial Breaker Tests: upload-reference MIME/size, build_template regen block, foreign rebuildTemplateId, tier upgrade bypass
+        const svgRef = await fetch(`${base}/projects/proj_alpha/creative/templates/upload-reference`, {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({
+                filename: 'xss.svg',
+                contentType: 'image/svg+xml',
+                dataBase64: Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>').toString('base64'),
+            }),
+        });
+        assert.equal(svgRef.status, 400);
+        assert.equal(((await svgRef.json()) as any).code, 'INVALID_IMAGE_TYPE');
+
+        const tinyRef = await fetch(`${base}/projects/proj_alpha/creative/templates/upload-reference`, {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({
+                filename: 'tiny.png',
+                contentType: 'image/png',
+                dataBase64: Buffer.from('tiny').toString('base64'),
+            }),
+        });
+        assert.equal(tinyRef.status, 400);
+        assert.equal(((await tinyRef.json()) as any).code, 'INVALID_IMAGE');
+
+        const oversizedBuf = Buffer.alloc(15 * 1024 * 1024 + 64, 0xaa);
+        const hugeRef = await fetch(`${base}/projects/proj_alpha/creative/templates/upload-reference`, {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({
+                filename: 'huge.png',
+                contentType: 'image/png',
+                dataBase64: oversizedBuf.toString('base64'),
+            }),
+        });
+        assert.equal(hugeRef.status, 413);
+        assert.equal(((await hugeRef.json()) as any).code, 'FILE_TOO_LARGE');
+
+        const foreignRebuild = await fetch(`${base}/projects/proj_alpha/creative/templates/custom`, {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({
+                name: 'Foreign Rebuild',
+                prompt: 'Rebuild attack',
+                rebuildTemplateId: 'tpl_foreign_other_user',
+                buildWithAi: true,
+            }),
+        });
+        assert.equal(foreignRebuild.status, 404);
+
+        const starterPatch = await fetch(`${base}/projects/proj_alpha/creative/templates/${customTplId}`, {
+            method: 'PATCH',
+            headers: { 'content-type': 'application/json', 'x-test-plan': 'starter' },
+            body: JSON.stringify({ renderTier: 'brand_custom' }),
+        });
+        assert.equal(starterPatch.status, 403);
+        assert.equal(((await starterPatch.json()) as any).feature, 'carousel_brand_custom');
+
+        mockDb.carouselRenderSession._setRowState(customJson.session.id, { status: 'completed' });
+        const buildTplRegen = await fetch(`${base}/projects/proj_alpha/creative/sessions/${customJson.session.id}/slides/0/regenerate`, {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({ instruction: 'Should reject build_template session' }),
+        });
+        assert.equal(buildTplRegen.status, 400);
+        assert.equal(((await buildTplRegen.json()) as any).code, 'INVALID_SESSION_STATE');
 
         const delRes = await fetch(`${base}/projects/proj_alpha/creative/templates/${customTplId}`, {
             method: 'DELETE',

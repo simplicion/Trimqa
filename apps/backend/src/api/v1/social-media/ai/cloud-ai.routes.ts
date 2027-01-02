@@ -483,23 +483,45 @@ export function createCloudAiRouter(deps: CloudAiRouterDeps = {}): Router {
             if (!userId) return res.status(401).json({ success: false, code: 'UNAUTHORIZED', error: 'Authentication required' });
             const projectId = (await resolveHttpProjectScope(req, String(userId))) ?? '';
             const db = prisma as any;
-            const rows: any[] = await db.videoAgentSkill.findMany({
-                where: { userId, projectId, category: 'carousel_template' },
-                orderBy: { createdAt: 'desc' },
-            });
-            const templates = rows.map((r) => {
+            const [customRows, legacyRows]: [any[], any[]] = await Promise.all([
+                db.carouselTemplate?.findMany?.({
+                    where: { userId, projectId, isSystem: false },
+                    orderBy: { updatedAt: 'desc' },
+                }).catch(() => []) ?? [],
+                db.videoAgentSkill?.findMany?.({
+                    where: { userId, projectId, category: 'carousel_template' },
+                    orderBy: { createdAt: 'desc' },
+                }).catch(() => []) ?? [],
+            ]);
+            const seenIds = new Set<string>();
+            const templates: any[] = [];
+            for (const c of customRows || []) {
+                seenIds.add(String(c.id));
+                templates.push({
+                    id: String(c.id),
+                    name: String(c.name),
+                    prompt: String(c.description || ''),
+                    renderTier: String(c.renderTier || 'pro_visual'),
+                    isFavorite: Boolean(c.isFavorite),
+                    isDefault: Boolean(c.isDefault),
+                    designSpec: c.designTokensJson || {},
+                    createdAt: c.createdAt,
+                });
+            }
+            for (const r of legacyRows || []) {
+                if (seenIds.has(String(r.id))) continue;
                 let designSpec: any = null;
                 try {
                     designSpec = JSON.parse(String(r.instructionsMd || '{}'));
                 } catch {}
-                return {
+                templates.push({
                     id: String(r.id),
                     name: String(r.name),
                     prompt: String(r.description || ''),
                     designSpec,
                     createdAt: r.createdAt,
-                };
-            });
+                });
+            }
             return res.json({ success: true, templates });
         } catch (err) {
             return sendRouteError(res, err, 'cloud-ai-carousel-templates-list');

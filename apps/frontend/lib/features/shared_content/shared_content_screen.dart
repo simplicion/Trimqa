@@ -1416,6 +1416,12 @@ class _SharedContentDetailSheetState extends ConsumerState<SharedContentDetailSh
                                 'title': titleText,
                                 'content': caption,
                                 'mediaType': 'carousel',
+                                if (out.payload['carouselPdfUrl'] != null &&
+                                    out.payload['carouselPdfUrl'].toString().trim().isNotEmpty)
+                                  'carouselPdfUrl': out.payload['carouselPdfUrl'].toString(),
+                                if (out.payload['carouselSessionId'] != null &&
+                                    out.payload['carouselSessionId'].toString().trim().isNotEmpty)
+                                  'carouselSessionId': out.payload['carouselSessionId'].toString(),
                                 if (persistedSlides.isNotEmpty)
                                   'mediaUrls': [for (final s in persistedSlides) s.url]
                                 else if (slidePaths.isNotEmpty)

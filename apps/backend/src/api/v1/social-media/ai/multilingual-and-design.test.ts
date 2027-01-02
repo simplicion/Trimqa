@@ -142,7 +142,34 @@ test("CAROUSEL_DESIGN_PRESETS provides 20 curated presets and parses handle & br
 
 test("carousel-templates routes support live preview, save, list, and delete per user", async () => {
   const savedRows: any[] = [];
+  const savedCarouselRows: any[] = [];
   const origSkill = (prisma as any).videoAgentSkill;
+  const origCarouselTpl = (prisma as any).carouselTemplate;
+  (prisma as any).carouselTemplate = {
+    findMany: async ({ where }: any) => savedCarouselRows.filter((r) => r.userId === where.userId),
+    create: async ({ data }: any) => {
+      const row = { id: `ctpl_${savedCarouselRows.length + 1}`, createdAt: new Date(), updatedAt: new Date(), ...data };
+      savedCarouselRows.push(row);
+      return row;
+    },
+    findFirst: async ({ where }: any) =>
+      savedCarouselRows.find((r) => r.id === where.id && r.userId === where.userId) ?? null,
+    delete: async ({ where }: any) => {
+      const idx = savedCarouselRows.findIndex((r) => r.id === where.id);
+      if (idx >= 0) savedCarouselRows.splice(idx, 1);
+      return { id: where.id };
+    },
+    deleteMany: async ({ where }: any) => {
+      let count = 0;
+      for (let i = savedCarouselRows.length - 1; i >= 0; i--) {
+        if (savedCarouselRows[i].id === where.id && (!where.userId || savedCarouselRows[i].userId === where.userId)) {
+          savedCarouselRows.splice(i, 1);
+          count++;
+        }
+      }
+      return { count };
+    },
+  };
   (prisma as any).videoAgentSkill = {
     findMany: async ({ where }: any) => savedRows.filter((r) => r.userId === where.userId && r.category === where.category),
     create: async ({ data }: any) => {
@@ -220,6 +247,7 @@ test("carousel-templates routes support live preview, save, list, and delete per
     assert.equal(listAfter.templates.length, 0);
   } finally {
     (prisma as any).videoAgentSkill = origSkill;
+    (prisma as any).carouselTemplate = origCarouselTpl;
     server.closeAllConnections?.();
     await new Promise<void>((resolve) => server.close(() => resolve()));
   }
