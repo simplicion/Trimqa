@@ -165,7 +165,7 @@ export const TRIMQA_PLAN_CATALOG: Record<PaidPlanId, PlanDefinition> = {
             '80 AI Videos / mo (45 + 35 bundled, max 3 min)',
             '3 Revisions per video · Unlimited Carousels & Calendars',
             'Every Extra ₹650 Project adds +35 AI Videos / mo',
-            'Full 2D + 3D Studio, Autopilot & Priority Render Queue',
+            'Full AI Studio (Normal, 2D & 3D), Autopilot & Priority Render Queue',
         ],
     },
 };

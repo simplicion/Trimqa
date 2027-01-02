@@ -23,6 +23,7 @@ import { isVaultConfigured } from './video-agent-vault';
 import { FREE_BYOK_GATEWAY_PRESETS } from './video-agent-gateways';
 import { resolveHttpProjectScope } from '../social-media/route-errors';
 import {
+    assertRequestPlanFeature,
     countRenderFamilyRevisions,
     detectExplicit3dRequest,
     extractMaxAssetDurationSec,
@@ -480,6 +481,25 @@ router.post(['/templates', '/styles'], async (req: AuthenticatedRequest, res: Re
         const userId = requireUser(req);
         const body = req.body || {};
         const payload = extractTemplateMutationPayload(body);
+        const ent = await getRequestEntitlements(req);
+        if (ent) {
+            if (payload.renderMode === '3d') {
+                await assertRequestPlanFeature(req, 'video_3d');
+            }
+            if (
+                payload.preferredDurationSec != null &&
+                Number.isFinite(Number(payload.preferredDurationSec)) &&
+                Number(payload.preferredDurationSec) > ent.maxVideoDurationSec
+            ) {
+                throw new PlanFeatureLockedError({
+                    code: 'PLAN_DURATION_EXCEEDED',
+                    feature: 'video_duration',
+                    currentPlanId: ent.planId,
+                    requiredPlanId: ent.planId === 'starter_500' || ent.planId === 'trial' ? 'creator_1000' : 'pro_1500',
+                    message: `Max video duration on ${ent.planName} is ${ent.maxVideoDurationSec}s. Upgrade to Creator for longer templates.`,
+                });
+            }
+        }
         const style = await createUserEditingStyle({
             userId,
             projectId: body.projectId ? String(body.projectId) : undefined,
@@ -497,11 +517,31 @@ router.patch(['/templates/:id', '/styles/:id'], async (req: AuthenticatedRequest
     try {
         const userId = requireUser(req);
         const body = req.body || {};
+        const payload = extractTemplateMutationPayload(body);
+        const ent = await getRequestEntitlements(req);
+        if (ent) {
+            if (payload.renderMode === '3d') {
+                await assertRequestPlanFeature(req, 'video_3d');
+            }
+            if (
+                payload.preferredDurationSec != null &&
+                Number.isFinite(Number(payload.preferredDurationSec)) &&
+                Number(payload.preferredDurationSec) > ent.maxVideoDurationSec
+            ) {
+                throw new PlanFeatureLockedError({
+                    code: 'PLAN_DURATION_EXCEEDED',
+                    feature: 'video_duration',
+                    currentPlanId: ent.planId,
+                    requiredPlanId: ent.planId === 'starter_500' || ent.planId === 'trial' ? 'creator_1000' : 'pro_1500',
+                    message: `Max video duration on ${ent.planName} is ${ent.maxVideoDurationSec}s. Upgrade to Creator for longer templates.`,
+                });
+            }
+        }
         const style = await updateUserEditingStyle({
             userId,
             styleId: String(req.params.id),
             projectId: (body.projectId ?? req.query.projectId) ? String(body.projectId ?? req.query.projectId) : undefined,
-            ...extractTemplateMutationPayload(body),
+            ...payload,
         });
         return res.json({ success: true, template: style, style });
     } catch (err) {
@@ -515,9 +555,14 @@ router.post(['/templates/:id/set-default', '/styles/:id/set-default'], async (re
         const projectId = (req.body?.projectId ?? req.query.projectId)
             ? String(req.body?.projectId ?? req.query.projectId)
             : undefined;
+        const tplId = String(req.params.id);
+        const resolved = await resolveEditingStyleForJob({ userId, styleId: tplId, projectId }).catch(() => null);
+        if (resolved?.renderMode === '3d') {
+            await assertRequestPlanFeature(req, 'video_3d');
+        }
         const template = await setDefaultTemplate({
             userId,
-            templateId: String(req.params.id),
+            templateId: tplId,
             projectId,
         });
         return res.json({ success: true, template, style: template });
@@ -558,6 +603,27 @@ router.post('/calendar-automation/batch', requirePlanFeature('auto_post'), async
     try {
         const userId = requireUser(req);
         const body = req.body || {};
+        const ent = await getRequestEntitlements(req);
+        if (ent) {
+            const prodCfg = body.productionConfig && typeof body.productionConfig === 'object' ? body.productionConfig : {};
+            const styleIdStr = body.styleId ? String(body.styleId) : '';
+            const resolvedTpl = styleIdStr
+                ? await resolveEditingStyleForJob({ userId, styleId: styleIdStr }).catch(() => null)
+                : null;
+            const effectiveRm = String(resolvedTpl?.renderMode || prodCfg.renderMode || '2d').toLowerCase();
+            if (effectiveRm === '3d' || prodCfg.studioType === '3d') {
+                await assertRequestPlanFeature(req, 'video_3d');
+            }
+            if (body.durationSec !== undefined && Number(body.durationSec) > ent.maxVideoDurationSec) {
+                throw new PlanFeatureLockedError({
+                    code: 'PLAN_DURATION_EXCEEDED',
+                    feature: 'video_duration',
+                    currentPlanId: ent.planId,
+                    requiredPlanId: ent.planId === 'starter_500' || ent.planId === 'trial' ? 'creator_1000' : 'pro_1500',
+                    message: `Max video duration on ${ent.planName} is ${ent.maxVideoDurationSec}s.`,
+                });
+            }
+        }
         const out = await scheduleCalendarAi2dBatch({
             userId,
             calendarId: String(body.calendarId || ''),
@@ -868,7 +934,10 @@ async function enrichRenderInstructions(params: {
             ? { ...params.rawInstructions }
             : {};
 
-    const resolvedStyleId = params.styleId ?? (rawIns.templateId ? String(rawIns.templateId) : rawIns.styleId ? String(rawIns.styleId) : null);
+    const resolvedStyleId =
+        params.styleId === null
+            ? null
+            : (params.styleId ?? (rawIns.templateId ? String(rawIns.templateId) : rawIns.styleId ? String(rawIns.styleId) : null));
     let editingStyle: Awaited<ReturnType<typeof resolveEditingStyleForJob>> | null = null;
     if (resolvedStyleId) {
         editingStyle = await resolveEditingStyleForJob({
@@ -906,7 +975,12 @@ async function enrichRenderInstructions(params: {
     if (editingStyle) {
         if (rawIns.useBrandIdentity === undefined) rawIns.useBrandIdentity = editingStyle.useBrandIdentity;
         if (rawIns.colorGuidelines === undefined && editingStyle.colorGuidelines) rawIns.colorGuidelines = editingStyle.colorGuidelines;
-        if (rawIns.aspectRatio === undefined) rawIns.aspectRatio = editingStyle.preferredAspectRatio || (effectiveInputMode === 'video' ? 'original' : '9:16');
+        if (rawIns.aspectRatio === undefined) {
+            rawIns.aspectRatio =
+                effectiveInputMode === 'video' && editingStyle.isOfficial
+                    ? 'original'
+                    : (editingStyle.preferredAspectRatio || (effectiveInputMode === 'video' ? 'original' : '9:16'));
+        }
         if (rawIns.durationSec === undefined && editingStyle.preferredDurationSec != null && effectiveInputMode === 'script') {
             rawIns.durationSec = editingStyle.preferredDurationSec;
         }
@@ -927,7 +1001,7 @@ async function enrichRenderInstructions(params: {
         }
     }
 
-    // Smart Creation Mode Overrides (Voice & Character safety)
+    // Smart Creation Mode Overrides (Voice, Aspect & Character safety)
     if (effectiveInputMode === 'video') {
         rawIns.voiceMode = 'original_audio';
     } else if (effectiveInputMode === 'voice') {
@@ -935,6 +1009,12 @@ async function enrichRenderInstructions(params: {
         rawIns.stabilizeVideo = false;
     } else {
         rawIns.stabilizeVideo = false;
+        if (rawIns.voiceMode === 'original_audio' || rawIns.voiceMode === 'custom_audio') {
+            rawIns.voiceMode = editingStyle?.preferredVoiceMode === 'silent' ? 'silent' : 'ai_voice';
+        }
+        if (rawIns.aspectRatio === 'original') {
+            rawIns.aspectRatio = '9:16';
+        }
     }
 
     const requestedCharacterId =
@@ -1006,6 +1086,20 @@ async function enrichRenderInstructions(params: {
               };
     }
 
+    const styleOverrides =
+        editingStyle?.toolOverridesJson &&
+        typeof editingStyle.toolOverridesJson === 'object' &&
+        Object.keys(editingStyle.toolOverridesJson).length > 0
+            ? editingStyle.toolOverridesJson
+            : null;
+    const reqOverrides =
+        rawIns.toolOverrides &&
+        typeof rawIns.toolOverrides === 'object' &&
+        Object.keys(rawIns.toolOverrides as Record<string, unknown>).length > 0
+            ? (rawIns.toolOverrides as Record<string, unknown>)
+            : null;
+    const mergedOverrides = styleOverrides || reqOverrides ? { ...(styleOverrides || {}), ...(reqOverrides || {}) } : null;
+
     const toolInput = {
         prompt: params.prompt,
         inputMode: effectiveInputMode,
@@ -1021,7 +1115,7 @@ async function enrichRenderInstructions(params: {
         hasSpeakingCharacter: Boolean(speakingCharacter),
         allow3D: params.allow3D !== false && renderMode === '3d',
         hasCapsule: Boolean(capsuleMeta?.hasCapsule),
-        toolOverrides: editingStyle?.toolOverridesJson || (rawIns.toolOverrides as Record<string, unknown> | undefined) || null,
+        toolOverrides: mergedOverrides,
     };
 
     const toolHash = crypto
@@ -1273,14 +1367,28 @@ router.post('/jobs/:id/revise', async (req: AuthenticatedRequest, res: Response)
         const allow3D = ent ? hasPlanFeature(ent.planId, 'video_3d') : true;
 
         const prevIns = prev.instructions && typeof prev.instructions === 'object' ? (prev.instructions as Record<string, any>) : {};
-        const nextRawIns = instructions && typeof instructions === 'object'
-            ? { ...prevIns, ...instructions }
-            : { ...prevIns };
+        const reqInsObj = instructions && typeof instructions === 'object' ? (instructions as Record<string, any>) : {};
+        const nextRawIns: Record<string, any> = { ...prevIns, ...reqInsObj };
 
-        const effectiveStyleId =
-            styleId !== undefined
-                ? (styleId ? String(styleId) : null)
-                : (prev.styleId ? String(prev.styleId) : null);
+        const explicitStyleKey = styleId !== undefined;
+        const effectiveStyleId = explicitStyleKey
+            ? (styleId ? String(styleId) : null)
+            : (prev.styleId ? String(prev.styleId) : null);
+        const templateChangedOrCleared =
+            explicitStyleKey && String(effectiveStyleId || '') !== String(prev.styleId || '');
+
+        if (templateChangedOrCleared) {
+            if (reqInsObj.renderMode === undefined) delete nextRawIns.renderMode;
+            if (reqInsObj.toolOverrides === undefined) delete nextRawIns.toolOverrides;
+            if (reqInsObj.colorGuidelines === undefined) delete nextRawIns.colorGuidelines;
+            delete nextRawIns.editingStyle;
+            delete nextRawIns.capsuleMeta;
+            delete nextRawIns.toolPlan;
+            if (!effectiveStyleId) {
+                delete nextRawIns.templateId;
+                delete nextRawIns.styleId;
+            }
+        }
 
         const enriched = await enrichRenderInstructions({
             userId,

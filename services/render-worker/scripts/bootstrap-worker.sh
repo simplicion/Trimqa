@@ -184,7 +184,10 @@ RUN CAPTION_FONTS_DIR=/opt/caption-fonts python3 /tmp/download-caption-fonts.py 
     && (fc-cache -f || true)
 
 # Batched COPYs followed by ONE unified RUN eliminate per-step container commit bloat.
+COPY template-remotion/package.json /opt/template-remotion/package.json
+COPY template-remotion/tsconfig.json /opt/template-remotion/tsconfig.json
 COPY template-remotion/remotion.config.ts /opt/template-remotion/remotion.config.ts
+RUN rm -rf /opt/template-remotion/src/lib
 COPY template-remotion/src /opt/template-remotion/src
 COPY compile-runtime.mjs /tmp/compile-runtime.mjs
 COPY 3d-assets /opt/3d-assets

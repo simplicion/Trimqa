@@ -80,6 +80,16 @@ class _EditingStylesManagerSheetState extends ConsumerState<EditingStylesManager
   }
 
   Future<void> _setAsDefault(VideoAgentEditingStyle s) async {
+    if (s.renderMode.toLowerCase() == '3d' && !hasPlanFeature(ref, 'video_3d')) {
+      final ok = await guardPlanFeature(
+        context,
+        ref,
+        featureKey: 'video_3d',
+        title: '3D Templates Locked',
+        message: '3D AI Studio templates unlock on Creator (₹999/mo) and Pro (₹1,499/mo).',
+      );
+      if (!ok || !mounted) return;
+    }
     try {
       final projectKey = ref.read(activeVideoAgentProjectIdProvider) ?? '';
       final effectiveProjectId = projectKey.isNotEmpty ? projectKey : null;
@@ -340,6 +350,7 @@ class _EditingStylesManagerSheetState extends ConsumerState<EditingStylesManager
           const SizedBox(height: 12),
           Expanded(
             child: asyncStyles.when(
+              skipLoadingOnReload: true,
               loading: () => const Center(child: CircularProgressIndicator()),
               error: (err, _) => Center(
                 child: Text('Could not load templates: ${errorText(err)}', style: TextStyle(color: textSecondary)),
@@ -886,6 +897,8 @@ class _TemplatePreviewPlayerSheet extends StatefulWidget {
 class _TemplatePreviewPlayerSheetState extends State<_TemplatePreviewPlayerSheet> {
   VideoPlayerController? _ctrl;
   String? _error;
+  late bool _isDefault = widget.template.isDefault;
+  bool _busyDefault = false;
 
   @override
   void initState() {
@@ -913,7 +926,7 @@ class _TemplatePreviewPlayerSheetState extends State<_TemplatePreviewPlayerSheet
       });
       setState(() => _ctrl = ctrl);
     } catch (e) {
-      if (mounted) setState(() => _error = 'Preview unavailable: $e');
+      if (mounted) setState(() => _error = 'Preview unavailable: ${errorText(e)}');
     }
   }
 
@@ -1007,11 +1020,21 @@ class _TemplatePreviewPlayerSheetState extends State<_TemplatePreviewPlayerSheet
           Row(
             children: [
               OutlinedButton.icon(
-                onPressed: () async {
-                  await widget.onSetDefault();
-                },
-                icon: const Icon(Icons.star_outline_rounded, size: 17),
-                label: const Text('Default'),
+                onPressed: _busyDefault
+                    ? null
+                    : () async {
+                        setState(() => _busyDefault = true);
+                        await widget.onSetDefault();
+                        if (mounted) {
+                          setState(() {
+                            _isDefault = true;
+                            _busyDefault = false;
+                          });
+                        }
+                      },
+                icon: Icon(_isDefault ? Icons.star_rounded : Icons.star_outline_rounded,
+                    size: 17, color: _isDefault ? AppTheme.primary : null),
+                label: Text(_isDefault ? 'Default ✓' : 'Default'),
               ),
               const SizedBox(width: 10),
               Expanded(
@@ -1165,13 +1188,24 @@ class _EditingStyleEditorSheetState extends ConsumerState<EditingStyleEditorShee
     }
     setState(() {
       _renderMode = mode;
-      final customOnly = _skillIds.where((id) => !id.startsWith('builtin:')).toSet();
+      final tierSwapSet = {
+        ..._normalBaseSkills,
+        ..._twoDBaseSkills,
+        ..._threeDBaseSkills,
+      };
+      final preserved = _skillIds.where((id) {
+        if (tierSwapSet.contains(id)) return false;
+        if (mode != '3d' && (id.startsWith('builtin:3d-') || id.contains('r3f') || id.contains('rapier'))) {
+          return false;
+        }
+        return true;
+      }).toSet();
       final nextBase = switch (mode) {
         'normal' => _normalBaseSkills,
         '3d' => _threeDBaseSkills,
         _ => _twoDBaseSkills,
       };
-      _skillIds = {...nextBase, ...customOnly};
+      _skillIds = {...nextBase, ...preserved};
     });
   }
 
@@ -1216,6 +1250,8 @@ class _EditingStyleEditorSheetState extends ConsumerState<EditingStyleEditorShee
                 filename: spec.uploadFilename,
               );
           if (mounted) setState(() => _refs.add(uploaded));
+        } else if (mounted) {
+          setState(() => _error = '"${item.name}" is still uploading — pick once ready.');
         }
       }
     } catch (e) {
@@ -1657,7 +1693,7 @@ class _EditingStyleEditorSheetState extends ConsumerState<EditingStyleEditorShee
                 const SizedBox(width: 10),
                 Expanded(
                   child: DropdownButtonFormField<int?>(
-                    initialValue: _durationSec,
+                    initialValue: const [null, 15, 30, 60, 90, 120, 180].contains(_durationSec) ? _durationSec : null,
                     isExpanded: true,
                     dropdownColor: surface,
                     style: TextStyle(color: textPrimary, fontSize: 12.5),
@@ -1875,13 +1911,13 @@ class _EditingStyleEditorSheetState extends ConsumerState<EditingStyleEditorShee
                       spacing: 8,
                       runSpacing: 6,
                       children: [
-                        for (final item in const [
+                        for (final item in [
                           ('auto_editor', 'Silence Jump-Cut'),
                           ('hyperframes', 'Vector Callout Cards'),
                           ('gsap', 'GSAP Timelines'),
                           ('manim', 'Manim Math'),
                           ('openverse', 'Openverse Stock'),
-                          ('blender', 'Blender 3D'),
+                          if (_renderMode == '3d') ('blender', 'Blender 3D'),
                         ])
                           Builder(builder: (_) {
                             final stateVal = _toolOverrides[item.$1];

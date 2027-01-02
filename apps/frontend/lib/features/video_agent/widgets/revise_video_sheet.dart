@@ -62,9 +62,14 @@ class _ReviseVideoSheetState extends ConsumerState<ReviseVideoSheet> {
   late String _voiceMode;
   late String _voiceId;
   late Set<String> _selectedSkillIds;
+  late String _renderMode;
   late bool _enhanceMedia;
+  late bool _denoiseVoice;
+  late bool _enhanceBeauty;
   late String _upscaleQuality;
   late bool _stabilizeVolume;
+  late bool _stabilizeVideo;
+  late bool _useBrandIdentity;
   VideoAgentCharacter? _speakingCharacter;
   late bool _useStockImages;
   late bool _useBackgroundMusic;
@@ -83,9 +88,10 @@ class _ReviseVideoSheetState extends ConsumerState<ReviseVideoSheet> {
     final j = widget.job;
     _inputMode = switch (j.inputMode) {
       'video' => Create2dInputMode.video,
-      'voice' => Create2dInputMode.voice,
+      'voice' || 'audio' => Create2dInputMode.voice,
       _ => Create2dInputMode.script,
     };
+    _renderMode = j.renderMode;
     _aspectRatio = j.aspectRatio;
     _durationSec = j.durationSec;
     _stylePreset = kBuiltInVideoStylePresets.any((e) => e.$1 == j.stylePreset)
@@ -96,8 +102,12 @@ class _ReviseVideoSheetState extends ConsumerState<ReviseVideoSheet> {
     _voiceStyleController = TextEditingController(text: j.voiceStyle);
     _selectedSkillIds = Set<String>.from(j.selectedSkillIds);
     _enhanceMedia = j.enhanceMedia;
+    _denoiseVoice = j.denoiseVoice;
+    _enhanceBeauty = j.enhanceBeauty;
     _upscaleQuality = j.upscaleQuality;
     _stabilizeVolume = j.stabilizeVolume;
+    _stabilizeVideo = j.stabilizeVideo;
+    _useBrandIdentity = j.useBrandIdentity;
     _speakingCharacter = j.speakingCharacter;
     _useStockImages = j.useStockImages;
     _useBackgroundMusic = j.useBackgroundMusic;
@@ -128,9 +138,14 @@ class _ReviseVideoSheetState extends ConsumerState<ReviseVideoSheet> {
         _voiceStyleController.text.trim() != j.voiceStyle ||
         _selectedSkillIds.length != j.selectedSkillIds.length ||
         !_selectedSkillIds.containsAll(j.selectedSkillIds) ||
+        _renderMode != j.renderMode ||
         _enhanceMedia != j.enhanceMedia ||
+        _denoiseVoice != j.denoiseVoice ||
+        _enhanceBeauty != j.enhanceBeauty ||
         _upscaleQuality != j.upscaleQuality ||
         _stabilizeVolume != j.stabilizeVolume ||
+        _stabilizeVideo != j.stabilizeVideo ||
+        _useBrandIdentity != j.useBrandIdentity ||
         curCharId != origCharId ||
         _useStockImages != j.useStockImages ||
         _useBackgroundMusic != j.useBackgroundMusic ||
@@ -244,7 +259,7 @@ class _ReviseVideoSheetState extends ConsumerState<ReviseVideoSheet> {
       );
       return;
     }
-    if (_stylePreset == '3d_studio' && !hasPlanFeature(ref, 'video_3d')) {
+    if ((_renderMode == '3d' || _stylePreset == '3d_studio') && !hasPlanFeature(ref, 'video_3d')) {
       final ok3d = await guardPlanFeature(
         context,
         ref,
@@ -282,6 +297,8 @@ class _ReviseVideoSheetState extends ConsumerState<ReviseVideoSheet> {
       final effectiveProjectId = widget.projectId ?? widget.job.projectId ?? ref.read(activeVideoAgentProjectIdProvider);
       final instructions = <String, dynamic>{
         'inputMode': _inputMode.name,
+        'renderMode': _renderMode,
+        'studioType': _renderMode == '3d' ? '3d' : '2d',
         'aspectRatio': _aspectRatio,
         'durationMode': _inputMode == Create2dInputMode.script && _durationSec != null ? 'flexible' : 'auto',
         if (_inputMode == Create2dInputMode.script && _durationSec != null) 'durationSec': _durationSec,
@@ -289,16 +306,18 @@ class _ReviseVideoSheetState extends ConsumerState<ReviseVideoSheet> {
         'voiceMode': _voiceMode,
         'voiceId': _voiceId,
         'enhanceMedia': _enhanceMedia,
-        'denoiseVoice': _enhanceMedia,
-        'enhanceBeauty': _enhanceMedia,
+        'denoiseVoice': _denoiseVoice,
+        'enhanceBeauty': _enhanceBeauty,
         'stabilizeVolume': _stabilizeVolume,
+        'stabilizeVideo': _stabilizeVideo,
+        'useBrandIdentity': _useBrandIdentity,
         'upscaleQuality': _upscaleQuality,
         'useStockImages': _useStockImages,
         'useBackgroundMusic': _useBackgroundMusic,
         'useSoundEffects': _useSoundEffects,
         'useVideoEffects': _useVideoEffects,
         'skillIds': _selectedSkillIds.toList(),
-        if (_voiceMode == 'ai_voice' && _voiceId.startsWith('gemini_'))
+        if (_voiceMode == 'ai_voice' && (_voiceId == 'auto' || _voiceId.startsWith('gemini_')) && _voiceStyleController.text.trim().isNotEmpty)
           'voiceStyle': _voiceStyleController.text.trim(),
       };
 
@@ -523,12 +542,57 @@ class _ReviseVideoSheetState extends ConsumerState<ReviseVideoSheet> {
                   selectedStyleId: _selectedCustomStyle?.id ?? widget.job.styleId,
                 );
                 if (picked != null && mounted) {
+                  final chars = ref.read(videoAgentCharactersProvider).valueOrNull ?? const <VideoAgentCharacter>[];
+                  final linkedChar = picked.linkedCharacterId != null
+                      ? chars.where((c) => c.id == picked.linkedCharacterId).firstOrNull
+                      : null;
+                  final normalizedRm = picked.renderMode.toLowerCase();
                   setState(() {
                     _selectedCustomStyle = picked;
                     _customStyleCleared = false;
+                    _renderMode = normalizedRm;
                     _stylePreset = picked.name;
-                    if (picked.defaultSkillIds.isNotEmpty) {
-                      _selectedSkillIds = {..._selectedSkillIds, ...picked.defaultSkillIds};
+                    _useBrandIdentity = picked.useBrandIdentity;
+                    _enhanceMedia = picked.enhanceMedia;
+                    _denoiseVoice = picked.denoiseVoice;
+                    _enhanceBeauty = picked.enhanceBeauty;
+                    _stabilizeVolume = picked.stabilizeVolume;
+                    _stabilizeVideo = picked.stabilizeVideo;
+                    _upscaleQuality = picked.upscaleQuality;
+                    _useStockImages = picked.useStockImages;
+                    _useBackgroundMusic = picked.useBackgroundMusic;
+                    _useSoundEffects = picked.useSoundEffects;
+                    _useVideoEffects = picked.useVideoEffects;
+                    _selectedSkillIds = {
+                      'builtin:reel-caption-sync-engine',
+                      if (normalizedRm == '3d')
+                        'builtin:3d-pbr-cinematic-engine'
+                      else if (normalizedRm == '2d')
+                        'builtin:2d-animation',
+                      ...picked.defaultSkillIds,
+                    };
+                    if (_inputMode != Create2dInputMode.video &&
+                        picked.preferredAspectRatio != null &&
+                        const {'9:16', '16:9', '1:1'}.contains(picked.preferredAspectRatio)) {
+                      _aspectRatio = picked.preferredAspectRatio!;
+                    }
+                    if (_inputMode == Create2dInputMode.script && picked.preferredDurationSec != null) {
+                      _durationSec = picked.preferredDurationSec;
+                    }
+                    if (_inputMode == Create2dInputMode.script &&
+                        picked.preferredVoiceMode != null &&
+                        const {'ai_voice', 'silent'}.contains(picked.preferredVoiceMode)) {
+                      _voiceMode = picked.preferredVoiceMode!;
+                    }
+                    if (picked.preferredVoiceId != null && kAllowedVideoVoiceIds.contains(picked.preferredVoiceId)) {
+                      _voiceId = picked.preferredVoiceId!;
+                    }
+                    if (picked.preferredVoiceStyle != null) {
+                      _voiceStyleController.text = picked.preferredVoiceStyle!.trim();
+                    }
+                    if (_inputMode != Create2dInputMode.video && picked.linkedCharacterId != null) {
+                      _speakingCharacter = linkedChar;
+                      _speakingCharCleared = false;
                     }
                   });
                 }

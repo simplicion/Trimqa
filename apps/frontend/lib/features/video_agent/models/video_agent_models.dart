@@ -1055,6 +1055,20 @@ class VideoRenderJob {
 
   bool get enhanceMedia => instructions['enhanceMedia'] != false;
 
+  String get renderMode {
+    final rm = instructions['renderMode']?.toString().toLowerCase().trim();
+    if (rm == 'normal' || rm == '2d' || rm == '3d') return rm!;
+    return instructions['studioType']?.toString().toLowerCase().trim() == '3d' ? '3d' : '2d';
+  }
+
+  bool get denoiseVoice => instructions['denoiseVoice'] != false;
+
+  bool get enhanceBeauty => instructions['enhanceBeauty'] != false;
+
+  bool get stabilizeVideo => instructions['stabilizeVideo'] == true;
+
+  bool get useBrandIdentity => instructions['useBrandIdentity'] != false;
+
   String get upscaleQuality =>
       instructions['upscaleQuality']?.toString().trim() == 'uhd_2k' ? 'uhd_2k' : 'hd_1080';
 

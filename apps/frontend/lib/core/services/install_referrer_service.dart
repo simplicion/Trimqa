@@ -67,7 +67,7 @@ class ShareLinkHelper {
         lower.startsWith('make a 2d animated') ||
         lower.startsWith('render this 2d') ||
         lower.contains('dynamic hook framing, animated visual callout cards')) {
-      return '2D Animation made with Trimqa';
+      return 'AI Video made with Trimqa';
     }
     return trimmed;
   }

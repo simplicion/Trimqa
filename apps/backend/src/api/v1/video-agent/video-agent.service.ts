@@ -1645,7 +1645,7 @@ export async function selectBestProjectAgentAccount(
         throw new VideoAgentError(
             409,
             'AGENT_NOT_CONNECTED',
-            'Please connect an AI CLI engine in this project (Configure CLI Agents or AI 2D Studio) before creating a 2D animation video.'
+            'Please connect an AI CLI engine in this project (Configure CLI Agents or AI Studio) before creating a video.'
         );
     }
 
@@ -1729,9 +1729,17 @@ export async function createRenderJob(params: {
             ((params.instructions as any).revisionPlan.changedFields as unknown[]).length > 0,
     });
 
+    const rawInstructionsObj =
+        params.instructions && typeof params.instructions === 'object' ? { ...params.instructions } : {};
+    if (rawMode === 'audio') {
+        rawInstructionsObj.inputMode = 'voice';
+    }
+    if ((rawInstructionsObj.inputMode === 'video' || rawMode === 'video') && !rawInstructionsObj.aspectRatio) {
+        rawInstructionsObj.aspectRatio = 'original';
+    }
     const effectiveInstructionsInput = applyRecreateReferenceIntent(
         prompt,
-        (params.instructions && typeof params.instructions === 'object' ? { ...params.instructions } : {}),
+        rawInstructionsObj,
         (params.instructions as any)?.sourceAssets,
     );
 
@@ -3188,9 +3196,13 @@ export async function reviseRenderJob(params: {
     const resolvedStyleId =
         params.styleId !== undefined ? (params.styleId || null) : (prev.styleId || null);
 
-    // Clear stale custom editingStyle payload when switching back to a built-in style preset
+    // Clear stale custom editingStyle & capsule payload when clearing or switching templates without refreshed payload
     if (params.styleId === null || params.styleId === '') {
         delete mergedInstructions.editingStyle;
+        delete mergedInstructions.capsuleMeta;
+        delete mergedInstructions.colorGuidelines;
+        delete mergedInstructions.templateId;
+        delete mergedInstructions.styleId;
     }
 
     // Clear speaking character if disabled or switched into Video mode
@@ -3233,7 +3245,7 @@ export async function reviseRenderJob(params: {
         rawPrompt.length >= 3
             ? rawPrompt
             : revisionPlan.changedFields.length > 0
-              ? `Revise this 2D video (${revisionPlan.changedFields.join(', ')})`
+              ? `Revise this AI video (${revisionPlan.changedFields.join(', ')})`
               : rawPrompt;
     mergedInstructions.rootJobId = String(
         (prevInstructions as any).rootJobId || prev.parentJobId || prev.id
@@ -3247,6 +3259,24 @@ export async function reviseRenderJob(params: {
         mergedInstructions.renderMode === 'normal' || mergedInstructions.renderMode === '3d' || mergedInstructions.renderMode === '2d'
             ? (mergedInstructions.renderMode as 'normal' | '2d' | '3d')
             : undefined;
+    const revEditingStyle =
+        mergedInstructions.editingStyle && typeof mergedInstructions.editingStyle === 'object'
+            ? (mergedInstructions.editingStyle as Record<string, any>)
+            : null;
+    const revCapsuleMeta =
+        mergedInstructions.capsuleMeta && typeof mergedInstructions.capsuleMeta === 'object'
+            ? (mergedInstructions.capsuleMeta as Record<string, any>)
+            : null;
+    const revOverrides =
+        mergedInstructions.toolOverrides &&
+        typeof mergedInstructions.toolOverrides === 'object' &&
+        Object.keys(mergedInstructions.toolOverrides as Record<string, unknown>).length > 0
+            ? (mergedInstructions.toolOverrides as Record<string, unknown>)
+            : revEditingStyle?.toolOverridesJson &&
+                typeof revEditingStyle.toolOverridesJson === 'object' &&
+                Object.keys(revEditingStyle.toolOverridesJson as Record<string, unknown>).length > 0
+              ? (revEditingStyle.toolOverridesJson as Record<string, unknown>)
+              : null;
     const toolPlan = await decideToolsForVideoJob({
         prompt: `${String(prev.prompt || '')}\nRevision instruction: ${effectiveRevisionPrompt}`.trim(),
         inputMode: typeof mergedInstructions.inputMode === 'string' ? mergedInstructions.inputMode : 'script',
@@ -3260,6 +3290,9 @@ export async function reviseRenderJob(params: {
         enhanceMedia: mergedInstructions.enhanceMedia !== false,
         voiceMode: typeof mergedInstructions.voiceMode === 'string' ? mergedInstructions.voiceMode : undefined,
         hasSpeakingCharacter: Boolean(mergedInstructions.speakingCharacterId),
+        allow3D: resolvedRenderMode === '3d',
+        hasCapsule: Boolean(revCapsuleMeta?.hasCapsule),
+        toolOverrides: revOverrides,
     });
     mergedInstructions.toolPlan = toolPlan;
     const explicitSkillIds = Array.isArray((params.instructions as any)?.skillIds)
@@ -3842,7 +3875,7 @@ export async function notifyJobOutcome(job: {
             userId: job.userId,
             projectId: job.projectId ? String(job.projectId) : null,
             type: 'video_render_completed',
-            title: 'Your 2D video is ready!',
+            title: 'Your AI video is ready!',
             message: 'Tap to watch, save, or post your rendered animation.',
             route,
             link: route,
@@ -3890,7 +3923,7 @@ export async function notifyJobOutcome(job: {
             userId: job.userId,
             projectId: job.projectId ? String(job.projectId) : null,
             type: 'video_render_failed',
-            title: '2D video render paused',
+            title: 'AI video render paused',
             message: job.errorMessage || 'Tap to view details and continue your video.',
             route,
             link: route,

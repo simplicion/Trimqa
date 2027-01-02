@@ -511,7 +511,7 @@ export function detectCarouselPromptColors(prompt: string | null | undefined): P
 }
 
 export interface CarouselBrandPolicy {
-  colorSource: "template" | "prompt" | "brand" | "neutral";
+  colorSource: "template" | "prompt" | "neutral";
   applyBrandColors: boolean;
   applyBrandLanguage: boolean;
   accentHex: string | null;
@@ -521,10 +521,9 @@ export interface CarouselBrandPolicy {
 
 /**
  * Canonical precedence rule for Carousel generation:
- * 1) Explicit template selected -> use template colors (ignore Brand Identity colors).
+ * 1) Explicit template selected -> use template colors.
  * 2) Prompt explicitly names colors -> prioritize prompt colors.
- * 3) Brand Identity enabled (default ON) -> use Brand Identity colors & language.
- * 4) Disabled / neutral -> let defaults apply without forcing Brand Identity.
+ * 3) Neutral -> let carousel theme defaults apply (Project Brand Identity never injects colors).
  */
 export function resolveCarouselBrandPolicy(params: {
   templateSelected?: boolean;
@@ -535,12 +534,6 @@ export function resolveCarouselBrandPolicy(params: {
 }): CarouselBrandPolicy {
   const useBrand = params.useBrandIdentity !== false;
   const promptColors = detectCarouselPromptColors(params.prompt);
-  const normHex = (v: string | null | undefined) => {
-    const s = String(v || "").trim().toUpperCase();
-    return /^#[0-9A-F]{6}$/.test(s) ? s : null;
-  };
-  const brandPrimary = normHex(params.brandPrimaryHex);
-  const brandSecondary = normHex(params.brandSecondaryHex);
 
   if (params.templateSelected) {
     return {

@@ -39,24 +39,34 @@ export function extractExplicitNarrationScript(prompt, explicitNarration = '') {
   const raw = String(prompt || '').trim();
   if (!raw || raw.length < 18) return null;
 
-  // Quoted showcase / dialogue lines inside a directive prompt
-  const quoted = [...raw.matchAll(/["“]([^"”]{18,1200})["”]/g)].map((m) => m[1].trim());
-  if (quoted.length > 0 && /^(create|make|build|generate|render|design)\b/i.test(raw)) {
+  // Explicit labeled Voiceover / Narration / Script sections (stop before visual/stage markers)
+  const labeled = raw.match(/\b(?:script|voiceover|narration|spoken\s*script)\s*:\s*([\s\S]+)/i);
+  if (labeled) {
+    const cleaned = labeled[1]
+      .split(/\r?\n\s*(?:visuals?|visual\s*direction|scene\s*\d*|notes?|style|colors?|cta\s*card)\s*:/i)[0]
+      .trim();
+    if (cleaned.length >= 12) return cleaned;
+  }
+
+  // Quoted monologue/hook lines inside a directive prompt (only when explicitly introducing spoken/script copy)
+  const quoted = [...raw.matchAll(/["“]([^"”]{24,1200})["”]/g)].map((m) => m[1].trim());
+  if (
+    quoted.length > 0 &&
+    /\b(hook|say|saying|speak|script|voiceover|narration)\b/i.test(raw) &&
+    !/\b(button|cta|badge|label|title|heading)\b/i.test(raw)
+  ) {
     return quoted.join(' ');
   }
 
-  // If it looks like a meta prompt directive without actual script prose, leave scripting to CLI
+  // Topic directives ("Create...", "Explain...", "Show...", "Turn...") leave scripting to CLI or LLM script generator
   const isDirective =
-    /^(create|make|build|generate|render|design|enhance)\s+(?:(?:a|an|me\s+a|this|my|\d+s)\s+)?(?:[a-z0-9-]+\s+){0,4}(?:video|reel|short|2d|3d|explainer|animation|clip|ad|post)s?\b/i.test(
+    /^(?:create|make|build|generate|render|design|enhance|explain|show|tell|turn|convert|animate|describe|highlight|summarize|write|produce|craft|give)\b/i.test(
       raw
-    ) && !/\bscript\s*:/i.test(raw);
+    ) || /\b(?:explain\s+why|show\s+how|video\s+about|reel\s+about|with\s+(?:clean|bold|minimal)\s+(?:cards?|captions?|visuals?))\b/i.test(raw);
   if (isDirective) return null;
 
-  const labeled = raw.match(/\bscript\s*:\s*([\s\S]+)/i);
-  if (labeled && labeled[1].trim().length >= 12) return labeled[1].trim();
-
-  // Direct narration text (at least 4 words, not just a short title)
-  if (raw.split(/\s+/).length >= 5) return raw;
+  // Direct prose narration text (at least 6 words and contains sentence punctuation or multiple clauses)
+  if (raw.split(/\s+/).length >= 6) return raw;
   return null;
 }
 
@@ -210,6 +220,7 @@ export function buildSurgicalDirectorPlan({
   hasTemplateMemory,
   customSkillPaths = [],
   existingSkillFiles = null,
+  forceCliFallback = false,
 }) {
   const ins = request?.instructions && typeof request.instructions === 'object' ? request.instructions : {};
   const toolPlan = ins?.toolPlan && typeof ins.toolPlan === 'object' ? ins.toolPlan : {};
@@ -220,39 +231,68 @@ export function buildSurgicalDirectorPlan({
     : '2d';
   const promptLower = String(request?.prompt || '').toLowerCase();
 
+  const rawOverrides =
+    ins.toolOverrides && typeof ins.toolOverrides === 'object' && Object.keys(ins.toolOverrides).length > 0
+      ? ins.toolOverrides
+      : ins.editingStyle?.toolOverridesJson && typeof ins.editingStyle.toolOverridesJson === 'object'
+        ? ins.editingStyle.toolOverridesJson
+        : {};
+  const forceOnTools = Object.entries(rawOverrides)
+    .filter(([, v]) => v === true)
+    .map(([k]) => String(k))
+    .filter((k) => (renderMode === 'normal' ? !NORMAL_ONLY_BLOCKED.has(k) : renderMode === '2d' ? !THREE_D_TOOLS.has(k) : true));
+  const forceOffTools = new Set(
+    Object.entries(rawOverrides)
+      .filter(([, v]) => v === false)
+      .map(([k]) => String(k))
+  );
+
   // Strictly tier-filter allowed tools (3D tools NEVER appear on normal/2d jobs)
   const rawSelected = Array.isArray(toolPlan.selectedTools) ? toolPlan.selectedTools.map(String) : ['remotion', 'ffmpeg'];
   let filteredTools = rawSelected.filter((id) => {
+    if (forceOffTools.has(id)) return false;
     if (renderMode === 'normal') return !NORMAL_ONLY_BLOCKED.has(id);
     if (renderMode === '2d') return !THREE_D_TOOLS.has(id);
     return true;
   });
 
-  // Ensure crisp base tool inclusion capped to surgical 3–5 tools for focused context
-  if (renderMode === 'normal') {
-    if (!filteredTools.includes('ffmpeg')) filteredTools.unshift('ffmpeg');
+  // Base surgical tools before capping auto suggestions to 5, then append force-on overrides cleanly
+  if (renderMode === 'normal' && !forceCliFallback) {
+    if (!filteredTools.includes('ffmpeg') && !forceOffTools.has('ffmpeg')) filteredTools.unshift('ffmpeg');
     if (ins.useSoundEffects === true || ins.useBackgroundMusic === true) {
-      if (!filteredTools.includes('sfx_tonejs')) filteredTools.push('sfx_tonejs');
+      if (!filteredTools.includes('sfx_tonejs') && !forceOffTools.has('sfx_tonejs')) filteredTools.push('sfx_tonejs');
     }
     filteredTools = filteredTools.slice(0, 5);
   } else {
-    if (!filteredTools.includes('remotion')) filteredTools.unshift('remotion');
-    if (!filteredTools.includes('ffmpeg')) filteredTools.push('ffmpeg');
+    if (!filteredTools.includes('remotion') && !forceOffTools.has('remotion')) filteredTools.unshift('remotion');
+    if (!filteredTools.includes('ffmpeg') && !forceOffTools.has('ffmpeg')) filteredTools.push('ffmpeg');
     filteredTools = filteredTools.slice(0, 5);
   }
+  for (const forced of forceOnTools) {
+    if (!filteredTools.includes(forced)) filteredTools.push(forced);
+  }
 
-  // Decide executionRoute
+  // Decide executionRoute (negation-aware keyword detection + explicit Remotion/CLI fallback)
+  const positive3dRequest = /\b3d\b/i.test(promptLower) && !/\b(?:no|without|avoid|skip|not)\s+3d\b/i.test(promptLower);
   const requiresCustomScene =
+    forceCliFallback ||
+    rawOverrides.remotion === true ||
+    forceOnTools.some((t) => ['remotion', 'gsap', 'manim', 'moviepy'].includes(t)) ||
     Boolean(ins.speakingCharacter && inputMode !== 'video') ||
-    /\b(bento|dashboard|remotion|chart|timeline|split[- ]?screen|3d|blender|manim|recreate)\b/i.test(promptLower) ||
-    filteredTools.includes('remotion') && renderMode !== 'normal';
+    positive3dRequest ||
+    /\b(bento|dashboard|remotion|chart|timeline|split[- ]?screen|blender|manim|recreate)\b/i.test(promptLower) ||
+    (filteredTools.includes('remotion') && renderMode !== 'normal');
 
   let executionRoute = 'creative_build';
-  if (renderMode === 'normal' && !requiresCustomScene && (inputMode === 'video' || inputMode === 'voice' || (inputMode === 'script' && hasCaptions))) {
+  if (
+    renderMode === 'normal' &&
+    !requiresCustomScene &&
+    (inputMode === 'video' || inputMode === 'voice' || (inputMode === 'script' && (hasCaptions || (Array.isArray(ins.sourceAssets) && ins.sourceAssets.some((a) => a?.category === 'image') && String(ins.voiceMode || '').toLowerCase() === 'silent'))))
+  ) {
     executionRoute = 'fast_ffmpeg_ass';
   } else if (ins?.capsuleMeta?.hasCapsule === true && hasTemplateMemory) {
     executionRoute = 'capsule_delta';
-  } else if (toolPlan.executionRoute === 'fast_ffmpeg_ass' && renderMode === 'normal') {
+  } else if (!forceCliFallback && !requiresCustomScene && toolPlan.executionRoute === 'fast_ffmpeg_ass' && renderMode === 'normal') {
     executionRoute = 'fast_ffmpeg_ass';
   }
 
@@ -465,6 +505,7 @@ function main() {
     }
   }
 
+  const forceCliFallback = process.argv.includes('--force-cli');
   const { directorPlan, tierCapabilities } = buildSurgicalDirectorPlan({
     request,
     capabilitiesJson: capSrc,
@@ -473,6 +514,7 @@ function main() {
     durationSec,
     hasTemplateMemory: fs.existsSync(path.join(PROJECT_DIR, 'TEMPLATE_MEMORY.md')),
     customSkillPaths,
+    forceCliFallback,
   });
 
   fs.writeFileSync(path.join(WORKSPACE, 'director_plan.json'), JSON.stringify(directorPlan, null, 2) + '\n', 'utf8');

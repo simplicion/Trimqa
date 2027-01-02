@@ -102,10 +102,11 @@ const VALID_SKILL_SLUGS = new Set(BUILT_IN_VIDEO_SKILLS.map((s) => s.slug));
 
 export function classifyVideoArchetype(input: VideoToolDeciderInput): VideoArchetype {
     const prompt = String(input.prompt || '');
-    const mode = String(input.inputMode || 'script').toLowerCase().trim();
+    const rawMode = String(input.inputMode || 'script').toLowerCase().trim();
+    const mode = rawMode === 'audio' ? 'voice' : rawMode;
     const renderMode = String(input.renderMode || '').toLowerCase().trim();
     const allow3D = input.allow3D !== false && renderMode !== 'normal' && renderMode !== '2d';
-    const simplicityOnly = !allow3D || renderMode === 'normal' || /\b(simple 2d|minimalist flat|no 3d|skip 3d|plain text only)\b/i.test(prompt);
+    const simplicityOnly = !allow3D || renderMode === 'normal' || /\b(simple 2d|minimalist flat|no 3d|without 3d|avoid 3d|skip 3d|plain text only)\b/i.test(prompt);
 
     if (!simplicityOnly) {
         if (/\b(equation|calculus|theorem|formula|integral|derivative|matrix|vector proof|coordinate plot|3blue1brown|manim|geometry proof)\b/i.test(prompt)) {
@@ -139,7 +140,8 @@ export function classifyVideoArchetype(input: VideoToolDeciderInput): VideoArche
 
 export function buildDeterministicToolPlan(input: VideoToolDeciderInput): VideoToolPlan {
     const prompt = String(input.prompt || '');
-    const mode = String(input.inputMode || 'script').toLowerCase().trim();
+    const rawMode = String(input.inputMode || 'script').toLowerCase().trim();
+    const mode = rawMode === 'audio' ? 'voice' : rawMode;
     const rawRm = String(input.renderMode || '').toLowerCase().trim();
     const explicitRenderMode =
         rawRm === 'normal' || rawRm === '3d' || rawRm === '2d'
@@ -222,22 +224,7 @@ export function buildDeterministicToolPlan(input: VideoToolDeciderInput): VideoT
     if (/\b(hyperframes?|callout|metric card|hormozi|vox)\b/i.test(prompt)) toolSet.add('hyperframes');
     if (/\b(auto[- ]?editor|trim silence|dead air|jump[- ]?cut)\b/i.test(prompt)) toolSet.add('auto_editor');
 
-    // Optional power-user tool overrides from Template config
-    const overrides = input.toolOverrides && typeof input.toolOverrides === 'object' ? input.toolOverrides : null;
-    if (overrides) {
-        for (const [k, v] of Object.entries(overrides)) {
-            if (!VALID_TOOL_IDS.has(k)) continue;
-            if (v === false) toolSet.delete(k);
-            if (v === true) {
-                if (resolvedRenderMode !== '3d' && ['threejs_r3f_postprocessing', 'rapier3d', 'blender', 'rbx_story_engine', 'engineering_cutaway_3d', 'gl_html_renderer'].includes(k)) {
-                    continue;
-                }
-                toolSet.add(k);
-            }
-        }
-    }
-
-    // Always ensure core base delivery toolkit is present
+    // Base delivery toolkit before final user/template overrides (respecting explicit force_off!)
     toolSet.add('ffmpeg');
     toolSet.add('tts_whisper');
     if (resolvedRenderMode !== 'normal') {
@@ -246,15 +233,33 @@ export function buildDeterministicToolPlan(input: VideoToolDeciderInput): VideoT
 
     const requiresRemotionInNormal =
         resolvedRenderMode === 'normal' &&
-        (mode === 'script' ||
-            Boolean(input.hasSpeakingCharacter && mode !== 'video') ||
+        (Boolean(input.hasSpeakingCharacter && mode !== 'video') ||
             /\b(bento|remotion|dashboard|chart|timeline|split[- ]?screen|animation)\b/i.test(prompt));
     if (requiresRemotionInNormal) {
         toolSet.add('remotion');
     }
 
+    // Apply power-user / template toolOverrides LAST so force_on and force_off are never overwritten!
+    const overrides = input.toolOverrides && typeof input.toolOverrides === 'object' ? input.toolOverrides : null;
+    if (overrides) {
+        for (const [k, v] of Object.entries(overrides)) {
+            if (!VALID_TOOL_IDS.has(k)) continue;
+            if (v === false) toolSet.delete(k);
+            if (v === true) {
+                if (
+                    resolvedRenderMode !== '3d' &&
+                    ['threejs_r3f_postprocessing', 'rapier3d', 'blender', 'rbx_story_engine', 'engineering_cutaway_3d', 'gl_html_renderer'].includes(k)
+                ) {
+                    continue;
+                }
+                toolSet.add(k);
+            }
+        }
+    }
+
+    const forceRemotion = toolSet.has('remotion');
     const executionRoute: VideoExecutionRoute =
-        resolvedRenderMode === 'normal' && !requiresRemotionInNormal && (mode === 'video' || mode === 'voice')
+        resolvedRenderMode === 'normal' && !requiresRemotionInNormal && !forceRemotion && (mode === 'video' || mode === 'voice')
             ? 'fast_ffmpeg_ass'
             : input.hasCapsule
               ? 'capsule_delta'

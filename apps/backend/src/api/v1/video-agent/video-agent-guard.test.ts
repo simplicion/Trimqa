@@ -230,14 +230,16 @@ test('defaults auto-enhance/upscale/voice-clean ON and disables sub-flags cleanl
         instructions: { durationSec: 30, enhanceMedia: false, denoiseVoice: true, enhanceBeauty: true },
     });
     assert.equal(off.instructions.enhanceMedia, false);
-    assert.equal(off.instructions.denoiseVoice, false);
+    // Clean Audio (denoiseVoice) is independent of Upscale & Beauty Polish (enhanceMedia/enhanceBeauty)
+    assert.equal(off.instructions.denoiseVoice, true);
     assert.equal(off.instructions.enhanceBeauty, false);
     assert.equal(off.instructions.stabilizeVolume, true);
 
     const allOff = validateJobInstructionsAndAssets({
         userId: 'u1',
-        instructions: { durationSec: 30, enhanceMedia: false, stabilizeVolume: false },
+        instructions: { durationSec: 30, enhanceMedia: false, denoiseVoice: false, stabilizeVolume: false },
     });
+    assert.equal(allOff.instructions.denoiseVoice, false);
     assert.equal(allOff.instructions.stabilizeVolume, false);
 
     assert.throws(

@@ -65,7 +65,7 @@ const List<TrimqaPlanSpec> kTrimqaPlans = [
     revisionsLabel: '1 Revision / video',
     platformsLabel: 'Any 1 Platform',
     highlights: [
-      '35 Short Videos / mo (2D & Captions, max 90s each)',
+      '35 Short Videos / mo (Normal, 2D & Captions, max 90s each)',
       '35 Carousels & 35 Text Posts / mo',
       '1 Project · Any 1 Connected Platform',
       '1 Content Calendar · 1 Revision per video',
@@ -86,7 +86,7 @@ const List<TrimqaPlanSpec> kTrimqaPlans = [
     platformsLabel: 'All Platforms',
     highlights: [
       'Everything in Starter, plus:',
-      '45 AI Videos / mo (2D, 3D & Captions, max 3 min)',
+      '45 AI Videos / mo (Normal, 2D, 3D & Captions, max 3 min)',
       'Unlimited Content Calendars · 3 Revisions per video',
       'All Social Platforms Connected on 1 Brand Project',
       'Shared Content, Direct Auto-Post & Autopilot',
@@ -110,7 +110,7 @@ const List<TrimqaPlanSpec> kTrimqaPlans = [
       '80 AI Videos / mo (45 + 35 bundled, max 3 min)',
       '3 Revisions per video · Unlimited Carousels & Calendars',
       'Every Extra ₹650 Project adds +35 AI Videos / mo',
-      'Full 2D + 3D Studio, Autopilot & Priority Render Queue',
+      'Full AI Studio (Normal, 2D & 3D), Autopilot & Priority Render Queue',
     ],
   ),
 ];

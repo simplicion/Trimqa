@@ -111,10 +111,19 @@ test('Phase 5.1 — Compiled @trimqa/runtime footprint & Layer 1 Official Templa
     }
     assert.ok(totalCoreLines < 200, `Expected slim core starter workspace < 200 lines, got ${totalCoreLines}`);
 
-    // Verify run-job.sh evicts 3D shims on normal/2d and CaptionEditorComp.tsx on AI Studio jobs
+    // Verify Root.tsx does NOT import deleted CaptionEditorComp (split into CaptionEditorRoot.tsx)
+    const rootTsx = fs.readFileSync(path.join(starterSrcDir, 'Root.tsx'), 'utf8');
+    assert.ok(!rootTsx.includes('CaptionEditorComp'), 'Root.tsx must not statically import CaptionEditorComp');
+    assert.ok(fs.existsSync(path.join(starterSrcDir, 'CaptionEditorRoot.tsx')));
+    assert.ok(fs.existsSync(path.join(starterSrcDir, 'caption-editor-index.ts')));
+
+    // Verify run-job.sh evicts 3D shims on normal/2d, deletes CaptionEditorRoot/Comp on AI Studio jobs,
+    // AND does not gate template seeding behind `! -f /workspace/project/package.json` (P0 Warm Capsule fix)
     const runJobSh = fs.readFileSync(path.join(SANDBOX_DIR, 'run-job.sh'), 'utf8');
     assert.ok(runJobSh.includes('threeStage.ts') && runJobSh.includes('threeCinematicFx.ts') && runJobSh.includes('rapierRig.ts'));
-    assert.ok(runJobSh.includes('CaptionEditorComp.tsx'));
+    assert.ok(runJobSh.includes('CaptionEditorComp.tsx') && runJobSh.includes('CaptionEditorRoot.tsx'));
+    assert.ok(!runJobSh.includes('if [ ! -f /workspace/project/package.json ]'), 'Warm capsule package.json must never block cp -rn starter seeding');
+    assert.ok(runJobSh.includes('--force-cli'), 'Fallback from normal-fast-render must invoke director-plan --force-cli');
 
     // Verify all 11 Official Templates have Layer 1 base folders + R2 preview media keys
     assert.equal(OFFICIAL_TEMPLATES.length, 11);
@@ -293,7 +302,7 @@ test('Phase 5.3 — Private Capsule Key Isolation (User 7 vs User 2) & 5 GB LRU 
     }
 });
 
-test('Phase 5.4 — 3 Modes (Video | Script | Audio) x 3 Tiers (Normal | 2D | 3D) Matrix + Explicit Script Extraction', async () => {
+test('Phase 5.4 — 3 Modes (Video | Script | Audio) x 3 Tiers (Normal | 2D | 3D) Matrix + Explicit Script Extraction & Overrides', async () => {
     const director = await loadDirector();
     const capabilitiesJson = JSON.parse(fs.readFileSync(CAPABILITIES_PATH, 'utf8'));
 
@@ -302,8 +311,16 @@ test('Phase 5.4 — 3 Modes (Video | Script | Audio) x 3 Tiers (Normal | 2D | 3D
         null,
     );
     assert.equal(
-        director.extractExplicitNarrationScript('Script: Stop losing viewers in second two. Keep frame zero clean and fast.'),
-        'Stop losing viewers in second two. Keep frame zero clean and fast.',
+        director.extractExplicitNarrationScript('Explain SaaS retention loop with white orange clean cards'),
+        null,
+    );
+    assert.equal(
+        director.extractExplicitNarrationScript('Create a video with a button saying "Click here to subscribe now" in blue'),
+        null,
+    );
+    assert.equal(
+        director.extractExplicitNarrationScript('Create a reel.\nScript: Stop losing viewers in second two. Keep frame zero fast.\nVisuals: Dark obsidian card.'),
+        'Stop losing viewers in second two. Keep frame zero fast.',
     );
 
     const modes = ['video', 'script', 'audio'] as const;
@@ -311,10 +328,10 @@ test('Phase 5.4 — 3 Modes (Video | Script | Audio) x 3 Tiers (Normal | 2D | 3D
 
     for (const inputMode of modes) {
         for (const renderMode of tiers) {
-            // Backend deterministic planner normalized across tier + mode
+            // Pass raw inputMode (including 'audio' directly) into Backend deterministic planner
             const plan = await decideToolsForVideoJob({
                 prompt: 'Clean talking head insight reel with punchy subtitles',
-                inputMode: inputMode === 'audio' ? 'voice' : inputMode,
+                inputMode,
                 renderMode,
                 styleId: `official_${renderMode}_test`,
                 hasVideoClip: inputMode === 'video',
@@ -326,6 +343,9 @@ test('Phase 5.4 — 3 Modes (Video | Script | Audio) x 3 Tiers (Normal | 2D | 3D
             });
             assert.ok(Array.isArray(plan.skillSlugs) && plan.skillSlugs.length >= 1, `Missing skillSlugs for ${inputMode}/${renderMode}`);
             assert.ok(Array.isArray(plan.selectedTools) && plan.selectedTools.length >= 1);
+            if (inputMode === 'audio') {
+                assert.equal(plan.respectOptOuts.keepOriginalAudio, true, 'Raw audio mode must preserve original audio');
+            }
 
             const { directorPlan } = director.buildSurgicalDirectorPlan({
                 request: {
@@ -357,6 +377,42 @@ test('Phase 5.4 — 3 Modes (Video | Script | Audio) x 3 Tiers (Normal | 2D | 3D
             }
         }
     }
+
+    // Negation-aware "No 3D" keeps Normal route + toolOverrides force_on/force_off + --force-cli transitions off fast_ffmpeg_ass
+    const negPlan = director.buildSurgicalDirectorPlan({
+        request: {
+            prompt: 'No 3D please, keep my voice clear with simple captions',
+            instructions: {
+                inputMode: 'video',
+                renderMode: 'normal',
+                toolOverrides: { auto_editor: false, hyperframes: true },
+                toolPlan: { selectedTools: ['ffmpeg', 'auto_editor'], skillSlugs: [] },
+            },
+        },
+        capabilitiesJson,
+        hasCaptions: true,
+        captions: { duration: 10, words: [] },
+        durationSec: 10,
+        hasTemplateMemory: false,
+    });
+    assert.equal(negPlan.directorPlan.executionRoute, 'fast_ffmpeg_ass');
+    assert.equal(negPlan.directorPlan.toolsAllowedForThisJob.includes('auto_editor'), false, 'force_off auto_editor must apply');
+    assert.equal(negPlan.directorPlan.toolsAllowedForThisJob.includes('hyperframes'), true, 'force_on hyperframes must apply');
+
+    const cliFallbackPlan = director.buildSurgicalDirectorPlan({
+        request: {
+            prompt: 'Simple reel',
+            instructions: { inputMode: 'video', renderMode: 'normal', toolPlan: { selectedTools: ['ffmpeg'], skillSlugs: [] } },
+        },
+        capabilitiesJson,
+        hasCaptions: true,
+        captions: { duration: 10, words: [] },
+        durationSec: 10,
+        hasTemplateMemory: false,
+        forceCliFallback: true,
+    });
+    assert.equal(cliFallbackPlan.directorPlan.executionRoute, 'creative_build');
+    assert.ok(cliFallbackPlan.directorPlan.toolsAllowedForThisJob.includes('remotion'));
 });
 
 test('Phase 5.5 — Live End-to-End FFmpeg + Python normal-fast-render.py Simulation across Video, Audio, Script Modes', async (t) => {
@@ -432,10 +488,19 @@ process.stdout.write(JSON.stringify({ pngPath }));
         const probe = JSON.parse(fs.readFileSync(probeJson, 'utf8'));
         const vStream = (probe.streams || []).find((s: any) => s.codec_type === 'video');
         const aStream = (probe.streams || []).find((s: any) => s.codec_type === 'audio');
+        const formatDur = Number(probe?.format?.duration || 0);
         assert.equal(vStream?.codec_name, 'h264');
         assert.equal(aStream?.codec_name, 'aac');
-        return { vStream, aStream, memory: fs.readFileSync(memoryMd, 'utf8') };
+        return { vStream, aStream, formatDur, memory: fs.readFileSync(memoryMd, 'utf8') };
     };
+
+    // Stub returning pngPath: null (must fall back cleanly instead of passing "." to ffmpeg)
+    const nullHyperframeJs = path.join(tmpRoot, 'null-hyperframe.mjs');
+    fs.writeFileSync(
+        nullHyperframeJs,
+        `process.stdout.write(JSON.stringify({ pngPath: null }));`,
+        'utf8',
+    );
 
     try {
         // Scenario 1: Video Mode (2 clips concatenated + captions.json + HyperFrames PNG callout + stabilizeVideo)
@@ -502,7 +567,7 @@ process.stdout.write(JSON.stringify({ pngPath }));
         assert.equal(sAudio.vStream.width, 1080);
         assert.equal(sAudio.vStream.height, 1350);
 
-        // Scenario 3: Script Mode (Pre-Flight vo.wav + image slide + captions.json -> 9:16 + TEMPLATE_MEMORY.md)
+        // Scenario 3: Script Mode (Pre-Flight vo.wav + image slide + captions.json -> 9:16 + EXACT duration check against zoompan bug!)
         const sScript = runScenario('mode_script', (ws, proj, pub) => {
             execFileSync('ffmpeg', ['-y', '-f', 'lavfi', '-i', 'sine=frequency=390:duration=2.0', '-ar', '44100', '-ac', '2', path.join(proj, 'vo.wav')], { stdio: 'ignore' });
             execFileSync('ffmpeg', ['-y', '-f', 'lavfi', '-i', 'color=c=#0F172A:s=640x640:d=0.1', '-frames:v', '1', path.join(pub, 'slide1.png')], { stdio: 'ignore' });
@@ -529,7 +594,88 @@ process.stdout.write(JSON.stringify({ pngPath }));
         });
         assert.equal(sScript.vStream.width, 1080);
         assert.equal(sScript.vStream.height, 1920);
+        assert.ok(sScript.formatDur > 1.3 && sScript.formatDur < 3.0, `Expected ~2.0s output (no zoompan explosion), got ${sScript.formatDur}s`);
         assert.ok(sScript.memory.includes('Mode: script'));
+
+        // Scenario 4: Silent Single Video Clip (proves anullsrc d= + -shortest completes quickly without infinite hang)
+        const sSilentVid = runScenario('mode_silent_video', (ws, proj, pub) => {
+            execFileSync('ffmpeg', ['-y', '-f', 'lavfi', '-i', 'testsrc=size=720x1280:rate=30:duration=1.5', '-c:v', 'libx264', '-an', path.join(pub, 'silent_clip.mp4')], { stdio: 'ignore' });
+            fs.writeFileSync(path.join(ws, 'director_plan.json'), JSON.stringify({
+                executionRoute: 'fast_ffmpeg_ass',
+                toolsAllowedForThisJob: ['ffmpeg'],
+            }));
+            fs.writeFileSync(path.join(ws, 'REQUEST.json'), JSON.stringify({
+                prompt: 'No 3d please, simple clean export',
+                instructions: {
+                    inputMode: 'video',
+                    renderMode: 'normal',
+                    aspectRatio: 'original',
+                    sourceAssets: [{ category: 'video', publicFile: 'silent_clip.mp4' }],
+                },
+            }));
+        });
+        assert.equal(sSilentVid.vStream.width, 1080);
+        assert.equal(sSilentVid.vStream.height, 1920);
+        assert.ok(sSilentVid.formatDur > 1.0 && sSilentVid.formatDur < 2.5, `Silent clip should finish at ~1.5s, got ${sSilentVid.formatDur}s`);
+
+        // Scenario 5: HyperFrames pngPath: null fallback + ASS escaping + Silent 2-image 16:9 'original' slideshow + Run #2 TEMPLATE_MEMORY update
+        const ws5 = path.join(tmpRoot, 'mode_silent_slides_run2');
+        const proj5 = path.join(ws5, 'project');
+        const pub5 = path.join(proj5, 'public');
+        const out5 = path.join(ws5, 'out');
+        fs.mkdirSync(pub5, { recursive: true });
+        fs.mkdirSync(out5, { recursive: true });
+        execFileSync('ffmpeg', ['-y', '-f', 'lavfi', '-i', 'color=c=#0F172A:s=1280x720:d=0.1', '-frames:v', '1', path.join(pub5, 's1.png')], { stdio: 'ignore' });
+        execFileSync('ffmpeg', ['-y', '-f', 'lavfi', '-i', 'color=c=#1E293B:s=1280x720:d=0.1', '-frames:v', '1', path.join(pub5, 's2.png')], { stdio: 'ignore' });
+        fs.writeFileSync(path.join(proj5, 'TEMPLATE_MEMORY.md'), '# Normal Fast-Path Template Memory\n- Aspect Ratio: 9:16\n- Mode: script\n- Custom Rule: Always keep amber highlight.\n');
+        fs.writeFileSync(path.join(proj5, 'captions.json'), JSON.stringify({
+            words: [
+                { word: '{Test}\\nEscape', start: 0.1, end: 0.8 },
+                { word: 'Carry', start: 59.996, end: 60.5 },
+            ],
+        }));
+        fs.writeFileSync(path.join(ws5, 'director_plan.json'), JSON.stringify({
+            executionRoute: 'fast_ffmpeg_ass',
+            toolsAllowedForThisJob: ['ffmpeg', 'hyperframes'],
+        }));
+        fs.writeFileSync(path.join(ws5, 'REQUEST.json'), JSON.stringify({
+            prompt: 'Clean 2-slide silent recap',
+            instructions: {
+                inputMode: 'script',
+                renderMode: 'normal',
+                aspectRatio: 'original',
+                voiceMode: 'silent',
+                durationSec: 2.0,
+                sourceAssets: [
+                    { category: 'image', publicFile: 's1.png' },
+                    { category: 'image', publicFile: 's2.png' },
+                ],
+            },
+        }));
+        const res5 = spawnSync(pyBin, [...(pyBin === 'py' ? ['-3'] : []), FAST_RENDER_PATH], {
+            env: {
+                ...process.env,
+                TRIMQA_WORKSPACE: ws5,
+                OUT_DIR: out5,
+                REQUEST_JSON: path.join(ws5, 'REQUEST.json'),
+                CAPTION_FONTS_DIR: fontsDir,
+                HYPERFRAME_NODE_SCRIPT: nullHyperframeJs,
+                PYTHONIOENCODING: 'utf-8',
+            },
+            encoding: 'utf8',
+            timeout: 60_000,
+        });
+        assert.equal(res5.status, 0, `Scenario 5 failed: ${res5.stderr}`);
+        const probe5 = JSON.parse(fs.readFileSync(path.join(out5, 'probe.json'), 'utf8'));
+        const v5 = (probe5.streams || []).find((s: any) => s.codec_type === 'video');
+        assert.equal(v5.width, 1920);
+        assert.equal(v5.height, 1080);
+        const assText = fs.readFileSync(path.join(out5, 'captions.ass'), 'utf8');
+        assert.ok(assText.includes('0:01:00.00'), '59.996s must carry cleanly to 0:01:00.00');
+        assert.ok(!assText.includes('Test\\nEscape'), 'Backslashes must be escaped cleanly from ASS');
+        const mem5 = fs.readFileSync(path.join(proj5, 'TEMPLATE_MEMORY.md'), 'utf8');
+        assert.ok(mem5.includes('- Aspect Ratio: original'), 'Run #2 must update TEMPLATE_MEMORY.md');
+        assert.ok(mem5.includes('- Custom Rule: Always keep amber highlight.'), 'Run #2 must preserve custom memory rules');
     } finally {
         fs.rmSync(tmpRoot, { recursive: true, force: true });
     }

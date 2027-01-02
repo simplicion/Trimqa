@@ -127,13 +127,56 @@ function getDefaultOfficialSlugFromBillingMeta(meta: unknown, scopedProjectId: s
     const byProject = rec.defaultTemplatesByProject;
     if (byProject && typeof byProject === 'object') {
         const key = scopedProjectId || '_root';
-        const val = (byProject as Record<string, unknown>)[key];
-        if (typeof val === 'string' && val.trim()) return val.trim();
+        if (Object.prototype.hasOwnProperty.call(byProject, key)) {
+            const val = (byProject as Record<string, unknown>)[key];
+            return typeof val === 'string' && val.trim() ? val.trim() : null;
+        }
     }
-    if (typeof rec.defaultOfficialTemplateSlug === 'string' && rec.defaultOfficialTemplateSlug.trim()) {
+    if (!scopedProjectId && typeof rec.defaultOfficialTemplateSlug === 'string' && rec.defaultOfficialTemplateSlug.trim()) {
         return rec.defaultOfficialTemplateSlug.trim();
     }
     return null;
+}
+
+async function clearProjectOfficialDefaultInBillingMeta(
+    db: any,
+    userId: string,
+    scopedProjectId: string,
+): Promise<void> {
+    if (typeof db.user?.findUnique !== 'function' || typeof db.user?.update !== 'function') return;
+    try {
+        const userRow = await db.user.findUnique({
+            where: { id: userId },
+            select: { billingMetadata: true },
+        });
+        const curMeta =
+            userRow?.billingMetadata && typeof userRow.billingMetadata === 'object'
+                ? { ...(userRow.billingMetadata as Record<string, unknown>) }
+                : null;
+        if (!curMeta) return;
+        const byProject =
+            curMeta.defaultTemplatesByProject && typeof curMeta.defaultTemplatesByProject === 'object'
+                ? { ...(curMeta.defaultTemplatesByProject as Record<string, unknown>) }
+                : {};
+        const key = scopedProjectId || '_root';
+        byProject[key] = null;
+        const nextMeta: Record<string, unknown> = {
+            ...curMeta,
+            defaultTemplatesByProject: byProject,
+        };
+        if (typeof curMeta.defaultTemplateId === 'string' && findOfficialTemplateBySlug(curMeta.defaultTemplateId)) {
+            delete nextMeta.defaultTemplateId;
+        }
+        if (!scopedProjectId) {
+            delete nextMeta.defaultOfficialTemplateSlug;
+        }
+        await db.user.update({
+            where: { id: userId },
+            data: { billingMetadata: nextMeta },
+        });
+    } catch {
+        // Non-fatal metadata cleanup
+    }
 }
 
 function resolveOfficialPreviewUrls(slug: string): { videoUrl: string; thumbUrl: string } {
@@ -277,6 +320,7 @@ export async function createUserEditingStyle(params: {
             where: { userId: params.userId, projectId: scopedProjectId },
             data: { isDefault: false },
         });
+        await clearProjectOfficialDefaultInBillingMeta(db, params.userId, scopedProjectId);
     }
 
     const durVal =
@@ -458,10 +502,12 @@ export async function updateUserEditingStyle(params: {
     }
 
     if (params.isDefault === true) {
+        const effectiveProj = normalizeProjectId(existing.projectId);
         await db.videoAgentStyle.updateMany({
-            where: { userId: params.userId, projectId: normalizeProjectId(existing.projectId) },
+            where: { userId: params.userId, projectId: effectiveProj },
             data: { isDefault: false },
         });
+        await clearProjectOfficialDefaultInBillingMeta(db, params.userId, effectiveProj);
         data.isDefault = true;
     } else if (params.isDefault === false) {
         data.isDefault = false;
@@ -574,6 +620,28 @@ export async function deleteUserEditingStyle(params: {
         ? (existing.referenceAssets as any[]).map((a) => String(a?.assetId || '').trim()).filter(Boolean)
         : [];
     await db.videoAgentStyle.delete({ where: { id: existing.id } });
+    if (existing.isDefault) {
+        await clearProjectOfficialDefaultInBillingMeta(db, params.userId, scopedProjectId);
+    }
+    // Cascade clean private VideoAgentTemplateCapsule rows & R2 tarballs for this deleted custom template
+    if (typeof db.videoAgentTemplateCapsule?.findMany === 'function') {
+        const staleCaps: any[] = await db.videoAgentTemplateCapsule
+            .findMany({
+                where: { userId: params.userId, templateId: existing.id },
+                select: { id: true, capsuleR2Key: true },
+            })
+            .catch(() => []);
+        if (staleCaps.length > 0) {
+            for (const c of staleCaps) {
+                if (c?.capsuleR2Key) {
+                    await deleteObjectFromR2(String(c.capsuleR2Key)).catch(() => {});
+                }
+            }
+            await db.videoAgentTemplateCapsule
+                .deleteMany({ where: { userId: params.userId, templateId: existing.id } })
+                .catch(() => {});
+        }
+    }
     if (prevAssetIds.length > 0) {
         const cleaned = await StudioLibraryService.cleanupOrphanRequiredAssets(
             params.userId,
@@ -597,9 +665,9 @@ export async function resolveEditingStyleForJob(params: {
 
     const official = findOfficialTemplateBySlug(params.styleId);
     if (official) {
-        const cap =
+        const [cap, userRow] = await Promise.all([
             typeof db.videoAgentTemplateCapsule?.findUnique === 'function'
-                ? await db.videoAgentTemplateCapsule
+                ? db.videoAgentTemplateCapsule
                       .findUnique({
                           where: {
                               userId_projectId_templateId: {
@@ -610,9 +678,20 @@ export async function resolveEditingStyleForJob(params: {
                           },
                       })
                       .catch(() => null)
-                : null;
+                : Promise.resolve(null),
+            typeof db.user?.findUnique === 'function'
+                ? db.user
+                      .findUnique({
+                          where: { id: params.userId },
+                          select: { billingMetadata: true },
+                      })
+                      .catch(() => null)
+                : Promise.resolve(null),
+        ]);
         const urls = resolveOfficialPreviewUrls(official.slug);
+        const defaultOfficialSlug = getDefaultOfficialSlugFromBillingMeta(userRow?.billingMetadata, scopedProjectId);
         return toPublicOfficialTemplate(official, {
+            defaultOfficialSlug,
             videoUrl: urls.videoUrl,
             thumbUrl: urls.thumbUrl,
             hasCapsule: Boolean(cap && Number(cap.renderCount || 0) > 0),

@@ -59,16 +59,11 @@ export function buildDeterministicCarouselDesign(req: CarouselDesignRequest): Ca
     templateSelected: req.templateSelected === true,
     useBrandIdentity: req.useBrandIdentity !== false,
     prompt: req.prompt,
-    brandPrimaryHex: req.brandAccentHex,
-    brandSecondaryHex: req.brandSecondaryHex,
   });
 
   let accent = preset.palette.accent;
   let secondaryAccent = preset.palette.secondaryAccent;
   if (policy.colorSource === "prompt") {
-    if (policy.accentHex) accent = policy.accentHex;
-    if (policy.secondaryHex) secondaryAccent = policy.secondaryHex;
-  } else if (policy.colorSource === "brand" && !/no\s+brand/.test(p)) {
     if (policy.accentHex) accent = policy.accentHex;
     if (policy.secondaryHex) secondaryAccent = policy.secondaryHex;
   }
@@ -163,8 +158,6 @@ export async function designCarouselFromPrompt(params: {
       templateSelected: request.templateSelected === true,
       useBrandIdentity: request.useBrandIdentity !== false,
       prompt: request.prompt,
-      brandPrimaryHex: request.brandAccentHex,
-      brandSecondaryHex: request.brandSecondaryHex,
     });
     const slidesPreview = (Array.isArray(request.slides) ? request.slides : [])
       .slice(0, 10)
@@ -172,12 +165,10 @@ export async function designCarouselFromPrompt(params: {
       .join("\n");
 
     const colorDirective =
-      policy.colorSource === "brand" && policy.accentHex
-        ? `BRAND COLORS (mandatory because Brand Identity is enabled and prompt did not request other colors): primary accent=${policy.accentHex}${policy.secondaryHex ? `, secondary=${policy.secondaryHex}` : ""}.`
-        : policy.colorSource === "prompt"
-        ? `PROMPT COLORS PRIORITY: The user explicitly requested colors in the prompt — prioritize those prompt colors over brand defaults.`
+      policy.colorSource === "prompt"
+        ? `PROMPT COLORS PRIORITY: The user explicitly requested colors in the prompt — prioritize those prompt colors.`
         : policy.colorSource === "template"
-        ? `TEMPLATE MODE: Preserve template colors and ignore Brand Identity color overrides.`
+        ? `TEMPLATE MODE: Preserve template colors.`
         : "";
 
     const prompt = [

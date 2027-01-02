@@ -243,7 +243,7 @@ void main() {
       final serverDone = createdQueued.copyWith(
         status: 'COMPLETED',
         progressPercent: 100,
-        progressMessage: 'Your 2D video is ready!',
+        progressMessage: 'Your AI video is ready!',
         outputVideoUrl: 'https://cdn.test/final.mp4',
         attemptCount: 1,
         completedAt: t0.add(const Duration(minutes: 20)),

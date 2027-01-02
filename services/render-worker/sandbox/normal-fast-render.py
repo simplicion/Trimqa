@@ -12,6 +12,7 @@ Exits non-zero cleanly so run-job.sh falls back to AI CLI if a prompt requires c
 """
 import json
 import os
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -32,32 +33,77 @@ def run(cmd, check=True):
 
 
 def ass_time(sec: float) -> str:
-    sec = max(0.0, sec)
-    h = int(sec // 3600)
-    m = int((sec % 3600) // 60)
-    s = sec % 60
-    return f"{h}:{m:02d}:{s:05.2f}"
+    total_cs = max(0, int(round(max(0.0, sec) * 100)))
+    h = total_cs // 360000
+    rem = total_cs % 360000
+    m = rem // 6000
+    rem = rem % 6000
+    s = rem // 100
+    cs = rem % 100
+    return f"{h}:{m:02d}:{s:02d}.{cs:02d}"
 
 
-def resolve_dimensions(aspect: str, upscale: bool, first_video: Path | None) -> tuple[int, int]:
+def media_duration(media_path: Path | None, fallback: float = 8.0) -> float:
+    if not media_path or not media_path.exists():
+        return fallback
+    p = run(
+        ["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "default=noprint_wrappers=1:nokey=1", str(media_path)],
+        check=False,
+    )
+    try:
+        val = float((p.stdout or "").strip())
+        return max(1.0, val) if val > 0 else fallback
+    except Exception:
+        return fallback
+
+
+def resolve_dimensions(aspect: str, upscale: bool, first_media: Path | None) -> tuple[int, int]:
     ratios = {
         "9:16": (1440, 2560) if upscale else (1080, 1920),
         "16:9": (2560, 1440) if upscale else (1920, 1080),
         "1:1": (1440, 1440) if upscale else (1080, 1080),
-        "4:3": (1440, 1080),
-        "3:4": (1080, 1440),
-        "4:5": (1080, 1350),
+        "4:3": (1920, 1440) if upscale else (1440, 1080),
+        "3:4": (1440, 1920) if upscale else (1080, 1440),
+        "4:5": (1440, 1800) if upscale else (1080, 1350),
     }
     if aspect in ratios:
         return ratios[aspect]
-    if first_video and aspect == "original":
-        p = run(["ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries", "stream=width,height", "-of", "json", str(first_video)], check=False)
+    if first_media and aspect == "original":
+        p = run(
+            [
+                "ffprobe",
+                "-v",
+                "error",
+                "-select_streams",
+                "v:0",
+                "-show_entries",
+                "stream=width,height:stream_tags=rotate:stream_side_data=rotation",
+                "-of",
+                "json",
+                str(first_media),
+            ],
+            check=False,
+        )
         try:
             info = json.loads(p.stdout or "{}")
-            sw = int(info["streams"][0]["width"])
-            sh = int(info["streams"][0]["height"])
-            if min(sw, sh) < 720:
-                scale = 1080.0 / max(1, min(sw, sh))
+            st = (info.get("streams") or [{}])[0]
+            sw = int(st["width"])
+            sh = int(st["height"])
+            rot_raw = (st.get("tags") or {}).get("rotate")
+            if rot_raw is None:
+                for sd in st.get("side_data_list") or []:
+                    if "rotation" in sd:
+                        rot_raw = sd.get("rotation")
+                        break
+            try:
+                rot = abs(int(round(float(rot_raw)))) % 360 if rot_raw is not None else 0
+            except Exception:
+                rot = 0
+            if rot in (90, 270):
+                sw, sh = sh, sw
+            target_short = 1440.0 if upscale else 1080.0
+            if min(sw, sh) < target_short:
+                scale = target_short / max(1, min(sw, sh))
                 sw = int(round(sw * scale / 2) * 2)
                 sh = int(round(sh * scale / 2) * 2)
             return max(2, sw - (sw % 2)), max(2, sh - (sh % 2))
@@ -114,7 +160,7 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
         for idx, (_, wst, wen) in enumerate(grp):
             parts = []
             for j, (wtxt, _, _) in enumerate(grp):
-                safe = wtxt.replace("{", "").replace("}", "")
+                safe = wtxt.replace("\\", "").replace("{", "").replace("}", "").replace("\r", " ").replace("\n", " ").strip()
                 if j == idx:
                     parts.append(f"{{\\c{accent_hex}\\fscx108\\fscy108}}{safe}{{\\r}}")
                 else:
@@ -181,8 +227,11 @@ def maybe_generate_hyperframe_card(director_plan: dict, prompt: str, width: int,
         return None
     try:
         meta = json.loads(res.stdout or "{}")
-        png_p = Path(meta.get("pngPath") or "")
-        if png_p.exists() and png_p.stat().st_size > 0:
+        raw_png = meta.get("pngPath")
+        if not isinstance(raw_png, str) or not raw_png.strip():
+            return None
+        png_p = Path(raw_png.strip())
+        if png_p.is_file() and png_p.stat().st_size > 0:
             return png_p, start_s, start_s + dur_s
     except Exception:
         pass
@@ -207,7 +256,8 @@ def main():
     input_mode = "voice" if raw_mode == "audio" else raw_mode
 
     prompt_lower = str(req.get("prompt") or "").lower()
-    if any(k in prompt_lower for k in ("bento", "dashboard", "3d", "blender", "manim", "character", "recreate")):
+    positive_3d = bool(re.search(r"\b3d\b", prompt_lower) and not re.search(r"\b(?:no|without|avoid|skip|not)\s+3d\b", prompt_lower))
+    if positive_3d or re.search(r"\b(bento|dashboard|blender|manim|recreate)\b", prompt_lower):
         sys.exit(4)
 
     captions_json = PROJECT_DIR / "captions.json"
@@ -258,14 +308,18 @@ def main():
                 sfx_file = Path(lp)
                 break
 
+    voice_mode = str(ins.get("voiceMode") or "ai_voice").lower().strip()
     if input_mode == "video" and not video_clips:
         sys.exit(5)
-    if input_mode in ("voice", "script") and not primary_audio:
+    if input_mode == "voice" and not primary_audio:
+        sys.exit(5)
+    if input_mode == "script" and not primary_audio and not (voice_mode == "silent" and image_files):
         sys.exit(5)
 
     aspect = str(ins.get("aspectRatio") or ("original" if input_mode == "video" else "9:16"))
     upscale = ins.get("upscaleQuality") == "uhd_2k"
-    width, height = resolve_dimensions(aspect, upscale, video_clips[0] if video_clips else None)
+    first_media = video_clips[0] if video_clips else (image_files[0] if image_files else None)
+    width, height = resolve_dimensions(aspect, upscale, first_media)
 
     audio_src_for_stt = primary_audio or (video_clips[0] if video_clips else None)
     if audio_src_for_stt and not captions_json.exists() and os.path.exists(WHISPER_BIN):
@@ -278,10 +332,18 @@ def main():
     # Assemble base visual track
     base_video: Path
     has_main_audio = False
+    raw_tools = director_plan.get("toolsAllowedForThisJob")
+    tool_overrides = ins.get("toolOverrides") or (ins.get("editingStyle") or {}).get("toolOverridesJson") or {}
+    allow_auto_editor = (
+        ins.get("autoCutSilences", True)
+        and tool_overrides.get("auto_editor") is not False
+        and (raw_tools is None or "auto_editor" in raw_tools or tool_overrides.get("auto_editor") is True)
+    )
+
     if video_clips:
         joined = concat_video_clips(video_clips, width, height, OUT_DIR / "_concat.mp4")
         work_vid = joined
-        if ins.get("autoCutSilences", True) and os.path.exists(AUTO_EDITOR_BIN):
+        if allow_auto_editor and os.path.exists(AUTO_EDITOR_BIN):
             cut_vid = OUT_DIR / "cut.mp4"
             res = run([AUTO_EDITOR_BIN, str(joined), "--margin", "0.10s", "--silent-speed", "99999", "-o", str(cut_vid)], check=False)
             if res.returncode == 0 and cut_vid.exists() and cut_vid.stat().st_size > 10000:
@@ -292,22 +354,36 @@ def main():
         base_video = work_vid
         has_main_audio = has_audio_stream(base_video)
     else:
-        p = run(["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "default=noprint_wrappers=1:nokey=1", str(primary_audio)], check=False)
-        dur = max(2.0, float((p.stdout or "8.0").strip() or "8.0"))
+        dur = media_duration(primary_audio, float(ins.get("durationSec") or 8.0))
         canvas_mp4 = OUT_DIR / "_canvas.mp4"
         if image_files:
-            img0 = image_files[0]
-            run([
-                "ffmpeg", "-y", "-loop", "1", "-t", f"{dur:.2f}", "-i", str(img0),
-                "-vf", f"scale={width}:{height}:force_original_aspect_ratio=increase,crop={width}:{height},zoompan=z='min(zoom+0.0008,1.08)':d={int(dur * 30)}:s={width}x{height}:fps=30,eq=brightness=-0.08:contrast=1.06,format=yuv420p",
-                "-c:v", "libx264", "-preset", "veryfast", "-crf", "20", str(canvas_mp4),
-            ])
+            slide_clips: list[Path] = []
+            per_slide_dur = max(1.0, dur / len(image_files))
+            for idx, img in enumerate(image_files):
+                frames = max(30, int(round(per_slide_dur * 30)))
+                slide_p = OUT_DIR / f"_slide_{idx}.mp4"
+                # Feed single image frame into zoompan (no -loop 1 multiplier!) for exact duration
+                run([
+                    "ffmpeg", "-y", "-i", str(img),
+                    "-vf", f"scale={width}:{height}:force_original_aspect_ratio=increase,crop={width}:{height},zoompan=z='min(zoom+0.0008,1.08)':d={frames}:s={width}x{height}:fps=30,eq=brightness=-0.06:contrast=1.05,format=yuv420p",
+                    "-t", f"{per_slide_dur:.2f}",
+                    "-c:v", "libx264", "-preset", "veryfast", "-crf", "20", str(slide_p),
+                ])
+                slide_clips.append(slide_p)
+            if len(slide_clips) == 1:
+                slide_clips[0].replace(canvas_mp4)
+            else:
+                slide_list = OUT_DIR / "_slides.txt"
+                slide_list.write_text("".join(f"file '{p.as_posix()}'\n" for p in slide_clips), encoding="utf-8")
+                run(["ffmpeg", "-y", "-f", "concat", "-safe", "0", "-i", str(slide_list), "-c", "copy", str(canvas_mp4)])
         else:
             run([
                 "ffmpeg", "-y", "-f", "lavfi", "-i", f"color=c=#0B0E14:s={width}x{height}:r=30:d={dur:.2f}",
                 "-vf", "format=yuv420p", "-c:v", "libx264", "-preset", "veryfast", "-crf", "20", str(canvas_mp4),
             ])
         base_video = canvas_mp4
+
+    target_dur = media_duration(primary_audio if (primary_audio and not video_clips) else base_video, 8.0)
 
     # Compose final FFmpeg graph: Visual + Optional HyperFrame Overlay + Captions + Audio + Ducked BGM/SFX
     cmd = ["ffmpeg", "-y", "-i", str(base_video)]
@@ -319,7 +395,7 @@ def main():
         extra_inputs += 1
         has_main_audio = True
     elif not has_main_audio:
-        cmd += ["-f", "lavfi", "-i", "anullsrc=channel_layout=stereo:sample_rate=44100"]
+        cmd += ["-f", "lavfi", "-i", f"anullsrc=channel_layout=stereo:sample_rate=44100:d={target_dur:.2f}"]
         speech_idx = extra_inputs
         extra_inputs += 1
 
@@ -355,7 +431,7 @@ def main():
         v_chain += f",ass='{escaped_ass}':fontsdir='{escaped_fonts}'"
     v_chain += "[vout]"
 
-    norm_cmd = "loudnorm=I=-14:TP=-1:LRA=11" if ins.get("stabilizeVolume", True) else "anull"
+    norm_cmd = "loudnorm=I=-14:TP=-1:LRA=11" if (ins.get("stabilizeVolume", True) and has_main_audio) else "anull"
     a_chains = [f"[{speech_idx}:a]aformat=sample_fmts=fltp:sample_rates=44100:channel_layouts=stereo,{norm_cmd}[speech]"]
     mix_labels = ["[speech]"]
     if bgm_idx is not None:
@@ -376,7 +452,7 @@ def main():
         "-filter_complex", filter_complex,
         "-map", "[vout]", "-map", "[aout]",
         "-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-pix_fmt", "yuv420p",
-        "-r", "30", "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart",
+        "-r", "30", "-c:a", "aac", "-b:a", "192k", "-shortest", "-movflags", "+faststart",
         str(out_mp4),
     ]
     run(cmd)
@@ -388,13 +464,22 @@ def main():
     probe = run(["ffprobe", "-v", "quiet", "-print_format", "json", "-show_format", "-show_streams", str(out_mp4)])
     (OUT_DIR / "probe.json").write_text(probe.stdout, encoding="utf-8")
 
-    # Record capsule memory cleanly even for fast-path Normal Reels
+    # Record & update capsule memory cleanly across Run #1 and Run #2+ for fast-path Normal Reels
     mem_path = PROJECT_DIR / "TEMPLATE_MEMORY.md"
-    if not mem_path.exists():
-        mem_path.write_text(
-            f"# Normal Fast-Path Template Memory\n- Aspect Ratio: {aspect}\n- Mode: {input_mode}\n- Last Render: Fast FFmpeg + ASS Spotlight Captions (-14 LUFS)\n",
-            encoding="utf-8",
-        )
+    prior_notes = ""
+    if mem_path.exists():
+        raw_mem = mem_path.read_text(encoding="utf-8")
+        kept = [line for line in raw_mem.splitlines() if not line.startswith(("- Aspect Ratio:", "- Mode:", "- Last Render:", "# Normal Fast-Path Template Memory"))]
+        prior_notes = "\n".join(kept).strip()
+    updated_mem = (
+        f"# Normal Fast-Path Template Memory\n"
+        f"- Aspect Ratio: {aspect}\n"
+        f"- Mode: {input_mode}\n"
+        f"- Last Render: Fast FFmpeg + ASS Spotlight Captions (bgm={bool(bgm_file)}, sfx={bool(sfx_file)}, hf={bool(hf_card)})\n"
+    )
+    if prior_notes:
+        updated_mem += f"{prior_notes}\n"
+    mem_path.write_text(updated_mem, encoding="utf-8")
     (OUT_DIR / "progress.json").write_text('{"percent":95,"status":"UPLOADING","message":"Fast-path Reel complete!"}\n', encoding="utf-8")
     print("[normal-fast-render] Completed Normal fast-path render cleanly.")
 

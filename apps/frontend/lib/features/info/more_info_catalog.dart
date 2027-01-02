@@ -196,7 +196,7 @@ abstract final class MoreInfoCatalog {
       category: 'AI & Billing',
       title: 'Trimqa Cloud AI & Flexible Billing',
       summary:
-          'All AI scripts, replies, trend reports, and 2D edits run on Trimqa managed cloud servers with zero phone heating, zero model downloads, and zero setup.',
+          'All AI scripts, replies, trend reports, and AI video edits run on Trimqa managed cloud servers with zero phone heating, zero model downloads, and zero setup.',
       bullets: [
         'Automatic multi-provider cloud failover keeps generation fast and reliable.',
         'No API keys or multi-GB downloads are needed on your device.',

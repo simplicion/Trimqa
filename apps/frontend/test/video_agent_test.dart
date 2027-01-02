@@ -28,6 +28,7 @@ import 'package:social_studio_mobile/features/video_agent/widgets/cli_agents_she
 import 'package:social_studio_mobile/features/video_agent/widgets/create_2d_video_sheet.dart';
 import 'package:social_studio_mobile/features/video_agent/widgets/editing_style_sheet.dart';
 import 'package:social_studio_mobile/features/video_agent/widgets/render_jobs_section.dart';
+import 'package:social_studio_mobile/features/video_agent/widgets/revise_video_sheet.dart';
 import 'package:social_studio_mobile/features/video_agent/widgets/skills_picker_sheet.dart';
 import 'package:social_studio_mobile/features/video_agent/widgets/video_agent_settings_screen.dart';
 import 'package:social_studio_mobile/features/video_agent/widgets/video_job_actions.dart';
@@ -1241,6 +1242,77 @@ void main() {
       expect(api.lastRevisedInstructions?['useBackgroundMusic'], isTrue);
     });
 
+    testWidgets('ReviseVideoSheet template switch propagates renderMode, useBrandIdentity, denoiseVoice, and handles audio mode',
+        (tester) async {
+      final api = _CapturingVideoAgentApi();
+      const stylesList = [
+        VideoAgentEditingStyle(
+          id: 'official_normal_clean_captions',
+          name: 'Clean Creator Reels',
+          guidelinesPrompt: 'Fast captions.',
+          renderMode: 'normal',
+          isOfficial: true,
+          useBrandIdentity: false,
+          denoiseVoice: true,
+          enhanceMedia: false,
+          stabilizeVolume: true,
+          useBackgroundMusic: true,
+          defaultSkillIds: ['builtin:reel-silence-trim'],
+        ),
+      ];
+      const job = VideoRenderJob(
+        id: 'job_audio_parent',
+        provider: VideoAgentProvider.antigravity,
+        prompt: 'Explain creator systems',
+        status: 'COMPLETED',
+        progressPercent: 100,
+        instructions: {
+          'inputMode': 'audio',
+          'renderMode': '2d',
+          'aspectRatio': '9:16',
+          'voiceMode': 'custom_audio',
+          'useBrandIdentity': true,
+        },
+      );
+
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            videoAgentApiProvider.overrideWithValue(api),
+            videoAgentStylesProvider.overrideWith((_) async => stylesList),
+          ],
+          child: const MaterialApp(
+            home: Scaffold(body: ReviseVideoSheet(job: job, projectId: 'p1')),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      final tplBtn = find.byKey(const Key('videoAgent.revise.templatesButton'));
+      await tester.ensureVisible(tplBtn);
+      await tester.pumpAndSettle();
+      await tester.tap(tplBtn);
+      await tester.pumpAndSettle();
+      final cleanCard = find.text('Clean Creator Reels');
+      await tester.ensureVisible(cleanCard);
+      await tester.pumpAndSettle();
+      await tester.tap(cleanCard);
+      await tester.pumpAndSettle();
+
+      final submitBtn = find.byKey(const Key('videoAgent.revise.submitButton'));
+      await tester.ensureVisible(submitBtn);
+      await tester.pumpAndSettle();
+      await tester.tap(submitBtn);
+      await tester.pumpAndSettle();
+
+      expect(api.lastRevisedStyleId, 'official_normal_clean_captions');
+      expect(api.lastRevisedInstructions?['inputMode'], 'voice');
+      expect(api.lastRevisedInstructions?['renderMode'], 'normal');
+      expect(api.lastRevisedInstructions?['useBrandIdentity'], isFalse);
+      expect(api.lastRevisedInstructions?['denoiseVoice'], isTrue);
+      expect(api.lastRevisedInstructions?['enhanceMedia'], isFalse);
+    });
+
     testWidgets('VideoAgentSettingsScreen shows exact Logged in ID without Reconnect option & CliAgentsManagerSheet opens Custom searchable flow',
         (tester) async {
       final snap = VideoAgentAccountsSnapshot(
@@ -2444,6 +2516,7 @@ class _CapturingVideoAgentApi extends _FakeVideoAgentApi {
   Map<String, dynamic>? lastInstructions;
   VideoAgentProvider? lastResumedProvider;
   String? lastRevisedParentJobId;
+  String? lastRevisedStyleId;
   String? lastRevisedPrompt;
   Map<String, dynamic>? lastRevisedInstructions;
   final List<String> uploadedPaths = [];
@@ -2589,6 +2662,7 @@ class _CapturingVideoAgentApi extends _FakeVideoAgentApi {
     String? projectId,
   }) async {
     lastRevisedParentJobId = parentJobId;
+    lastRevisedStyleId = styleId;
     lastRevisedPrompt = prompt;
     lastRevisedInstructions = instructions;
     return VideoRenderJob(

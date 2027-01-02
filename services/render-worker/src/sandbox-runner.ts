@@ -1062,26 +1062,64 @@ export async function runIsolatedRenderJob(input: RunRenderJobInput): Promise<Ru
             const sha = String(capsuleMeta.capsuleSha256 || 'latest').replace(/[^a-zA-Z0-9._-]/g, '_');
             const cachedTar = path.join(capsuleCacheDir, input.job.userId, scopedPid, `${safeTpl}_${sha}.tar.gz`);
             let capsuleSourcePath: string | null = null;
-            if (fs.existsSync(cachedTar)) {
-                capsuleSourcePath = cachedTar;
-                const nowTouch = new Date();
-                await fs.promises.utimes(cachedTar, nowTouch, nowTouch).catch(() => {});
-            } else {
+            const verifyTarGz = async (filePath: string, expectedSha?: string): Promise<{ ok: boolean; actualSha: string }> => {
                 try {
-                    await fs.promises.mkdir(path.dirname(cachedTar), { recursive: true, mode: 0o700 });
-                    await downloadArtifactFromR2(capsuleMeta.capsuleR2Key, cachedTar);
-                    capsuleSourcePath = cachedTar;
-                    pruneCapsuleCacheLru(capsuleCacheDir);
+                    const st = await fs.promises.stat(filePath);
+                    if (!st.isFile() || st.size <= 64) return { ok: false, actualSha: '' };
+                    const buf = await fs.promises.readFile(filePath);
+                    const actualSha = crypto.createHash('sha256').update(buf).digest('hex');
+                    if (expectedSha && expectedSha !== 'latest' && actualSha !== expectedSha) {
+                        return { ok: false, actualSha };
+                    }
+                    const testCode = await new Promise<number>((resolve) => {
+                        const t = spawn('tar', ['-tzf', filePath], { stdio: 'ignore' });
+                        t.on('close', (c) => resolve(typeof c === 'number' ? c : 1));
+                        t.on('error', () => resolve(1));
+                    });
+                    return { ok: testCode === 0, actualSha };
                 } catch {
+                    return { ok: false, actualSha: '' };
+                }
+            };
+
+            if (fs.existsSync(cachedTar)) {
+                const check = await verifyTarGz(cachedTar, sha);
+                if (check.ok) {
+                    capsuleSourcePath = cachedTar;
+                    const nowTouch = new Date();
+                    await fs.promises.utimes(cachedTar, nowTouch, nowTouch).catch(() => {});
+                } else {
                     await fs.promises.rm(cachedTar, { force: true }).catch(() => {});
                 }
             }
+            if (!capsuleSourcePath) {
+                const tmpTar = `${cachedTar}.tmp_${process.pid}_${Date.now()}`;
+                try {
+                    await fs.promises.mkdir(path.dirname(cachedTar), { recursive: true, mode: 0o700 });
+                    await downloadArtifactFromR2(capsuleMeta.capsuleR2Key, tmpTar);
+                    const dlCheck = await verifyTarGz(tmpTar);
+                    if (dlCheck.ok && dlCheck.actualSha) {
+                        // Store under the archive's actual SHA-256 so concurrent updates never poison another hash slot
+                        const targetTar = path.join(capsuleCacheDir, input.job.userId, scopedPid, `${safeTpl}_${dlCheck.actualSha}.tar.gz`);
+                        await fs.promises.rename(tmpTar, targetTar);
+                        capsuleSourcePath = targetTar;
+                        pruneCapsuleCacheLru(capsuleCacheDir);
+                    } else {
+                        await fs.promises.rm(tmpTar, { force: true }).catch(() => {});
+                    }
+                } catch {
+                    await fs.promises.rm(tmpTar, { force: true }).catch(() => {});
+                }
+            }
             if (capsuleSourcePath) {
-                await new Promise<void>((resolve) => {
+                const untarCode = await new Promise<number>((resolve) => {
                     const untar = spawn('tar', ['-xzf', capsuleSourcePath!, '-C', projectDir], { stdio: 'ignore' });
-                    untar.on('close', () => resolve());
-                    untar.on('error', () => resolve());
+                    untar.on('close', (c) => resolve(typeof c === 'number' ? c : 1));
+                    untar.on('error', () => resolve(1));
                 });
+                if (untarCode !== 0) {
+                    await fs.promises.rm(capsuleSourcePath, { force: true }).catch(() => {});
+                }
             }
         }
 
@@ -1877,11 +1915,14 @@ export async function runIsolatedRenderJob(input: RunRenderJobInput): Promise<Ru
             try {
                 const tplMemPath = path.join(projectDir, 'TEMPLATE_MEMORY.md');
                 let learnedSummary = '';
-                if (fs.existsSync(tplMemPath)) {
-                    learnedSummary = (await fs.promises.readFile(tplMemPath, 'utf8')).trim().slice(0, 1800);
-                } else if (learnedStyleNotes) {
+                const existingMem = fs.existsSync(tplMemPath)
+                    ? (await fs.promises.readFile(tplMemPath, 'utf8')).trim()
+                    : '';
+                if (learnedStyleNotes && (!existingMem || learnedStyleNotes.trim().length > existingMem.length * 0.4)) {
                     learnedSummary = learnedStyleNotes.slice(0, 1800);
                     await fs.promises.writeFile(tplMemPath, learnedSummary + '\n', 'utf8');
+                } else if (existingMem) {
+                    learnedSummary = existingMem.slice(0, 1800);
                 }
 
                 const reusableDirs: string[] = [];

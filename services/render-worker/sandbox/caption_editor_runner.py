@@ -973,7 +973,7 @@ def main() -> None:
         final_out = OUT_DIR / "final.mp4"
         rc_rem, _, err_rem = run_cmd(
             [
-                "npx", "remotion", "render", "src/index.ts", "CaptionEditor", str(raw_out),
+                "npx", "remotion", "render", "src/caption-editor-index.ts", "CaptionEditor", str(raw_out),
                 "--codec=h264", "--pixel-format=yuv420p", "--gl=swiftshader", "--concurrency=1",
                 f"--props={props_file}",
             ],

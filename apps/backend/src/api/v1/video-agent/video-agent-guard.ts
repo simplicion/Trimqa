@@ -283,10 +283,10 @@ export function validateJobInstructionsAndAssets(params: {
         raw.voiceStyle = String(raw.voiceStyle || '').trim().slice(0, 120);
     }
 
-    // Studio Auto-Enhance, Upscale & Voice Denoise defaults to ON unless explicitly turned OFF by user
+    // Clean Audio (denoiseVoice) operates independently of Upscale & Beauty Polish (enhanceMedia/enhanceBeauty)
     const enhanceMedia = raw.enhanceMedia !== false;
     raw.enhanceMedia = enhanceMedia;
-    raw.denoiseVoice = enhanceMedia ? raw.denoiseVoice !== false : false;
+    raw.denoiseVoice = raw.denoiseVoice !== false;
     raw.enhanceBeauty = enhanceMedia ? raw.enhanceBeauty !== false : false;
     // Auto Volume Stabilization (-14 LUFS) defaults to ON unless explicitly disabled by user
     raw.stabilizeVolume = raw.stabilizeVolume !== false;
@@ -474,7 +474,7 @@ export function assertVideoOnlyPrompt(
     const prompt = String(rawPrompt || '').trim();
     const minLen = opts?.isRevision && opts?.hasConfigChanges ? 3 : 5;
     if (prompt.length < minLen) {
-        throw new VideoAgentGuardError(400, 'INVALID_PROMPT', 'Please describe the 2D animation video you want to create.');
+        throw new VideoAgentGuardError(400, 'INVALID_PROMPT', 'Please describe the AI video you want to create.');
     }
     if (prompt.length > 8000) {
         throw new VideoAgentGuardError(400, 'PROMPT_TOO_LONG', 'Prompt must be 8,000 characters or fewer.');
@@ -485,7 +485,7 @@ export function assertVideoOnlyPrompt(
             throw new VideoAgentGuardError(
                 400,
                 'PROMPT_POLICY_VIOLATION',
-                `Video prompt rejected: ${rule.reason} Only 2D video creation requests are allowed.`
+                `Video prompt rejected: ${rule.reason} Only AI video creation requests are allowed.`
             );
         }
     }
@@ -494,7 +494,7 @@ export function assertVideoOnlyPrompt(
         throw new VideoAgentGuardError(
             400,
             'PROMPT_POLICY_VIOLATION',
-            'Prompts cannot create or modify files on the host server. Describe the 2D video you want to build instead.'
+            'Prompts cannot create or modify files on the host server. Describe the AI video you want to build instead.'
         );
     }
 

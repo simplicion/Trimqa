@@ -47,17 +47,18 @@ export function isPreviewCrawlerUserAgent(ua?: string | string[] | null): boolea
 
 function sanitizeShareVideoTitle(rawTitle: string | null | undefined, firstName: string): string {
     const trimmed = String(rawTitle || '').trim();
-    if (!trimmed) return `AI 2D Video by ${firstName}`;
+    if (!trimmed) return `AI Video by ${firstName}`;
     const lower = trimmed.toLowerCase();
     const isInternalDirective =
         lower.startsWith('enhance my attached') ||
         lower.startsWith('create a 2d animated') ||
         lower.startsWith('create a 2d animation') ||
+        lower.startsWith('create an ai video') ||
         lower.startsWith('make a 2d animated') ||
         lower.startsWith('render this 2d') ||
         lower.includes('dynamic hook framing, animated visual callout cards');
     if (isInternalDirective) {
-        return `AI 2D Video by ${firstName}`;
+        return `AI Video by ${firstName}`;
     }
     return trimmed.slice(0, 120);
 }
@@ -163,7 +164,7 @@ export class ShareLinkService {
             const socialTitle = typeof inst.socialTitle === 'string' && inst.socialTitle.trim() ? inst.socialTitle.trim() : '';
             title = sanitizeShareVideoTitle(socialTitle || String(job.prompt || '').trim(), firstName);
             const rawCaption = typeof inst.socialCaption === 'string' ? inst.socialCaption.trim() : '';
-            subtitle = (rawCaption || `${firstName} shared a Trimqa AI 2D video.`).slice(0, 260);
+            subtitle = (rawCaption || `${firstName} shared a Trimqa AI video.`).slice(0, 260);
             previewImageUrl = job.outputThumbnailUrl || null;
             mediaUrl = job.outputVideoUrl || null;
             extraMeta = {

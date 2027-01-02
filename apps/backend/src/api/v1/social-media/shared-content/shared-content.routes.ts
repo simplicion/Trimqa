@@ -545,7 +545,7 @@ router.post("/:id/outputs/:outputId/choreograph-2d", async (req: Request, res: R
     const brand = await loadBrandContext(userId, item.projectId);
     const blueprint = await choreograph2DBlueprint({
       companyId: userId,
-      title: String(req.body?.title || scriptOut.title || item.title || "2D Video"),
+      title: String(req.body?.title || scriptOut.title || item.title || "AI Video"),
       scriptLines: lines,
       brandContext: brand.text,
       templateId: typeof req.body?.templateId === "string" ? req.body.templateId : undefined,

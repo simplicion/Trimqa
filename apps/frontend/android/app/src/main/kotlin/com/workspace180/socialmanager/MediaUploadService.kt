@@ -283,7 +283,7 @@ class MediaUploadService : Service() {
                     }
                     instance?.notifyDone(
                         prefKey,
-                        "2D Video Queued",
+                        "AI Video Queued",
                         "Uploaded media synced — rendering on server",
                         false,
                     )
@@ -662,7 +662,7 @@ class MediaUploadService : Service() {
                 } catch (_: Exception) {
                 }
                 resultJson = postJson(postCompleteApiUrl, postCompleteBody.toString(), authToken)
-                doneTitle = "2D Video Queued"
+                doneTitle = "AI Video Queued"
             }
 
             prefs.edit().remove("parts_$taskId").apply()

@@ -1023,9 +1023,9 @@ export class SocialProjectService {
                         targetId: j.id,
                         status: st.toLowerCase(),
                         route: '/studio',
-                        title: String(j.prompt || 'AI 2D Video').slice(0, 60),
+                        title: String(j.prompt || 'AI Video').slice(0, 60),
                         action: st === 'COMPLETED' ? 'published' : st === 'FAILED' ? 'failed' : 'updated',
-                        description: st === 'COMPLETED' ? '2D video ready' : st === 'FAILED' ? 'Render paused' : 'Rendering in 2D Studio',
+                        description: st === 'COMPLETED' ? 'AI video ready' : st === 'FAILED' ? 'Render paused' : 'Rendering in AI Studio',
                         timestamp: j.updatedAt,
                     });
                 }

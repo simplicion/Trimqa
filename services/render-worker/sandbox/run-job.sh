@@ -16,8 +16,11 @@ RENDER_MODE=$(node -e 'const fs=require("fs"); try{const r=JSON.parse(fs.readFil
 TEMPLATE_SLUG=$(node -e 'const fs=require("fs"); try{const r=JSON.parse(fs.readFileSync("/workspace/REQUEST.json","utf8")); console.log(String(r?.instructions?.editingStyle?.officialSlug||r?.instructions?.styleId||""));}catch{console.log("");}' 2>/dev/null || echo "")
 
 # Seed starter Remotion template without overwriting restored revision/capsule files
-if [ ! -f /workspace/project/package.json ] && [ -d /opt/template-remotion ]; then
-  cp -rn /opt/template-remotion/package.json /opt/template-remotion/tsconfig.json /opt/template-remotion/remotion.config.ts /opt/template-remotion/src /workspace/project/
+# NOTE: Capsule tarballs may contain package.json + src/scenes + theme.tokens.ts, so never gate seeding on ! -f package.json!
+if [ -d /opt/template-remotion ]; then
+  cp -rn /opt/template-remotion/package.json /opt/template-remotion/tsconfig.json /opt/template-remotion/remotion.config.ts /workspace/project/
+  mkdir -p /workspace/project/src
+  cp -rn /opt/template-remotion/src/* /workspace/project/src/
 fi
 
 # Sync compiled 1-line @trimqa/runtime shims cleanly (zero 25k-line bloat & zero 3D leakage on normal/2d!)
@@ -38,7 +41,7 @@ if [ -d /opt/template-remotion/src/lib ]; then
     rm -f /workspace/project/src/lib/threeStage.ts /workspace/project/src/lib/threeCinematicFx.ts /workspace/project/src/lib/realStage.ts /workspace/project/src/lib/rapierRig.ts
   fi
 fi
-rm -f /workspace/project/src/CaptionEditorComp.tsx
+rm -f /workspace/project/src/CaptionEditorComp.tsx /workspace/project/src/CaptionEditorRoot.tsx /workspace/project/src/caption-editor-index.ts
 
 # Seed Layer 1 Official Base Template (/opt/templates/<slug>/) without overwriting unpacked Layer 2 capsule tokens
 if [ -n "${TEMPLATE_SLUG:-}" ] && [ -d "/opt/templates/${TEMPLATE_SLUG}" ]; then
@@ -115,7 +118,7 @@ if [ ! -s /workspace/project/captions.json ] && [ -f /workspace/assets/merged_tr
   cp -f /workspace/assets/merged_transcript.json /workspace/project/captions.json || true
 fi
 if [ ! -s /workspace/project/captions.json ] && [ -d /workspace/project/public ]; then
-  PREFLIGHT_AUDIO=$(find /workspace/project/public -maxdepth 1 -type f \( -name 'enhanced_*' -o -name '*.mp3' -o -name '*.m4a' -o -name '*.wav' -o -name '*.mp4' \) | head -n 1 || true)
+  PREFLIGHT_AUDIO=$(find /workspace/project/public -maxdepth 1 -type f \( -name '*.wav' -o -name '*.mp3' -o -name '*.m4a' -o -name '*.aac' -o -name '*.ogg' -o -name '*.mp4' -o -name '*.mov' -o -name '*.webm' \) | head -n 1 || true)
   if [ -n "${PREFLIGHT_AUDIO:-}" ]; then
     /usr/local/bin/whisper-transcribe --audio "$PREFLIGHT_AUDIO" --out /workspace/project/captions.json >/dev/null 2>&1 || true
   fi
@@ -147,6 +150,15 @@ if [ "$EXEC_ROUTE" = "fast_ffmpeg_ass" ]; then
     exit 0
   fi
   echo "[run-job] Normal fast-path delegated to lean CLI editor..." >&2
+  if [ -x /usr/local/bin/director-plan ]; then
+    /usr/local/bin/director-plan --plan --force-cli || true
+    if [ -f /workspace/director_plan.json ]; then
+      cp -f /workspace/director_plan.json /workspace/project/.trimqa/director_plan.json || true
+    fi
+    if [ -f /workspace/director_capabilities.json ]; then
+      cp -f /workspace/director_capabilities.json /workspace/project/.trimqa/director_capabilities.json || true
+    fi
+  fi
 fi
 
 STARTER_COMP_SHA=""

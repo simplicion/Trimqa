@@ -177,6 +177,7 @@ class _Create2dVideoSheetState extends ConsumerState<Create2dVideoSheet> {
   String _delayedPolicy = 'auto_publish_when_ready';
   bool _calendarTzInitialized = false;
   bool _calendarDefaultsApplied = false;
+  bool _calendarStyleRestored = false;
   bool _calendarAccountsInitialized = false;
   final Set<String> _selectedAccountIds = {};
 
@@ -335,6 +336,11 @@ class _Create2dVideoSheetState extends ConsumerState<Create2dVideoSheet> {
 
   void _selectInputMode(Create2dInputMode mode) {
     if (_inputMode == mode) return;
+    final chars = ref.read(videoAgentCharactersProvider).valueOrNull ?? const <VideoAgentCharacter>[];
+    final tpl = _selectedCustomStyle;
+    final tplChar = tpl?.linkedCharacterId != null
+        ? chars.where((c) => c.id == tpl!.linkedCharacterId).firstOrNull
+        : null;
     setState(() {
       _inputMode = mode;
       _error = null;
@@ -344,23 +350,44 @@ class _Create2dVideoSheetState extends ConsumerState<Create2dVideoSheet> {
         if (currentPrompt.isEmpty) {
           _promptController.text = kDefaultVideoEnhancePrompt;
         }
-        if (!_voiceCustomizedByUser) _voiceMode = 'original_audio';
-        _aspectRatio = 'original';
+        _voiceMode = 'original_audio';
+        _voiceCustomizedByUser = false;
+        final tplRatio = tpl?.preferredAspectRatio;
+        _aspectRatio = (tplRatio != null && const {'9:16', '16:9', '1:1'}.contains(tplRatio))
+            ? tplRatio
+            : 'original';
+        if (tpl != null) _stabilizeVideo = tpl.stabilizeVideo;
       } else if (mode == Create2dInputMode.script) {
         if (currentPrompt == kDefaultVideoEnhancePrompt) {
           _promptController.clear();
         }
-        if (!_voiceCustomizedByUser) _voiceMode = 'ai_voice';
+        _speakingCharacter ??= tplChar;
+        final tplVoiceMode = tpl?.preferredVoiceMode;
+        _voiceMode = (!_voiceCustomizedByUser &&
+                tplVoiceMode != null &&
+                const {'ai_voice', 'silent'}.contains(tplVoiceMode))
+            ? tplVoiceMode
+            : (_voiceMode == 'original_audio' || _voiceMode == 'custom_audio' || !_voiceCustomizedByUser
+                ? 'ai_voice'
+                : _voiceMode);
         if (_aspectRatio == 'original') {
-          _aspectRatio = _selectedCustomStyle?.preferredAspectRatio ?? '9:16';
+          final tplRatio = tpl?.preferredAspectRatio;
+          _aspectRatio = (tplRatio != null && const {'9:16', '16:9', '1:1'}.contains(tplRatio))
+              ? tplRatio
+              : '9:16';
         }
       } else if (mode == Create2dInputMode.voice) {
         if (currentPrompt == kDefaultVideoEnhancePrompt) {
           _promptController.clear();
         }
-        if (!_voiceCustomizedByUser) _voiceMode = 'custom_audio';
+        _speakingCharacter ??= tplChar;
+        _voiceMode = 'custom_audio';
+        _voiceCustomizedByUser = false;
         if (_aspectRatio == 'original') {
-          _aspectRatio = _selectedCustomStyle?.preferredAspectRatio ?? '9:16';
+          final tplRatio = tpl?.preferredAspectRatio;
+          _aspectRatio = (tplRatio != null && const {'9:16', '16:9', '1:1'}.contains(tplRatio))
+              ? tplRatio
+              : '9:16';
         }
       }
     });
@@ -738,62 +765,78 @@ class _Create2dVideoSheetState extends ConsumerState<Create2dVideoSheet> {
     return item;
   }
 
-  void _applyCustomStyle(VideoAgentEditingStyle style) {
-    final mode = style.renderMode.toLowerCase();
-    final normalizedMode = const {'normal', '2d', '3d'}.contains(mode) ? mode : '2d';
-    final chars = ref.read(videoAgentCharactersProvider).valueOrNull ?? const <VideoAgentCharacter>[];
-    final linkedChar = style.linkedCharacterId != null
-        ? chars.where((c) => c.id == style.linkedCharacterId).firstOrNull
-        : null;
+  void _applyStyleFieldsOnly(
+    VideoAgentEditingStyle style, {
+    required VideoAgentCharacter? linkedChar,
+    bool preserveTimingOverrides = false,
+  }) {
+    final rawRm = style.renderMode.toLowerCase();
+    final normalizedMode = const {'normal', '2d', '3d'}.contains(rawRm) ? rawRm : '2d';
+    _selectedCustomStyle = style;
+    _studioType = normalizedMode;
+    _stylePreset = style.name;
+    _useBrandIdentity = style.useBrandIdentity;
+    _enhanceMedia = style.enhanceMedia;
+    _denoiseVoice = style.denoiseVoice;
+    _enhanceBeauty = style.enhanceBeauty;
+    _stabilizeVolume = style.stabilizeVolume;
+    _stabilizeVideo = style.stabilizeVideo;
+    _upscaleQuality = style.upscaleQuality;
+    _useStockImages = style.useStockImages;
+    _useBackgroundMusic = style.useBackgroundMusic;
+    _useSoundEffects = style.useSoundEffects;
+    _useVideoEffects = style.useVideoEffects;
 
-    setState(() {
-      _selectedCustomStyle = style;
-      _studioType = normalizedMode;
-      _stylePreset = style.name;
-      _useBrandIdentity = style.useBrandIdentity;
-      _enhanceMedia = style.enhanceMedia;
-      _denoiseVoice = style.denoiseVoice;
-      _enhanceBeauty = style.enhanceBeauty;
-      _stabilizeVolume = style.stabilizeVolume;
-      _stabilizeVideo = style.stabilizeVideo;
-      _upscaleQuality = style.upscaleQuality;
-      _useStockImages = style.useStockImages;
-      _useBackgroundMusic = style.useBackgroundMusic;
-      _useSoundEffects = style.useSoundEffects;
-      _useVideoEffects = style.useVideoEffects;
-
+    if (!preserveTimingOverrides) {
       final nextSkills = <String>{
         'builtin:reel-caption-sync-engine',
-        if (normalizedMode == '3d') 'builtin:3d-pbr-cinematic-engine' else if (normalizedMode == '2d') 'builtin:2d-animation',
+        if (normalizedMode == '3d')
+          'builtin:3d-pbr-cinematic-engine'
+        else if (normalizedMode == '2d')
+          'builtin:2d-animation',
         ...style.defaultSkillIds,
       };
       _selectedSkillIds = nextSkills;
 
-      if (_inputMode != Create2dInputMode.video &&
-          style.preferredAspectRatio != null &&
-          const {'original', '9:16', '16:9', '1:1'}.contains(style.preferredAspectRatio)) {
-        _aspectRatio = style.preferredAspectRatio!;
+      final prefRatio = style.preferredAspectRatio;
+      if (_inputMode == Create2dInputMode.video) {
+        _aspectRatio = (prefRatio != null && const {'9:16', '16:9', '1:1'}.contains(prefRatio))
+            ? prefRatio
+            : 'original';
+      } else if (prefRatio != null && const {'9:16', '16:9', '1:1'}.contains(prefRatio)) {
+        _aspectRatio = prefRatio;
+      } else if (_aspectRatio == 'original') {
+        _aspectRatio = '9:16';
       }
-      if (style.preferredDurationSec != null && widget.initialDurationSec == null) {
-        _durationSec = style.preferredDurationSec;
+
+      if (widget.initialDurationSec == null) {
+        _durationSec = style.preferredDurationSec ?? (_isCalendarMode ? 60 : null);
       }
       if (widget.initialVoiceMode == null &&
           !_voiceCustomizedByUser &&
-          _inputMode == Create2dInputMode.script &&
-          style.preferredVoiceMode != null &&
-          const {'ai_voice', 'original_audio', 'custom_audio', 'silent'}
-              .contains(style.preferredVoiceMode)) {
-        _voiceMode = style.preferredVoiceMode!;
+          _inputMode == Create2dInputMode.script) {
+        final prefVm = style.preferredVoiceMode;
+        if (prefVm != null && const {'ai_voice', 'silent'}.contains(prefVm)) {
+          _voiceMode = prefVm;
+        }
       }
       if (style.preferredVoiceId != null && kAllowedVideoVoiceIds.contains(style.preferredVoiceId)) {
         _voiceId = style.preferredVoiceId!;
       }
-      if (style.preferredVoiceStyle != null && style.preferredVoiceStyle!.trim().isNotEmpty) {
-        _voiceStyleController.text = style.preferredVoiceStyle!.trim();
-      }
-      if (_inputMode != Create2dInputMode.video) {
-        _speakingCharacter = linkedChar;
-      }
+      _voiceStyleController.text = style.preferredVoiceStyle?.trim() ?? '';
+    }
+    if (_inputMode != Create2dInputMode.video) {
+      _speakingCharacter = linkedChar;
+    }
+  }
+
+  void _applyCustomStyle(VideoAgentEditingStyle style) {
+    final chars = ref.read(videoAgentCharactersProvider).valueOrNull ?? const <VideoAgentCharacter>[];
+    final linkedChar = style.linkedCharacterId != null
+        ? chars.where((c) => c.id == style.linkedCharacterId).firstOrNull
+        : null;
+    setState(() {
+      _applyStyleFieldsOnly(style, linkedChar: linkedChar);
     });
   }
 
@@ -818,13 +861,14 @@ class _Create2dVideoSheetState extends ConsumerState<Create2dVideoSheet> {
     final cfg = _calCfg;
     if (cfg == null) return;
     final visibleStyles = styles.where((s) => !s.name.toLowerCase().contains('dark cyan')).toList();
+    final chars = ref.read(videoAgentCharactersProvider).valueOrNull ?? const <VideoAgentCharacter>[];
+    final firstExisting = overview == null
+        ? null
+        : cfg.pieces.map((p) => overview.byPieceId[p.id]).whereType<VideoCalendarAutomation>().firstOrNull;
+
     if (!_calendarTzInitialized && overview != null) {
       _calendarTzInitialized = true;
       _timezone = overview.defaultTimezone.isNotEmpty ? overview.defaultTimezone : 'UTC';
-      final firstExisting = cfg.pieces
-          .map((p) => overview.byPieceId[p.id])
-          .whereType<VideoCalendarAutomation>()
-          .firstOrNull;
       if (firstExisting != null) {
         final parts = firstExisting.postingTime.split(':');
         if (parts.length == 2) {
@@ -841,27 +885,40 @@ class _Create2dVideoSheetState extends ConsumerState<Create2dVideoSheet> {
             ? 'auto_publish_when_ready'
             : firstExisting.delayedPolicy;
         if (firstExisting.skillIds.isNotEmpty) _selectedSkillIds = {...firstExisting.skillIds};
-        if (firstExisting.provider != null) _selectedProvider = firstExisting.provider!;
-        if (firstExisting.styleId != null) {
-          final found = visibleStyles.where((s) => s.id == firstExisting.styleId).firstOrNull;
-          if (found != null) {
-            _applyCustomStyle(found);
-            _appliedDefaultStyle = true;
-          }
+        if (firstExisting.provider != null) {
+          _selectedProvider = firstExisting.provider!;
+          _providerCustomizedByUser = true;
         }
       }
     }
 
     if (!_calendarDefaultsApplied && accountsSnap != null) {
       _calendarDefaultsApplied = true;
-      if (accountsSnap.defaultProvider != null) {
+      if (!_providerCustomizedByUser && accountsSnap.defaultProvider != null) {
         _selectedProvider = accountsSnap.defaultProvider!;
       }
-      if (_selectedCustomStyle == null && visibleStyles.isNotEmpty) {
-        final def = visibleStyles.where((s) => s.isDefault).firstOrNull ??
-            visibleStyles.where((s) => s.isOfficial).firstOrNull ??
+    }
+
+    if (!_calendarStyleRestored && visibleStyles.isNotEmpty) {
+      _calendarStyleRestored = true;
+      if (firstExisting?.styleId != null) {
+        final found = visibleStyles.where((s) => s.id == firstExisting!.styleId).firstOrNull;
+        if (found != null) {
+          final linkedChar = found.linkedCharacterId != null
+              ? chars.where((c) => c.id == found.linkedCharacterId).firstOrNull
+              : null;
+          _applyStyleFieldsOnly(found, linkedChar: linkedChar, preserveTimingOverrides: true);
+          _appliedDefaultStyle = true;
+        }
+      } else if (_selectedCustomStyle == null) {
+        final allow3d = hasPlanFeature(ref, 'video_3d');
+        final def = visibleStyles.where((s) => s.isDefault && (allow3d || s.renderMode.toLowerCase() != '3d')).firstOrNull ??
+            visibleStyles.where((s) => s.isOfficial && (allow3d || s.renderMode.toLowerCase() != '3d')).firstOrNull ??
             visibleStyles.first;
-        _applyCustomStyle(def);
+        final linkedChar = def.linkedCharacterId != null
+            ? chars.where((c) => c.id == def.linkedCharacterId).firstOrNull
+            : null;
+        _applyStyleFieldsOnly(def, linkedChar: linkedChar);
         _appliedDefaultStyle = true;
       }
     }
@@ -1497,10 +1554,9 @@ class _Create2dVideoSheetState extends ConsumerState<Create2dVideoSheet> {
         ? (ref.watch(videoAgentStylesProvider).valueOrNull ?? const <VideoAgentEditingStyle>[])
         : const <VideoAgentEditingStyle>[];
     if (_isCalendarMode &&
-        calOverview != null &&
-        (!_calendarTzInitialized ||
-            !_calendarAccountsInitialized ||
-            (!_calendarDefaultsApplied && calAccountsSnap != null))) {
+        ((calOverview != null && (!_calendarTzInitialized || !_calendarAccountsInitialized)) ||
+            (!_calendarDefaultsApplied && calAccountsSnap != null) ||
+            (!_calendarStyleRestored && calStyles.isNotEmpty))) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (!mounted) return;
         setState(() => _initCalendarDefaults(calOverview, calAccountsSnap, calStyles));
@@ -1677,8 +1733,13 @@ class _Create2dVideoSheetState extends ConsumerState<Create2dVideoSheet> {
                             ref.watch(videoAgentStylesProvider).valueOrNull ?? const <VideoAgentEditingStyle>[];
                         if (!_isCalendarMode && !_appliedDefaultStyle && visibleStyles.isNotEmpty) {
                           _appliedDefaultStyle = true;
-                          final def = visibleStyles.where((s) => s.isDefault).firstOrNull ??
-                              visibleStyles.where((s) => s.isOfficial).firstOrNull ??
+                          final allow3d = hasPlanFeature(ref, 'video_3d');
+                          final def = visibleStyles
+                                  .where((s) => s.isDefault && (allow3d || s.renderMode.toLowerCase() != '3d'))
+                                  .firstOrNull ??
+                              visibleStyles
+                                  .where((s) => s.isOfficial && (allow3d || s.renderMode.toLowerCase() != '3d'))
+                                  .firstOrNull ??
                               visibleStyles.first;
                           WidgetsBinding.instance.addPostFrameCallback((_) {
                             if (mounted && _selectedCustomStyle == null) _applyCustomStyle(def);

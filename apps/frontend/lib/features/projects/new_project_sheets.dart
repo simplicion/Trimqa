@@ -23,7 +23,7 @@ import 'brand_input_widgets.dart';
 import 'project_provider.dart';
 
 /// Playful 3-step bottom-sheet flow for creating and locking in a brand-new Project:
-///   Step 1: Project Name, Profile Picture / Logo, Primary & Secondary Colors -> creates project (`projectSetupCompleted: false, setupStep: 2`)
+///   Step 1: Project Name, Profile Picture / Logo, Website & Tagline -> creates project (`projectSetupCompleted: false, setupStep: 2`)
 ///   Step 2 (Unskippable): Content Languages, 160+ Industries, What You Do & Who You Help (100-1000), 45+ Tones
 ///   Step 3 (Unskippable): 150+ Primary Goals, Target Audience (100-1000), 1,050+ Content Pillars, Words/Vibes to Avoid (10-100)
 class ProjectCreationSheetFlow {

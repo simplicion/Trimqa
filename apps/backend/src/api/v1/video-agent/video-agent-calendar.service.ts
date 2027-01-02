@@ -7,6 +7,8 @@ import {
     compileCarousel,
     designCarousel,
     extractSlidesFromPiece,
+    hasPlanFeature,
+    PlanFeatureLockedError,
     toCreativeBrand,
     CONTENT_AUTOMATION_CAPABILITIES,
     type CreativeLlm,
@@ -25,6 +27,11 @@ import {
     selectBestProjectAgentAccount,
 } from './video-agent.service';
 import { ALLOWED_VOICE_IDS } from './video-agent-guard';
+import {
+    releaseVideoRenderQuotaOnSetupFailure,
+    reserveVideoRenderQuota,
+    resolveEntitlementSnapshotForUser,
+} from '../../../middleware/plan-feature-guard';
 import { getAccountQuotaStatus } from './video-agent-quota';
 import { resolveSkillsForJob } from './video-agent-skills.service';
 import { resolveEditingStyleForJob } from './video-agent-styles.service';
@@ -425,7 +432,7 @@ export async function scheduleCalendarAi2dBatch(
         ? String(input.voiceMode)
         : 'ai_voice';
     const voiceId = ALLOWED_VOICE_IDS.has(String(input.voiceId || '')) ? String(input.voiceId) : 'auto';
-    const aspectRatio = ['9:16', '16:9', '1:1'].includes(String(input.aspectRatio || ''))
+    const aspectRatio = ['9:16', '16:9', '1:1', 'original'].includes(String(input.aspectRatio || ''))
         ? String(input.aspectRatio)
         : '9:16';
     const requestedDuration = input.durationSec != null ? Number(input.durationSec) : 60;
@@ -1218,23 +1225,122 @@ async function queueVideoAutomationRender(
               };
     }
 
+    const prodCfg = asObj(row.productionConfig);
     const decideTools = deps.decideToolsFn ?? decideToolsForVideoJob;
-    const renderMode = editingStyle?.renderMode || '2d';
+    const rawRenderMode = String(editingStyle?.renderMode || prodCfg.renderMode || (prodCfg.studioType === '3d' ? '3d' : '2d')).toLowerCase();
+    const renderMode: 'normal' | '2d' | '3d' =
+        rawRenderMode === 'normal' || rawRenderMode === '3d' || rawRenderMode === '2d' ? rawRenderMode : '2d';
+    const effectiveUseBrandIdentity =
+        typeof prodCfg.useBrandIdentity === 'boolean'
+            ? prodCfg.useBrandIdentity
+            : (editingStyle ? editingStyle.useBrandIdentity : true);
+    const effectiveUpscaleQuality =
+        prodCfg.upscaleQuality === 'uhd_2k' || prodCfg.upscaleQuality === 'hd_1080'
+            ? String(prodCfg.upscaleQuality)
+            : (editingStyle?.upscaleQuality || 'hd_1080');
+    const effectiveEnhanceMedia =
+        typeof prodCfg.enhanceMedia === 'boolean'
+            ? prodCfg.enhanceMedia
+            : (editingStyle ? editingStyle.enhanceMedia : true);
+    const effectiveDenoiseVoice =
+        typeof prodCfg.denoiseVoice === 'boolean'
+            ? prodCfg.denoiseVoice
+            : (editingStyle ? editingStyle.denoiseVoice : true);
+    const effectiveEnhanceBeauty =
+        typeof prodCfg.enhanceBeauty === 'boolean'
+            ? prodCfg.enhanceBeauty
+            : (editingStyle ? editingStyle.enhanceBeauty : true);
+    const effectiveStabilizeVolume =
+        typeof prodCfg.stabilizeVolume === 'boolean'
+            ? prodCfg.stabilizeVolume
+            : (editingStyle ? editingStyle.stabilizeVolume : true);
+    const effectiveStabilizeVideo =
+        inputMode === 'video' &&
+        (typeof prodCfg.stabilizeVideo === 'boolean'
+            ? prodCfg.stabilizeVideo
+            : (editingStyle ? editingStyle.stabilizeVideo : false));
+    const effectiveUseStockImages =
+        typeof prodCfg.useStockImages === 'boolean' ? prodCfg.useStockImages : editingStyle?.useStockImages === true;
+    const effectiveUseBgm =
+        typeof prodCfg.useBackgroundMusic === 'boolean'
+            ? prodCfg.useBackgroundMusic
+            : editingStyle?.useBackgroundMusic === true;
+    const effectiveUseSfx =
+        typeof prodCfg.useSoundEffects === 'boolean' ? prodCfg.useSoundEffects : editingStyle?.useSoundEffects === true;
+    const effectiveUseVfx =
+        typeof prodCfg.useVideoEffects === 'boolean' ? prodCfg.useVideoEffects : editingStyle?.useVideoEffects === true;
+    const prodOverrides =
+        prodCfg.toolOverridesJson && typeof prodCfg.toolOverridesJson === 'object'
+            ? (prodCfg.toolOverridesJson as Record<string, unknown>)
+            : prodCfg.toolOverrides && typeof prodCfg.toolOverrides === 'object'
+              ? (prodCfg.toolOverrides as Record<string, unknown>)
+              : null;
+    const styleOverrides =
+        editingStyle?.toolOverridesJson && Object.keys(editingStyle.toolOverridesJson).length > 0
+            ? editingStyle.toolOverridesJson
+            : null;
+    const mergedOverrides = styleOverrides || prodOverrides ? { ...(styleOverrides || {}), ...(prodOverrides || {}) } : null;
+
+    // Enforce plan entitlements & monthly render quota when not running under unit-test deps.db mocks
+    let reservedCycleKey = '';
+    let didReserveQuota = false;
+    const effectiveDurationSec = Number(row.durationSec || editingStyle?.preferredDurationSec || 60);
+    if (!deps.db) {
+        try {
+            const bStatus: any = await SocialBillingService.getBillingStatus(row.userId, undefined, { skipPendingVerify: true }).catch(() => null);
+            const ent = await resolveEntitlementSnapshotForUser(row.userId, bStatus, db);
+            if (!hasPlanFeature(ent.planId, 'auto_post')) {
+                await handleGenerationFailureWithRetry(
+                    db,
+                    pushFn,
+                    now,
+                    row,
+                    piece,
+                    `Auto-Posting requires Creator or Pro plan (current: ${ent.planName}).`,
+                    { isQuota: false, retryable: false }
+                );
+                return { queued: false, quotaPaused: false, deferredConcurrency: false };
+            }
+            const fakeReq = { user: { id: row.userId }, __planEntitlements: ent } as any;
+            const resQuota = await reserveVideoRenderQuota(fakeReq, {
+                is3d: renderMode === '3d',
+                durationSec: effectiveDurationSec,
+                db,
+            });
+            didReserveQuota = resQuota.reserved;
+            reservedCycleKey = resQuota.cycleKey;
+        } catch (err: any) {
+            if (err instanceof PlanFeatureLockedError || err?.code?.startsWith?.('PLAN_')) {
+                await handleGenerationFailureWithRetry(
+                    db,
+                    pushFn,
+                    now,
+                    row,
+                    piece,
+                    err.message || 'Plan limit or feature lock reached for scheduled AI Auto Post.',
+                    { isQuota: false, retryable: false }
+                );
+                return { queued: false, quotaPaused: false, deferredConcurrency: false };
+            }
+        }
+    }
+
     const toolPlan = await decideTools({
         prompt,
         inputMode,
         renderMode,
         stylePreset: editingStyle ? editingStyle.name : undefined,
         clipCount: sourceAssetUrls.length,
-        useStockImages: editingStyle?.useStockImages === true,
-        useBackgroundMusic: editingStyle?.useBackgroundMusic === true,
-        useSoundEffects: editingStyle?.useSoundEffects === true,
-        useVideoEffects: editingStyle?.useVideoEffects === true,
-        enhanceMedia: editingStyle?.enhanceMedia !== false,
+        useStockImages: effectiveUseStockImages,
+        useBackgroundMusic: effectiveUseBgm,
+        useSoundEffects: effectiveUseSfx,
+        useVideoEffects: effectiveUseVfx,
+        enhanceMedia: effectiveEnhanceMedia,
         voiceMode: row.voiceMode || editingStyle?.preferredVoiceMode || 'ai_voice',
         hasSpeakingCharacter: Boolean(editingStyle?.linkedCharacterId && inputMode !== 'video'),
+        allow3D: renderMode === '3d',
         hasCapsule: Boolean(capsuleMeta?.hasCapsule),
-        toolOverrides: editingStyle?.toolOverridesJson || null,
+        toolOverrides: mergedOverrides,
     });
 
     const resolvedSkills = await resolveSkillsForJob({
@@ -1249,40 +1355,52 @@ async function queueVideoAutomationRender(
         omitBuiltInBody: true,
     });
 
-    const job = await createJob({
-        userId: row.userId,
-        provider,
-        prompt,
-        projectId: row.projectId || null,
-        calendarPieceId: piece.id,
-        styleId: editingStyle ? editingStyle.id : null,
-        instructions: {
-            inputMode,
-            renderMode,
-            aspectRatio: row.aspectRatio || editingStyle?.preferredAspectRatio || '9:16',
-            durationSec: Number(row.durationSec || editingStyle?.preferredDurationSec || 60),
-            voiceMode: row.voiceMode || editingStyle?.preferredVoiceMode || 'ai_voice',
-            voiceId: row.voiceId || editingStyle?.preferredVoiceId || 'auto',
-            useBrandIdentity: editingStyle ? editingStyle.useBrandIdentity : true,
-            upscaleQuality: editingStyle?.upscaleQuality || 'hd_1080',
-            enhanceMedia: editingStyle ? editingStyle.enhanceMedia : true,
-            denoiseVoice: editingStyle ? editingStyle.denoiseVoice : true,
-            enhanceBeauty: editingStyle ? editingStyle.enhanceBeauty : true,
-            stabilizeVolume: editingStyle ? editingStyle.stabilizeVolume : true,
-            stabilizeVideo: editingStyle ? editingStyle.stabilizeVideo : false,
-            useStockImages: editingStyle?.useStockImages === true,
-            useBackgroundMusic: editingStyle?.useBackgroundMusic === true,
-            useSoundEffects: editingStyle?.useSoundEffects === true,
-            useVideoEffects: editingStyle?.useVideoEffects === true,
-            selectedSkills: resolvedSkills,
-            toolPlan,
-            ...(capsuleMeta ? { capsuleMeta } : {}),
-            ...(editingStyle ? { editingStyle, style: editingStyle.name } : {}),
-            ...(billingSnapshot ? { billingSnapshot } : {}),
-            autoCalendarPost: true,
-        },
-        sourceAssetUrls,
-    });
+    let job: any;
+    try {
+        job = await createJob({
+            userId: row.userId,
+            provider,
+            prompt,
+            projectId: row.projectId || null,
+            calendarPieceId: piece.id,
+            styleId: editingStyle ? editingStyle.id : null,
+            instructions: {
+                inputMode,
+                renderMode,
+                aspectRatio:
+                    row.aspectRatio ||
+                    (inputMode === 'video' && editingStyle?.isOfficial ? 'original' : editingStyle?.preferredAspectRatio) ||
+                    (inputMode === 'video' ? 'original' : '9:16'),
+                durationSec: effectiveDurationSec,
+                voiceMode: inputMode === 'video' ? 'original_audio' : (row.voiceMode || editingStyle?.preferredVoiceMode || 'ai_voice'),
+                voiceId: row.voiceId || editingStyle?.preferredVoiceId || 'auto',
+                useBrandIdentity: effectiveUseBrandIdentity,
+                upscaleQuality: effectiveUpscaleQuality,
+                enhanceMedia: effectiveEnhanceMedia,
+                denoiseVoice: effectiveDenoiseVoice,
+                enhanceBeauty: effectiveEnhanceBeauty,
+                stabilizeVolume: effectiveStabilizeVolume,
+                stabilizeVideo: effectiveStabilizeVideo,
+                useStockImages: effectiveUseStockImages,
+                useBackgroundMusic: effectiveUseBgm,
+                useSoundEffects: effectiveUseSfx,
+                useVideoEffects: effectiveUseVfx,
+                ...(mergedOverrides ? { toolOverrides: mergedOverrides } : {}),
+                selectedSkills: resolvedSkills,
+                toolPlan,
+                ...(capsuleMeta ? { capsuleMeta } : {}),
+                ...(editingStyle ? { editingStyle, style: editingStyle.name } : {}),
+                ...(billingSnapshot ? { billingSnapshot } : {}),
+                autoCalendarPost: true,
+            },
+            sourceAssetUrls,
+        });
+    } catch (err) {
+        if (didReserveQuota && reservedCycleKey) {
+            await releaseVideoRenderQuotaOnSetupFailure(row.userId, reservedCycleKey);
+        }
+        throw err;
+    }
 
     await db.videoCalendarAutomation.update({
         where: { id: row.id },

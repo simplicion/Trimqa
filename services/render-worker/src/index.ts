@@ -567,7 +567,7 @@ async function processJob(job: any): Promise<void> {
         const updated = await safeUpdateJob(job.id, {
             status: 'COMPLETED',
             progressPercent: 100,
-            progressMessage: isDeterministicCaptionJob ? 'Your captioned short is ready!' : 'Your 2D video is ready!',
+            progressMessage: isDeterministicCaptionJob ? 'Your captioned short is ready!' : 'Your AI video is ready!',
             errorCode: null,
             errorMessage: null,
             instructions: instBeforeUpdate,
@@ -646,9 +646,6 @@ async function processJob(job: any): Promise<void> {
                         usageCount: { increment: 1 },
                         lastUsedAt: new Date(),
                         ...(out.learnedStyleNotes ? { learnedNotesMd: out.learnedStyleNotes } : {}),
-                        ...(typeof inst.aspectRatio === 'string' ? { preferredAspectRatio: inst.aspectRatio } : {}),
-                        ...(typeof inst.voiceMode === 'string' ? { preferredVoiceMode: inst.voiceMode } : {}),
-                        ...(typeof inst.voiceId === 'string' ? { preferredVoiceId: inst.voiceId } : {}),
                     },
                 })
                 .catch(() => {});
@@ -743,7 +740,7 @@ async function processJob(job: any): Promise<void> {
             }
         } else if (lower.includes('unauthorized') || lower.includes('login') || lower.includes('authentication')) {
             errorCode = 'AGENT_AUTH_EXPIRED';
-            progressMessage = 'Your linked AI account session expired. Please reconnect in AI 2D Studio.';
+            progressMessage = 'Your linked AI account session expired. Please reconnect in AI Studio.';
             userErrorMessage = progressMessage;
             await prisma.userVideoAgentAccount
                 .update({

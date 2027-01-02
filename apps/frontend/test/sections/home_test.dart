@@ -287,7 +287,7 @@ void main() {
             'route': '/studio',
             'title': '2D SaaS Explainer Render',
             'action': 'published',
-            'description': '2D video ready',
+            'description': 'AI video ready',
             'timestamp': ts2,
           },
         ],
