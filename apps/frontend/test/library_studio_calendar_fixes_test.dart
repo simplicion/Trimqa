@@ -774,7 +774,7 @@ class _FakeUploadVideoAgentApi extends Fake implements VideoAgentApi {
       const VideoSkillsCatalog(skills: [], categories: []);
 
   @override
-  Future<List<VideoAgentEditingStyle>> listStyles({String? projectId, String? search}) async => const [];
+  Future<List<VideoAgentEditingStyle>> listStyles({String? projectId, String? search, bool includeOfficial = true}) async => const [];
 
   @override
   Future<List<VideoAgentCharacter>> listCharacters({String? projectId, String? search}) async => const [];

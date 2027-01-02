@@ -35,9 +35,53 @@ class _RepurposeIdeasSheetState extends ConsumerState<RepurposeIdeasSheet> {
   bool _busy = false;
   List<Json> _ideas = const [];
   List<Json> _webSources = const [];
+  Json? _sourceMeta;
+  String? _detectedLinkLabel;
+
+  static final RegExp _urlRe = RegExp(r'https?://[^\s]+', caseSensitive: false);
+
+  @override
+  void initState() {
+    super.initState();
+    _sourceCtl.addListener(_onInputChanged);
+  }
+
+  void _onInputChanged() {
+    final label = _detectLinkLabel(_sourceCtl.text);
+    if (label != _detectedLinkLabel && mounted) {
+      setState(() => _detectedLinkLabel = label);
+    }
+  }
+
+  String? _detectLinkLabel(String raw) {
+    final m = _urlRe.firstMatch(raw);
+    if (m == null) return null;
+    final uri = Uri.tryParse(m.group(0)!);
+    final host = (uri?.host ?? '').toLowerCase();
+    if (host.contains('youtube.com') || host.contains('youtu.be')) {
+      return 'YouTube link detected — will extract transcript & research ideas';
+    }
+    if (host.contains('instagram.com') || host.contains('instagr.am') || host.contains('ig.me')) {
+      return 'Instagram link detected — will extract post/video & research ideas';
+    }
+    if (host.contains('facebook.com') || host.contains('fb.watch') || host.contains('fb.com')) {
+      return 'Facebook link detected — will extract post/video & research ideas';
+    }
+    if (host.contains('linkedin.com') || host.contains('lnkd.in')) {
+      return 'LinkedIn link detected — will extract post/article & research ideas';
+    }
+    if (host.contains('tiktok.com')) {
+      return 'TikTok link detected — will extract video/transcript & research ideas';
+    }
+    if (host.contains('x.com') || host.contains('twitter.com')) {
+      return 'X/Twitter link detected — will extract post & research ideas';
+    }
+    return 'Web / article link detected — will read page & research ideas';
+  }
 
   @override
   void dispose() {
+    _sourceCtl.removeListener(_onInputChanged);
     _sourceCtl.dispose();
     super.dispose();
   }
@@ -45,7 +89,7 @@ class _RepurposeIdeasSheetState extends ConsumerState<RepurposeIdeasSheet> {
   Future<void> _discover({bool autonomousNews = false}) async {
     final text = _sourceCtl.text.trim();
     if (!autonomousNews && text.length < 8) {
-      showError(context, 'Paste a topic, article, news, or launch notes first.');
+      showError(context, 'Paste a YouTube/social/article link, topic, or launch notes first.');
       return;
     }
     setState(() => _busy = true);
@@ -60,6 +104,8 @@ class _RepurposeIdeasSheetState extends ConsumerState<RepurposeIdeasSheet> {
       setState(() {
         _ideas = jList(data['ideas'], (m) => m);
         _webSources = jList(data['webSources'], (m) => m);
+        final sm = data['sourceMeta'];
+        _sourceMeta = sm is Map ? Map<String, dynamic>.from(sm) : null;
       });
     } catch (e) {
       if (mounted) showError(context, e);
@@ -121,7 +167,7 @@ class _RepurposeIdeasSheetState extends ConsumerState<RepurposeIdeasSheet> {
             ),
             const SizedBox(height: 4),
             Text(
-              'Paste a topic, news, product launch, research, or article. We search the web and propose ready-to-build video, carousel, and post ideas.',
+              'Paste any YouTube, Instagram, Facebook, LinkedIn, TikTok, or article link—or a topic and notes. We extract the content, research trends, and propose ready-to-build ideas.',
               style: TextStyle(fontSize: 12.5, color: AppTheme.textSecondary),
             ),
             const SizedBox(height: 12),
@@ -131,10 +177,33 @@ class _RepurposeIdeasSheetState extends ConsumerState<RepurposeIdeasSheet> {
               maxLines: 9,
               maxLength: 30000,
               decoration: fieldDecoration(
-                'Topic or Source Text',
-                hint: 'Paste article, research findings, launch notes, or enter any topic...',
+                'Link, Topic, or Source Text',
+                hint: 'Paste YouTube/social/article link, research findings, or enter any topic...',
               ),
             ),
+            if (_detectedLinkLabel != null) ...[
+              const SizedBox(height: 6),
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+                decoration: BoxDecoration(
+                  color: AppTheme.accent.withValues(alpha: 0.12),
+                  borderRadius: BorderRadius.circular(10),
+                  border: Border.all(color: AppTheme.accent.withValues(alpha: 0.35)),
+                ),
+                child: Row(
+                  children: [
+                    Icon(Icons.link_rounded, size: 15, color: AppTheme.accent),
+                    const SizedBox(width: 6),
+                    Expanded(
+                      child: Text(
+                        _detectedLinkLabel!,
+                        style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w600, color: AppTheme.accent),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
             const SizedBox(height: 10),
             Row(
               children: [
@@ -144,7 +213,7 @@ class _RepurposeIdeasSheetState extends ConsumerState<RepurposeIdeasSheet> {
                     icon: _busy
                         ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
                         : const Icon(Icons.search_rounded, size: 17),
-                    label: Text(_busy ? 'Searching…' : 'Find Ideas'),
+                    label: Text(_busy ? (_detectedLinkLabel != null ? 'Extracting…' : 'Searching…') : 'Find Ideas'),
                     style: FilledButton.styleFrom(minimumSize: const Size.fromHeight(46)),
                   ),
                 ),
@@ -159,6 +228,48 @@ class _RepurposeIdeasSheetState extends ConsumerState<RepurposeIdeasSheet> {
                 ),
               ],
             ),
+            if (_sourceMeta != null) ...[
+              const SizedBox(height: 14),
+              Container(
+                padding: const EdgeInsets.all(11),
+                decoration: BoxDecoration(
+                  color: AppTheme.surface,
+                  borderRadius: BorderRadius.circular(12),
+                  border: Border.all(color: AppTheme.accent.withValues(alpha: 0.35)),
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      children: [
+                        Icon(Icons.auto_awesome_rounded, size: 14, color: AppTheme.accent),
+                        const SizedBox(width: 6),
+                        Text(
+                          'Extracted from ${jStrOr(_sourceMeta!['platform'], 'link').toUpperCase()}',
+                          style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: AppTheme.accent),
+                        ),
+                      ],
+                    ),
+                    if (jStrOr(_sourceMeta!['title'], '').isNotEmpty) ...[
+                      const SizedBox(height: 4),
+                      Text(
+                        jStrOr(_sourceMeta!['title'], ''),
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600),
+                      ),
+                    ],
+                    if (jStrOr(_sourceMeta!['warning'], '').isNotEmpty) ...[
+                      const SizedBox(height: 4),
+                      Text(
+                        jStrOr(_sourceMeta!['warning'], ''),
+                        style: TextStyle(fontSize: 11.5, color: AppTheme.warning),
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+            ],
             if (_webSources.isNotEmpty) ...[
               const SizedBox(height: 14),
               Text('Web Context Used (${_webSources.length})', style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700, color: AppTheme.textMuted)),

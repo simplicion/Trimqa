@@ -97,7 +97,7 @@ Future<void> showEditDestinationSheet(
             borderColor: border,
             textPrimary: textPrimary,
             textSecondary: textSecondary,
-            title: 'AI 2D Studio',
+            title: 'AI Studio',
             subtitle: 'Claude Code, Antigravity & Devin',
             onTap: () => Navigator.of(ctx).pop('ai_cli'),
           ),

@@ -42,6 +42,10 @@ class Settings:
     # Chromium render fallback for JavaScript-only article pages (needs `playwright install chromium`).
     browser_enabled: bool = field(default_factory=lambda: _flag("TREND_WORKER_BROWSER"))
     browser_timeout_s: float = field(default_factory=lambda: float(os.environ.get("TREND_WORKER_BROWSER_TIMEOUT", "20")))
+    # Optional rotating residential proxy for YouTube transcript extraction (avoids cloud IP 429/bot blocks).
+    yt_proxy_url: str = field(default_factory=lambda: os.environ.get("YT_PROXY_URL", "").strip())
+    webshare_proxy_username: str = field(default_factory=lambda: os.environ.get("WEBSHARE_PROXY_USERNAME", "").strip())
+    webshare_proxy_password: str = field(default_factory=lambda: os.environ.get("WEBSHARE_PROXY_PASSWORD", "").strip())
 
     @property
     def l30_sources(self) -> tuple[str, ...]:

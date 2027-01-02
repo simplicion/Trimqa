@@ -49,6 +49,12 @@ services:
       SEARXNG_URL: http://searxng:8080
       # Chromium render fallback for JavaScript-only article pages (the image ships Chromium).
       TREND_WORKER_BROWSER: ${TREND_WORKER_BROWSER:-1}
+      # Optional rotating residential proxy for YouTube transcript extraction.
+      YT_PROXY_URL: ${YT_PROXY_URL:-}
+      WEBSHARE_PROXY_USERNAME: ${WEBSHARE_PROXY_USERNAME:-}
+      WEBSHARE_PROXY_PASSWORD: ${WEBSHARE_PROXY_PASSWORD:-}
+      MEDIA_DOWNLOAD_PROXY_URL: ${MEDIA_DOWNLOAD_PROXY_URL:-}
+      YT_DLP_PROXY: ${YT_DLP_PROXY:-}
     depends_on:
       - searxng
 

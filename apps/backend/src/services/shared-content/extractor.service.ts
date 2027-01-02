@@ -44,7 +44,7 @@ export interface ExtractedSharedContent {
   extractionNotes: string[];
 }
 
-async function fetchYouTubeTranscriptViaWorker(videoId: string): Promise<string | null> {
+export async function fetchYouTubeTranscriptViaWorker(videoId: string): Promise<string | null> {
   const workerUrl = (process.env.TREND_WORKER_URL || "http://127.0.0.1:4010").replace(/\/+$/, "");
   const secret = process.env.TREND_WORKER_SECRET || "";
   try {
@@ -54,11 +54,12 @@ async function fetchYouTubeTranscriptViaWorker(videoId: string): Promise<string 
         "Content-Type": "application/json",
         ...(secret ? { "X-Worker-Secret": secret } : {}),
       },
-      body: JSON.stringify({ videoId }),
+      body: JSON.stringify({ videoIdOrUrl: videoId }),
       signal: AbortSignal.timeout(15_000),
     });
     if (!resp.ok) return null;
     const data: any = await resp.json().catch(() => null);
+    if (typeof data?.text === "string" && data.text.trim()) return data.text.trim();
     if (typeof data?.transcript === "string" && data.transcript.trim()) return data.transcript.trim();
     if (Array.isArray(data?.segments)) {
       const joined = data.segments.map((s: any) => String(s?.text || "").trim()).filter(Boolean).join(" ");
@@ -97,7 +98,61 @@ async function extractPdfSlides(pdfPath: string, outDir: string): Promise<{ text
   return { texts, imagePaths };
 }
 
-async function transcribeWithExistingPipeline(audioOrVideoPath: string, userId?: string): Promise<string | null> {
+/**
+ * Streams a remote media URL to disk with strict byte cap and SSRF validation.
+ * Returns true when downloaded cleanly within limits, false otherwise.
+ */
+export async function downloadBoundedMedia(
+  url: string,
+  dstPath: string,
+  options: { headers?: Record<string, string>; maxBytes?: number; timeoutMs?: number } = {}
+): Promise<boolean> {
+  const maxBytes = options.maxBytes ?? 120 * 1024 * 1024;
+  await assertSafePublicUrl(url);
+  const resp = await fetch(url, {
+    headers: options.headers || {},
+    redirect: "manual",
+    signal: AbortSignal.timeout(options.timeoutMs ?? 25_000),
+  });
+  if (!resp.ok || !resp.body) {
+    await resp.body?.cancel().catch(() => {});
+    return false;
+  }
+  const cl = Number(resp.headers.get("content-length") || 0);
+  if (Number.isFinite(cl) && cl > maxBytes) {
+    await resp.body.cancel().catch(() => {});
+    return false;
+  }
+  fs.mkdirSync(path.dirname(dstPath), { recursive: true });
+  const reader = resp.body.getReader();
+  const out = fs.createWriteStream(dstPath);
+  let total = 0;
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (value) {
+        total += value.byteLength;
+        if (total > maxBytes) {
+          await reader.cancel().catch(() => {});
+          throw new Error("MEDIA_FILE_TOO_LARGE");
+        }
+        out.write(value);
+      }
+    }
+    await new Promise<void>((res, rej) => {
+      out.end(res);
+      out.once("error", rej);
+    });
+    return total > 1024;
+  } catch {
+    out.destroy();
+    if (fs.existsSync(dstPath)) fs.unlinkSync(dstPath);
+    return false;
+  }
+}
+
+export async function transcribeWithExistingPipeline(audioOrVideoPath: string, userId?: string): Promise<string | null> {
   // 1) Lightweight cloud STT failover (Groq -> OpenAI -> Gemini) via existing media-transcription.ts
   const mp3Path = `${audioOrVideoPath}.${Date.now()}.stt.mp3`;
   try {
@@ -223,6 +278,12 @@ export async function extractSharedContent(params: {
           if (wt) {
             transcript = wt;
             notes.push("Loaded transcript from trend-worker");
+          } else {
+            const subText = await YtDlpService.fetchSubtitlesText(canonicalUrl).catch(() => null);
+            if (subText) {
+              transcript = subText;
+              notes.push("Loaded subtitles via yt-dlp InnerTube fallback");
+            }
           }
         }
       }
@@ -265,39 +326,10 @@ export async function extractSharedContent(params: {
             const cobalt = await fetchViaCobalt(val.normalizedUrl);
             if (cobalt?.url) {
               try {
-                await assertSafePublicUrl(cobalt.url);
-                const maxCobaltBytes = 120 * 1024 * 1024;
-                const resp = await fetch(cobalt.url, { redirect: "manual", signal: AbortSignal.timeout(25_000) });
-                if (resp.ok) {
-                  const cl = Number(resp.headers.get("content-length") || 0);
-                  if ((!Number.isFinite(cl) || cl <= maxCobaltBytes) && resp.body) {
-                    const dst = path.join(tempDir, "cobalt_media.mp4");
-                    const reader = resp.body.getReader();
-                    const out = fs.createWriteStream(dst);
-                    let total = 0;
-                    try {
-                      while (true) {
-                        const { done, value } = await reader.read();
-                        if (done) break;
-                        if (value) {
-                          total += value.byteLength;
-                          if (total > maxCobaltBytes) {
-                            await reader.cancel().catch(() => {});
-                            throw new Error("COBALT_FILE_TOO_LARGE");
-                          }
-                          out.write(value);
-                        }
-                      }
-                      await new Promise<void>((res, rej) => { out.end(res); out.once("error", rej); });
-                      localVideoPath = dst;
-                      notes.push("Downloaded media via Cobalt fallback");
-                    } catch {
-                      out.destroy();
-                      if (fs.existsSync(dst)) fs.unlinkSync(dst);
-                    }
-                  } else {
-                    await resp.body?.cancel().catch(() => {});
-                  }
+                const dst = path.join(tempDir, "cobalt_media.mp4");
+                if (await downloadBoundedMedia(cobalt.url, dst)) {
+                  localVideoPath = dst;
+                  notes.push("Downloaded media via Cobalt fallback");
                 }
               } catch {
                 // graceful fallback to text/metadata
@@ -312,19 +344,10 @@ export async function extractSharedContent(params: {
             const fb = await extractByPlatformFallback(canonicalUrl);
             const firstVideo = fb?.candidates?.find((c) => c.type === "video");
             if (firstVideo) {
-              await assertSafePublicUrl(firstVideo.url);
-              const resp = await fetch(firstVideo.url, {
-                headers: firstVideo.headers || {},
-                signal: AbortSignal.timeout(25_000),
-              });
-              if (resp.ok) {
-                const dst = path.join(tempDir, `embed_media${firstVideo.ext || ".mp4"}`);
-                const buf = Buffer.from(await resp.arrayBuffer());
-                if (buf.length > 1024 && buf.length <= 120 * 1024 * 1024) {
-                  fs.writeFileSync(dst, buf);
-                  localVideoPath = dst;
-                  notes.push(`Downloaded media via ${fb?.platform} embed extractor`);
-                }
+              const dst = path.join(tempDir, `embed_media${firstVideo.ext || ".mp4"}`);
+              if (await downloadBoundedMedia(firstVideo.url, dst, { headers: firstVideo.headers || {} })) {
+                localVideoPath = dst;
+                notes.push(`Downloaded media via ${fb?.platform} embed extractor`);
               }
             }
           } catch {}

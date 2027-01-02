@@ -23,6 +23,7 @@ import '../models/video_agent_models.dart';
 import '../providers/video_agent_providers.dart';
 import 'advanced_video_settings_sheet.dart';
 import 'cli_agents_sheet.dart';
+import 'editing_style_sheet.dart';
 import 'video_agent_settings_screen.dart';
 import 'video_job_actions.dart';
 import 'video_render_player_screen.dart';
@@ -132,7 +133,6 @@ class _Create2dVideoSheetState extends ConsumerState<Create2dVideoSheet> {
   late Create2dInputMode _inputMode;
   late final TextEditingController _promptController;
   String _aspectRatio = '9:16';
-  bool _aspectRatioCustomizedByUser = false;
   int? _durationSec;
   String _studioType = '2d'; // '2d' | '3d'
   String _stylePreset = 'clean_white_orange';
@@ -143,6 +143,7 @@ class _Create2dVideoSheetState extends ConsumerState<Create2dVideoSheet> {
   String _voiceId = 'auto';
   bool _enhanceMedia = true;
   bool _stabilizeVolume = true;
+  bool _stabilizeVideo = false;
   String _upscaleQuality = 'hd_1080';
   VideoAgentCharacter? _speakingCharacter;
   bool _useStockImages = false;
@@ -231,8 +232,6 @@ class _Create2dVideoSheetState extends ConsumerState<Create2dVideoSheet> {
   static const _imageExts = {'png', 'jpg', 'jpeg', 'webp', 'gif', 'svg'};
   static const _audioExts = {'mp3', 'wav', 'm4a', 'aac', 'ogg', 'flac', 'opus'};
 
-  static const _builtInStylePresets = kBuiltInVideoStylePresets;
-
   static String _normalizeVoiceMode(String? raw) {
     return switch (raw?.trim()) {
       'audio_file' || 'custom_audio' => 'custom_audio',
@@ -320,39 +319,6 @@ class _Create2dVideoSheetState extends ConsumerState<Create2dVideoSheet> {
     }
   }
 
-  Future<void> _selectStudioType(String type) async {
-    if (_studioType == type) return;
-    if (type == '3d') {
-      final ok = await guardPlanFeature(
-        context,
-        ref,
-        featureKey: 'video_3d',
-        title: '3D AI Videos Locked',
-        message: '3D Studio videos unlock on Creator (₹999/mo) and Pro (₹1,499/mo).',
-      );
-      if (!ok || !mounted) return;
-      setState(() {
-        _studioType = '3d';
-        _error = null;
-        _selectedCustomStyle = null;
-        _stylePreset = '3d_studio';
-        _selectedSkillIds = {
-          ..._selectedSkillIds,
-          'builtin:3d-pbr-cinematic-engine',
-        };
-      });
-      return;
-    }
-
-    setState(() {
-      _studioType = '2d';
-      _error = null;
-      if (_stylePreset == '3d_studio') {
-        _stylePreset = 'clean_white_orange';
-      }
-    });
-  }
-
   void _selectInputMode(Create2dInputMode mode) {
     if (_inputMode == mode) return;
     setState(() {
@@ -365,19 +331,23 @@ class _Create2dVideoSheetState extends ConsumerState<Create2dVideoSheet> {
           _promptController.text = kDefaultVideoEnhancePrompt;
         }
         if (!_voiceCustomizedByUser) _voiceMode = 'original_audio';
-        if (!_aspectRatioCustomizedByUser) _aspectRatio = 'original';
+        _aspectRatio = 'original';
       } else if (mode == Create2dInputMode.script) {
         if (currentPrompt == kDefaultVideoEnhancePrompt) {
           _promptController.clear();
         }
         if (!_voiceCustomizedByUser) _voiceMode = 'ai_voice';
-        if (!_aspectRatioCustomizedByUser && _aspectRatio == 'original') _aspectRatio = '9:16';
+        if (_aspectRatio == 'original') {
+          _aspectRatio = _selectedCustomStyle?.preferredAspectRatio ?? '9:16';
+        }
       } else if (mode == Create2dInputMode.voice) {
         if (currentPrompt == kDefaultVideoEnhancePrompt) {
           _promptController.clear();
         }
         if (!_voiceCustomizedByUser) _voiceMode = 'custom_audio';
-        if (!_aspectRatioCustomizedByUser && _aspectRatio == 'original') _aspectRatio = '9:16';
+        if (_aspectRatio == 'original') {
+          _aspectRatio = _selectedCustomStyle?.preferredAspectRatio ?? '9:16';
+        }
       }
     });
   }
@@ -755,24 +725,45 @@ class _Create2dVideoSheetState extends ConsumerState<Create2dVideoSheet> {
   }
 
   void _applyCustomStyle(VideoAgentEditingStyle style) {
+    final mode = style.renderMode.toLowerCase();
+    final normalizedMode = const {'normal', '2d', '3d'}.contains(mode) ? mode : '2d';
+    final chars = ref.read(videoAgentCharactersProvider).valueOrNull ?? const <VideoAgentCharacter>[];
+    final linkedChar = style.linkedCharacterId != null
+        ? chars.where((c) => c.id == style.linkedCharacterId).firstOrNull
+        : null;
+
     setState(() {
       _selectedCustomStyle = style;
+      _studioType = normalizedMode;
       _stylePreset = style.name;
-      if (style.defaultSkillIds.isNotEmpty) {
-        _selectedSkillIds = {
-          'builtin:reel-caption-sync-engine',
-          'builtin:2d-animation',
-          ...style.defaultSkillIds,
-        };
-      }
-      if (!_aspectRatioCustomizedByUser &&
-          _inputMode != Create2dInputMode.video &&
+      _useBrandIdentity = style.useBrandIdentity;
+      _enhanceMedia = style.enhanceMedia;
+      _stabilizeVolume = style.stabilizeVolume;
+      _stabilizeVideo = style.stabilizeVideo;
+      _upscaleQuality = style.upscaleQuality;
+      _useStockImages = style.useStockImages;
+      _useBackgroundMusic = style.useBackgroundMusic;
+      _useSoundEffects = style.useSoundEffects;
+      _useVideoEffects = style.useVideoEffects;
+
+      final nextSkills = <String>{
+        'builtin:reel-caption-sync-engine',
+        if (normalizedMode == '3d') 'builtin:3d-pbr-cinematic-engine' else if (normalizedMode == '2d') 'builtin:2d-animation',
+        ...style.defaultSkillIds,
+      };
+      _selectedSkillIds = nextSkills;
+
+      if (_inputMode != Create2dInputMode.video &&
           style.preferredAspectRatio != null &&
           const {'original', '9:16', '16:9', '1:1'}.contains(style.preferredAspectRatio)) {
         _aspectRatio = style.preferredAspectRatio!;
       }
+      if (style.preferredDurationSec != null && widget.initialDurationSec == null) {
+        _durationSec = style.preferredDurationSec;
+      }
       if (widget.initialVoiceMode == null &&
           !_voiceCustomizedByUser &&
+          _inputMode == Create2dInputMode.script &&
           style.preferredVoiceMode != null &&
           const {'ai_voice', 'original_audio', 'custom_audio', 'silent'}
               .contains(style.preferredVoiceMode)) {
@@ -780,6 +771,12 @@ class _Create2dVideoSheetState extends ConsumerState<Create2dVideoSheet> {
       }
       if (style.preferredVoiceId != null && kAllowedVideoVoiceIds.contains(style.preferredVoiceId)) {
         _voiceId = style.preferredVoiceId!;
+      }
+      if (style.preferredVoiceStyle != null && style.preferredVoiceStyle!.trim().isNotEmpty) {
+        _voiceStyleController.text = style.preferredVoiceStyle!.trim();
+      }
+      if (_inputMode != Create2dInputMode.video) {
+        _speakingCharacter = linkedChar;
       }
     });
   }
@@ -961,11 +958,13 @@ class _Create2dVideoSheetState extends ConsumerState<Create2dVideoSheet> {
                 timezone: _timezone,
                 socialAccountIds: _selectedAccountIds.toList(),
                 productionConfig: {
-                  'studioType': _studioType,
+                  'renderMode': _selectedCustomStyle?.renderMode ?? _studioType,
+                  'studioType': (_selectedCustomStyle?.renderMode ?? _studioType) == '3d' ? '3d' : '2d',
                   'stylePreset': _stylePreset,
                   'useBrandIdentity': _useBrandIdentity,
                   'enhanceMedia': _enhanceMedia,
                   'stabilizeVolume': _stabilizeVolume,
+                  'stabilizeVideo': _stabilizeVideo,
                   'upscaleQuality': _upscaleQuality,
                   'useStockImages': _useStockImages,
                   'useBackgroundMusic': _useBackgroundMusic,
@@ -1243,67 +1242,14 @@ class _Create2dVideoSheetState extends ConsumerState<Create2dVideoSheet> {
     }
   }
 
-  Future<void> _openAdvancedSettings() async {
-    await AdvancedVideoSettingsSheet.show(
+  Future<void> _openTemplatesSheet() async {
+    final chosen = await EditingStylesManagerSheet.show(
       context,
-      inputMode: _inputMode,
-      aspectRatio: _aspectRatio,
-      durationSec: _durationSec,
-      stylePreset: _stylePreset,
-      selectedCustomStyle: _selectedCustomStyle,
-      voiceMode: _voiceMode,
-      voiceId: _voiceId,
-      voiceStyleController: _voiceStyleController,
-      selectedSkillIds: _selectedSkillIds,
-      enhanceMedia: _enhanceMedia,
-      upscaleQuality: _upscaleQuality,
-      stabilizeVolume: _stabilizeVolume,
-      speakingCharacter: _speakingCharacter,
-      useStockImages: _useStockImages,
-      useBackgroundMusic: _useBackgroundMusic,
-      useSoundEffects: _useSoundEffects,
-      useVideoEffects: _useVideoEffects,
-      builtInStylePresets: _builtInStylePresets,
-      onAspectRatioChanged: (v) => setState(() {
-        _aspectRatio = v;
-        _aspectRatioCustomizedByUser = true;
-      }),
-      onDurationChanged: (v) => setState(() => _durationSec = v),
-      onCustomStyleSelected: _applyCustomStyle,
-      onPresetStyleSelected: (preset) {
-        setState(() {
-          _selectedCustomStyle = null;
-          _stylePreset = preset;
-          if (preset == '3d_studio') {
-            _selectedSkillIds = {
-              ..._selectedSkillIds,
-              'builtin:3d-pbr-cinematic-engine',
-            };
-          }
-        });
-      },
-      onSkillsChanged: (next) => setState(() => _selectedSkillIds = next),
-      onVoiceModeChanged: (v) => setState(() {
-        _voiceCustomizedByUser = true;
-        _voiceMode = v;
-      }),
-      onVoiceIdChanged: (v) => setState(() => _voiceId = v),
-      onEnhanceMediaChanged: (v) => setState(() => _enhanceMedia = v),
-      onUpscaleQualityChanged: (v) => setState(() => _upscaleQuality = v),
-      onStabilizeVolumeChanged: (v) => setState(() => _stabilizeVolume = v),
-      onSpeakingCharacterChanged: (c) => setState(() => _speakingCharacter = c),
-      onUseStockImagesChanged: (v) => setState(() => _useStockImages = v),
-      onUseBackgroundMusicChanged: (v) => setState(() => _useBackgroundMusic = v),
-      onUseSoundEffectsChanged: (v) => setState(() => _useSoundEffects = v),
-      onUseVideoEffectsChanged: (v) => setState(() => _useVideoEffects = v),
+      selectedStyleId: _selectedCustomStyle?.id,
     );
-  }
-
-  String _activeStyleDisplayName() {
-    if (_selectedCustomStyle != null) return _selectedCustomStyle!.name;
-    return _builtInStylePresets
-        .firstWhere((e) => e.$1 == _stylePreset, orElse: () => ('', _stylePreset))
-        .$2;
+    if (chosen != null && mounted) {
+      _applyCustomStyle(chosen);
+    }
   }
 
   String _voiceModeSummaryLabel() {
@@ -1330,13 +1276,14 @@ class _Create2dVideoSheetState extends ConsumerState<Create2dVideoSheet> {
       );
       return;
     }
-    if (_studioType == '3d' && !hasPlanFeature(ref, 'video_3d')) {
+    final effectiveRenderMode = (_selectedCustomStyle?.renderMode ?? _studioType).toLowerCase();
+    if (effectiveRenderMode == '3d' && !hasPlanFeature(ref, 'video_3d')) {
       await guardPlanFeature(
         context,
         ref,
         featureKey: 'video_3d',
-        title: '3D AI Videos Locked',
-        message: '3D Studio videos unlock on Creator (₹999/mo) and Pro (₹1,499/mo).',
+        title: '3D Templates Locked',
+        message: '3D AI Studio templates unlock on Creator (₹999/mo) and Pro (₹1,499/mo).',
       );
       return;
     }
@@ -1420,7 +1367,9 @@ class _Create2dVideoSheetState extends ConsumerState<Create2dVideoSheet> {
       styleId: _selectedCustomStyle?.id,
       skillIds: _selectedSkillIds.toList(),
       instructions: {
-        'studioType': _studioType,
+        if (_selectedCustomStyle != null) 'templateId': _selectedCustomStyle!.id,
+        'renderMode': effectiveRenderMode,
+        'studioType': effectiveRenderMode == '3d' ? '3d' : '2d',
         'inputMode': _inputMode.name,
         'aspectRatio': _aspectRatio,
         'durationMode': _inputMode == Create2dInputMode.script && _durationSec != null ? 'flexible' : 'auto',
@@ -1432,14 +1381,16 @@ class _Create2dVideoSheetState extends ConsumerState<Create2dVideoSheet> {
         'denoiseVoice': _enhanceMedia,
         'enhanceBeauty': _enhanceMedia,
         'stabilizeVolume': _stabilizeVolume,
+        'stabilizeVideo': _stabilizeVideo,
         'upscaleQuality': _upscaleQuality,
         'useStockImages': _useStockImages,
         'useBackgroundMusic': _useBackgroundMusic,
         'useSoundEffects': _useSoundEffects,
         'useVideoEffects': _useVideoEffects,
         'useBrandIdentity': _useBrandIdentity,
-        if (_inputMode != Create2dInputMode.video && _speakingCharacter != null)
-          'speakingCharacterId': _speakingCharacter!.id,
+        if (_inputMode != Create2dInputMode.video &&
+            (_speakingCharacter?.id ?? _selectedCustomStyle?.linkedCharacterId) != null)
+          'speakingCharacterId': _speakingCharacter?.id ?? _selectedCustomStyle!.linkedCharacterId!,
         if (_voiceMode == 'ai_voice' &&
             (_voiceId == 'auto' || _voiceId.startsWith('gemini_')) &&
             _voiceStyleController.text.trim().isNotEmpty)
@@ -1534,8 +1485,11 @@ class _Create2dVideoSheetState extends ConsumerState<Create2dVideoSheet> {
       if (_timezone.isNotEmpty) _timezone,
     }.toList();
 
+    final activeModeLabel = (_selectedCustomStyle?.renderModeLabel ??
+            (_studioType == 'normal' ? 'Normal' : (_studioType == '3d' ? '3D' : '2D')))
+        .toUpperCase();
     final summaryParts = <String>[
-      _activeStyleDisplayName(),
+      activeModeLabel,
       _aspectRatio,
       if (_inputMode == Create2dInputMode.script || _isCalendarMode)
         (_durationSec == null ? 'Auto' : '~${_durationSec}s'),
@@ -1575,7 +1529,7 @@ class _Create2dVideoSheetState extends ConsumerState<Create2dVideoSheet> {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(
-                      _isCalendarMode ? 'AI Auto Post' : (_studioType == '3d' ? 'AI 3D Studio' : 'AI 2D Studio'),
+                      _isCalendarMode ? 'AI Auto Post' : 'AI Studio',
                       style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold, color: textPrimary),
                     ),
                     if (_isCalendarMode)
@@ -1638,47 +1592,7 @@ class _Create2dVideoSheetState extends ConsumerState<Create2dVideoSheet> {
                       },
                     ),
                   ] else ...[
-                    // 2 Studio Output Types (2D Videos | 3D Videos)
-                    Container(
-                      key: const Key('videoAgent.studioTypeSelector'),
-                      padding: const EdgeInsets.all(4),
-                      decoration: BoxDecoration(
-                        color: surface,
-                        borderRadius: BorderRadius.circular(14),
-                        border: Border.all(color: border),
-                      ),
-                      child: Row(
-                        children: [
-                          Expanded(
-                            child: _ModePillButton(
-                              key: const Key('videoAgent.studioType.2d'),
-                              icon: Icons.auto_awesome_motion_rounded,
-                              label: '2D Videos',
-                              selected: _studioType == '2d',
-                              textPrimary: textPrimary,
-                              textSecondary: textSecondary,
-                              onTap: () => _selectStudioType('2d'),
-                            ),
-                          ),
-                          Expanded(
-                            child: _ModePillButton(
-                              key: const Key('videoAgent.studioType.3d'),
-                              icon: hasPlanFeature(ref, 'video_3d')
-                                  ? Icons.view_in_ar_rounded
-                                  : Icons.lock_outline_rounded,
-                              label: '3D Videos',
-                              selected: _studioType == '3d',
-                              textPrimary: textPrimary,
-                              textSecondary: textSecondary,
-                              onTap: () => _selectStudioType('3d'),
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                    const SizedBox(height: 8),
-
-                    // 3-Way Creation Mode Switcher
+                    // 3-Way Creation Mode Switcher (Video | Script | Audio)
                     Container(
                       key: const Key('videoAgent.modeSelector'),
                       padding: const EdgeInsets.all(4),
@@ -1715,7 +1629,7 @@ class _Create2dVideoSheetState extends ConsumerState<Create2dVideoSheet> {
                             child: _ModePillButton(
                               key: const Key('videoAgent.mode.voice'),
                               icon: Icons.mic_rounded,
-                              label: 'Voice',
+                              label: 'Audio',
                               selected: _inputMode == Create2dInputMode.voice,
                               textPrimary: textPrimary,
                               textSecondary: textSecondary,
@@ -1727,21 +1641,19 @@ class _Create2dVideoSheetState extends ConsumerState<Create2dVideoSheet> {
                     ),
                     const SizedBox(height: 10),
 
-                    // Apply user's default saved Editing Style silently if available
+                    // Apply user's default saved Template (or first official template) silently if available
                     Consumer(
                       builder: (_, ref, _) {
-                        final rawStyles =
-                            ref.watch(videoAgentStylesProvider).valueOrNull ?? const <VideoAgentEditingStyle>[];
                         final visibleStyles =
-                            rawStyles.where((s) => !s.name.toLowerCase().contains('dark cyan')).toList();
-                        if (!_appliedDefaultStyle && rawStyles.isNotEmpty) {
+                            ref.watch(videoAgentStylesProvider).valueOrNull ?? const <VideoAgentEditingStyle>[];
+                        if (!_appliedDefaultStyle && visibleStyles.isNotEmpty) {
                           _appliedDefaultStyle = true;
-                          final def = visibleStyles.where((s) => s.isDefault).firstOrNull;
-                          if (def != null) {
-                            WidgetsBinding.instance.addPostFrameCallback((_) {
-                              if (mounted) _applyCustomStyle(def);
-                            });
-                          }
+                          final def = visibleStyles.where((s) => s.isDefault).firstOrNull ??
+                              visibleStyles.where((s) => s.isOfficial).firstOrNull ??
+                              visibleStyles.first;
+                          WidgetsBinding.instance.addPostFrameCallback((_) {
+                            if (mounted) _applyCustomStyle(def);
+                          });
                         }
                         return const SizedBox.shrink();
                       },
@@ -1826,79 +1738,76 @@ class _Create2dVideoSheetState extends ConsumerState<Create2dVideoSheet> {
                       const SizedBox(height: 12),
                     ],
 
-                    // Brand Identity toggle (checked by default)
-                    Padding(
-                      padding: const EdgeInsets.only(bottom: 10),
-                      child: Material(
-                        color: surface,
-                        shape: RoundedRectangleBorder(
-                          borderRadius: BorderRadius.circular(12),
-                          side: BorderSide(
-                            color: _useBrandIdentity
-                                ? AppTheme.primary.withValues(alpha: 0.4)
-                                : border,
-                          ),
-                        ),
-                        clipBehavior: Clip.antiAlias,
-                        child: CheckboxListTile(
-                          key: const Key('videoAgent.brandIdentityCheckbox'),
-                          dense: true,
-                          contentPadding: const EdgeInsets.symmetric(horizontal: 10, vertical: 2),
-                          visualDensity: VisualDensity.compact,
-                          activeColor: AppTheme.primary,
-                          controlAffinity: ListTileControlAffinity.trailing,
-                          value: _useBrandIdentity,
-                          onChanged: (v) => setState(() => _useBrandIdentity = v ?? true),
-                          title: Text(
-                            'Brand Identity',
-                            style: TextStyle(
-                              color: textPrimary,
-                              fontSize: 13.5,
-                              fontWeight: FontWeight.w600,
-                            ),
-                          ),
-                          subtitle: Text(
-                            _useBrandIdentity
-                                ? 'Uses project brand colors & content language (uncheck for custom)'
-                                : 'Off — using colors & language from your prompt or script',
-                            style: TextStyle(color: textSecondary, fontSize: 11.5),
-                          ),
-                        ),
-                      ),
-                    ),
-
-                    // Advanced Settings Trigger Row
+                    // Templates Selector Button (replaces Brand Identity checkbox + Advanced Settings row)
                     InkWell(
-                      key: const Key('videoAgent.advancedSettingsButton'),
-                      onTap: _openAdvancedSettings,
-                      borderRadius: BorderRadius.circular(12),
+                      key: const Key('videoAgent.templatesButton'),
+                      onTap: _openTemplatesSheet,
+                      borderRadius: BorderRadius.circular(14),
                       child: Container(
                         width: double.infinity,
                         padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
                         decoration: BoxDecoration(
                           color: surface,
-                          borderRadius: BorderRadius.circular(12),
-                          border: Border.all(color: border),
+                          borderRadius: BorderRadius.circular(14),
+                          border: Border.all(
+                            color: _selectedCustomStyle != null
+                                ? AppTheme.primary.withValues(alpha: 0.45)
+                                : border,
+                          ),
                         ),
                         child: Row(
                           children: [
-                            Icon(Icons.tune_rounded, size: 18, color: AppTheme.primary),
-                            const SizedBox(width: 10),
+                            Container(
+                              width: 38,
+                              height: 38,
+                              decoration: BoxDecoration(
+                                color: AppTheme.primary.withValues(alpha: 0.14),
+                                borderRadius: BorderRadius.circular(10),
+                              ),
+                              child: Icon(Icons.auto_awesome_mosaic_rounded, size: 20, color: AppTheme.primary),
+                            ),
+                            const SizedBox(width: 12),
                             Expanded(
                               child: Column(
                                 crossAxisAlignment: CrossAxisAlignment.start,
                                 children: [
-                                  Text(
-                                    'Advanced Settings',
-                                    style: TextStyle(
-                                      color: textPrimary,
-                                      fontSize: 13.5,
-                                      fontWeight: FontWeight.w600,
-                                    ),
+                                  Row(
+                                    children: [
+                                      Flexible(
+                                        child: Text(
+                                          _selectedCustomStyle != null
+                                              ? _selectedCustomStyle!.name
+                                              : 'Templates',
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                          style: TextStyle(
+                                            color: textPrimary,
+                                            fontSize: 13.5,
+                                            fontWeight: FontWeight.w700,
+                                          ),
+                                        ),
+                                      ),
+                                      const SizedBox(width: 6),
+                                      Container(
+                                        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                                        decoration: BoxDecoration(
+                                          color: AppTheme.primary.withValues(alpha: 0.15),
+                                          borderRadius: BorderRadius.circular(6),
+                                        ),
+                                        child: Text(
+                                          activeModeLabel,
+                                          style: TextStyle(
+                                            color: AppTheme.primary,
+                                            fontSize: 10,
+                                            fontWeight: FontWeight.w700,
+                                          ),
+                                        ),
+                                      ),
+                                    ],
                                   ),
                                   const SizedBox(height: 2),
                                   Text(
-                                    summaryParts.join(' · '),
+                                    'Templates · ${summaryParts.join(' · ')}',
                                     maxLines: 2,
                                     overflow: TextOverflow.ellipsis,
                                     style: TextStyle(color: textSecondary, fontSize: 11.5),
@@ -1908,7 +1817,7 @@ class _Create2dVideoSheetState extends ConsumerState<Create2dVideoSheet> {
                             ),
                             const SizedBox(width: 6),
                             Text(
-                              'Edit',
+                              'Browse',
                               style: TextStyle(
                                 color: AppTheme.primary,
                                 fontSize: 12,
@@ -1927,7 +1836,7 @@ class _Create2dVideoSheetState extends ConsumerState<Create2dVideoSheet> {
                         Text('Video Settings', style: TextStyle(color: textPrimary, fontWeight: FontWeight.w600, fontSize: 13)),
                         const SizedBox(height: 4),
                         Text(
-                          'Configured via Advanced Settings above (${summaryParts.join(' · ')})',
+                          'Configured via Selected Template above (${summaryParts.join(' · ')})',
                           style: TextStyle(color: textSecondary, fontSize: 11.5),
                         ),
                       ],

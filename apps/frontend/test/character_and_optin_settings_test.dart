@@ -121,8 +121,78 @@ class _CapturingCharacterApi extends VideoAgentApi {
     );
   }
 
+  final List<VideoAgentEditingStyle> savedStyles = [];
+
   @override
-  Future<List<VideoAgentEditingStyle>> listStyles({String? projectId, String? search}) async => const [];
+  Future<List<VideoAgentEditingStyle>> listStyles({
+    String? projectId,
+    String? search,
+    bool includeOfficial = true,
+  }) async =>
+      List.of(savedStyles);
+
+  @override
+  Future<VideoAgentEditingStyle> createStyle({
+    required String name,
+    String? description,
+    required String guidelinesPrompt,
+    String? colorGuidelines,
+    String renderMode = '2d',
+    List<UploadedVideoAsset> referenceAssets = const [],
+    List<String> defaultSkillIds = const [],
+    String? linkedCharacterId,
+    bool useBrandIdentity = true,
+    String? preferredAspectRatio,
+    int? preferredDurationSec,
+    String? preferredVoiceMode,
+    String? preferredVoiceId,
+    String? preferredVoiceStyle,
+    String upscaleQuality = 'hd_1080',
+    bool enhanceMedia = true,
+    bool denoiseVoice = true,
+    bool enhanceBeauty = true,
+    bool stabilizeVolume = true,
+    bool stabilizeVideo = false,
+    bool useStockImages = false,
+    bool useBackgroundMusic = false,
+    bool useSoundEffects = false,
+    bool useVideoEffects = false,
+    Map<String, dynamic>? toolOverridesJson,
+    bool isDefault = false,
+    String? projectId,
+  }) async {
+    final created = VideoAgentEditingStyle(
+      id: 'custom_tpl_${savedStyles.length + 1}',
+      name: name,
+      description: description,
+      guidelinesPrompt: guidelinesPrompt,
+      colorGuidelines: colorGuidelines,
+      renderMode: renderMode,
+      referenceAssets: referenceAssets,
+      defaultSkillIds: defaultSkillIds,
+      linkedCharacterId: linkedCharacterId,
+      useBrandIdentity: useBrandIdentity,
+      preferredAspectRatio: preferredAspectRatio,
+      preferredDurationSec: preferredDurationSec,
+      preferredVoiceMode: preferredVoiceMode,
+      preferredVoiceId: preferredVoiceId,
+      preferredVoiceStyle: preferredVoiceStyle,
+      upscaleQuality: upscaleQuality,
+      enhanceMedia: enhanceMedia,
+      denoiseVoice: denoiseVoice,
+      enhanceBeauty: enhanceBeauty,
+      stabilizeVolume: stabilizeVolume,
+      stabilizeVideo: stabilizeVideo,
+      useStockImages: useStockImages,
+      useBackgroundMusic: useBackgroundMusic,
+      useSoundEffects: useSoundEffects,
+      useVideoEffects: useVideoEffects,
+      toolOverridesJson: toolOverridesJson ?? const {},
+      isDefault: isDefault,
+    );
+    savedStyles.add(created);
+    return created;
+  }
 
   @override
   Future<VideoSkillsCatalog> listSkills({String? projectId, String? search, String? category}) async =>
@@ -202,7 +272,7 @@ void main() {
     ],
   );
 
-  testWidgets('Advanced Settings checkboxes start UNCHECKED and Speaking Character hides in Video mode', (tester) async {
+  testWidgets('Custom Template Editor opt-in chips start UNCHECKED and Speaking Character applies in Script mode only', (tester) async {
     tester.view.physicalSize = const Size(1080, 2200);
     tester.view.devicePixelRatio = 1.0;
     addTearDown(() {
@@ -228,7 +298,7 @@ void main() {
                     projectId: 'proj_1',
                     initialInputMode: Create2dInputMode.script,
                   ),
-                  child: const Text('Open 2D Studio'),
+                  child: const Text('Open AI Studio'),
                 ),
               ),
             ),
@@ -237,81 +307,62 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Open 2D Studio'));
+    await tester.tap(find.text('Open AI Studio'));
     await tester.pumpAndSettle();
 
-    Future<void> openAdvanced() async {
-      final advBtn = find.byKey(const Key('videoAgent.advancedSettingsButton'));
-      await tester.ensureVisible(advBtn);
-      await tester.pumpAndSettle();
-      await tester.tap(advBtn);
-      await tester.pumpAndSettle();
-    }
-
-    // Open Advanced Settings
-    await openAdvanced();
-
-    // Speaking Character selector is visible in Script mode
-    expect(find.byKey(const Key('videoAgent.adv.speakingCharacter')), findsOneWidget);
-
-    // Scroll down to see the 4 opt-in AI Stock Media & Effects checkboxes
-    final stockImgFinder = find.byKey(const Key('videoAgent.adv.useStockImages'));
-    await tester.ensureVisible(stockImgFinder);
+    // Open Templates -> + Custom Template Editor
+    final tplBtn = find.byKey(const Key('videoAgent.templatesButton'));
+    await tester.ensureVisible(tplBtn);
+    await tester.tap(tplBtn);
     await tester.pumpAndSettle();
 
-    CheckboxListTile tileOf(String key) => tester.widget<CheckboxListTile>(find.byKey(Key(key)));
-
-    // All 4 MUST default to unchecked (false)
-    expect(tileOf('videoAgent.adv.useStockImages').value, isFalse);
-    expect(tileOf('videoAgent.adv.useBackgroundMusic').value, isFalse);
-    expect(tileOf('videoAgent.adv.useSoundEffects').value, isFalse);
-    expect(tileOf('videoAgent.adv.useVideoEffects').value, isFalse);
-
-    // Opt-in to stock images + SFX and close Advanced Settings
-    await tester.tap(find.byKey(const Key('videoAgent.adv.useStockImages')));
-    await tester.ensureVisible(find.byKey(const Key('videoAgent.adv.useSoundEffects')));
-    await tester.tap(find.byKey(const Key('videoAgent.adv.useSoundEffects')));
-    await tester.pumpAndSettle();
-    expect(tileOf('videoAgent.adv.useStockImages').value, isTrue);
-    expect(tileOf('videoAgent.adv.useSoundEffects').value, isTrue);
-
-    await tester.ensureVisible(find.text('Done'));
-    await tester.tap(find.text('Done'));
+    await tester.tap(find.byKey(const Key('templates.newCustomBtn')));
     await tester.pumpAndSettle();
 
-    // Now switch to Video mode -> Speaking Character must be hidden in Advanced Settings
-    await tester.ensureVisible(find.byKey(const Key('videoAgent.mode.video')));
-    await tester.tap(find.byKey(const Key('videoAgent.mode.video')));
-    await tester.pumpAndSettle();
-    await openAdvanced();
+    await tester.enterText(find.byKey(const Key('templateEditor.nameField')), 'Tech Presenter Pro');
+    await tester.enterText(
+      find.byKey(const Key('templateEditor.guidelinesField')),
+      'Crisp explainer cards and synchronized kinetic captions.',
+    );
 
-    expect(find.byKey(const Key('videoAgent.adv.speakingCharacter')), findsNothing);
-    await tester.ensureVisible(find.text('Done'));
-    await tester.tap(find.text('Done'));
+    // Link saved character 'Tech Creator' inside Custom Template Editor
+    final charRow = find.text('Character');
+    await tester.ensureVisible(charRow);
+    await tester.tap(charRow);
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.text('Tech Creator'));
+    await tester.tap(find.text('Tech Creator'));
     await tester.pumpAndSettle();
 
-    // Switch back to Script mode, select a character in CharacterStudio, and submit
-    await tester.ensureVisible(find.byKey(const Key('videoAgent.mode.script')));
-    await tester.tap(find.byKey(const Key('videoAgent.mode.script')));
+    // All 4 AI Stock Media & Effects chips MUST start unselected (false)
+    FilterChip chipOf(String label) => tester.widget<FilterChip>(find.widgetWithText(FilterChip, label));
+    await tester.ensureVisible(find.widgetWithText(FilterChip, 'Stock Images'));
+    expect(chipOf('Stock Images').selected, isFalse);
+    expect(chipOf('Background Music').selected, isFalse);
+    expect(chipOf('Sound Effects').selected, isFalse);
+    expect(chipOf('Video FX / Punches').selected, isFalse);
+
+    // Select Stock Images + Sound Effects and Save template
+    await tester.tap(find.widgetWithText(FilterChip, 'Stock Images'));
+    await tester.tap(find.widgetWithText(FilterChip, 'Sound Effects'));
     await tester.pumpAndSettle();
+    expect(chipOf('Stock Images').selected, isTrue);
+    expect(chipOf('Sound Effects').selected, isTrue);
+
+    final saveBtn = find.byKey(const Key('templateEditor.saveBtn'));
+    await tester.ensureVisible(saveBtn);
+    await tester.tap(saveBtn);
+    await tester.pumpAndSettle();
+
+    // Select the created template from Templates list to apply it to AI Studio
+    await tester.tap(find.byKey(const Key('templates.card.custom_tpl_1')));
+    await tester.pumpAndSettle();
+
+    // Verify Script mode preserves linked character + opt-in media flags on submission
     await tester.enterText(
       find.byKey(const Key('videoAgent.promptField')),
       'Explain 30+ AI social agents in split screen with animated presenter.',
     );
-    await openAdvanced();
-    await tester.ensureVisible(find.byKey(const Key('videoAgent.adv.speakingCharacter')));
-    await tester.tap(find.byKey(const Key('videoAgent.adv.speakingCharacter')));
-    await tester.pumpAndSettle();
-
-    // Pick saved character 'Tech Creator'
-    await tester.ensureVisible(find.text('Tech Creator'));
-    await tester.tap(find.text('Tech Creator'));
-    await tester.pumpAndSettle();
-    expect(find.textContaining('Speaking Character: Tech Creator'), findsOneWidget);
-
-    await tester.tap(find.text('Done'));
-    await tester.pumpAndSettle();
-
     await tester.ensureVisible(find.text('Create Video'));
     await tester.tap(find.text('Create Video'));
     await tester.pumpAndSettle();

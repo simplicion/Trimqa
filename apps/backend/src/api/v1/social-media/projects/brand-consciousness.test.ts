@@ -226,7 +226,7 @@ test('toPromptContext: concise, null-free, lists missing required fields', async
     const ctx = b.toPromptContext();
     assert.match(ctx, /^Brand: Acme Coffee \(company\)/);
     assert.match(ctx, /Never use these words: cheap/);
-    assert.match(ctx, /Colours: primary #112233/);
+    assert.doesNotMatch(ctx, /Colours:/);
     assert.match(ctx, /do not invent these\): description, audience, targetPlatforms/);
     assert.doesNotMatch(ctx, /null|undefined/);
     assert.equal(toBrandPromptContext(b, { includeVisual: false }).includes('Colours'), false);

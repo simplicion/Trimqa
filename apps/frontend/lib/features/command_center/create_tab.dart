@@ -253,7 +253,7 @@ class _DraftResult extends ConsumerWidget {
                 );
               },
               icon: const Icon(Icons.auto_awesome_motion_rounded, size: 16),
-              label: const Text('Make 2D Video'),
+              label: const Text('AI Studio'),
             ),
             FilledButton.tonalIcon(
               onPressed: () => showTeleprompterSetupSheet(

@@ -5,6 +5,7 @@ Supports both manual and auto-generated captions with graceful fallback when IP-
 from __future__ import annotations
 
 import logging
+import os
 import re
 import threading
 import time
@@ -15,7 +16,7 @@ from pydantic import BaseModel, Field
 
 log = logging.getLogger("trend-worker.youtube-transcript")
 
-_VIDEO_ID_RE = re.compile(r"(?:v=|youtu\.be/|shorts/|embed/)([A-Za-z0-9_-]{11})")
+_VIDEO_ID_RE = re.compile(r"(?:v=|youtu\.be/|shorts/|embed/|live/)([A-Za-z0-9_-]{11})")
 _BARE_ID_RE = re.compile(r"^[A-Za-z0-9_-]{11}$")
 _CACHE_TTL_SEC = 6 * 3600
 _CACHE_MAX = 256
@@ -76,11 +77,38 @@ def clear_transcript_cache() -> None:
         _cache.clear()
 
 
+def _build_proxy_config() -> Any | None:
+    """Builds an optional proxy_config for youtube-transcript-api v1.x from environment variables."""
+    ws_user = os.environ.get("WEBSHARE_PROXY_USERNAME", "").strip()
+    ws_pass = os.environ.get("WEBSHARE_PROXY_PASSWORD", "").strip()
+    yt_proxy = (
+        os.environ.get("YT_PROXY_URL", "").strip()
+        or os.environ.get("MEDIA_DOWNLOAD_PROXY_URL", "").strip()
+        or os.environ.get("YT_DLP_PROXY", "").strip()
+    )
+
+    try:
+        from youtube_transcript_api import proxies as yt_proxies  # type: ignore
+    except Exception:
+        return None
+
+    if ws_user and ws_pass and hasattr(yt_proxies, "WebshareProxyConfig"):
+        return yt_proxies.WebshareProxyConfig(proxy_username=ws_user, proxy_password=ws_pass)
+
+    if yt_proxy and hasattr(yt_proxies, "GenericProxyConfig"):
+        return yt_proxies.GenericProxyConfig(https_url=yt_proxy, http_url=yt_proxy)
+
+    return None
+
+
 def _fetch_raw_segments(video_id: str, languages: list[str]) -> tuple[list[dict[str, Any]], str | None, bool | None]:
     from youtube_transcript_api import YouTubeTranscriptApi  # type: ignore
 
     # Support both v1.x instance API (.list/.fetch) and v0.6.x class API (.list_transcripts).
-    api = YouTubeTranscriptApi() if callable(getattr(YouTubeTranscriptApi, "list", None)) else None
+    api = None
+    if callable(getattr(YouTubeTranscriptApi, "list", None)):
+        proxy_config = _build_proxy_config()
+        api = YouTubeTranscriptApi(proxy_config=proxy_config) if proxy_config is not None else YouTubeTranscriptApi()
     if api is not None:
         transcript_list = api.list(video_id)
         try:
@@ -98,6 +126,20 @@ def _fetch_raw_segments(video_id: str, languages: list[str]) -> tuple[list[dict[
     except Exception:
         t = next(iter(tlist))
     return list(t.fetch()), getattr(t, "language_code", None), bool(getattr(t, "is_generated", False))
+
+
+_CRED_IN_URL_RE = re.compile(r"://[^/@\s]+@")
+
+
+def _sanitize_error_message(exc: Exception) -> str:
+    raw = _CRED_IN_URL_RE.sub("://***@", str(exc).strip())
+    cls_name = exc.__class__.__name__
+    lower = raw.lower()
+    if cls_name in {"IpBlocked", "RequestBlocked"} or "ipblocked" in lower or "requestblocked" in lower or "429" in lower:
+        return "YouTube blocked automated transcript access from this IP (configure YT_PROXY_URL or Webshare residential proxy)."
+    if cls_name in {"TranscriptsDisabled", "NoTranscriptFound", "VideoUnavailable"}:
+        return f"{cls_name}: {raw}"[:240]
+    return raw[:240]
 
 
 def fetch_youtube_transcript(req: YouTubeTranscriptRequest) -> YouTubeTranscriptResponse:
@@ -127,6 +169,6 @@ def fetch_youtube_transcript(req: YouTubeTranscriptRequest) -> YouTubeTranscript
         _set_cached(cache_key, payload)
         return YouTubeTranscriptResponse(**payload, cached=False)
     except Exception as exc:
-        msg = str(exc).strip()[:240]
+        msg = _sanitize_error_message(exc)
         log.warning("youtube transcript unavailable video=%s err=%s", video_id, msg)
         return YouTubeTranscriptResponse(ok=False, videoId=video_id, error=msg or "Transcript unavailable")

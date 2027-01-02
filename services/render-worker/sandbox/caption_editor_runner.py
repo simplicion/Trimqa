@@ -547,15 +547,15 @@ def normalize_caption_segments(raw_segments: List[Dict[str, Any]]) -> List[Dict[
 
 
 def resolve_template_latin_font(template_id: str) -> str:
-    ts_path = PROJECT_DIR / "src" / "lib" / "captionTemplates.ts"
-    if ts_path.exists():
-        try:
-            src = ts_path.read_text(encoding="utf-8", errors="ignore")
-            block_m = re.search(rf'"id"\s*:\s*"{re.escape(template_id)}".*?"latin"\s*:\s*"([^"]+)"', src, re.S)
-            if block_m:
-                return block_m.group(1)
-        except Exception:
-            pass
+    for ts_path in (Path("/opt/trimqa-runtime-src/captionTemplates.ts"), PROJECT_DIR / "src" / "lib" / "captionTemplates.ts"):
+        if ts_path.exists():
+            try:
+                src = ts_path.read_text(encoding="utf-8", errors="ignore")
+                block_m = re.search(rf'"id"\s*:\s*"{re.escape(template_id)}".*?"latin"\s*:\s*"([^"]+)"', src, re.S)
+                if block_m:
+                    return block_m.group(1)
+            except Exception:
+                pass
     return "Inter"
 
 

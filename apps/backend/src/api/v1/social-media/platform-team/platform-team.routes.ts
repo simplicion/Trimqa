@@ -25,8 +25,15 @@
 import { Router, Request, Response } from 'express';
 import type { PlatformTeamService } from '@workspace/social-media';
 import { requirePlanFeature } from '../../../../middleware/plan-feature-guard';
+import { extractUrlIdeaContext } from '../../../../services/shared-content/url-idea-extractor.service';
 
-const defaultService = (): PlatformTeamService => require('@workspace/social-media').getPlatformTeamService();
+const defaultService = (): PlatformTeamService => {
+    const sm = require('@workspace/social-media');
+    if (typeof sm.setPlatformTeamUrlResolver === 'function') {
+        sm.setPlatformTeamUrlResolver(extractUrlIdeaContext);
+    }
+    return sm.getPlatformTeamService();
+};
 const parsePlatform = (raw: unknown) => require('@workspace/social-media').parsePlatform(raw);
 
 function sendError(res: Response, err: any) {

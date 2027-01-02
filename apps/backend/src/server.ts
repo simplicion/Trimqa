@@ -23,14 +23,20 @@ import filesRoutes from './routes/files.routes';
 import os from 'os';
 import {
     copyObjectInR2,
+    createR2PresignedGetUrl,
     deleteObjectFromR2,
     deletePrefixFromR2,
     extractR2KeyFromUrl,
+    headR2Object,
     isR2Configured,
     materializeHlsToMp4,
     streamFileToR2,
     uploadBufferToR2,
 } from './services/storage/r2-storage';
+import {
+    buildOfficialPreviewR2Keys,
+    findOfficialTemplateBySlug,
+} from './api/v1/video-agent/official-templates-catalog';
 import { prisma } from '@workspace/db';
 import { redis } from './config/redis';
 
@@ -386,7 +392,27 @@ app.get('/api/billing', protect, async (req: AuthenticatedRequest, res: Response
 app.use('/api/desktop', protect, desktopRoutes);
 app.use('/desktop', protect, desktopRoutes);
 
-// ─── Isolated 2D Animation Video Agent (Claude Code / Google Antigravity) ─────
+// ─── Isolated Video Agent & Public Official Template Preview Stream ───────────
+app.get(
+    ['/api/v1/video-agent/templates/official/:slug/media', '/v1/video-agent/templates/official/:slug/media'],
+    async (req: Request, res: Response) => {
+        try {
+            const slug = String(req.params.slug || '').trim();
+            const def = findOfficialTemplateBySlug(slug);
+            if (!def) return res.status(404).json({ success: false, error: 'Official template not found' });
+            if (!isR2Configured()) return res.status(404).json({ success: false, error: 'Preview storage unavailable' });
+            const kind = String(req.query.kind || 'video').toLowerCase() === 'thumb' ? 'thumb' : 'video';
+            const keys = buildOfficialPreviewR2Keys(def.slug);
+            const r2Key = kind === 'thumb' ? keys.thumbKey : keys.videoKey;
+            const head = await headR2Object(r2Key).catch(() => null);
+            if (!head) return res.status(404).json({ success: false, error: 'Official preview not uploaded yet' });
+            res.setHeader('Cache-Control', 'public, max-age=300');
+            return res.redirect(302, createR2PresignedGetUrl(r2Key, 3600));
+        } catch (err: any) {
+            return res.status(500).json({ success: false, error: err?.message || 'Preview load failed' });
+        }
+    }
+);
 app.use('/api/v1/video-agent', protect, requireActiveSubscriptionOrPass, videoAgentRoutes);
 app.use('/v1/video-agent', protect, requireActiveSubscriptionOrPass, videoAgentRoutes);
 app.use('/internal/video-agent', videoAgentInternalRouter);

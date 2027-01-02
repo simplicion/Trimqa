@@ -72,6 +72,8 @@ if len(a) >= 1600:
     end = (loud[-1] + 1) * win / 16000 if len(loud) else 0
     speech_end = float(words.get("speech_end") or 0.0)
     print(f"[verify-final] audio={len(a)/16000:.2f}s last_sound={end:.2f}s speech_end={speech_end:.2f}s hold={n/fps - end:.2f}s")
+    if speech_end > 0 and end > 0 and abs(end - speech_end) > 0.35:
+        print(f"[verify-final] WARN: Audio/caption speech_end drift detected ({abs(end - speech_end):.2f}s); ensure captions & mix-audio use post-tighten words.json")
 
 tiles = []
 for s in [0] + list(starts):

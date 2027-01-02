@@ -635,15 +635,20 @@ class VideoAgentApi {
     );
   }
 
-  Future<List<VideoAgentEditingStyle>> listStyles({String? projectId, String? search}) async {
+  Future<List<VideoAgentEditingStyle>> listStyles({
+    String? projectId,
+    String? search,
+    bool includeOfficial = true,
+  }) async {
     final json = await _client.get(
-      '$_base/styles',
+      '$_base/templates',
       query: {
         if (projectId != null && projectId.isNotEmpty) 'projectId': projectId,
         if (search != null && search.trim().isNotEmpty) 'search': search.trim(),
+        if (!includeOfficial) 'includeOfficial': 'false',
       },
     );
-    final raw = (json['styles'] as List?) ?? const [];
+    final raw = (json['templates'] as List?) ?? (json['styles'] as List?) ?? const [];
     return raw
         .whereType<Map>()
         .map((e) => VideoAgentEditingStyle.fromJson(Map<String, dynamic>.from(e)))
@@ -654,30 +659,69 @@ class VideoAgentApi {
     required String name,
     String? description,
     required String guidelinesPrompt,
+    String? colorGuidelines,
+    String renderMode = '2d',
     List<UploadedVideoAsset> referenceAssets = const [],
     List<String> defaultSkillIds = const [],
+    String? linkedCharacterId,
+    bool useBrandIdentity = true,
     String? preferredAspectRatio,
+    int? preferredDurationSec,
     String? preferredVoiceMode,
     String? preferredVoiceId,
+    String? preferredVoiceStyle,
+    String upscaleQuality = 'hd_1080',
+    bool enhanceMedia = true,
+    bool denoiseVoice = true,
+    bool enhanceBeauty = true,
+    bool stabilizeVolume = true,
+    bool stabilizeVideo = false,
+    bool useStockImages = false,
+    bool useBackgroundMusic = false,
+    bool useSoundEffects = false,
+    bool useVideoEffects = false,
+    Map<String, dynamic>? toolOverridesJson,
     bool isDefault = false,
     String? projectId,
   }) async {
     final json = await _client.post(
-      '$_base/styles',
+      '$_base/templates',
       body: {
         'name': name.trim(),
         if (projectId != null && projectId.isNotEmpty) 'projectId': projectId,
         if (description != null && description.trim().isNotEmpty) 'description': description.trim(),
         'guidelinesPrompt': guidelinesPrompt.trim(),
+        if (colorGuidelines != null && colorGuidelines.trim().isNotEmpty)
+          'colorGuidelines': colorGuidelines.trim(),
+        'renderMode': renderMode,
         'referenceAssets': referenceAssets.map((a) => a.toJson()).toList(),
         'defaultSkillIds': defaultSkillIds,
+        if (linkedCharacterId != null && linkedCharacterId.isNotEmpty)
+          'linkedCharacterId': linkedCharacterId,
+        'useBrandIdentity': useBrandIdentity,
         'preferredAspectRatio': ?preferredAspectRatio,
+        'preferredDurationSec': ?preferredDurationSec,
         'preferredVoiceMode': ?preferredVoiceMode,
         'preferredVoiceId': ?preferredVoiceId,
+        if (preferredVoiceStyle != null && preferredVoiceStyle.trim().isNotEmpty)
+          'preferredVoiceStyle': preferredVoiceStyle.trim(),
+        'upscaleQuality': upscaleQuality,
+        'enhanceMedia': enhanceMedia,
+        'denoiseVoice': denoiseVoice,
+        'enhanceBeauty': enhanceBeauty,
+        'stabilizeVolume': stabilizeVolume,
+        'stabilizeVideo': stabilizeVideo,
+        'useStockImages': useStockImages,
+        'useBackgroundMusic': useBackgroundMusic,
+        'useSoundEffects': useSoundEffects,
+        'useVideoEffects': useVideoEffects,
+        if (toolOverridesJson != null && toolOverridesJson.isNotEmpty)
+          'toolOverridesJson': toolOverridesJson,
         'isDefault': isDefault,
       },
     );
-    return VideoAgentEditingStyle.fromJson(Map<String, dynamic>.from(json['style'] as Map));
+    final raw = (json['template'] ?? json['style']) as Map;
+    return VideoAgentEditingStyle.fromJson(Map<String, dynamic>.from(raw));
   }
 
   Future<VideoAgentEditingStyle> updateStyle({
@@ -685,31 +729,95 @@ class VideoAgentApi {
     String? name,
     String? description,
     String? guidelinesPrompt,
+    String? colorGuidelines,
+    String? renderMode,
     List<UploadedVideoAsset>? referenceAssets,
     List<String>? defaultSkillIds,
+    String? linkedCharacterId,
+    bool clearLinkedCharacter = false,
+    bool? useBrandIdentity,
+    String? preferredAspectRatio,
+    int? preferredDurationSec,
+    bool clearPreferredDuration = false,
+    String? preferredVoiceMode,
+    String? preferredVoiceId,
+    String? preferredVoiceStyle,
+    String? upscaleQuality,
+    bool? enhanceMedia,
+    bool? denoiseVoice,
+    bool? enhanceBeauty,
+    bool? stabilizeVolume,
+    bool? stabilizeVideo,
+    bool? useStockImages,
+    bool? useBackgroundMusic,
+    bool? useSoundEffects,
+    bool? useVideoEffects,
+    Map<String, dynamic>? toolOverridesJson,
     bool? isDefault,
     String? projectId,
   }) async {
     final json = await _client.patch(
-      '$_base/styles/$styleId',
+      '$_base/templates/$styleId',
       body: {
         if (projectId != null && projectId.isNotEmpty) 'projectId': projectId,
         if (name != null) 'name': name.trim(),
         if (description != null) 'description': description.trim(),
         if (guidelinesPrompt != null) 'guidelinesPrompt': guidelinesPrompt.trim(),
+        if (colorGuidelines != null) 'colorGuidelines': colorGuidelines.trim(),
+        'renderMode': ?renderMode,
         if (referenceAssets != null) 'referenceAssets': referenceAssets.map((a) => a.toJson()).toList(),
         'defaultSkillIds': ?defaultSkillIds,
+        if (clearLinkedCharacter)
+          'linkedCharacterId': null
+        else
+          'linkedCharacterId': ?linkedCharacterId,
+        'useBrandIdentity': ?useBrandIdentity,
+        'preferredAspectRatio': ?preferredAspectRatio,
+        if (clearPreferredDuration)
+          'preferredDurationSec': null
+        else
+          'preferredDurationSec': ?preferredDurationSec,
+        'preferredVoiceMode': ?preferredVoiceMode,
+        'preferredVoiceId': ?preferredVoiceId,
+        'preferredVoiceStyle': ?preferredVoiceStyle,
+        'upscaleQuality': ?upscaleQuality,
+        'enhanceMedia': ?enhanceMedia,
+        'denoiseVoice': ?denoiseVoice,
+        'enhanceBeauty': ?enhanceBeauty,
+        'stabilizeVolume': ?stabilizeVolume,
+        'stabilizeVideo': ?stabilizeVideo,
+        'useStockImages': ?useStockImages,
+        'useBackgroundMusic': ?useBackgroundMusic,
+        'useSoundEffects': ?useSoundEffects,
+        'useVideoEffects': ?useVideoEffects,
+        'toolOverridesJson': ?toolOverridesJson,
         'isDefault': ?isDefault,
       },
     );
-    return VideoAgentEditingStyle.fromJson(Map<String, dynamic>.from(json['style'] as Map));
+    final raw = (json['template'] ?? json['style']) as Map;
+    return VideoAgentEditingStyle.fromJson(Map<String, dynamic>.from(raw));
+  }
+
+  Future<VideoAgentEditingStyle> setDefaultTemplate(String templateId, {String? projectId}) async {
+    final json = await _client.post(
+      '$_base/templates/$templateId/set-default',
+      body: {if (projectId != null && projectId.isNotEmpty) 'projectId': projectId},
+    );
+    final raw = (json['template'] ?? json['style']) as Map;
+    return VideoAgentEditingStyle.fromJson(Map<String, dynamic>.from(raw));
   }
 
   Future<void> deleteStyle(String styleId, {String? projectId}) async {
     await _client.delete(
-      '$_base/styles/$styleId',
+      '$_base/templates/$styleId',
       body: {if (projectId != null && projectId.isNotEmpty) 'projectId': projectId},
     );
+  }
+
+  Future<List<Map<String, dynamic>>> listTools() async {
+    final json = await _client.get('$_base/tools');
+    final raw = (json['tools'] as List?) ?? const [];
+    return raw.whereType<Map>().map((e) => Map<String, dynamic>.from(e)).toList();
   }
 
   Future<VideoRenderJob> reviseJob({

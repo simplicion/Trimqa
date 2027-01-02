@@ -494,7 +494,7 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text('Shorts Caption & Template Editor'), findsOneWidget);
-    expect(find.text('AI 2D Studio'), findsOneWidget);
+    expect(find.text('AI Studio'), findsOneWidget);
     expect(find.text('Video Editor'), findsNothing);
   });
 
@@ -636,7 +636,7 @@ void main() {
     // Destination sheet opens immediately rather than blocking on compression.
     expect(find.text('Choose Video Editor'), findsOneWidget);
     expect(find.text('Shorts Caption & Template Editor'), findsOneWidget);
-    expect(find.text('AI 2D Studio'), findsOneWidget);
+    expect(find.text('AI Studio'), findsOneWidget);
     expect(find.text('Video Editor'), findsNothing);
   });
 

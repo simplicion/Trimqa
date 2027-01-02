@@ -164,8 +164,8 @@ test('extractCarouselBrandIdentity and resolveCarouselBrandPolicyWorker extract 
         },
     };
     const extracted = extractCarouselBrandIdentity(profileRow);
-    assert.equal(extracted.primaryColor, '#4F46E5');
-    assert.equal(extracted.secondaryColor, '#06B6D4');
+    assert.equal(extracted.primaryColor, null);
+    assert.equal(extracted.secondaryColor, null);
     assert.equal(extracted.languageLabel, 'Hinglish');
     assert.match(extracted.languageDirective, /Hinglish/);
 
@@ -176,10 +176,8 @@ test('extractCarouselBrandIdentity and resolveCarouselBrandPolicyWorker extract 
         brandPrimary: extracted.primaryColor,
         brandSecondary: extracted.secondaryColor,
     });
-    assert.equal(brandApplied.colorSource, 'brand');
-    assert.equal(brandApplied.applyBrandColors, true);
-    assert.equal(brandApplied.accentColor, '#4F46E5');
-    assert.equal(brandApplied.secondaryColor, '#06B6D4');
+    assert.equal(brandApplied.colorSource, 'neutral');
+    assert.equal(brandApplied.applyBrandColors, false);
     assert.equal(brandApplied.applyBrandLanguage, true);
 
     const promptOverridesBrand = resolveCarouselBrandPolicyWorker({

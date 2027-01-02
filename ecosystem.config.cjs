@@ -62,7 +62,8 @@ module.exports = {
         LAST30DAYS_SCRIPT: `${__dirname}/services/trend-worker/vendor/last30days/skills/last30days/scripts/last30days.py`,
         LAST30DAYS_PYTHON: `${__dirname}/services/trend-worker/.venv/bin/python`,
         ...pick('TREND_WORKER_SECRET', 'TREND_WORKER_GITHUB_TOKEN', 'TREND_WORKER_X_BEARER_TOKEN', 'REDDIT_CLIENT_ID', 'REDDIT_CLIENT_SECRET',
-          'SEARXNG_URL', 'TREND_WORKER_SEARCH', 'TREND_WORKER_BROWSER', 'PLAYWRIGHT_BROWSERS_PATH'),
+          'SEARXNG_URL', 'TREND_WORKER_SEARCH', 'TREND_WORKER_BROWSER', 'PLAYWRIGHT_BROWSERS_PATH',
+          'YT_PROXY_URL', 'WEBSHARE_PROXY_USERNAME', 'WEBSHARE_PROXY_PASSWORD', 'MEDIA_DOWNLOAD_PROXY_URL', 'YT_DLP_PROXY'),
       },
     },
     // Isolated 2D/3D video render worker (enabled when VIDEO_AGENT_VAULT_KEY is set on the host).

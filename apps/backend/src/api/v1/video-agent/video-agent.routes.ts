@@ -86,8 +86,10 @@ import {
     deleteUserEditingStyle,
     listUserEditingStyles,
     resolveEditingStyleForJob,
+    setDefaultTemplate,
     updateUserEditingStyle,
 } from './video-agent-styles.service';
+import { SANDBOX_TOOL_CAPABILITIES } from './video-agent-skills-catalog';
 import {
     approveDelayedAutomation,
     disableCalendarAi2dBatch,
@@ -395,57 +397,103 @@ router.delete('/skills/:id', async (req: AuthenticatedRequest, res: Response) =>
     }
 });
 
-// ─── Unlimited Personal Editing Styles + Reference MP4 Videos ────────────────
+// ─── Unified Video Templates (Official Reel Showcase + Custom Templates) ───────
 
-router.get('/styles', async (req: AuthenticatedRequest, res: Response) => {
+function extractTemplateMutationPayload(body: Record<string, any>) {
+    return {
+        ...(body.name !== undefined ? { name: String(body.name) } : {}),
+        ...(body.description !== undefined ? { description: body.description ? String(body.description) : null } : {}),
+        ...(body.guidelinesPrompt !== undefined ? { guidelinesPrompt: String(body.guidelinesPrompt) } : {}),
+        ...(body.colorGuidelines !== undefined
+            ? { colorGuidelines: body.colorGuidelines ? String(body.colorGuidelines) : null }
+            : {}),
+        ...(body.renderMode !== undefined ? { renderMode: String(body.renderMode) } : {}),
+        ...(body.referenceAssets !== undefined
+            ? { referenceAssets: Array.isArray(body.referenceAssets) ? body.referenceAssets : [] }
+            : {}),
+        ...(body.defaultSkillIds !== undefined
+            ? { defaultSkillIds: Array.isArray(body.defaultSkillIds) ? body.defaultSkillIds.map(String) : [] }
+            : {}),
+        ...(body.linkedCharacterId !== undefined
+            ? { linkedCharacterId: body.linkedCharacterId ? String(body.linkedCharacterId) : null }
+            : {}),
+        ...(body.useBrandIdentity !== undefined ? { useBrandIdentity: Boolean(body.useBrandIdentity) } : {}),
+        ...(body.preferredAspectRatio !== undefined
+            ? { preferredAspectRatio: body.preferredAspectRatio ? String(body.preferredAspectRatio) : null }
+            : {}),
+        ...(body.preferredDurationSec !== undefined
+            ? {
+                  preferredDurationSec:
+                      body.preferredDurationSec === null || body.preferredDurationSec === ''
+                          ? null
+                          : Number(body.preferredDurationSec),
+              }
+            : {}),
+        ...(body.preferredVoiceMode !== undefined
+            ? { preferredVoiceMode: body.preferredVoiceMode ? String(body.preferredVoiceMode) : null }
+            : {}),
+        ...(body.preferredVoiceId !== undefined
+            ? { preferredVoiceId: body.preferredVoiceId ? String(body.preferredVoiceId) : null }
+            : {}),
+        ...(body.preferredVoiceStyle !== undefined
+            ? { preferredVoiceStyle: body.preferredVoiceStyle ? String(body.preferredVoiceStyle) : null }
+            : {}),
+        ...(body.upscaleQuality !== undefined ? { upscaleQuality: String(body.upscaleQuality) } : {}),
+        ...(body.enhanceMedia !== undefined ? { enhanceMedia: Boolean(body.enhanceMedia) } : {}),
+        ...(body.denoiseVoice !== undefined ? { denoiseVoice: Boolean(body.denoiseVoice) } : {}),
+        ...(body.enhanceBeauty !== undefined ? { enhanceBeauty: Boolean(body.enhanceBeauty) } : {}),
+        ...(body.stabilizeVolume !== undefined ? { stabilizeVolume: Boolean(body.stabilizeVolume) } : {}),
+        ...(body.stabilizeVideo !== undefined ? { stabilizeVideo: Boolean(body.stabilizeVideo) } : {}),
+        ...(body.useStockImages !== undefined ? { useStockImages: Boolean(body.useStockImages) } : {}),
+        ...(body.useBackgroundMusic !== undefined ? { useBackgroundMusic: Boolean(body.useBackgroundMusic) } : {}),
+        ...(body.useSoundEffects !== undefined ? { useSoundEffects: Boolean(body.useSoundEffects) } : {}),
+        ...(body.useVideoEffects !== undefined ? { useVideoEffects: Boolean(body.useVideoEffects) } : {}),
+        ...(body.toolOverridesJson !== undefined && body.toolOverridesJson && typeof body.toolOverridesJson === 'object'
+            ? { toolOverridesJson: body.toolOverridesJson as Record<string, unknown> }
+            : {}),
+        ...(body.isDefault !== undefined ? { isDefault: Boolean(body.isDefault) } : {}),
+    };
+}
+
+router.get('/tools', async (_req: AuthenticatedRequest, res: Response) => {
+    return res.json({ success: true, tools: SANDBOX_TOOL_CAPABILITIES });
+});
+
+router.get(['/templates', '/styles'], async (req: AuthenticatedRequest, res: Response) => {
     try {
         const userId = requireUser(req);
+        const includeOfficial = req.query.includeOfficial !== 'false' && !String(req.path).endsWith('/styles');
         const styles = await listUserEditingStyles({
             userId,
             projectId: req.query.projectId ? String(req.query.projectId) : undefined,
             search: req.query.search ? String(req.query.search) : undefined,
+            includeOfficial,
         });
-        return res.json({ success: true, styles });
+        return res.json({ success: true, templates: styles, styles });
     } catch (err) {
         return handleError(res, err);
     }
 });
 
-router.post('/styles', async (req: AuthenticatedRequest, res: Response) => {
+router.post(['/templates', '/styles'], async (req: AuthenticatedRequest, res: Response) => {
     try {
         const userId = requireUser(req);
-        const {
-            name,
-            description,
-            guidelinesPrompt,
-            referenceAssets,
-            defaultSkillIds,
-            preferredAspectRatio,
-            preferredVoiceMode,
-            preferredVoiceId,
-            isDefault,
-            projectId,
-        } = req.body || {};
+        const body = req.body || {};
+        const payload = extractTemplateMutationPayload(body);
         const style = await createUserEditingStyle({
             userId,
-            projectId: projectId ? String(projectId) : undefined,
-            name: String(name || ''),
-            description: description ? String(description) : undefined,
-            guidelinesPrompt: String(guidelinesPrompt || ''),
-            referenceAssets: Array.isArray(referenceAssets) ? referenceAssets : [],
-            defaultSkillIds: Array.isArray(defaultSkillIds) ? defaultSkillIds.map(String) : [],
-            preferredAspectRatio: preferredAspectRatio ? String(preferredAspectRatio) : undefined,
-            preferredVoiceMode: preferredVoiceMode ? String(preferredVoiceMode) : undefined,
-            preferredVoiceId: preferredVoiceId ? String(preferredVoiceId) : undefined,
-            isDefault: Boolean(isDefault),
+            projectId: body.projectId ? String(body.projectId) : undefined,
+            name: String(body.name || ''),
+            guidelinesPrompt: String(body.guidelinesPrompt || ''),
+            ...payload,
         });
-        return res.status(201).json({ success: true, style });
+        return res.status(201).json({ success: true, template: style, style });
     } catch (err) {
         return handleError(res, err);
     }
 });
 
-router.patch('/styles/:id', async (req: AuthenticatedRequest, res: Response) => {
+router.patch(['/templates/:id', '/styles/:id'], async (req: AuthenticatedRequest, res: Response) => {
     try {
         const userId = requireUser(req);
         const body = req.body || {};
@@ -453,23 +501,32 @@ router.patch('/styles/:id', async (req: AuthenticatedRequest, res: Response) => 
             userId,
             styleId: String(req.params.id),
             projectId: (body.projectId ?? req.query.projectId) ? String(body.projectId ?? req.query.projectId) : undefined,
-            ...(body.name !== undefined ? { name: String(body.name) } : {}),
-            ...(body.description !== undefined ? { description: body.description ? String(body.description) : null } : {}),
-            ...(body.guidelinesPrompt !== undefined ? { guidelinesPrompt: String(body.guidelinesPrompt) } : {}),
-            ...(body.referenceAssets !== undefined ? { referenceAssets: Array.isArray(body.referenceAssets) ? body.referenceAssets : [] } : {}),
-            ...(body.defaultSkillIds !== undefined ? { defaultSkillIds: Array.isArray(body.defaultSkillIds) ? body.defaultSkillIds.map(String) : [] } : {}),
-            ...(body.preferredAspectRatio !== undefined ? { preferredAspectRatio: body.preferredAspectRatio ? String(body.preferredAspectRatio) : null } : {}),
-            ...(body.preferredVoiceMode !== undefined ? { preferredVoiceMode: body.preferredVoiceMode ? String(body.preferredVoiceMode) : null } : {}),
-            ...(body.preferredVoiceId !== undefined ? { preferredVoiceId: body.preferredVoiceId ? String(body.preferredVoiceId) : null } : {}),
-            ...(body.isDefault !== undefined ? { isDefault: Boolean(body.isDefault) } : {}),
+            ...extractTemplateMutationPayload(body),
         });
-        return res.json({ success: true, style });
+        return res.json({ success: true, template: style, style });
     } catch (err) {
         return handleError(res, err);
     }
 });
 
-router.delete('/styles/:id', async (req: AuthenticatedRequest, res: Response) => {
+router.post(['/templates/:id/set-default', '/styles/:id/set-default'], async (req: AuthenticatedRequest, res: Response) => {
+    try {
+        const userId = requireUser(req);
+        const projectId = (req.body?.projectId ?? req.query.projectId)
+            ? String(req.body?.projectId ?? req.query.projectId)
+            : undefined;
+        const template = await setDefaultTemplate({
+            userId,
+            templateId: String(req.params.id),
+            projectId,
+        });
+        return res.json({ success: true, template, style: template });
+    } catch (err) {
+        return handleError(res, err);
+    }
+});
+
+router.delete(['/templates/:id', '/styles/:id'], async (req: AuthenticatedRequest, res: Response) => {
     try {
         const userId = requireUser(req);
         const projectId = (req.query.projectId ?? req.body?.projectId)
@@ -811,11 +868,12 @@ async function enrichRenderInstructions(params: {
             ? { ...params.rawInstructions }
             : {};
 
+    const resolvedStyleId = params.styleId ?? (rawIns.templateId ? String(rawIns.templateId) : rawIns.styleId ? String(rawIns.styleId) : null);
     let editingStyle: Awaited<ReturnType<typeof resolveEditingStyleForJob>> | null = null;
-    if (params.styleId) {
+    if (resolvedStyleId) {
         editingStyle = await resolveEditingStyleForJob({
             userId: params.userId,
-            styleId: String(params.styleId),
+            styleId: String(resolvedStyleId),
             projectId: params.projectId,
         });
     }
@@ -828,19 +886,63 @@ async function enrichRenderInstructions(params: {
 
     Object.assign(rawIns, applyRecreateReferenceIntent(params.prompt || '', rawIns, effectiveAssets));
 
+    // Normalize UI 'audio' alias -> 'voice' internally
+    const rawInputModeStr = String(rawIns.inputMode || '').toLowerCase().trim();
     const effectiveInputMode =
-        String(rawIns.inputMode || '').toLowerCase().trim() ||
+        (rawInputModeStr === 'audio' ? 'voice' : rawInputModeStr) ||
         (Array.isArray(effectiveAssets) &&
         effectiveAssets.some((a: any) => String(a?.category || '').toLowerCase() === 'video')
             ? 'video'
             : 'script');
+
+    // Inherit unified Template settings cleanly when not overridden by request
+    const renderMode: 'normal' | '2d' | '3d' =
+        rawIns.renderMode === 'normal' || rawIns.renderMode === '2d' || rawIns.renderMode === '3d'
+            ? rawIns.renderMode
+            : editingStyle?.renderMode ||
+              (String(rawIns.studioType || rawIns.stylePreset || '') === '3d_studio' ? '3d' : '2d');
+    rawIns.renderMode = renderMode;
+
+    if (editingStyle) {
+        if (rawIns.useBrandIdentity === undefined) rawIns.useBrandIdentity = editingStyle.useBrandIdentity;
+        if (rawIns.colorGuidelines === undefined && editingStyle.colorGuidelines) rawIns.colorGuidelines = editingStyle.colorGuidelines;
+        if (rawIns.aspectRatio === undefined) rawIns.aspectRatio = editingStyle.preferredAspectRatio || (effectiveInputMode === 'video' ? 'original' : '9:16');
+        if (rawIns.durationSec === undefined && editingStyle.preferredDurationSec != null && effectiveInputMode === 'script') {
+            rawIns.durationSec = editingStyle.preferredDurationSec;
+        }
+        if (rawIns.upscaleQuality === undefined) rawIns.upscaleQuality = editingStyle.upscaleQuality;
+        if (rawIns.enhanceMedia === undefined) rawIns.enhanceMedia = editingStyle.enhanceMedia;
+        if (rawIns.denoiseVoice === undefined) rawIns.denoiseVoice = editingStyle.denoiseVoice;
+        if (rawIns.enhanceBeauty === undefined) rawIns.enhanceBeauty = editingStyle.enhanceBeauty;
+        if (rawIns.stabilizeVolume === undefined) rawIns.stabilizeVolume = editingStyle.stabilizeVolume;
+        if (rawIns.stabilizeVideo === undefined) rawIns.stabilizeVideo = editingStyle.stabilizeVideo;
+        if (rawIns.useStockImages === undefined) rawIns.useStockImages = editingStyle.useStockImages;
+        if (rawIns.useBackgroundMusic === undefined) rawIns.useBackgroundMusic = editingStyle.useBackgroundMusic;
+        if (rawIns.useSoundEffects === undefined) rawIns.useSoundEffects = editingStyle.useSoundEffects;
+        if (rawIns.useVideoEffects === undefined) rawIns.useVideoEffects = editingStyle.useVideoEffects;
+        if (effectiveInputMode === 'script') {
+            if (rawIns.voiceMode === undefined && editingStyle.preferredVoiceMode) rawIns.voiceMode = editingStyle.preferredVoiceMode;
+            if (rawIns.voiceId === undefined && editingStyle.preferredVoiceId) rawIns.voiceId = editingStyle.preferredVoiceId;
+            if (rawIns.voiceStyle === undefined && editingStyle.preferredVoiceStyle) rawIns.voiceStyle = editingStyle.preferredVoiceStyle;
+        }
+    }
+
+    // Smart Creation Mode Overrides (Voice & Character safety)
+    if (effectiveInputMode === 'video') {
+        rawIns.voiceMode = 'original_audio';
+    } else if (effectiveInputMode === 'voice') {
+        rawIns.voiceMode = 'custom_audio';
+        rawIns.stabilizeVideo = false;
+    } else {
+        rawIns.stabilizeVideo = false;
+    }
 
     const requestedCharacterId =
         effectiveInputMode !== 'video'
             ? String(
                   params.speakingCharacterId !== undefined
                       ? params.speakingCharacterId || ''
-                      : rawIns.speakingCharacterId || ''
+                      : rawIns.speakingCharacterId || editingStyle?.linkedCharacterId || ''
               ).trim()
             : '';
 
@@ -863,12 +965,51 @@ async function enrichRenderInstructions(params: {
           ? params.sourceAssetUrls.length
           : 0;
     const stylePreset = editingStyle ? editingStyle.name : (typeof rawIns.style === 'string' ? String(rawIns.style) : undefined);
-    const aspectRatio = typeof rawIns.aspectRatio === 'string' ? rawIns.aspectRatio : '9:16';
+    const aspectRatio = typeof rawIns.aspectRatio === 'string' ? rawIns.aspectRatio : (effectiveInputMode === 'video' ? 'original' : '9:16');
     const durationSec = Number(rawIns.durationSec || 60);
+
+    // Lookup private (userId, projectId, templateId) persistent capsule
+    let capsuleMeta: {
+        templateId: string;
+        hasCapsule: boolean;
+        capsuleR2Key?: string;
+        capsuleSha256?: string;
+        renderCount: number;
+        learnedSummaryMd?: string;
+    } | null = null;
+    if (editingStyle) {
+        const scopedPid = params.projectId || '';
+        const capRow = await (prisma as any)?.videoAgentTemplateCapsule
+            ?.findUnique?.({
+                where: {
+                    userId_projectId_templateId: {
+                        userId: params.userId,
+                        projectId: scopedPid,
+                        templateId: editingStyle.id,
+                    },
+                },
+            })
+            .catch(() => null);
+        capsuleMeta = capRow
+            ? {
+                  templateId: editingStyle.id,
+                  hasCapsule: Number(capRow.renderCount || 0) > 0,
+                  capsuleR2Key: String(capRow.capsuleR2Key || ''),
+                  capsuleSha256: String(capRow.capsuleSha256 || ''),
+                  renderCount: Number(capRow.renderCount || 0),
+                  learnedSummaryMd: capRow.learnedSummaryMd ? String(capRow.learnedSummaryMd) : '',
+              }
+            : {
+                  templateId: editingStyle.id,
+                  hasCapsule: false,
+                  renderCount: 0,
+              };
+    }
 
     const toolInput = {
         prompt: params.prompt,
         inputMode: effectiveInputMode,
+        renderMode,
         stylePreset,
         clipCount,
         useStockImages,
@@ -878,17 +1019,17 @@ async function enrichRenderInstructions(params: {
         enhanceMedia: rawIns.enhanceMedia !== false,
         voiceMode: typeof rawIns.voiceMode === 'string' ? String(rawIns.voiceMode) : undefined,
         hasSpeakingCharacter: Boolean(speakingCharacter),
-        allow3D: params.allow3D !== false,
+        allow3D: params.allow3D !== false && renderMode === '3d',
+        hasCapsule: Boolean(capsuleMeta?.hasCapsule),
+        toolOverrides: editingStyle?.toolOverridesJson || (rawIns.toolOverrides as Record<string, unknown> | undefined) || null,
     };
 
-    // Fast synchronous deterministic tool plan (<0.1ms) keeps POST /jobs sub-50ms under 1,000-VU storms.
-    // Cached AI refinement is used immediately on hits and refined asynchronously without blocking HTTP 201.
     const toolHash = crypto
         .createHash('sha1')
-        .update(`${params.prompt.slice(0, 400)}|${effectiveInputMode}|${stylePreset || ''}|${clipCount}|${useStockImages}|${useBackgroundMusic}|${useSoundEffects}|${useVideoEffects}|${Boolean(speakingCharacter)}|${params.allow3D !== false}`)
+        .update(`${params.prompt.slice(0, 400)}|${effectiveInputMode}|${renderMode}|${stylePreset || ''}|${clipCount}|${useStockImages}|${useBackgroundMusic}|${useSoundEffects}|${useVideoEffects}|${Boolean(speakingCharacter)}|${toolInput.allow3D}|${toolInput.hasCapsule}|${JSON.stringify(toolInput.toolOverrides || {})}`)
         .digest('hex');
 
-    const toolCacheKey = `va:toolplan:v1:${toolHash}`;
+    const toolCacheKey = `va:toolplan:v2:${toolHash}`;
     const toolPlan = await getOrSetCacheJson(
         toolCacheKey,
         600,
@@ -939,6 +1080,7 @@ async function enrichRenderInstructions(params: {
             skillIds: effectiveSkillIds,
             prompt: params.prompt,
             stylePreset,
+            renderMode,
             enhanceMedia: rawIns.enhanceMedia !== false,
             useStockImages: shouldFetchOpenverse,
             useSoundEffects,
@@ -946,12 +1088,14 @@ async function enrichRenderInstructions(params: {
             hasSpeakingCharacter: Boolean(speakingCharacter),
             inputMode: effectiveInputMode,
             extraSkillSlugs: toolPlan.skillSlugs,
+            omitBuiltInBody: true,
         }),
     ]);
 
     const mergedInstructions: Record<string, any> = {
         ...rawIns,
         inputMode: effectiveInputMode,
+        renderMode,
         skillIds: effectiveSkillIds,
         useStockImages: shouldFetchOpenverse,
         useBackgroundMusic,
@@ -959,6 +1103,7 @@ async function enrichRenderInstructions(params: {
         useVideoEffects,
         toolPlan,
         selectedSkills: resolvedSkills,
+        ...(capsuleMeta ? { capsuleMeta } : {}),
         ...(Array.isArray(effectiveAssets) ? { sourceAssets: effectiveAssets } : {}),
     };
 
@@ -1007,7 +1152,7 @@ router.post('/jobs', async (req: AuthenticatedRequest, res: Response) => {
                 });
             }
         }
-        const { provider, prompt, instructions, sourceAssetUrls, sourceAssets, calendarPieceId, skillIds, styleId, speakingCharacterId } = req.body || {};
+        const { provider, prompt, instructions, sourceAssetUrls, sourceAssets, calendarPieceId, skillIds, styleId, templateId, speakingCharacterId } = req.body || {};
         const projectId = (await resolveHttpProjectScope(req, userId, { fromBody: true, requiredIfUserHasProjects: true })) ?? undefined;
         const ent = await getRequestEntitlements(req);
         const allow3D = ent ? hasPlanFeature(ent.planId, 'video_3d') : true;
@@ -1024,6 +1169,7 @@ router.post('/jobs', async (req: AuthenticatedRequest, res: Response) => {
             }
         }
 
+        const resolvedTemplateId = templateId ? String(templateId) : (styleId ? String(styleId) : null);
         const enriched = await enrichRenderInstructions({
             userId,
             projectId,
@@ -1031,7 +1177,7 @@ router.post('/jobs', async (req: AuthenticatedRequest, res: Response) => {
             rawInstructions: instructions,
             sourceAssets,
             sourceAssetUrls,
-            styleId: styleId ? String(styleId) : null,
+            styleId: resolvedTemplateId,
             skillIds,
             speakingCharacterId: speakingCharacterId ? String(speakingCharacterId) : undefined,
             allow3D,

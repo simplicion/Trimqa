@@ -179,15 +179,11 @@ async function loadProjectVideoContextAndMemoryUncached(
                     const langs = getProjectContentLanguages(profile);
                     const videoLang = langs?.video;
                     const textLang = langs?.textPost || langs?.carousel;
-                    const visual = extractBrandVisualColors(profile);
                     return {
                         projectId: scopedProjectId,
                         projectName: String(profile.brandName || profile.projectName || 'Project'),
                         tone: String(profile.tone || 'Clear & Engaging'),
                         targetAudience: String(profile.audience || profile.targetAudience || ''),
-                        ...(visual.primaryColor ? { primaryColor: visual.primaryColor } : {}),
-                        ...(visual.secondaryColor ? { secondaryColor: visual.secondaryColor } : {}),
-                        ...(visual.font ? { brandFont: visual.font } : {}),
                         spokenLanguage: videoLang
                             ? {
                                   code: String(videoLang.code),
@@ -207,10 +203,9 @@ async function loadProjectVideoContextAndMemoryUncached(
                               }
                             : undefined,
                         forbiddenWords: Array.isArray(profile.forbiddenWords) ? profile.forbiddenWords.map(String) : [],
-                        visualStyleSummary: visual.visualSummary || undefined,
                         promptContext:
                             typeof profile.toPromptContext === 'function'
-                                ? String(profile.toPromptContext({ includeVisual: true, includeMissing: false })).slice(0, 1400)
+                                ? String(profile.toPromptContext({ includeVisual: false, includeMissing: false })).slice(0, 1400)
                                 : undefined,
                     };
                 }

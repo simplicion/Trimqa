@@ -6,9 +6,10 @@ import '../../core/theme/app_theme.dart';
 import 'brand_ideas_sheet.dart';
 import 'check_content_sheet.dart';
 import 'draft_post_sheet.dart';
+import 'repurpose_ideas_sheet.dart';
 import 'trend_topic_sheet.dart';
 
-/// Trend Lab entry (home tile): Create from Trends, Check My Content, Draft from Idea, or Generate from Identity.
+/// Trend Lab entry (home tile): Create from Trends, Check My Content, Draft a Post, Repurpose Long Content, or Generate from Identity.
 void showTrendLabSheet(BuildContext context, {required String projectId}) {
   showModalBottomSheet(
     context: context,
@@ -74,9 +75,9 @@ class TrendLabSheet extends ConsumerWidget {
           ),
           const SizedBox(height: 10),
           _BigCard(
-            icon: Icons.edit_note_rounded,
+            icon: Icons.auto_fix_high_rounded,
             color: AppTheme.success,
-            title: 'Draft from Idea',
+            title: 'Draft a Post',
             topicId: 'draft_from_idea',
             locked: !draftUnlocked,
             onTap: () async {
@@ -86,11 +87,32 @@ class TrendLabSheet extends ConsumerWidget {
                 ref,
                 featureKey: 'trend_draft_from_idea',
                 title: 'Draft from Idea Locked',
-                message: 'Draft from Idea & AI Repurpose unlock on Creator (₹999/mo) and Pro (₹1,499/mo).',
+                message: 'Draft a Post & Repurpose Long Content unlock on Creator (₹999/mo) and Pro (₹1,499/mo).',
               );
               if (!ok || !context.mounted) return;
               Navigator.of(context).pop();
-              showDraftOrRepurposeChoiceSheet(hostCtx, projectId: projectId);
+              showDraftPostSheet(hostCtx, projectId: projectId);
+            },
+          ),
+          const SizedBox(height: 10),
+          _BigCard(
+            icon: Icons.link_rounded,
+            color: AppTheme.accent,
+            title: 'Repurpose Long Content',
+            topicId: 'draft_from_idea',
+            locked: !draftUnlocked,
+            onTap: () async {
+              final hostCtx = Navigator.of(context, rootNavigator: true).context;
+              final ok = await guardPlanFeature(
+                context,
+                ref,
+                featureKey: 'trend_draft_from_idea',
+                title: 'Draft from Idea Locked',
+                message: 'Draft a Post & Repurpose Long Content unlock on Creator (₹999/mo) and Pro (₹1,499/mo).',
+              );
+              if (!ok || !context.mounted) return;
+              Navigator.of(context).pop();
+              showRepurposeIdeasSheet(hostCtx, projectId: projectId);
             },
           ),
           const SizedBox(height: 10),

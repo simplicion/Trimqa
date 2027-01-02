@@ -34,12 +34,25 @@ import { TriageInput, triageComment, triageComments } from './comment-triage';
 import { computeRadarBenchmarks, getRadar, scanRadar, setRadarHandles } from './competitor-radar';
 import { MetricsFetcher, rankOwnPosts, refreshProjectPostMetrics, rememberPostPerformance } from './post-metrics';
 
+export interface ResolvedIdeaInputContext {
+    url: string;
+    canonicalUrl?: string | null;
+    platform: string;
+    title: string;
+    extractedText: string;
+    searchTopic?: string | null;
+    extractorUsed: string;
+    warning?: string | null;
+}
+
 export interface PlatformTeamDeps {
     db: any;
     createLLM: (userId: string) => Promise<AutopilotLLM>;
     loadBrand: (projectId: string, userId: string) => Promise<{ profile: any; promptContext?: string }>;
     liveMetrics: (params: { projectId: string; userId: string }) => Promise<any[]>;
     now: () => Date;
+    /** Optional URL content extractor (YouTube transcripts, articles, social posts) injected by backend. */
+    resolveInputUrl?: (params: { input: string; userId: string }) => Promise<ResolvedIdeaInputContext | null>;
     /** Provider access for post metrics and the competitor radar; tests inject fakes. */
     fetchJson?: MetricsFetcher;
     getToken?: (account: any) => Promise<string>;
@@ -431,6 +444,43 @@ export class PlatformTeamService {
         const isAutonomousNews = rawInput.trim() === '__AUTONOMOUS_IDENTITY_NEWS__' || params.body?.autonomous === true;
         const brand = await this.brandFor(params.projectId, userId);
 
+        let urlContext: ResolvedIdeaInputContext | null = null;
+        if (!isAutonomousNews && this.deps.resolveInputUrl) {
+            try {
+                urlContext = await this.deps.resolveInputUrl({ input: rawInput, userId });
+            } catch (err: any) {
+                const msg = String(err?.message || err || '');
+                if (/unsafe|disallowed|private|loopback|blocked|ssrf|invalid/i.test(msg)) {
+                    throw bad(msg);
+                }
+                urlContext = {
+                    url: rawInput,
+                    platform: 'unknown',
+                    title: '',
+                    extractedText: '',
+                    extractorUsed: 'none',
+                    warning: msg || 'Could not inspect the provided link.',
+                };
+            }
+        }
+
+        const userNotesWithoutUrl = urlContext
+            ? rawInput.replace(urlContext.url, '').replace(/\s+/g, ' ').trim()
+            : rawInput;
+
+        if (
+            urlContext &&
+            !urlContext.extractedText.trim() &&
+            !urlContext.title.trim() &&
+            userNotesWithoutUrl.length < 12
+        ) {
+            throw new SocialDomainError(
+                'URL_EXTRACTION_FAILED',
+                422,
+                urlContext.warning || 'Could not extract text or transcript from that link. Try pasting the transcript or article text directly.',
+            );
+        }
+
         let webResults: Array<{ title: string; url: string; snippet: string }> = [];
         const voiceProfile = params.projectId
             ? await this.deps.loadBrand(params.projectId, userId).catch(() => ({ profile: null }))
@@ -439,14 +489,22 @@ export class PlatformTeamService {
             ? await this.deps.db.project.findFirst({ where: { id: params.projectId, userId }, select: { id: true, name: true, description: true } })
             : null;
 
+        const searchTopic = isAutonomousNews
+            ? undefined
+            : (urlContext?.searchTopic || urlContext?.title || userNotesWithoutUrl || rawInput)
+                  .replace(/https?:\/\/\S+/gi, '')
+                  .replace(/\s+/g, ' ')
+                  .trim()
+                  .slice(0, 140);
+
         const worker = createTrendWorkerClientFromEnv();
-        if (worker) {
+        if (worker && (isAutonomousNews || searchTopic)) {
             try {
                 const live = await fetchLatestIdentityNews(
                     {
                         project,
                         voice: voiceProfile?.profile,
-                        topic: isAutonomousNews ? undefined : rawInput.replace(/\s+/g, ' ').trim().slice(0, 140),
+                        topic: searchTopic,
                         days: 14,
                         maxResults: 6,
                     },
@@ -464,7 +522,19 @@ export class PlatformTeamService {
 
         const effectiveInput = isAutonomousNews
             ? `Research and propose timely, high-value content ideas from the latest industry news and Brand Identity for ${project?.name || 'this brand'}.`
-            : rawInput;
+            : urlContext
+              ? [
+                    `SOURCE URL: ${urlContext.canonicalUrl || urlContext.url}`,
+                    `SOURCE PLATFORM: ${urlContext.platform}`,
+                    urlContext.title ? `SOURCE TITLE: ${urlContext.title}` : '',
+                    userNotesWithoutUrl ? `USER NOTES / ANGLE:\n${userNotesWithoutUrl}` : '',
+                    urlContext.extractedText
+                        ? `EXTRACTED SOURCE CONTENT:\n${urlContext.extractedText.slice(0, 16000)}`
+                        : '',
+                ]
+                    .filter(Boolean)
+                    .join('\n\n')
+              : rawInput;
 
         const llm = await this.deps.createLLM(userId);
         const meter = new UsageMeter();
@@ -475,7 +545,23 @@ export class PlatformTeamService {
             brandContext: brand.promptContext,
             meter,
         });
-        return { ...result, webSources: webResults, usage: meter.totals() };
+        return {
+            ...result,
+            webSources: webResults,
+            ...(urlContext
+                ? {
+                      sourceMeta: {
+                          url: urlContext.canonicalUrl || urlContext.url,
+                          platform: urlContext.platform,
+                          title: urlContext.title,
+                          extractorUsed: urlContext.extractorUsed,
+                          extractedChars: urlContext.extractedText.length,
+                          ...(urlContext.warning ? { warning: urlContext.warning } : {}),
+                      },
+                  }
+                : {}),
+            usage: meter.totals(),
+        };
     }
 
     async repurpose(platform: CraftPlatform, params: { userId: string; projectId?: string; body: any }) {
@@ -755,6 +841,13 @@ function defaultReplyAi(): NonNullable<PlatformTeamDeps['replyAi']> {
 }
 
 let defaultService: PlatformTeamService | null = null;
+let defaultUrlResolver: PlatformTeamDeps['resolveInputUrl'] | undefined;
+
+export function setPlatformTeamUrlResolver(resolver?: PlatformTeamDeps['resolveInputUrl']) {
+    defaultUrlResolver = resolver;
+    defaultService = null;
+}
+
 export function getPlatformTeamService(): PlatformTeamService {
     return (defaultService ||= new PlatformTeamService({
         db: prisma,
@@ -762,5 +855,6 @@ export function getPlatformTeamService(): PlatformTeamService {
         loadBrand: defaultLoadBrand,
         liveMetrics: (p) => require('../social-insights.service').fetchLivePlatformMetrics(p),
         now: () => new Date(),
+        ...(defaultUrlResolver ? { resolveInputUrl: defaultUrlResolver } : {}),
     }));
 }

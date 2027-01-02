@@ -423,6 +423,8 @@ export function isExplicit3dSkillId(skillId: unknown): boolean {
 }
 
 export function detectExplicit3dRequest(insObj: Record<string, any>): boolean {
+    const renderMode = String(insObj.renderMode || insObj.editingStyle?.renderMode || '').toLowerCase().trim();
+    if (renderMode === '3d') return true;
     const style = String(insObj.style || insObj.stylePreset || '').toLowerCase().trim();
     const studioType = String(insObj.studioType || insObj.videoMode || '').toLowerCase().trim();
     if (style === '3d' || style === '3d_studio' || studioType === '3d' || studioType === '3d_studio') return true;

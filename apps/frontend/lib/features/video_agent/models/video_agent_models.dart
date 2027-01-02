@@ -1306,14 +1306,36 @@ class VideoAgentEditingStyle {
     required this.name,
     required this.guidelinesPrompt,
     this.description,
+    this.colorGuidelines,
+    this.renderMode = '2d',
+    this.isOfficial = false,
+    this.officialSlug,
+    this.previewVideoUrl,
+    this.previewThumbUrl,
     this.referenceAssets = const [],
     this.defaultSkillIds = const [],
+    this.linkedCharacterId,
+    this.useBrandIdentity = true,
     this.preferredAspectRatio,
+    this.preferredDurationSec,
     this.preferredVoiceMode,
     this.preferredVoiceId,
+    this.preferredVoiceStyle,
+    this.upscaleQuality = 'hd_1080',
+    this.enhanceMedia = true,
+    this.denoiseVoice = true,
+    this.enhanceBeauty = true,
+    this.stabilizeVolume = true,
+    this.stabilizeVideo = false,
+    this.useStockImages = false,
+    this.useBackgroundMusic = false,
+    this.useSoundEffects = false,
+    this.useVideoEffects = false,
+    this.toolOverridesJson = const {},
     this.learnedNotesMd,
     this.usageCount = 0,
     this.isDefault = false,
+    this.hasCapsule = false,
     this.lastUsedAt,
   });
 
@@ -1321,37 +1343,140 @@ class VideoAgentEditingStyle {
   final String name;
   final String? description;
   final String guidelinesPrompt;
+  final String? colorGuidelines;
+  final String renderMode; // "normal" | "2d" | "3d"
+  final bool isOfficial;
+  final String? officialSlug;
+  final String? previewVideoUrl;
+  final String? previewThumbUrl;
   final List<UploadedVideoAsset> referenceAssets;
   final List<String> defaultSkillIds;
+  final String? linkedCharacterId;
+  final bool useBrandIdentity;
   final String? preferredAspectRatio;
+  final int? preferredDurationSec;
   final String? preferredVoiceMode;
   final String? preferredVoiceId;
+  final String? preferredVoiceStyle;
+  final String upscaleQuality;
+  final bool enhanceMedia;
+  final bool denoiseVoice;
+  final bool enhanceBeauty;
+  final bool stabilizeVolume;
+  final bool stabilizeVideo;
+  final bool useStockImages;
+  final bool useBackgroundMusic;
+  final bool useSoundEffects;
+  final bool useVideoEffects;
+  final Map<String, dynamic> toolOverridesJson;
   final String? learnedNotesMd;
   final int usageCount;
   final bool isDefault;
+  final bool hasCapsule;
   final DateTime? lastUsedAt;
 
   int get referenceVideoCount => referenceAssets.where((a) => a.category == 'video').length;
 
+  String get renderModeLabel {
+    switch (renderMode.toLowerCase()) {
+      case 'normal':
+        return 'Normal';
+      case '3d':
+        return '3D';
+      default:
+        return '2D';
+    }
+  }
+
+  VideoAgentEditingStyle copyWith({
+    bool? isDefault,
+    bool? hasCapsule,
+    String? previewVideoUrl,
+    String? previewThumbUrl,
+  }) {
+    return VideoAgentEditingStyle(
+      id: id,
+      name: name,
+      description: description,
+      guidelinesPrompt: guidelinesPrompt,
+      colorGuidelines: colorGuidelines,
+      renderMode: renderMode,
+      isOfficial: isOfficial,
+      officialSlug: officialSlug,
+      previewVideoUrl: previewVideoUrl ?? this.previewVideoUrl,
+      previewThumbUrl: previewThumbUrl ?? this.previewThumbUrl,
+      referenceAssets: referenceAssets,
+      defaultSkillIds: defaultSkillIds,
+      linkedCharacterId: linkedCharacterId,
+      useBrandIdentity: useBrandIdentity,
+      preferredAspectRatio: preferredAspectRatio,
+      preferredDurationSec: preferredDurationSec,
+      preferredVoiceMode: preferredVoiceMode,
+      preferredVoiceId: preferredVoiceId,
+      preferredVoiceStyle: preferredVoiceStyle,
+      upscaleQuality: upscaleQuality,
+      enhanceMedia: enhanceMedia,
+      denoiseVoice: denoiseVoice,
+      enhanceBeauty: enhanceBeauty,
+      stabilizeVolume: stabilizeVolume,
+      stabilizeVideo: stabilizeVideo,
+      useStockImages: useStockImages,
+      useBackgroundMusic: useBackgroundMusic,
+      useSoundEffects: useSoundEffects,
+      useVideoEffects: useVideoEffects,
+      toolOverridesJson: toolOverridesJson,
+      learnedNotesMd: learnedNotesMd,
+      usageCount: usageCount,
+      isDefault: isDefault ?? this.isDefault,
+      hasCapsule: hasCapsule ?? this.hasCapsule,
+      lastUsedAt: lastUsedAt,
+    );
+  }
+
   factory VideoAgentEditingStyle.fromJson(Map<String, dynamic> json) {
     final rawRefs = (json['referenceAssets'] as List?) ?? const [];
     final rawSkills = (json['defaultSkillIds'] as List?) ?? const [];
+    final rawToolOverrides = json['toolOverridesJson'];
     return VideoAgentEditingStyle(
       id: json['id']?.toString() ?? '',
       name: json['name']?.toString() ?? '',
       description: json['description']?.toString(),
       guidelinesPrompt: json['guidelinesPrompt']?.toString() ?? '',
+      colorGuidelines: json['colorGuidelines']?.toString(),
+      renderMode: json['renderMode']?.toString() ?? '2d',
+      isOfficial: json['isOfficial'] == true,
+      officialSlug: json['officialSlug']?.toString(),
+      previewVideoUrl: json['previewVideoUrl']?.toString(),
+      previewThumbUrl: json['previewThumbUrl']?.toString(),
       referenceAssets: rawRefs
           .whereType<Map>()
           .map((e) => UploadedVideoAsset.fromJson(Map<String, dynamic>.from(e)))
           .toList(),
       defaultSkillIds: rawSkills.map((e) => e.toString()).toList(),
+      linkedCharacterId: json['linkedCharacterId']?.toString(),
+      useBrandIdentity: json['useBrandIdentity'] != false,
       preferredAspectRatio: json['preferredAspectRatio']?.toString(),
+      preferredDurationSec: (json['preferredDurationSec'] as num?)?.toInt(),
       preferredVoiceMode: json['preferredVoiceMode']?.toString(),
       preferredVoiceId: json['preferredVoiceId']?.toString(),
+      preferredVoiceStyle: json['preferredVoiceStyle']?.toString(),
+      upscaleQuality: json['upscaleQuality']?.toString() ?? 'hd_1080',
+      enhanceMedia: json['enhanceMedia'] != false,
+      denoiseVoice: json['denoiseVoice'] != false,
+      enhanceBeauty: json['enhanceBeauty'] != false,
+      stabilizeVolume: json['stabilizeVolume'] != false,
+      stabilizeVideo: json['stabilizeVideo'] == true,
+      useStockImages: json['useStockImages'] == true,
+      useBackgroundMusic: json['useBackgroundMusic'] == true,
+      useSoundEffects: json['useSoundEffects'] == true,
+      useVideoEffects: json['useVideoEffects'] == true,
+      toolOverridesJson: rawToolOverrides is Map
+          ? Map<String, dynamic>.from(rawToolOverrides)
+          : const {},
       learnedNotesMd: json['learnedNotesMd']?.toString(),
       usageCount: (json['usageCount'] as num?)?.toInt() ?? 0,
       isDefault: json['isDefault'] == true,
+      hasCapsule: json['hasCapsule'] == true,
       lastUsedAt: DateTime.tryParse(json['lastUsedAt']?.toString() ?? ''),
     );
   }

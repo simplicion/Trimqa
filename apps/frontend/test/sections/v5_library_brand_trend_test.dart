@@ -147,18 +147,13 @@ void main() {
     });
   });
 
-  group('V5 Brand Identity Searchable Sheets, Custom Color Picker & Trend Lab Ideas', () {
-    appTest('Industry picker supports unlimited search + subtle custom add and color picker exposes custom hex input',
+  group('V5 Brand Identity Searchable Sheets & Trend Lab Ideas', () {
+    appTest('Industry picker supports unlimited search + subtle custom add while brand colors stay removed',
         (tester) async {
       await pumpApp(tester, seededBackend(), location: '/projects/p1/brand');
 
-      // Open Custom Color Picker on Primary Color
-      await tapVisible(tester, find.text('Primary Color'));
-      await settle(tester);
-      await tester.enterText(find.widgetWithText(TextField, 'Custom Hex'), '#12AB34');
-      await tester.tap(find.widgetWithText(OutlinedButton, 'Apply'));
-      await settle(tester);
-      expect(find.text('#12AB34'), findsOneWidget);
+      expect(find.text('Primary Color'), findsNothing);
+      expect(find.text('Secondary Color'), findsNothing);
 
       // Open Industry sheet, select 3 items (no max limit) + search & add custom item
       await tapVisible(tester, find.byKey(const Key('brand.industryDropdown')));

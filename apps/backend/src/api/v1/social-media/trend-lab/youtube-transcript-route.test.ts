@@ -27,7 +27,7 @@ test("POST /youtube-transcript validates videoId/URL strictly (SSRF safe) and pr
       calledUrl = u;
       calledBody = JSON.parse(String(init?.body || "{}"));
       return new Response(
-        JSON.stringify({ transcript: "hello world", language: "en", segments: [{ text: "hello world", start: 0, duration: 2 }] }),
+        JSON.stringify({ ok: true, videoId: "dQw4w9WgXcQ", language: "en", isGenerated: false, text: "hello world", segmentCount: 1, cached: false }),
         { status: 200, headers: { "content-type": "application/json" } }
       );
     }
@@ -56,8 +56,9 @@ test("POST /youtube-transcript validates videoId/URL strictly (SSRF safe) and pr
     assert.equal(body.success, true);
     assert.equal(body.available, true);
     assert.equal(body.videoId, "dQw4w9WgXcQ");
+    assert.equal(body.text, "hello world");
     assert.equal(calledUrl, "http://trend-worker.test:4010/youtube-transcript");
-    assert.deepEqual(calledBody, { videoId: "dQw4w9WgXcQ", languages: ["en"] });
+    assert.deepEqual(calledBody, { videoIdOrUrl: "dQw4w9WgXcQ", languages: ["en"] });
   } finally {
     server.close();
     globalThis.fetch = origFetch;

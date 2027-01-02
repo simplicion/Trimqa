@@ -281,8 +281,10 @@ test('strict per-project isolation for connected agents, render jobs, styles, an
 
         const stylesA = await listUserEditingStyles({ userId, projectId: projA });
         const stylesB = await listUserEditingStyles({ userId, projectId: projB });
-        assert.equal(stylesA.length, 1);
-        assert.equal(stylesB.length, 0, 'Editing styles from Project A must not leak into Project B');
+        const customA = stylesA.filter((s) => !s.isOfficial);
+        const customB = stylesB.filter((s) => !s.isOfficial);
+        assert.equal(customA.length, 1);
+        assert.equal(customB.length, 0, 'Custom editing styles from Project A must not leak into Project B');
 
         const skillsA = await listUserVideoSkills({ userId, projectId: projA });
         const skillsB = await listUserVideoSkills({ userId, projectId: projB });
@@ -290,7 +292,7 @@ test('strict per-project isolation for connected agents, render jobs, styles, an
         assert.equal(skillsB.skills.some((s) => s.isCustom), false, 'Custom skills must not leak across projects');
 
         // 5. Cross-project style/skill mutation & resolution throw 404 even for the same owner
-        const styleA = stylesA[0];
+        const styleA = customA[0];
         const customSkillA = skillsA.skills.find((s) => s.isCustom)!;
         await assert.rejects(
             resolveEditingStyleForJob({ userId, projectId: projB, styleId: styleA.id }),

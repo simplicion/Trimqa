@@ -671,7 +671,7 @@ class _ContentViewerSheetState extends ConsumerState<ContentViewerSheet> {
             title: j.socialTitle?.trim().isNotEmpty == true ? j.socialTitle! : j.prompt,
             stage: j.progressMessage?.isNotEmpty == true ? j.progressMessage! : 'Rendering 2D animation frames…',
             progress: j.progressPercent,
-            badge: 'AI 2D Studio · ${j.provider.name}',
+            badge: 'AI Studio · ${j.provider.name}',
           );
         }
         if (j.isFailed) {

@@ -94,9 +94,7 @@ void main() {
     await settle(tester);
     expect(find.byType(TrendLabSheet), findsOneWidget);
 
-    // 1. Draft from Idea -> Choice Bottom Sheet -> Draft a Post -> Platform Picker + Duration 1-10m
-    await tester.tap(find.text('Draft from Idea'));
-    await settle(tester);
+    // 1. Draft a Post & Repurpose Long Content live directly in TrendLabSheet -> Draft a Post -> Platform Picker + Duration 1-10m
     expect(find.text('Draft a Post'), findsOneWidget);
     expect(find.text('Repurpose Long Content'), findsOneWidget);
 
@@ -151,8 +149,6 @@ void main() {
     await tester.tap(find.byKey(const Key('home.radialFab')));
     await settle(tester);
     await tester.tap(find.byKey(const Key('home.fab.trendLab')));
-    await settle(tester);
-    await tester.tap(find.text('Draft from Idea'));
     await settle(tester);
     await tester.tap(find.text('Draft a Post'));
     await settle(tester);

@@ -602,7 +602,43 @@ async function processJob(job: any): Promise<void> {
             job.instructions && typeof job.instructions === 'object'
                 ? (job.instructions as Record<string, unknown>)
                 : {};
-        if (job.styleId) {
+        if (out.capsuleResult) {
+            const cap = out.capsuleResult;
+            const scopedProjectId = String(job.projectId || '').trim();
+            await (prisma as any).videoAgentTemplateCapsule
+                ?.upsert?.({
+                    where: {
+                        userId_projectId_templateId: {
+                            userId: job.userId,
+                            projectId: scopedProjectId,
+                            templateId: cap.templateId,
+                        },
+                    },
+                    create: {
+                        userId: job.userId,
+                        projectId: scopedProjectId,
+                        templateId: cap.templateId,
+                        capsuleR2Key: cap.capsuleR2Key,
+                        capsuleSha256: cap.capsuleSha256,
+                        capsuleBytes: cap.capsuleBytes,
+                        renderCount: 1,
+                        learnedSummaryMd: cap.learnedSummaryMd,
+                        reusableFiles: cap.reusableFiles,
+                        lastUsedAt: new Date(),
+                    },
+                    update: {
+                        capsuleR2Key: cap.capsuleR2Key,
+                        capsuleSha256: cap.capsuleSha256,
+                        capsuleBytes: cap.capsuleBytes,
+                        renderCount: { increment: 1 },
+                        ...(cap.learnedSummaryMd ? { learnedSummaryMd: cap.learnedSummaryMd } : {}),
+                        reusableFiles: cap.reusableFiles,
+                        lastUsedAt: new Date(),
+                    },
+                })
+                .catch(() => {});
+        }
+        if (job.styleId && !String(job.styleId).startsWith('official_')) {
             await prisma.videoAgentStyle
                 .updateMany({
                     where: { id: job.styleId, userId: job.userId },

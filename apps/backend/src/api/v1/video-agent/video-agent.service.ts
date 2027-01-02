@@ -3243,9 +3243,14 @@ export async function reviseRenderJob(params: {
     );
     mergedInstructions.revisionPrompt = effectiveRevisionPrompt;
 
+    const resolvedRenderMode =
+        mergedInstructions.renderMode === 'normal' || mergedInstructions.renderMode === '3d' || mergedInstructions.renderMode === '2d'
+            ? (mergedInstructions.renderMode as 'normal' | '2d' | '3d')
+            : undefined;
     const toolPlan = await decideToolsForVideoJob({
         prompt: `${String(prev.prompt || '')}\nRevision instruction: ${effectiveRevisionPrompt}`.trim(),
         inputMode: typeof mergedInstructions.inputMode === 'string' ? mergedInstructions.inputMode : 'script',
+        renderMode: resolvedRenderMode,
         stylePreset: typeof mergedInstructions.style === 'string' ? mergedInstructions.style : undefined,
         clipCount: Array.isArray(prev.sourceAssetUrls) ? prev.sourceAssetUrls.length : 0,
         useStockImages: mergedInstructions.useStockImages === true,
@@ -3278,6 +3283,7 @@ export async function reviseRenderJob(params: {
         projectId: prev.projectId || null,
         skillIds: prevSkillIds,
         prompt: `${String(prev.prompt || '')}\n${effectiveRevisionPrompt}`.trim(),
+        renderMode: resolvedRenderMode,
         stylePreset: typeof mergedInstructions.style === 'string' ? mergedInstructions.style : undefined,
         enhanceMedia: mergedInstructions.enhanceMedia !== false,
         useStockImages: mergedInstructions.useStockImages === true,
@@ -3286,6 +3292,7 @@ export async function reviseRenderJob(params: {
         hasSpeakingCharacter: Boolean(mergedInstructions.speakingCharacterId),
         inputMode: typeof mergedInstructions.inputMode === 'string' ? mergedInstructions.inputMode : 'script',
         extraSkillSlugs: toolPlan.skillSlugs,
+        omitBuiltInBody: true,
     });
 
     // Learn creator preferences & revision directives strictly inside this job's own project

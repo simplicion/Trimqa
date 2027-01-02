@@ -745,8 +745,6 @@ router.post("/:id/outputs/:outputId/design-carousel", async (req: Request, res: 
       })),
       creatorName: typeof req.body?.creatorName === "string" ? req.body.creatorName : (useBrandIdentity ? brand.brandName : undefined),
       creatorHandle: typeof req.body?.creatorHandle === "string" ? req.body.creatorHandle : undefined,
-      brandAccentHex: useBrandIdentity && !templateSelected ? brand.accent : undefined,
-      brandSecondaryHex: useBrandIdentity && !templateSelected ? brand.secondaryColor : undefined,
       useBrandIdentity,
       templateSelected,
       rtl: Boolean(req.body?.rtl),

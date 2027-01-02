@@ -1043,8 +1043,9 @@ model VideoAgentSkill {
   @@map("video_agent_skills")
 }
 
-/// Unlimited per-project personal 2D video editing styles with prompt guidelines,
-/// R2-stored reference MP4/media files, default skills, and auto-learned AI style memory.
+/// Unified Video Templates (custom user templates + official pre-built showcase templates):
+/// carries capability tier (normal | 2d | 3d), guidelines & colors prompt, R2 reference media,
+/// linked skills & speaking character, Brand Identity toggle, and all audio/enhancement/output defaults.
 model VideoAgentStyle {
   id                   String    @id @default(uuid())
   userId               String
@@ -1052,11 +1053,32 @@ model VideoAgentStyle {
   name                 String
   description          String?   @db.Text
   guidelinesPrompt     String    @db.Text
+  colorGuidelines      String?   @db.Text
+  renderMode           String    @default("2d") // "normal" | "2d" | "3d"
+  isOfficial           Boolean   @default(false)
+  officialSlug         String?   @unique
+  previewVideoUrl      String?
+  previewThumbUrl      String?
   referenceAssets      Json      @default("[]")
   defaultSkillIds      String[]  @default([])
+  linkedCharacterId    String?
+  useBrandIdentity     Boolean   @default(true)
   preferredAspectRatio String?
+  preferredDurationSec Int?
   preferredVoiceMode   String?
   preferredVoiceId     String?
+  preferredVoiceStyle  String?
+  upscaleQuality       String    @default("hd_1080")
+  enhanceMedia         Boolean   @default(true)
+  denoiseVoice         Boolean   @default(true)
+  enhanceBeauty        Boolean   @default(true)
+  stabilizeVolume      Boolean   @default(true)
+  stabilizeVideo       Boolean   @default(false)
+  useStockImages       Boolean   @default(false)
+  useBackgroundMusic   Boolean   @default(false)
+  useSoundEffects      Boolean   @default(false)
+  useVideoEffects      Boolean   @default(false)
+  toolOverridesJson    Json      @default("{}")
   learnedNotesMd       String?   @db.Text
   usageCount           Int       @default(0)
   isDefault            Boolean   @default(false)
@@ -1065,7 +1087,30 @@ model VideoAgentStyle {
   updatedAt            DateTime  @updatedAt
 
   @@index([userId, projectId])
+  @@index([isOfficial, renderMode])
   @@map("video_agent_styles")
+}
+
+/// Private per-(userId, projectId, templateId) persistent workspace capsule stored in R2
+/// and cached on worker NVMe LRU so repeat videos reuse proven scene components + TEMPLATE_MEMORY.md.
+model VideoAgentTemplateCapsule {
+  id               String   @id @default(uuid())
+  userId           String
+  projectId        String   @default("")
+  templateId       String
+  capsuleR2Key     String
+  capsuleSha256    String
+  capsuleBytes     Int      @default(0)
+  renderCount      Int      @default(0)
+  learnedSummaryMd String   @default("") @db.Text
+  reusableFiles    String[] @default([])
+  lastUsedAt       DateTime @default(now())
+  createdAt        DateTime @default(now())
+  updatedAt        DateTime @updatedAt
+
+  @@unique([userId, projectId, templateId])
+  @@index([userId, lastUsedAt])
+  @@map("video_agent_template_capsules")
 }
 
 /// Custom AI-created speaking characters scoped strictly per user + project.

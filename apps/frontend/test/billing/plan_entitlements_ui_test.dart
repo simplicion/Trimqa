@@ -82,7 +82,16 @@ void main() {
         overrides: [
           sessionProvider.overrideWith(() => _TestSessionController(starterSession)),
           videoAgentAccountsProvider.overrideWith((ref) async => _mockAccounts()),
-          videoAgentStylesProvider.overrideWith((ref) async => const <VideoAgentEditingStyle>[]),
+          videoAgentStylesProvider.overrideWith((ref) async => const <VideoAgentEditingStyle>[
+                VideoAgentEditingStyle(
+                  id: 'official_kinetic_saas',
+                  name: 'SaaS 3D Mockup',
+                  guidelinesPrompt: 'Floating 3D UI cards',
+                  renderMode: '3d',
+                  isOfficial: true,
+                  officialSlug: 'official_saas_3d',
+                ),
+              ]),
           videoAgentSkillsProvider.overrideWith(
             (ref) async => const VideoSkillsCatalog(categories: [], skills: []),
           ),
@@ -97,22 +106,29 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    // Quota & max duration badge displays 33/35 left · 90s
+    // Quota & max duration badge displays 33/35 left · 90s, and top 2D|3D switcher is removed
     expect(find.text('33/35 left · 90s'), findsOneWidget);
-    expect(find.byKey(const Key('videoAgent.studioTypeSelector')), findsOneWidget);
+    expect(find.byKey(const Key('videoAgent.studioTypeSelector')), findsNothing);
     expect(find.byKey(const Key('videoAgent.modeSelector')), findsOneWidget);
+    expect(find.byKey(const Key('videoAgent.templatesButton')), findsOneWidget);
 
-    // Tapping 3D Videos on Starter opens Upgrade Bottom Sheet with Creator/Pro plans
-    await tester.tap(find.byKey(const Key('videoAgent.studioType.3d')));
+    // Open Templates sheet -> tapping a 3D template on Starter opens Upgrade Bottom Sheet
+    final tplBtn = find.byKey(const Key('videoAgent.templatesButton'));
+    await tester.ensureVisible(tplBtn);
+    await tester.tap(tplBtn);
     await tester.pumpAndSettle();
-    expect(find.text('3D AI Videos Locked'), findsOneWidget);
+    final card3d = find.byKey(const Key('templates.card.official_kinetic_saas'));
+    await tester.ensureVisible(card3d);
+    await tester.tap(card3d);
+    await tester.pumpAndSettle();
+    expect(find.text('3D Templates Locked'), findsOneWidget);
     expect(find.text('Upgrade Required'), findsNothing);
 
     // Dismiss bottom sheet
     await tester.tap(find.byIcon(Icons.close_rounded).last);
     await tester.pumpAndSettle();
 
-    // Shorts Captions tab was removed from AI 2D/3D sheet (dedicated icon on Studio is Coming Soon)
+    // Shorts Captions tab is not on AI Studio sheet
     expect(find.byKey(const Key('videoAgent.studioType.shortsCaption')), findsNothing);
     expect(find.byKey(const Key('videoAgent.shortsCaptionNotice')), findsNothing);
   });

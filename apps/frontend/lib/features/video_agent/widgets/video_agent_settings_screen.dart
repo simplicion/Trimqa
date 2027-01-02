@@ -273,7 +273,7 @@ class _VideoAgentSettingsScreenState extends ConsumerState<VideoAgentSettingsScr
       appBar: AppBar(
         backgroundColor: bg,
         foregroundColor: textPrimary,
-        title: const Text('AI 2D Studio'),
+        title: const Text('AI Studio'),
         actions: [
           if (headerAccount != null)
             IconButton(

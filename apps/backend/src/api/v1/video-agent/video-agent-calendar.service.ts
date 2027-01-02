@@ -1190,26 +1190,32 @@ async function queueVideoAutomationRender(
     }
 
     const decideTools = deps.decideToolsFn ?? decideToolsForVideoJob;
+    const renderMode = editingStyle?.renderMode || '2d';
     const toolPlan = await decideTools({
         prompt,
         inputMode,
+        renderMode,
         stylePreset: editingStyle ? editingStyle.name : undefined,
         clipCount: sourceAssetUrls.length,
-        useStockImages: false,
-        useBackgroundMusic: false,
-        useSoundEffects: false,
-        useVideoEffects: false,
-        enhanceMedia: true,
-        voiceMode: row.voiceMode || 'ai_voice',
-        hasSpeakingCharacter: false,
+        useStockImages: editingStyle?.useStockImages === true,
+        useBackgroundMusic: editingStyle?.useBackgroundMusic === true,
+        useSoundEffects: editingStyle?.useSoundEffects === true,
+        useVideoEffects: editingStyle?.useVideoEffects === true,
+        enhanceMedia: editingStyle?.enhanceMedia !== false,
+        voiceMode: row.voiceMode || editingStyle?.preferredVoiceMode || 'ai_voice',
+        hasSpeakingCharacter: Boolean(editingStyle?.linkedCharacterId && inputMode !== 'video'),
     });
 
     const resolvedSkills = await resolveSkillsForJob({
         userId: row.userId,
         projectId: row.projectId || null,
-        skillIds: Array.isArray(row.skillIds) ? row.skillIds : [],
+        skillIds: Array.isArray(row.skillIds) && row.skillIds.length > 0
+            ? row.skillIds
+            : (editingStyle?.defaultSkillIds || []),
         prompt,
+        renderMode,
         extraSkillSlugs: toolPlan.skillSlugs,
+        omitBuiltInBody: true,
     });
 
     const job = await createJob({
@@ -1221,10 +1227,21 @@ async function queueVideoAutomationRender(
         styleId: editingStyle ? editingStyle.id : null,
         instructions: {
             inputMode,
-            aspectRatio: row.aspectRatio || '9:16',
-            durationSec: Number(row.durationSec || 60),
-            voiceMode: row.voiceMode || 'ai_voice',
-            voiceId: row.voiceId || 'auto',
+            renderMode,
+            aspectRatio: row.aspectRatio || editingStyle?.preferredAspectRatio || '9:16',
+            durationSec: Number(row.durationSec || editingStyle?.preferredDurationSec || 60),
+            voiceMode: row.voiceMode || editingStyle?.preferredVoiceMode || 'ai_voice',
+            voiceId: row.voiceId || editingStyle?.preferredVoiceId || 'auto',
+            useBrandIdentity: editingStyle ? editingStyle.useBrandIdentity : true,
+            upscaleQuality: editingStyle?.upscaleQuality || 'hd_1080',
+            enhanceMedia: editingStyle ? editingStyle.enhanceMedia : true,
+            denoiseVoice: editingStyle ? editingStyle.denoiseVoice : true,
+            enhanceBeauty: editingStyle ? editingStyle.enhanceBeauty : true,
+            stabilizeVolume: editingStyle ? editingStyle.stabilizeVolume : true,
+            useStockImages: editingStyle?.useStockImages === true,
+            useBackgroundMusic: editingStyle?.useBackgroundMusic === true,
+            useSoundEffects: editingStyle?.useSoundEffects === true,
+            useVideoEffects: editingStyle?.useVideoEffects === true,
             selectedSkills: resolvedSkills,
             toolPlan,
             ...(editingStyle ? { editingStyle, style: editingStyle.name } : {}),

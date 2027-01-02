@@ -12,9 +12,12 @@ export type VideoArchetype =
     | 'cinematic_3d_physics'
     | 'math_proof_explainer';
 
+export type VideoExecutionRoute = 'fast_ffmpeg_ass' | 'capsule_delta' | 'creative_build';
+
 export interface VideoToolDeciderInput {
     prompt: string;
     inputMode?: 'video' | 'script' | 'voice' | string;
+    renderMode?: 'normal' | '2d' | '3d' | string;
     stylePreset?: string;
     clipCount?: number;
     useStockImages?: boolean;
@@ -25,10 +28,14 @@ export interface VideoToolDeciderInput {
     voiceMode?: string;
     hasSpeakingCharacter?: boolean;
     allow3D?: boolean;
+    hasCapsule?: boolean;
+    toolOverrides?: Record<string, unknown> | null;
 }
 
 export interface VideoToolPlan {
     archetype: VideoArchetype;
+    executionRoute: VideoExecutionRoute;
+    renderMode: 'normal' | '2d' | '3d';
     decidedBy: 'deterministic' | 'ai_refined';
     selectedTools: string[];
     skillSlugs: string[];
@@ -96,24 +103,26 @@ const VALID_SKILL_SLUGS = new Set(BUILT_IN_VIDEO_SKILLS.map((s) => s.slug));
 export function classifyVideoArchetype(input: VideoToolDeciderInput): VideoArchetype {
     const prompt = String(input.prompt || '');
     const mode = String(input.inputMode || 'script').toLowerCase().trim();
-    const allow3D = input.allow3D !== false;
-    const simplicityOnly = !allow3D || /\b(simple 2d|minimalist flat|no 3d|skip 3d|plain text only)\b/i.test(prompt);
+    const renderMode = String(input.renderMode || '').toLowerCase().trim();
+    const allow3D = input.allow3D !== false && renderMode !== 'normal' && renderMode !== '2d';
+    const simplicityOnly = !allow3D || renderMode === 'normal' || /\b(simple 2d|minimalist flat|no 3d|skip 3d|plain text only)\b/i.test(prompt);
 
     if (!simplicityOnly) {
         if (/\b(equation|calculus|theorem|formula|integral|derivative|matrix|vector proof|coordinate plot|3blue1brown|manim|geometry proof)\b/i.test(prompt)) {
             return 'math_proof_explainer';
         }
         if (
+            renderMode === '3d' ||
             input.stylePreset === '3d_studio' ||
             /\b(3d|three\.?js|webgl|rapier|physics|domino|collision|blender|\.glb|gltf|custom 3d model|3d product|jet engine|rocket|drone|smartphone|mechanical watch|robot arm|human heart|anatomy|architecture|jungle|cabin|desert|waterfall|ocean|n8ao|caustics|pbr|hdri|volumetric|ambient occlusion|motion blur|color grad|normal map|roughness|roblox|blocky|rbx|rule world|warning world|cutaway|cross[- ]?section|turbine|sailor\.glb|gl-html|window\.frame|lighthouse|stormy sea|paper boat|dispersion ocean|particle swarm|seamless 3d)\b/i.test(prompt)
         ) {
             return 'cinematic_3d_physics';
         }
-    } else if (/\b(equation|calculus|theorem|formula|integral|derivative|matrix|vector proof|coordinate plot|3blue1brown|manim|geometry proof)\b/i.test(prompt)) {
+    } else if (renderMode !== 'normal' && /\b(equation|calculus|theorem|formula|integral|derivative|matrix|vector proof|coordinate plot|3blue1brown|manim|geometry proof)\b/i.test(prompt)) {
         return 'math_proof_explainer';
     }
 
-    if (mode === 'video' || (input.clipCount && input.clipCount > 0) || /\b(talking head|raw clip|auto[- ]?editor|trim silence|podcast clip|screencast)\b/i.test(prompt)) {
+    if (renderMode === 'normal' || mode === 'video' || (input.clipCount && input.clipCount > 0) || /\b(talking head|raw clip|auto[- ]?editor|trim silence|podcast clip|screencast)\b/i.test(prompt)) {
         return 'talking_head_reel';
     }
 
@@ -131,10 +140,23 @@ export function classifyVideoArchetype(input: VideoToolDeciderInput): VideoArche
 export function buildDeterministicToolPlan(input: VideoToolDeciderInput): VideoToolPlan {
     const prompt = String(input.prompt || '');
     const mode = String(input.inputMode || 'script').toLowerCase().trim();
-    const archetype = classifyVideoArchetype(input);
+    const rawRm = String(input.renderMode || '').toLowerCase().trim();
+    const explicitRenderMode =
+        rawRm === 'normal' || rawRm === '3d' || rawRm === '2d'
+            ? (rawRm as 'normal' | '2d' | '3d')
+            : null;
+    const archetype = classifyVideoArchetype({
+        ...input,
+        renderMode: explicitRenderMode ?? undefined,
+    });
+    const resolvedRenderMode: 'normal' | '2d' | '3d' =
+        explicitRenderMode ??
+        (input.stylePreset === '3d_studio' || archetype === 'cinematic_3d_physics' ? '3d' : '2d');
     const preset = ARCHETYPE_DEFAULTS[archetype];
 
-    const allow3DPlan = input.allow3D !== false;
+    const allow3DPlan =
+        input.allow3D !== false &&
+        (explicitRenderMode === '3d' || (explicitRenderMode === null && resolvedRenderMode === '3d'));
     const simplicityOnly = !allow3DPlan || /\b(simple 2d|minimalist flat|no 3d|skip 3d|plain text only)\b/i.test(prompt);
     const keepOriginalAudio =
         mode === 'video' ||
@@ -148,6 +170,12 @@ export function buildDeterministicToolPlan(input: VideoToolDeciderInput): VideoT
     const allow3D = allow3DPlan && !simplicityOnly;
 
     const toolSet = new Set<string>(preset.tools);
+    if (resolvedRenderMode === 'normal') {
+        // Restrict Normal tier to lightweight FFmpeg / Auto-Editor / Hyperframes / Caption Reels
+        for (const heavy of ['threejs_r3f_postprocessing', 'rapier3d', 'blender', 'rbx_story_engine', 'engineering_cutaway_3d', 'gl_html_renderer', 'manim']) {
+            toolSet.delete(heavy);
+        }
+    }
     if (!allow3D) {
         toolSet.delete('threejs_r3f_postprocessing');
         toolSet.delete('rapier3d');
@@ -187,15 +215,50 @@ export function buildDeterministicToolPlan(input: VideoToolDeciderInput): VideoT
     if (allowSfx || allowMusic) {
         toolSet.add('sfx_tonejs');
     }
-    if (/\b(gsap|timeline|stagger|svg draw)\b/i.test(prompt)) toolSet.add('gsap');
+    if (resolvedRenderMode !== 'normal') {
+        if (/\b(gsap|timeline|stagger|svg draw)\b/i.test(prompt)) toolSet.add('gsap');
+        if (/\b(moviepy|numpy|mask)\b/i.test(prompt)) toolSet.add('moviepy');
+    }
     if (/\b(hyperframes?|callout|metric card|hormozi|vox)\b/i.test(prompt)) toolSet.add('hyperframes');
     if (/\b(auto[- ]?editor|trim silence|dead air|jump[- ]?cut)\b/i.test(prompt)) toolSet.add('auto_editor');
-    if (/\b(moviepy|numpy|mask)\b/i.test(prompt)) toolSet.add('moviepy');
+
+    // Optional power-user tool overrides from Template config
+    const overrides = input.toolOverrides && typeof input.toolOverrides === 'object' ? input.toolOverrides : null;
+    if (overrides) {
+        for (const [k, v] of Object.entries(overrides)) {
+            if (!VALID_TOOL_IDS.has(k)) continue;
+            if (v === false) toolSet.delete(k);
+            if (v === true) {
+                if (resolvedRenderMode !== '3d' && ['threejs_r3f_postprocessing', 'rapier3d', 'blender', 'rbx_story_engine', 'engineering_cutaway_3d', 'gl_html_renderer'].includes(k)) {
+                    continue;
+                }
+                toolSet.add(k);
+            }
+        }
+    }
 
     // Always ensure core base delivery toolkit is present
-    toolSet.add('remotion');
     toolSet.add('ffmpeg');
     toolSet.add('tts_whisper');
+    if (resolvedRenderMode !== 'normal') {
+        toolSet.add('remotion');
+    }
+
+    const requiresRemotionInNormal =
+        resolvedRenderMode === 'normal' &&
+        (mode === 'script' ||
+            Boolean(input.hasSpeakingCharacter && mode !== 'video') ||
+            /\b(bento|remotion|dashboard|chart|timeline|split[- ]?screen|animation)\b/i.test(prompt));
+    if (requiresRemotionInNormal) {
+        toolSet.add('remotion');
+    }
+
+    const executionRoute: VideoExecutionRoute =
+        resolvedRenderMode === 'normal' && !requiresRemotionInNormal && (mode === 'video' || mode === 'voice')
+            ? 'fast_ffmpeg_ass'
+            : input.hasCapsule
+              ? 'capsule_delta'
+              : 'creative_build';
 
     const skillSet = new Set<string>(preset.skills);
     if (input.hasSpeakingCharacter && mode !== 'video') {
@@ -208,7 +271,7 @@ export function buildDeterministicToolPlan(input: VideoToolDeciderInput): VideoT
 
     const { resolved } = resolveBuiltInSkillsForJob({
         prompt,
-        stylePreset: input.stylePreset,
+        stylePreset: resolvedRenderMode === '3d' ? '3d_studio' : input.stylePreset,
         enhanceMedia: allowEnhanceMedia,
         useStockImages: allowStockImages,
         useSoundEffects: allowSfx,
@@ -228,6 +291,8 @@ export function buildDeterministicToolPlan(input: VideoToolDeciderInput): VideoT
 
     return {
         archetype,
+        executionRoute,
+        renderMode: resolvedRenderMode,
         decidedBy: 'deterministic',
         selectedTools: finalTools,
         skillSlugs: finalSkills,

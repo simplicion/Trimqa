@@ -83,14 +83,26 @@ export function createTrendLabRouter(getService: () => TrendLabService = default
             const resp = await fetch(`${workerUrl}/youtube-transcript`, {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json', ...(secret ? { 'X-Worker-Secret': secret } : {}) },
-                body: JSON.stringify({ videoId, ...(languages?.length ? { languages } : {}) }),
+                body: JSON.stringify({ videoIdOrUrl: videoId, ...(languages?.length ? { languages } : {}) }),
                 signal: AbortSignal.timeout(20_000),
             });
             const data: any = await resp.json().catch(() => null);
             if (!resp.ok) {
                 return res.status(200).json({ success: true, available: false, videoId, reason: data?.detail || data?.error || `worker_http_${resp.status}` });
             }
-            return res.json({ success: true, available: Boolean(data?.transcript || data?.segments?.length), videoId, ...data });
+            const text = typeof data?.text === 'string' && data.text.trim()
+                ? data.text.trim()
+                : typeof data?.transcript === 'string'
+                    ? data.transcript.trim()
+                    : '';
+            const available = data?.ok !== false && Boolean(text || data?.segments?.length);
+            return res.json({
+                success: true,
+                available,
+                videoId,
+                ...(text ? { text, transcript: text } : {}),
+                ...data,
+            });
         } catch (err: any) {
             return res.status(200).json({ success: true, available: false, reason: 'worker_unavailable' });
         }

@@ -959,7 +959,7 @@ class _SharedContentDetailSheetState extends ConsumerState<SharedContentDetailSh
                   );
                 },
                 icon: const Icon(Icons.auto_awesome_motion_rounded, size: 18),
-                label: const Text('Make 2D Video'),
+                label: const Text('Create AI Video'),
               ),
             ],
           ),
@@ -978,17 +978,7 @@ class _SharedContentDetailSheetState extends ConsumerState<SharedContentDetailSh
     final brandVoice = ref.read(brandVoiceProvider(_item.projectId)).valueOrNull;
     final carouselLang = brandVoice?.contentLanguages.carousel;
     final isRtlCarousel = carouselLang?.isRtl ?? false;
-    final brandPrimaryHex = brandVoice?.primaryColor?.trim();
-    Color? parseBrandHex(String? hex) {
-      if (hex == null || hex.isEmpty) return null;
-      final clean = hex.replaceAll('#', '').trim();
-      if (clean.length == 6) {
-        final v = int.tryParse('FF$clean', radix: 16);
-        if (v != null) return Color(v);
-      }
-      return null;
-    }
-    final brandAccentColor = parseBrandHex(brandPrimaryHex) ?? AppTheme.primary;
+    final brandAccentColor = AppTheme.primary;
     final initialDesignMap = out.payload['designSpec'];
     CarouselDesignSpec activeDesign = initialDesignMap is Map
         ? CarouselDesignSpec.fromJson(Map<String, dynamic>.from(initialDesignMap)).copyWith(rtl: isRtlCarousel)
@@ -1527,7 +1517,7 @@ class _SharedContentDetailSheetState extends ConsumerState<SharedContentDetailSh
                     );
                   },
                   icon: const Icon(Icons.movie_creation_rounded, size: 18),
-                  label: const Text('Make 2D Video'),
+                  label: const Text('Create AI Video'),
                 ),
               ],
             ),
@@ -2049,10 +2039,10 @@ class _SharedContentDetailSheetState extends ConsumerState<SharedContentDetailSh
                         ? Icons.play_circle_outline_rounded
                         : Icons.auto_awesome_motion_rounded),
                 label: Text(videoOut != null
-                    ? 'View 2D Video'
+                    ? 'View AI Video'
                     : bpOut != null
-                        ? 'View 2D Animation Plan'
-                        : 'Make 2D Video'),
+                        ? 'View Animation Plan'
+                        : 'Create AI Video'),
               ),
             ],
           ],

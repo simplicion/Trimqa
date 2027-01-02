@@ -181,7 +181,7 @@ void main() {
       expect(customBottom.dy, greaterThan(kiloLeft.dy));
     });
 
-    testWidgets('Create2dVideoSheet Brand Identity checkbox defaults to checked and sends useBrandIdentity=false when unchecked',
+    testWidgets('Brand Identity checkbox moved inside Custom Template Editor and template propagates useBrandIdentity=false to AI Studio',
         (tester) async {
       final fakeApi = _CapturingVideoAgentApi();
       final snap = VideoAgentAccountsSnapshot(
@@ -191,6 +191,12 @@ void main() {
         hasConnectedAgent: true,
         defaultProvider: VideoAgentProvider.kiloCode,
       );
+      const noBrandTemplate = VideoAgentEditingStyle(
+        id: 'tpl_no_brand',
+        name: 'Pure Visual Template',
+        guidelinesPrompt: 'Dark obsidian neon glow',
+        useBrandIdentity: false,
+      );
 
       await tester.pumpWidget(
         ProviderScope(
@@ -198,7 +204,7 @@ void main() {
             videoAgentApiProvider.overrideWithValue(fakeApi),
             videoAgentAccountsProvider.overrideWith((ref) async => snap),
             videoAgentSkillsProvider.overrideWith((ref) async => const VideoSkillsCatalog(categories: [], skills: [])),
-            videoAgentStylesProvider.overrideWith((ref) async => const <VideoAgentEditingStyle>[]),
+            videoAgentStylesProvider.overrideWith((ref) async => const [noBrandTemplate]),
             activeVideoAgentProjectIdProvider.overrideWithValue('proj_brand_test'),
           ],
           child: MaterialApp(
@@ -218,15 +224,23 @@ void main() {
       await tester.tap(find.text('Open Sheet'));
       await tester.pumpAndSettle();
 
-      final cbFinder = find.byKey(const Key('videoAgent.brandIdentityCheckbox'));
-      await tester.ensureVisible(cbFinder);
-      await tester.pumpAndSettle();
-      expect(cbFinder, findsOneWidget);
-      expect(tester.widget<CheckboxListTile>(cbFinder).value, isTrue);
+      // Main AI Studio sheet no longer clutters with top-level Brand Identity checkbox
+      expect(find.byKey(const Key('videoAgent.brandIdentityCheckbox')), findsNothing);
 
-      await tester.tap(cbFinder);
+      // Selecting template in Templates sheet shows Brand Identity inside Custom Template Editor
+      final tplBtn = find.byKey(const Key('videoAgent.templatesButton'));
+      await tester.ensureVisible(tplBtn);
+      await tester.tap(tplBtn);
       await tester.pumpAndSettle();
-      expect(tester.widget<CheckboxListTile>(cbFinder).value, isFalse);
+      await tester.tap(find.byKey(const Key('templates.newCustomBtn')));
+      await tester.pumpAndSettle();
+      final cbFinder = find.byKey(const Key('templateEditor.brandIdentityCheckbox'));
+      await tester.ensureVisible(cbFinder);
+      expect(tester.widget<CheckboxListTile>(cbFinder).value, isTrue);
+      Navigator.of(tester.element(cbFinder)).pop();
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('templates.card.tpl_no_brand')));
+      await tester.pumpAndSettle();
 
       await tester.enterText(find.byKey(const Key('videoAgent.promptField')), 'Explain dark obsidian neon glow with English voice');
       final createBtn = find.text('Create Video');
@@ -473,7 +487,7 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      expect(find.text('AI 2D Studio'), findsOneWidget);
+      expect(find.text('AI Studio'), findsOneWidget);
       expect(find.byKey(const Key('videoAgentSettings.summaryCard')), findsOneWidget);
       expect(find.textContaining('AI Credits'), findsOneWidget);
       expect(find.text('Videos'), findsOneWidget);
@@ -558,8 +572,8 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(find.text('My Agency Reel Style'), findsOneWidget);
-      expect(find.text('1 ref files'), findsOneWidget);
-      expect(find.text('3 uses'), findsOneWidget);
+      expect(find.text('1 ref'), findsOneWidget);
+      expect(find.text('Brand Identity On'), findsOneWidget);
       expect(find.text('Memory learned'), findsOneWidget);
     });
 
@@ -748,16 +762,19 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      expect(find.text('AI 2D Studio'), findsOneWidget);
+      expect(find.text('AI Studio'), findsOneWidget);
+      expect(find.byKey(const Key('videoAgent.studioTypeSelector')), findsNothing);
+      expect(find.byKey(const Key('videoAgent.brandIdentityCheckbox')), findsNothing);
+      expect(find.byKey(const Key('videoAgent.advancedSettingsButton')), findsNothing);
       expect(find.byKey(const Key('videoAgent.mode.video')), findsOneWidget);
       expect(find.byKey(const Key('videoAgent.mode.script')), findsOneWidget);
       expect(find.byKey(const Key('videoAgent.mode.voice')), findsOneWidget);
+      expect(find.text('Audio'), findsOneWidget);
       // Searchable AI engine selector replaces the cramped 3-card row
       expect(find.byKey(const Key('videoAgent.providerRow')), findsNothing);
       expect(find.byKey(const Key('videoAgent.engineSelector')), findsOneWidget);
-      expect(find.byKey(const Key('videoAgent.advancedSettingsButton')), findsOneWidget);
-      expect(find.textContaining('White & Orange (Default)'), findsOneWidget);
-      expect(find.textContaining('· Auto ·'), findsOneWidget);
+      expect(find.byKey(const Key('videoAgent.templatesButton')), findsOneWidget);
+      expect(find.textContaining('2D · 9:16 · Auto'), findsOneWidget);
       expect(find.textContaining('Dark Cyan'), findsNothing);
       // Unified + Add media strip with NO + Video / + Image / + Audio tag pills
       expect(find.byKey(const Key('videoAgent.mediaPreviewStrip')), findsOneWidget);
@@ -765,41 +782,30 @@ void main() {
       expect(find.byKey(const Key('videoAgent.addVideoClipBtn')), findsNothing);
       expect(find.byKey(const Key('videoAgent.addImageBtn')), findsNothing);
       expect(find.byKey(const Key('videoAgent.addAudioBtn')), findsNothing);
-      // Enhancement toggles live inside Advanced Settings, NOT cluttering the main sheet
+      // Enhancement toggles live inside Custom Template Editor, NOT cluttering the main sheet
       expect(find.byKey(const Key('videoAgent.enhanceToggle')), findsNothing);
       expect(find.byKey(const Key('videoAgent.stabilizeVolumeToggle')), findsNothing);
 
-      // Tap Advanced Settings to customize Aspect Ratio, Target Length (Auto default in Script), Style, Voice & Enhancements
-      final advBtn = find.byKey(const Key('videoAgent.advancedSettingsButton'));
-      await tester.ensureVisible(advBtn);
-      await tester.tap(advBtn);
+      // Tap Templates -> + Custom to verify Aspect Ratio, Script Length, Skills, Voiceover & Enhancements
+      final tplBtn = find.byKey(const Key('videoAgent.templatesButton'));
+      await tester.ensureVisible(tplBtn);
+      await tester.tap(tplBtn);
       await tester.pumpAndSettle();
 
-      expect(find.byKey(const Key('videoAgent.adv.aspectRatio')), findsOneWidget);
-      expect(find.byKey(const Key('videoAgent.adv.targetLength')), findsOneWidget);
-      expect(find.text('Auto (Matches Script)'), findsOneWidget);
-      expect(find.byKey(const Key('videoAgent.adv.editingStyle')), findsOneWidget);
-      expect(find.byKey(const Key('videoAgent.adv.skillsPicker')), findsOneWidget);
-      expect(find.byKey(const Key('videoAgent.adv.voiceover')), findsOneWidget);
-      // Active Editing Skills chips and Extra Files duplicate section are hidden from Advanced Settings UI
-      expect(find.text('Active Editing Skills'), findsNothing);
-      expect(find.textContaining('Extra Files'), findsNothing);
-      expect(find.byKey(const Key('videoAgent.adv.addMediaTile')), findsNothing);
-      expect(find.text('White & Orange (Default)'), findsOneWidget);
-      expect(find.text('8 Base + 2'), findsOneWidget);
-
-      // Upscale & Clean Audio + Auto Volume Stabilization live inside Advanced Settings (default ON)
-      final enhanceSwitch = find.byKey(const Key('videoAgent.enhanceToggle'));
-      await tester.ensureVisible(enhanceSwitch);
-      expect(tester.widget<Switch>(enhanceSwitch).value, isTrue);
-      expect(find.byKey(const Key('videoAgent.upscale1080p')), findsOneWidget);
-      expect(find.byKey(const Key('videoAgent.upscale2k')), findsOneWidget);
-      expect(find.byKey(const Key('videoAgent.stabilizeVolumeToggle')), findsOneWidget);
-
-      await tester.tap(enhanceSwitch);
+      expect(find.text('Templates'), findsWidgets);
+      await tester.tap(find.byKey(const Key('templates.newCustomBtn')));
       await tester.pumpAndSettle();
-      expect(tester.widget<Switch>(enhanceSwitch).value, isFalse);
-      expect(find.byKey(const Key('videoAgent.upscale1080p')), findsNothing);
+
+      expect(find.byKey(const Key('templateEditor.mode.normal')), findsOneWidget);
+      expect(find.byKey(const Key('templateEditor.mode.2d')), findsOneWidget);
+      expect(find.byKey(const Key('templateEditor.mode.3d')), findsOneWidget);
+      expect(find.text('Aspect Ratio'), findsOneWidget);
+      expect(find.text('Script Length'), findsOneWidget);
+      expect(find.text('Skills'), findsOneWidget);
+      expect(find.text('Upscale & Beauty Polish'), findsOneWidget);
+      expect(find.text('Auto Volume (-14 LUFS) & Clean Audio'), findsOneWidget);
+      expect(find.text('1080p'), findsOneWidget);
+      expect(find.text('2K'), findsOneWidget);
     });
 
     testWidgets('Create2dVideoSheet pops immediately and queues optimistic render job in background', (tester) async {
@@ -859,7 +865,7 @@ void main() {
       await tester.pump();
       await tester.pumpAndSettle();
 
-      expect(find.text('AI 2D Studio'), findsNothing);
+      expect(find.text('AI Studio'), findsNothing);
       expect(poppedResult, isNotNull);
       expect(poppedResult!.status, 'QUEUED');
 
@@ -1352,13 +1358,20 @@ void main() {
       );
 
       final api = _CapturingVideoAgentApi();
+      const templateNoVolume = VideoAgentEditingStyle(
+        id: 'tpl_no_vol',
+        name: 'Raw Audio Template',
+        guidelinesPrompt: 'Keep natural speech dynamics',
+        stabilizeVolume: false,
+      );
+
       await tester.pumpWidget(
         ProviderScope(
           overrides: [
             videoAgentApiProvider.overrideWithValue(api),
             videoAgentAccountsProvider.overrideWith((ref) async => snap),
             videoAgentSkillsProvider.overrideWith((ref) async => const VideoSkillsCatalog(skills: [], categories: [])),
-            videoAgentStylesProvider.overrideWith((ref) async => const []),
+            videoAgentStylesProvider.overrideWith((ref) async => const [templateNoVolume]),
             videoRenderJobsProvider.overrideWith((ref) async => const []),
           ],
           child: MaterialApp(
@@ -1366,22 +1379,6 @@ void main() {
           ),
         ),
       );
-      await tester.pumpAndSettle();
-
-      final advBtn = find.byKey(const Key('videoAgent.advancedSettingsButton'));
-      await tester.ensureVisible(advBtn);
-      await tester.tap(advBtn);
-      await tester.pumpAndSettle();
-
-      final toggleFinder = find.byKey(const Key('videoAgent.stabilizeVolumeToggle'));
-      await tester.ensureVisible(toggleFinder);
-      expect(tester.widget<Switch>(toggleFinder).value, isTrue);
-
-      await tester.tap(toggleFinder);
-      await tester.pumpAndSettle();
-      expect(tester.widget<Switch>(toggleFinder).value, isFalse);
-
-      await tester.tap(find.text('Done'));
       await tester.pumpAndSettle();
 
       await tester.enterText(find.byType(TextField).first, 'Animate a 30s tutorial video');
@@ -1489,39 +1486,28 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      // Default Script mode starts with an empty prompt
+      // Default Script mode starts with an empty prompt and shows Auto duration in Templates summary
       final promptField = find.byKey(const Key('videoAgent.promptField'));
       expect(tester.widget<TextField>(promptField).controller?.text ?? '', isEmpty);
+      expect(find.textContaining('· Auto ·'), findsOneWidget);
 
-      // Switch to Video mode -> prefills enhancement prompt and hides Target Length in Advanced Settings
+      // Switch to Video mode -> prefills enhancement prompt, sets Keep Video Speech & omits Auto duration
       await tester.tap(find.byKey(const Key('videoAgent.mode.video')));
       await tester.pumpAndSettle();
       expect(
         tester.widget<TextField>(promptField).controller?.text,
         contains('Enhance my attached video clip'),
       );
+      expect(find.textContaining('· Auto ·'), findsNothing);
+      expect(find.textContaining('Keep Video Speech'), findsOneWidget);
 
-      final advBtn = find.byKey(const Key('videoAgent.advancedSettingsButton'));
-      await tester.ensureVisible(advBtn);
-      await tester.tap(advBtn);
-      await tester.pumpAndSettle();
-      expect(find.byKey(const Key('videoAgent.adv.targetLength')), findsNothing);
-      expect(find.text('Keep Video Speech'), findsOneWidget);
-      await tester.tap(find.text('Done'));
-      await tester.pumpAndSettle();
-
-      // Switch to Voice mode -> prompt clears back to optional, Voiceover defaults to My Audio File, Target Length hidden
+      // Switch to Audio mode -> prompt clears back to optional, Audio defaults to My Audio File
       final voicePill = find.byKey(const Key('videoAgent.mode.voice'));
       await tester.ensureVisible(voicePill);
       await tester.tap(voicePill);
       await tester.pumpAndSettle();
       expect(tester.widget<TextField>(promptField).controller?.text ?? '', isEmpty);
-
-      await tester.ensureVisible(advBtn);
-      await tester.tap(advBtn);
-      await tester.pumpAndSettle();
-      expect(find.byKey(const Key('videoAgent.adv.targetLength')), findsNothing);
-      expect(find.text('My Audio File'), findsOneWidget);
+      expect(find.textContaining('My Audio File'), findsOneWidget);
     });
 
     testWidgets('Create2dVideoSheet accepts >300 MB video, compresses automatically on-device, and uploads compressed segments',
@@ -1875,7 +1861,7 @@ void main() {
                   children: [
                     ElevatedButton(
                       onPressed: () => open2dAnimationFlow(ctx, ref, projectId: 'p1'),
-                      child: const Text('AI 2D Studio'),
+                      child: const Text('AI Studio'),
                     ),
                     const RenderJobsSection(),
                   ],
@@ -1890,8 +1876,8 @@ void main() {
       // Engine strip was moved out of Studio into Profile -> Configure CLI Agents & Engine Selector
       expect(find.byKey(const Key('studio.providerStrip')), findsNothing);
 
-      // Tapping AI 2D Studio forces ref.refresh (attempt 2) instead of re-throwing cached AsyncError
-      await tester.tap(find.text('AI 2D Studio'));
+      // Tapping AI Studio forces ref.refresh (attempt 2) instead of re-throwing cached AsyncError
+      await tester.tap(find.text('AI Studio'));
       await tester.pumpAndSettle();
 
       expect(fetchAttempt, greaterThanOrEqualTo(2));

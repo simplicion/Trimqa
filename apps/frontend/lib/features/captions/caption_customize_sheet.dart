@@ -323,8 +323,6 @@ class _CaptionCustomizeSheetState extends State<CaptionCustomizeSheet> {
                   ),
                 ),
               ),
-              for (final b in widget.brandColors) _swatch(role, b, brand: true),
-              if (widget.brandColors.isNotEmpty) const SizedBox(width: 8),
               for (final p in palette) _swatch(role, p),
             ],
           ),

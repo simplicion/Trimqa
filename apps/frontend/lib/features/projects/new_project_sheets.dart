@@ -20,7 +20,6 @@ import '../../data/models/project.dart';
 import '../../data/repositories/brand_catalog_repository.dart';
 import '../auth/auth_provider.dart';
 import 'brand_input_widgets.dart';
-import 'brand_voice_form.dart';
 import 'project_provider.dart';
 
 /// Playful 3-step bottom-sheet flow for creating and locking in a brand-new Project:
@@ -97,8 +96,6 @@ class _Step1CreateProjectSheetState
   final _nameKey = GlobalKey();
   final _nameFocus = FocusNode();
   String? _nameError;
-  String? _primaryHex = '#4F46E5';
-  String? _secondaryHex = '#06B6D4';
   String? _pickedLogoPath;
   String _tz = 'UTC';
   bool _saving = false;
@@ -115,16 +112,6 @@ class _Step1CreateProjectSheetState
     _name.dispose();
     _nameFocus.dispose();
     super.dispose();
-  }
-
-  Color _parseColor(String? hex, Color fallback) {
-    if (hex == null) return fallback;
-    final clean = hex.replaceAll('#', '').trim();
-    if (clean.length == 6) {
-      final val = int.tryParse('FF$clean', radix: 16);
-      if (val != null) return Color(val);
-    }
-    return fallback;
   }
 
   Future<void> _pickLogo() async {
@@ -208,9 +195,6 @@ class _Step1CreateProjectSheetState
       socialServices: const ['content_calendar', 'short_form_video', 'publishing'],
       brandVoice: BrandVoice(
         projectId: '',
-        primaryColor: _primaryHex,
-        secondaryColor: _secondaryHex,
-        accentColor: _secondaryHex,
       ),
       connectedAccountIds: const [],
       settings: ProjectSettings(
@@ -305,8 +289,8 @@ class _Step1CreateProjectSheetState
     final needsExtraPayment =
         existingCount >= includedLimit && unclaimedSlots == 0;
 
-    final primaryColor = _parseColor(_primaryHex, AppTheme.primary);
-    final secondaryColor = _parseColor(_secondaryHex, AppTheme.accent);
+    final primaryColor = AppTheme.primary;
+    final secondaryColor = AppTheme.accent;
     final previewTitle =
         _name.text.trim().isEmpty ? 'Your Next Big Brand' : _name.text.trim();
 
@@ -484,52 +468,6 @@ class _Step1CreateProjectSheetState
                 : null,
           ),
         ),
-        ),
-        const SizedBox(height: 14),
-
-        Text(
-          'Signature Brand Colors',
-          style: TextStyle(
-            fontSize: 12.5,
-            fontWeight: FontWeight.w700,
-            color: AppTheme.textSecondary,
-          ),
-        ),
-        const SizedBox(height: 8),
-        Row(
-          children: [
-            _ColorTile(
-              key: const Key('newProject.primaryColorCard'),
-              label: 'Primary Color',
-              hex: _primaryHex,
-              fallback: AppTheme.primary,
-              onTap: _saving
-                  ? null
-                  : () => showBrandColorPickerSheet(
-                        context,
-                        title: 'Select Primary Color',
-                        currentColorHex: _primaryHex,
-                        onClear: () => setState(() => _primaryHex = null),
-                        onSelectHex: (hex) => setState(() => _primaryHex = hex),
-                      ),
-            ),
-            const SizedBox(width: 10),
-            _ColorTile(
-              key: const Key('newProject.secondaryColorCard'),
-              label: 'Secondary Color',
-              hex: _secondaryHex,
-              fallback: AppTheme.accent,
-              onTap: _saving
-                  ? null
-                  : () => showBrandColorPickerSheet(
-                        context,
-                        title: 'Select Secondary Color',
-                        currentColorHex: _secondaryHex,
-                        onClear: () => setState(() => _secondaryHex = null),
-                        onSelectHex: (hex) => setState(() => _secondaryHex = hex),
-                      ),
-            ),
-          ],
         ),
         const SizedBox(height: 18),
 
@@ -1415,89 +1353,6 @@ class _SetupProgressHeader extends StatelessWidget {
           if (i < 3) const SizedBox(width: 8),
         ],
       ],
-    );
-  }
-}
-
-class _ColorTile extends StatelessWidget {
-  const _ColorTile({
-    super.key,
-    required this.label,
-    required this.hex,
-    required this.fallback,
-    this.onTap,
-  });
-
-  final String label;
-  final String? hex;
-  final Color fallback;
-  final VoidCallback? onTap;
-
-  Color? _parse(String? h) {
-    if (h == null) return null;
-    final clean = h.replaceAll('#', '').trim();
-    if (clean.length == 6) {
-      final v = int.tryParse('FF$clean', radix: 16);
-      if (v != null) return Color(v);
-    }
-    return null;
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final color = _parse(hex);
-    return Expanded(
-      child: InkWell(
-        onTap: onTap,
-        borderRadius: BorderRadius.circular(12),
-        child: Container(
-          padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 10),
-          decoration: BoxDecoration(
-            color: AppTheme.surfaceElevated,
-            borderRadius: BorderRadius.circular(12),
-            border: Border.all(
-              color: color != null
-                  ? color.withValues(alpha: 0.55)
-                  : AppTheme.border,
-            ),
-          ),
-          child: Row(
-            children: [
-              Container(
-                width: 26,
-                height: 26,
-                decoration: BoxDecoration(
-                  color: color ?? fallback.withValues(alpha: 0.2),
-                  shape: BoxShape.circle,
-                ),
-              ),
-              const SizedBox(width: 9),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      label,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(
-                        fontSize: 11.5,
-                        fontWeight: FontWeight.w700,
-                      ),
-                    ),
-                    Text(
-                      hex ?? 'Pick hex',
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(fontSize: 10.5, color: AppTheme.textMuted),
-                    ),
-                  ],
-                ),
-              ),
-            ],
-          ),
-        ),
-      ),
     );
   }
 }

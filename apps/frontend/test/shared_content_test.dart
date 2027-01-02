@@ -161,7 +161,7 @@ void main() {
     expect(find.text('View Script'), findsOneWidget);
     expect(find.text('View Carousel'), findsOneWidget);
     expect(find.text('2D Animator · Coming Soon'), findsNothing);
-    expect(find.text('View 2D Video'), findsOneWidget);
+    expect(find.text('View AI Video'), findsOneWidget);
 
     final itemReadyFor2d = SharedContentItem.fromJson({
       'id': 's2_no_2d',
@@ -196,7 +196,7 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
-    expect(find.text('Make 2D Video'), findsOneWidget);
+    expect(find.text('Create AI Video'), findsOneWidget);
     expect(find.text('2D Animator · Coming Soon'), findsNothing);
   });
 

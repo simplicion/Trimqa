@@ -564,17 +564,6 @@ export function resolveCarouselBrandPolicy(params: {
     };
   }
 
-  if (useBrand && (brandPrimary || brandSecondary)) {
-    return {
-      colorSource: "brand",
-      applyBrandColors: true,
-      applyBrandLanguage: true,
-      accentHex: brandPrimary ?? brandSecondary,
-      secondaryHex: brandSecondary && brandSecondary !== brandPrimary ? brandSecondary : null,
-      explicitPromptColors: [],
-    };
-  }
-
   return {
     colorSource: "neutral",
     applyBrandColors: false,

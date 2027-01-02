@@ -87,13 +87,13 @@ void main() {
     await tapVisible(tester, find.text('New project'));
     await settle(tester);
 
-    // Step 1 bottom sheet opens with generic profile icon (no "NP"), Logo picker, Primary Color, and Secondary Color
+    // Step 1 bottom sheet opens cleanly with generic profile icon & Logo picker (no brand color cards)
     expect(find.text('Create New Project'), findsOneWidget);
     expect(find.text('NP'), findsNothing);
     expect(find.byIcon(Icons.person_outline_rounded), findsOneWidget);
     expect(find.byKey(const Key('newProject.logoPicker')), findsOneWidget);
-    expect(find.byKey(const Key('newProject.primaryColorCard')), findsOneWidget);
-    expect(find.byKey(const Key('newProject.secondaryColorCard')), findsOneWidget);
+    expect(find.byKey(const Key('newProject.primaryColorCard')), findsNothing);
+    expect(find.byKey(const Key('newProject.secondaryColorCard')), findsNothing);
 
     await tester.enterText(find.byKey(const Key('newProject.nameField')), 'Nova Labs');
     await settle(tester);
@@ -116,9 +116,8 @@ void main() {
     expect(createBody['name'], 'Nova Labs');
     expect((createBody['settings'] as Map)['projectSetupCompleted'], false);
     expect((createBody['settings'] as Map)['setupStep'], 2);
-    final colors = ((createBody['brandProfile'] as Map)['colors'] as Map);
-    expect(colors['primary'], '#4F46E5');
-    expect(colors['secondary'], '#06B6D4');
+    final colors = ((createBody['brandProfile'] as Map)['colors'] as Map?);
+    expect(colors ?? const {}, isEmpty);
 
     // Step 2 bottom sheet immediately appears cleanly (no blueprint subtitle or flash banner) and cannot be dismissed outside
     expect(find.byType(ProjectSetupCompletionSheet), findsOneWidget);

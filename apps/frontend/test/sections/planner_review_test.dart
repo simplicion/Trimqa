@@ -574,7 +574,7 @@ void main() {
       await tester.tap(find.text('Create with 2D Studio'));
       await settle(tester);
 
-      expect(find.text('AI 2D Studio'), findsOneWidget);
+      expect(find.text('AI Studio'), findsOneWidget);
       final promptField = tester.widget<TextField>(find.byKey(const Key('videoAgent.promptField')));
       expect(promptField.controller?.text, contains('Hook: you have been lied to'));
       expect(promptField.controller?.text, contains('3 myths about shipping'));

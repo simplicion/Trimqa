@@ -420,7 +420,7 @@ Future<VideoRenderJob?> open2dAnimationFlow(
                     children: [
                       SizedBox(width: 20, height: 20, child: CircularProgressIndicator(strokeWidth: 2.4)),
                       SizedBox(width: 14),
-                      Text('Opening AI 2D Studio...'),
+                      Text('Opening AI Studio...'),
                     ],
                   ),
                 ),
@@ -448,7 +448,7 @@ Future<VideoRenderJob?> open2dAnimationFlow(
       closeLoader();
       if (context.mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Could not open AI 2D Studio: ${errorText(e)}')),
+          SnackBar(content: Text('Could not open AI Studio: ${errorText(e)}')),
         );
       }
       return null;

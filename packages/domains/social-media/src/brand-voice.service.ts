@@ -83,7 +83,6 @@ export class BrandVoiceService {
         const incomingMeta = data.metadata && typeof data.metadata === 'object' && !Array.isArray(data.metadata) ? data.metadata : {};
         const { brand: _ignored, ...safeIncoming } = incomingMeta as Record<string, any>;
 
-        const incomingColors = data.colors && typeof data.colors === 'object' ? data.colors : {};
         const nextBrand: Record<string, any> = {
             ...oldBrand,
             ...(typeof data.industry === 'string' ? { industry: data.industry.trim() } : {}),
@@ -95,25 +94,6 @@ export class BrandVoiceService {
             ...(typeof data.brandType === 'string' ? { brandType: data.brandType.trim() } : {}),
             ...(data.objectives && typeof data.objectives === 'object'
                 ? { objectives: { ...(oldBrand.objectives || {}), ...data.objectives } }
-                : {}),
-            ...((Object.keys(incomingColors).length > 0 || safeIncoming.primaryColor || safeIncoming.secondaryColor || safeIncoming.accentColor)
-                ? {
-                      colors: {
-                          ...(oldBrand.colors || {}),
-                          ...(typeof incomingColors.primary === 'string' ? { primary: incomingColors.primary } : {}),
-                          ...(typeof incomingColors.secondary === 'string' ? { secondary: incomingColors.secondary } : {}),
-                          ...(typeof incomingColors.accent === 'string' ? { accent: incomingColors.accent } : {}),
-                          ...(!incomingColors.primary && typeof safeIncoming.primaryColor === 'string'
-                              ? { primary: safeIncoming.primaryColor }
-                              : {}),
-                          ...(!incomingColors.secondary && typeof safeIncoming.secondaryColor === 'string'
-                              ? { secondary: safeIncoming.secondaryColor }
-                              : {}),
-                          ...(!incomingColors.accent && typeof safeIncoming.accentColor === 'string'
-                              ? { accent: safeIncoming.accentColor }
-                              : {}),
-                      },
-                  }
                 : {}),
         };
 

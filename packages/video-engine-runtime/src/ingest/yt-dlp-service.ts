@@ -303,6 +303,82 @@ export class YtDlpService {
   }
 
   /**
+   * Parses VTT or SRT subtitle text into clean deduplicated plain prose.
+   */
+  public static parseSubtitleText(raw: string): string {
+    const lines = String(raw || "").split(/\r?\n/);
+    const seen = new Set<string>();
+    const out: string[] = [];
+    for (const line of lines) {
+      let s = line.trim();
+      if (!s) continue;
+      if (
+        s === "WEBVTT" ||
+        /^(?:Kind|Language|Style|Region|NOTE)\b/i.test(s) ||
+        /^\d+$/.test(s) ||
+        /-->/.test(s)
+      ) {
+        continue;
+      }
+      // Strip inline VTT/SRT formatting tags like <00:00:01.000><c>word</c>
+      s = s.replace(/<[^>]+>/g, " ").replace(/&nbsp;/gi, " ").replace(/\s+/g, " ").trim();
+      if (!s || seen.has(s)) continue;
+      seen.add(s);
+      out.push(s);
+    }
+    return out.join(" ").replace(/\s+/g, " ").trim();
+  }
+
+  /**
+   * Subtitle-only fallback using yt-dlp (--skip-download) and YouTube InnerTube client rotation
+   * (tv / android_vr), avoiding full video downloads when only transcript text is needed.
+   */
+  public static async fetchSubtitlesText(
+    videoUrl: string,
+    languages: string[] = ["en", "en-US", "hi"],
+    maxChars = 16000
+  ): Promise<string | null> {
+    const { valid, normalizedUrl } = this.validateUrl(videoUrl);
+    if (!valid || !normalizedUrl) return null;
+
+    const isYouTube = /(?:youtube\.com|youtu\.be)/i.test(normalizedUrl);
+    const subDir = fs.mkdtempSync(path.join(os.tmpdir(), "180_yt_subs_"));
+    try {
+      const cleanLangs = languages
+        .map((l) => String(l || "").replace(/[^a-zA-Z0-9_-]/g, ""))
+        .filter(Boolean)
+        .slice(0, 5);
+      const flags: any = {
+        ...this.buildBaseFlags({ isYouTube }),
+        skipDownload: true,
+        writeSubs: true,
+        writeAutoSubs: true,
+        subLangs: (cleanLangs.length ? cleanLangs : ["en", "hi"]).join(","),
+        subFormat: "vtt/srt/best",
+        output: path.join(subDir, "sub.%(ext)s"),
+      };
+      await this.executeWithFallback(normalizedUrl, flags, isYouTube);
+      const files = fs
+        .readdirSync(subDir)
+        .filter((f) => /\.(vtt|srt)$/i.test(f))
+        .sort();
+      for (const file of files) {
+        const parsed = this.parseSubtitleText(fs.readFileSync(path.join(subDir, file), "utf8"));
+        if (parsed.length > 20) {
+          return parsed.slice(0, maxChars);
+        }
+      }
+      return null;
+    } catch {
+      return null;
+    } finally {
+      try {
+        fs.rmSync(subDir, { recursive: true, force: true });
+      } catch {}
+    }
+  }
+
+  /**
    * Public YouTube oEmbed metadata fallback: 100% immune to bot checks and datacenter IP blocks.
    */
   public static async fetchYouTubeOembed(videoUrl: string): Promise<VideoMetadata | null> {

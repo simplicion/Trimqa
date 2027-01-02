@@ -75,7 +75,8 @@ void main() {
     await settle(tester);
     expect(find.text('Create from Trends'), findsOneWidget);
     expect(find.text('Check My Content'), findsOneWidget);
-    expect(find.text('Draft from Idea'), findsOneWidget);
+    expect(find.text('Draft a Post'), findsOneWidget);
+    expect(find.text('Repurpose Long Content'), findsOneWidget);
     await tester.tap(find.text('Check My Content'));
     await settle(tester);
     expect(find.text('Score your hook'), findsOneWidget);

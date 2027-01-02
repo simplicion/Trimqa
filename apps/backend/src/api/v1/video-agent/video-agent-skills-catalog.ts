@@ -303,7 +303,7 @@ export const BUILT_IN_VIDEO_SKILLS: BuiltInVideoSkill[] = [
         instructionsMd: [
             '# Blocky 3D Story Engine (`/opt/rbx-studio` & `/usr/local/bin/rbx-render`)',
             '- Use `/opt/rbx-studio` via `/usr/local/bin/rbx-render --project-dir /workspace/rbx-project --project-name story` whenever creating stylized blocky 3D story shorts or multi-character narrative worlds.',
-            '- **Zero Interactive Gates:** Generate narration script (`script.txt`), synthesize speech via `/usr/local/bin/tts-generate`, align words via `/usr/local/bin/align-words`, tighten dead pauses via `/usr/local/bin/tighten-pauses`, write `cast.json` + `story.json`, and mix SFX via `/usr/local/bin/mix-audio --sfx-dir /opt/sfx-library` autonomously in one pass.',
+            '- **Zero Interactive Gates:** Generate narration script (`script.txt`), synthesize speech via `/usr/local/bin/tts-generate`, align words via `/usr/local/bin/align-words`, tighten dead pauses via `/usr/local/bin/tighten-pauses` (which shifts `words.json` timestamps and `speech_end` in sync with the tightened WAV), write `cast.json` + `story.json` using the post-tightened `words.json`, and mix SFX via `/usr/local/bin/mix-audio --sfx-dir /opt/sfx-library` autonomously in one pass.',
             '- Built-in 9 registered 3D set IDs (`sets/*.ts`): `aerialKingdoms`, `fireCourtyard`, `waterCourtyard`, `kitchen`, `nightField`, `tabletPlaza`, `fireStreet`, `waterStreet`, `volcano` plus procedural `relief` textures, VFX, dynamic camera keyframes, and bold `Poppins-Bold` word captions.',
             '- Before final MP4 encode, optionally run `rbx-render --storyboard` (creates `/workspace/out/storyboard.jpg` via `/usr/local/bin/board-sheet`) or `--gl=swangle` directly.',
         ].join('\n'),
@@ -897,8 +897,8 @@ export const BUILT_IN_VIDEO_SKILLS: BuiltInVideoSkill[] = [
         tags: ['audio', 'align-words', 'tighten-pauses', 'mix-audio', 'sfx', 'voice-check', 'urdu'],
         instructionsMd: [
             '# Audio Pause-Tightening, Alignment & SFX Mix (`/usr/local/bin/` + `/opt/sfx-library`)',
-            '- `/usr/local/bin/align-words <wav> <script.txt> <words.json>`: Generates exact script-aligned word timestamps using offline Whisper `base` (`/opt/whisper-models`).',
-            '- `/usr/local/bin/tighten-pauses <in.wav> <words.json> <out.wav> --target 0.36`: Shortens long silent gaps without slicing syllables so Shorts maintain punchy `~180+ WPM` pacing.',
+            '- `/usr/local/bin/align-words <wav> <script.txt> <words.json>`: Generates exact script-aligned word timestamps using offline Whisper `base` (`/opt/whisper-models`) after `tts-generate` pacing.',
+            '- `/usr/local/bin/tighten-pauses <in.wav> <words.json> <out.wav> --target 0.36`: Shortens long silent gaps without slicing syllables so Shorts maintain punchy `~180+ WPM` pacing, and shifts `words.json` (or `--out-words`) + `speech_end` to stay sample-accurate with `<out.wav>`.',
             '- `/usr/local/bin/voice-check` & `/usr/local/bin/voice-profile`: Inspects WPM, median pause, RMS, clipping, and pitch spread.',
             '- `/usr/local/bin/mix-audio <vo.wav> <words.json> <mix.wav> --sounds sounds.json --sfx-dir /opt/sfx-library`: Combines narration, bed music/chords, ducked CC0 loops (`rain_light`, `rain_heavy`, `fire`, `crowd_*`), risers timed by `lead` seconds, and 18 punctuation WAVs (`whoosh_*`, `pop_*`, `riser*`, `click`, `transition`, `money`, `camera_shutter`, `clock_tick`).',
             '- `/usr/local/bin/tts-generate` natively supports **Urdu** (`[\u0600-\u06FF]`, `edge_ur_asad`/`edge_ur_uzma`/`urdu`) and **Roman Urdu/Hinglish** alongside Hindi, English, and regional Indian voices.',

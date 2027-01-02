@@ -820,24 +820,10 @@ export function extractCarouselBrandIdentity(brandProfile: any): {
     const metaBrand = meta?.brand && typeof meta.brand === 'object' ? meta.brand : {};
     const nestedColors = metaBrand?.colors || meta?.colors || {};
     const legacyColors = Array.isArray(brandProfile?.colors) ? brandProfile.colors : [];
-    const normHex = (v: unknown): string | null => {
-        const s = String(v || '').trim().toUpperCase();
-        return /^#[0-9A-F]{6}$/.test(s) ? s : null;
-    };
-
-    const primaryColor =
-        normHex(nestedColors?.primary) ||
-        normHex(meta?.primaryColor) ||
-        normHex(brandProfile?.primaryColor) ||
-        normHex(legacyColors[0]);
-    const secondaryColor =
-        normHex(nestedColors?.secondary) ||
-        normHex(meta?.secondaryColor) ||
-        normHex(brandProfile?.secondaryColor) ||
-        normHex(nestedColors?.accent) ||
-        normHex(legacyColors[1]);
-
-    const colors = [primaryColor, secondaryColor].filter((c): c is string => Boolean(c));
+    // Project brand colors are deprecated — visual colors come strictly from templates, prompt, or neutral defaults.
+    const primaryColor: string | null = null;
+    const secondaryColor: string | null = null;
+    const colors: string[] = [];
     const carLang = meta?.contentLanguages?.carousel && typeof meta.contentLanguages.carousel === 'object'
         ? meta.contentLanguages.carousel
         : { code: 'en', scriptMode: 'native', englishMixLevel: 'balanced' };
@@ -928,16 +914,6 @@ export function resolveCarouselBrandPolicyWorker(params: {
             applyBrandLanguage: params.useBrandIdentity,
             accentColor: promptColors[0] || '#311B92',
             secondaryColor: promptColors[1] || promptColors[0] || '#B8EB48',
-        };
-    }
-
-    if (params.useBrandIdentity && (params.brandPrimary || params.brandSecondary)) {
-        return {
-            colorSource: 'brand',
-            applyBrandColors: true,
-            applyBrandLanguage: true,
-            accentColor: params.brandPrimary || params.brandSecondary || '#311B92',
-            secondaryColor: params.brandSecondary || params.brandPrimary || '#B8EB48',
         };
     }
 

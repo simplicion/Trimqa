@@ -237,12 +237,34 @@ export async function deleteCustomVideoSkill(params: {
     return { deleted: true, id: existing.id };
 }
 
+export function getRecommendedSkillIdsForRenderMode(renderMode: 'normal' | '2d' | '3d'): string[] {
+    if (renderMode === '3d') {
+        return [
+            'builtin:3d-pbr-cinematic-engine',
+            'builtin:3d-world-realism-shaders',
+            'builtin:r3f-postprocessing-pipeline',
+        ];
+    }
+    if (renderMode === 'normal') {
+        return [
+            'builtin:reel-silence-trim',
+            'builtin:reel-caption-sync-engine',
+            'builtin:reel-kinetic-captions',
+        ];
+    }
+    return [
+        'builtin:2d-animation',
+        'builtin:gsap-deterministic-timelines',
+        'builtin:reel-caption-sync-engine',
+    ];
+}
+
 /**
  * Resolves the exact skill bundle injected into a render job's sandbox:
- * - Always includes all 5 Base Building-Block skills.
- * - Automatically attaches `3d-pbr-cinematic-engine` when a prompt or style targets 3D objects/scenes.
- * - Adds any built-in or owning-project custom skills explicitly selected by the user.
- * - Never leaks another project's or another user's custom skills.
+ * - Always includes all Base Building-Block skills.
+ * - Built-in skills live pre-baked inside `/opt/video-skills/*.md` on the worker,
+ *   so `omitBuiltInBody` avoids bloating Postgres `VideoRenderJob.instructions` with duplicate 30 KB markdown blobs.
+ * - Custom user skills (`isCustom: true`) always include `instructionsMd` from DB scoped strictly to `(userId, projectId)`.
  */
 export async function resolveSkillsForJob(params: {
     userId: string;
@@ -250,6 +272,7 @@ export async function resolveSkillsForJob(params: {
     skillIds?: string[];
     prompt?: string;
     stylePreset?: string;
+    renderMode?: 'normal' | '2d' | '3d' | string;
     enhanceMedia?: boolean;
     useStockImages?: boolean;
     useSoundEffects?: boolean;
@@ -257,11 +280,19 @@ export async function resolveSkillsForJob(params: {
     hasSpeakingCharacter?: boolean;
     inputMode?: string;
     extraSkillSlugs?: string[];
+    omitBuiltInBody?: boolean;
 }): Promise<ResolvedSkillPayload[]> {
+    const modeNormalized = String(params.renderMode || '2d').toLowerCase().trim();
+    const seededIds = Array.isArray(params.skillIds) && params.skillIds.length > 0
+        ? params.skillIds
+        : getRecommendedSkillIdsForRenderMode(
+              modeNormalized === 'normal' || modeNormalized === '3d' ? (modeNormalized as 'normal' | '3d') : '2d'
+          );
+
     const { resolved, customIds } = resolveBuiltInSkillsForJob({
-        skillIds: params.skillIds,
+        skillIds: seededIds,
         prompt: params.prompt,
-        stylePreset: params.stylePreset,
+        stylePreset: params.renderMode === '3d' ? '3d_studio' : params.stylePreset,
         enhanceMedia: params.enhanceMedia,
         useStockImages: params.useStockImages,
         useSoundEffects: params.useSoundEffects,
@@ -270,7 +301,12 @@ export async function resolveSkillsForJob(params: {
         inputMode: params.inputMode,
         extraSkillSlugs: params.extraSkillSlugs,
     });
-    const seen = new Set(resolved.map((s) => s.slug));
+
+    const omitBuiltIn = params.omitBuiltInBody !== false;
+    const output: Array<ResolvedSkillPayload & { isCustom?: boolean }> = resolved.map((s) =>
+        omitBuiltIn ? { slug: s.slug, name: s.name, category: s.category, isBase: s.isBase, instructionsMd: '' } : s
+    );
+    const seen = new Set(output.map((s) => s.slug));
 
     if (customIds.length > 0) {
         const scopedProjectId = normalizeProjectId(params.projectId);
@@ -280,16 +316,17 @@ export async function resolveSkillsForJob(params: {
         for (const row of rows) {
             if (!seen.has(row.slug)) {
                 seen.add(row.slug);
-                resolved.push({
+                output.push({
                     slug: row.slug,
                     name: row.name,
                     category: row.category || 'custom',
                     isBase: false,
+                    isCustom: true,
                     instructionsMd: row.instructionsMd,
                 });
             }
         }
     }
 
-    return resolved;
+    return output;
 }

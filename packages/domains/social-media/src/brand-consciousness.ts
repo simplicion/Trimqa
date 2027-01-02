@@ -750,8 +750,6 @@ export function toBrandPromptContext(b: BrandConsciousness, opts: PromptContextO
     if (b.hashtags.length) add('Brand hashtags', b.hashtags.join(' '));
     if (b.forbiddenWords.length) add('Never use these words', b.forbiddenWords.join(', '));
     if (includeVisual) {
-        const colors = BRAND_COLOR_KEYS.filter((k) => b.colors[k]).map((k) => `${k} ${b.colors[k]}`);
-        if (colors.length) add('Colours', colors.join(', '));
         add('Font', b.font);
         add('Caption style', b.captionStylePreset);
         if (b.logoUrl) add('Logo', b.watermarkEnabled === false ? 'provided (no watermark)' : 'provided');
@@ -836,35 +834,20 @@ export function extractBrandVisualColors(profileOrRow: any): {
         return /^#[0-9A-F]{6}$/.test(s) ? s : null;
     };
 
-    const primaryColor =
-        cleanHex(nestedColors.primary) ||
-        cleanHex(profileOrRow.primaryColor) ||
-        cleanHex(meta.primaryColor);
-    const secondaryColor =
-        cleanHex(nestedColors.secondary) ||
-        cleanHex(profileOrRow.secondaryColor) ||
-        cleanHex(meta.secondaryColor);
-    const accentColor =
-        cleanHex(nestedColors.accent) ||
-        cleanHex(profileOrRow.accentColor) ||
-        cleanHex(meta.accentColor) ||
-        secondaryColor;
+    // Project brand colors are deprecated — visual palettes live strictly inside Templates & Styles.
     const font = str(profileOrRow.font) || str(metaBrand.font) || str(meta.brandFont);
     const captionStylePreset =
         str(profileOrRow.captionStylePreset) || str(metaBrand.captionStylePreset) || str(meta.captionStylePreset);
 
     const parts = [
-        primaryColor ? `Primary Color: ${primaryColor}` : '',
-        secondaryColor ? `Secondary Color: ${secondaryColor}` : '',
-        accentColor && accentColor !== secondaryColor ? `Accent Color: ${accentColor}` : '',
         font ? `Brand Font: ${font}` : '',
         captionStylePreset ? `Preferred Caption Style: ${captionStylePreset}` : '',
     ].filter(Boolean);
 
     return {
-        primaryColor,
-        secondaryColor,
-        accentColor,
+        primaryColor: null,
+        secondaryColor: null,
+        accentColor: null,
         font,
         captionStylePreset,
         visualSummary: parts.length > 0 ? parts.join(' | ') : null,

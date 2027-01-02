@@ -260,5 +260,56 @@ void main() {
       await tester.scrollUntilVisible(find.text('Full script & shooting plan'), 300, scrollable: list);
       expect(find.text('Full script & shooting plan'), findsOneWidget);
     });
+
+    appTest('repurpose long content auto-detects YouTube links and displays sourceMeta', (tester) async {
+      final b = seededBackend()
+        ..json('POST', '$sm/platform-team/instagram/discover-ideas', {
+          'success': true,
+          'data': {
+            'sourceMeta': {
+              'url': 'https://www.youtube.com/watch?v=dQw4w9WgXcQ',
+              'platform': 'youtube',
+              'title': 'Retention Masterclass Video',
+              'extractorUsed': 'youtube_oembed+youtube_transcript_api',
+            },
+            'webSources': [
+              {'title': 'Creator Retention Benchmarks 2027', 'url': 'https://example.com/bench'},
+            ],
+            'ideas': [
+              {
+                'id': 'idea_1',
+                'title': '3 Retention Hooks From This Video',
+                'angle': 'Break down the first 3 seconds visually',
+                'hook': 'Why 70% of viewers drop in 2 seconds',
+                'summary': 'Turn the transcript insight into a fast 45s reel.',
+                'recommendedFormats': ['short_video', 'carousel'],
+              },
+            ],
+          },
+        });
+
+      await pumpApp(tester, b);
+      await tester.tap(find.byKey(const Key('home.radialFab')));
+      await settle(tester);
+      await tester.tap(find.byKey(const Key('home.fab.trendLab')));
+      await settle(tester);
+
+      await tester.tap(find.text('Repurpose Long Content'));
+      await settle(tester);
+      expect(find.text('Find Content Ideas'), findsOneWidget);
+
+      await tester.enterText(find.byType(TextField).first, 'https://www.youtube.com/watch?v=dQw4w9WgXcQ');
+      await tester.pump();
+      expect(find.textContaining('YouTube link detected'), findsOneWidget);
+
+      await tester.tap(find.text('Find Ideas'));
+      await settle(tester);
+
+      final req = b.last('POST', '$sm/platform-team/instagram/discover-ideas')!.json;
+      expect(req['input'], 'https://www.youtube.com/watch?v=dQw4w9WgXcQ');
+      expect(find.text('Extracted from YOUTUBE'), findsOneWidget);
+      expect(find.text('Retention Masterclass Video'), findsOneWidget);
+      expect(find.text('3 Retention Hooks From This Video'), findsOneWidget);
+    });
   });
 }

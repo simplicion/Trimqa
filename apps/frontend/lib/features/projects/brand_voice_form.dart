@@ -140,8 +140,6 @@ class _BrandVoiceFormState extends State<BrandVoiceForm> {
   late final _restrictedCtl = TextEditingController(text: widget.initial.restrictedGuidelines);
   BrandCatalogData _catalog = BrandCatalogRepository.fallbackData;
 
-  late String? _primaryColorHex = widget.initial.primaryColor;
-  late String? _secondaryColorHex = widget.initial.effectiveSecondaryColor;
   late ProjectContentLanguages _contentLanguages = widget.initial.contentLanguages;
   String? _localLogoPath;
 
@@ -193,22 +191,9 @@ class _BrandVoiceFormState extends State<BrandVoiceForm> {
           : (restrictedText.contains(',') || restrictedText.contains('\n')
               ? restrictedText.split(RegExp(r'[,\n]+')).map((e) => e.trim()).where((e) => e.isNotEmpty).toList()
               : [restrictedText]),
-      primaryColor: _primaryColorHex,
-      secondaryColor: _secondaryColorHex,
-      accentColor: _secondaryColorHex,
       contentLanguages: _contentLanguages,
       metadata: nextMeta,
     ));
-  }
-
-  Color? _parseColor(String? hex) {
-    if (hex == null) return null;
-    final clean = hex.replaceAll('#', '').trim();
-    if (clean.length == 6) {
-      final val = int.tryParse('FF$clean', radix: 16);
-      if (val != null) return Color(val);
-    }
-    return null;
   }
 
   Future<void> _pickImage() async {
@@ -237,99 +222,6 @@ class _BrandVoiceFormState extends State<BrandVoiceForm> {
     setState(() => _localLogoPath = null);
     widget.onLogoPicked?.call(null);
     widget.onChanged(widget.initial.copyWith(logoUrl: null));
-  }
-
-  void _openColorPicker({required bool isPrimary}) {
-    final currentColorHex = isPrimary ? _primaryColorHex : _secondaryColorHex;
-    showBrandColorPickerSheet(
-      context,
-      title: isPrimary ? 'Select Primary Color' : 'Select Secondary Color',
-      currentColorHex: currentColorHex,
-      onClear: () {
-        setState(() {
-          if (isPrimary) {
-            _primaryColorHex = null;
-          } else {
-            _secondaryColorHex = null;
-          }
-        });
-        _emit();
-      },
-      onSelectHex: (hex) {
-        setState(() {
-          if (isPrimary) {
-            _primaryColorHex = hex;
-          } else {
-            _secondaryColorHex = hex;
-          }
-        });
-        _emit();
-      },
-    );
-  }
-
-  Widget _buildColorSelectorCard({
-    required String title,
-    required String? hex,
-    required bool isPrimary,
-  }) {
-    final parsed = _parseColor(hex);
-    final hasColor = parsed != null;
-
-    return Expanded(
-      child: InkWell(
-        onTap: () => _openColorPicker(isPrimary: isPrimary),
-        borderRadius: BorderRadius.circular(10),
-        child: Container(
-          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-          decoration: BoxDecoration(
-            color: AppTheme.surfaceElevated,
-            borderRadius: BorderRadius.circular(10),
-            border: Border.all(
-              color: hasColor ? parsed.withValues(alpha: 0.45) : AppTheme.borderSubtle,
-              width: hasColor ? 1.2 : 1,
-            ),
-          ),
-          child: Row(
-            children: [
-              Container(
-                width: 22,
-                height: 22,
-                decoration: BoxDecoration(
-                  color: parsed ??
-                      (isPrimary
-                          ? AppTheme.primary.withValues(alpha: 0.18)
-                          : AppTheme.accent.withValues(alpha: 0.18)),
-                  shape: BoxShape.circle,
-                ),
-                child: !hasColor
-                    ? Icon(Icons.palette_outlined, size: 12, color: AppTheme.textSecondary)
-                    : null,
-              ),
-              const SizedBox(width: 8),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(title, style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700)),
-                    Text(
-                      hasColor ? hex! : 'Tap to pick',
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        fontSize: 10.5,
-                        color: hasColor ? AppTheme.textPrimary : AppTheme.textMuted,
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-              Icon(Icons.keyboard_arrow_down_rounded, color: AppTheme.textMuted, size: 16),
-            ],
-          ),
-        ),
-      ),
-    );
   }
 
   Widget _longFormField({
@@ -472,7 +364,7 @@ class _BrandVoiceFormState extends State<BrandVoiceForm> {
                           style: TextStyle(fontWeight: FontWeight.w700, fontSize: 13.5),
                         ),
                         Text(
-                          hasImage ? 'Tap to replace · Brand colors below' : 'Tap to upload · Pick brand colors below',
+                          hasImage ? 'Tap to replace' : 'Tap to upload',
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
                           style: TextStyle(fontSize: 11, color: AppTheme.textSecondary),
@@ -488,22 +380,6 @@ class _BrandVoiceFormState extends State<BrandVoiceForm> {
                     icon: Icon(Icons.close_rounded, size: 16, color: AppTheme.textMuted),
                     tooltip: 'Remove',
                   ),
-              ],
-            ),
-            const SizedBox(height: 10),
-            Row(
-              children: [
-                _buildColorSelectorCard(
-                  title: 'Primary Color',
-                  hex: _primaryColorHex,
-                  isPrimary: true,
-                ),
-                const SizedBox(width: 8),
-                _buildColorSelectorCard(
-                  title: 'Secondary Color',
-                  hex: _secondaryColorHex,
-                  isPrimary: false,
-                ),
               ],
             ),
           ],

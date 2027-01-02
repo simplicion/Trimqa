@@ -1,4 +1,5 @@
 import { spawn } from 'child_process';
+import crypto from 'crypto';
 import fs from 'fs';
 import http from 'http';
 import os from 'os';
@@ -338,6 +339,7 @@ export interface RunRenderJobInput {
         agentAccountId: string;
         provider: AgentProviderId;
         parentJobId: string | null;
+        styleId?: string | null;
         sourceBundleKey?: string | null;
         prompt: string;
         instructions: unknown;
@@ -398,6 +400,14 @@ export interface RunRenderJobOutput {
     learnedStyleNotes?: string | null;
     transcriptText?: string | null;
     captionEditorOutputs?: CaptionEditorOutputFiles | null;
+    capsuleResult?: {
+        templateId: string;
+        capsuleR2Key: string;
+        capsuleSha256: string;
+        capsuleBytes: number;
+        learnedSummaryMd: string;
+        reusableFiles: string[];
+    } | null;
 }
 
 export class SandboxRenderError extends Error {
@@ -953,20 +963,62 @@ export async function runIsolatedRenderJob(input: RunRenderJobInput): Promise<Ru
         const instructionsObj = (job.instructions && typeof job.instructions === 'object'
             ? (job.instructions as Record<string, unknown>)
             : {});
+
+        // Restore private (userId, projectId, templateId) persistent workspace capsule if not already restoring a revision/resume
+        const capsuleMeta =
+            instructionsObj.capsuleMeta && typeof instructionsObj.capsuleMeta === 'object'
+                ? (instructionsObj.capsuleMeta as Record<string, unknown>)
+                : null;
+        if (
+            !checkpointRestored &&
+            capsuleMeta?.hasCapsule === true &&
+            typeof capsuleMeta.capsuleR2Key === 'string' &&
+            capsuleMeta.capsuleR2Key.startsWith(`video-agent/capsules/${input.job.userId}/`)
+        ) {
+            const capsuleCacheDir =
+                process.env.RENDER_CAPSULE_CACHE_DIR || path.join(os.tmpdir(), 'trimqa-capsules');
+            const safeTpl = String(capsuleMeta.templateId || 'tpl').replace(/[^a-zA-Z0-9._-]/g, '_');
+            const sha = String(capsuleMeta.capsuleSha256 || 'latest').replace(/[^a-zA-Z0-9._-]/g, '_');
+            const cachedTar = path.join(capsuleCacheDir, input.job.userId, `${safeTpl}_${sha}.tar.gz`);
+            let capsuleSourcePath: string | null = null;
+            if (fs.existsSync(cachedTar)) {
+                capsuleSourcePath = cachedTar;
+            } else {
+                try {
+                    await fs.promises.mkdir(path.dirname(cachedTar), { recursive: true, mode: 0o700 });
+                    await downloadArtifactFromR2(capsuleMeta.capsuleR2Key, cachedTar);
+                    capsuleSourcePath = cachedTar;
+                } catch {
+                    await fs.promises.rm(cachedTar, { force: true }).catch(() => {});
+                }
+            }
+            if (capsuleSourcePath) {
+                await new Promise<void>((resolve) => {
+                    const untar = spawn('tar', ['-xzf', capsuleSourcePath!, '-C', projectDir], { stdio: 'ignore' });
+                    untar.on('close', () => resolve());
+                    untar.on('error', () => resolve());
+                });
+            }
+        }
+
         const revisionPlan =
             instructionsObj.revisionPlan && typeof instructionsObj.revisionPlan === 'object'
                 ? (instructionsObj.revisionPlan as Record<string, unknown>)
                 : null;
         const selectedSkills = Array.isArray(instructionsObj.selectedSkills)
-            ? (instructionsObj.selectedSkills as Array<{ slug?: string; name?: string; category?: string; instructionsMd?: string }>)
+            ? (instructionsObj.selectedSkills as Array<{ slug?: string; name?: string; category?: string; isCustom?: boolean; instructionsMd?: string }>)
             : [];
         const indexLines: string[] = ['# Active Skills for This Render Job', ''];
         for (const skill of selectedSkills) {
             const safeSlug = String(skill.slug || 'skill').replace(/[^a-zA-Z0-9._-]/g, '_');
             const md = String(skill.instructionsMd || '').trim();
-            if (!md) continue;
-            await fs.promises.writeFile(path.join(skillsDir, `${safeSlug}.md`), md, 'utf8');
-            indexLines.push(`- **${skill.name || safeSlug}** (\`${skill.category || 'custom'}\`) -> \`/workspace/skills/${safeSlug}.md\``);
+            if (md) {
+                await fs.promises.writeFile(path.join(skillsDir, `${safeSlug}.md`), md, 'utf8');
+                indexLines.push(`- **${skill.name || safeSlug}** (\`${skill.category || 'custom'}\`) -> \`/workspace/skills/${safeSlug}.md\``);
+            } else {
+                // Built-in skills live pre-baked inside /opt/video-skills/<slug>.md (zero DB bloat!)
+                indexLines.push(`- **${skill.name || safeSlug}** (\`${skill.category || 'builtin'}\`) -> \`/opt/video-skills/${safeSlug}.md\``);
+            }
         }
         await fs.promises.writeFile(path.join(skillsDir, 'INDEX.md'), indexLines.join('\n') + '\n', 'utf8');
 
@@ -1081,9 +1133,13 @@ export async function runIsolatedRenderJob(input: RunRenderJobInput): Promise<Ru
             }
 
             const styleMdParts = [
-                `# Editing Style Profile: ${String(editingStyle.name || 'Custom Style')}`,
+                `# Template Profile: ${String(editingStyle.name || 'Custom Template')}`,
+                editingStyle.renderMode ? `- Capability Tier: ${String(editingStyle.renderMode).toUpperCase()}` : '',
                 editingStyle.description ? `\n## Overview\n${String(editingStyle.description)}` : '',
                 `\n## Guidelines & Aesthetic Rules\n${String(editingStyle.guidelinesPrompt || '')}`,
+                editingStyle.colorGuidelines
+                    ? `\n## Template Color Palette Rules\n${String(editingStyle.colorGuidelines)}`
+                    : '',
                 refLines.length > 0
                     ? `\n## Reference Media Files (Visual contact sheets auto-generated alongside)\n${refLines.join('\n')}`
                     : '',
@@ -1320,10 +1376,7 @@ export async function runIsolatedRenderJob(input: RunRenderJobInput): Promise<Ru
                 ? [
                       `# Strict Project Brand Identity & Preferences (${String(projCtx.projectName || 'Workspace')})`,
                       `- Project ID: ${String(projCtx.projectId || job.projectId || 'default')}`,
-                      `- Brand Identity Mode: ENABLED (MANDATORY: apply these Brand Colors and Content Language unless the user's own prompt/script/audio explicitly specifies different ones)`,
-                      projCtx.primaryColor ? `- Primary Brand Color: ${String(projCtx.primaryColor)}` : '',
-                      projCtx.secondaryColor ? `- Secondary Brand Color: ${String(projCtx.secondaryColor)}` : '',
-                      projCtx.brandFont ? `- Brand Display Font: ${String(projCtx.brandFont)}` : '',
+                      `- Brand Identity Mode: ENABLED (Apply Brand Name, Niche, Tone, Audience, Content Language, and Restrictions while following the selected Template's visual colors & look.)`,
                       projCtx.tone ? `- Brand Tone: ${String(projCtx.tone)}` : '',
                       projCtx.targetAudience ? `- Target Audience: ${String(projCtx.targetAudience)}` : '',
                       projCtx.spokenLanguage?.label
@@ -1336,7 +1389,6 @@ export async function runIsolatedRenderJob(input: RunRenderJobInput): Promise<Ru
                       Array.isArray(projCtx.forbiddenWords) && projCtx.forbiddenWords.length > 0
                           ? `- Forbidden Words (NEVER use): ${projCtx.forbiddenWords.join(', ')}`
                           : '',
-                      projCtx.visualStyleSummary ? `\n## Visual Brand Identity\n${String(projCtx.visualStyleSummary)}` : '',
                       projCtx.promptContext ? `\n## Brand Positioning Context\n${String(projCtx.promptContext)}` : '',
                       typeof projCtx.learnedPreferencesMd === 'string' && projCtx.learnedPreferencesMd.trim()
                           ? `\n## Learned User Editing Preferences (Strictly for This Project)\n${projCtx.learnedPreferencesMd.trim()}`
@@ -1345,7 +1397,7 @@ export async function runIsolatedRenderJob(input: RunRenderJobInput): Promise<Ru
                 : [
                       `# Workspace Context (${String(projCtx?.projectName || 'Workspace')})`,
                       `- Project ID: ${String(projCtx?.projectId || job.projectId || 'default')}`,
-                      `- Brand Identity Mode: DISABLED (User unchecked Brand Identity — follow ONLY the user prompt, script, uploaded voice/audio, and style settings for colors and language; do NOT force workspace brand colors or language.)`,
+                      `- Brand Identity Mode: DISABLED (User unchecked Brand Identity in Template — follow ONLY the Template guidelines/colors, user prompt, script, and uploaded voice/audio.)`,
                   ];
             if (ctxLines.length > 0) {
                 await fs.promises.writeFile(
@@ -1435,8 +1487,6 @@ export async function runIsolatedRenderJob(input: RunRenderJobInput): Promise<Ru
             '-e', 'REQUEST_JSON=/workspace/REQUEST.json',
             '-e', 'OUT_DIR=/workspace/out',
             '-e', `TRIMQA_USE_BRAND_IDENTITY=${useBrandIdentity ? '1' : '0'}`,
-            ...(useBrandIdentity && projCtx?.primaryColor ? ['-e', `TRIMQA_BRAND_PRIMARY_COLOR=${String(projCtx.primaryColor)}`] : []),
-            ...(useBrandIdentity && projCtx?.secondaryColor ? ['-e', `TRIMQA_BRAND_SECONDARY_COLOR=${String(projCtx.secondaryColor)}`] : []),
             ...(useBrandIdentity && projCtx?.spokenLanguage?.code
                 ? ['-e', `TRIMQA_SPOKEN_LANG=${String(projCtx.spokenLanguage.code)}:${String(projCtx.spokenLanguage.scriptMode || 'native')}`]
                 : []),
@@ -1732,6 +1782,71 @@ export async function runIsolatedRenderJob(input: RunRenderJobInput): Promise<Ru
             }
         }
 
+        // Pack thin private (userId, projectId, templateId) reusable capsule -> R2 Vault + NVMe LRU Cache
+        let capsuleResult: RunRenderJobOutput['capsuleResult'] = null;
+        const activeTemplateId =
+            (capsuleMeta && typeof capsuleMeta.templateId === 'string' && capsuleMeta.templateId.trim()) ||
+            (editingStyle && typeof editingStyle.id === 'string' && editingStyle.id.trim()) ||
+            (typeof input.job.styleId === 'string' && input.job.styleId.trim()) ||
+            '';
+        if (activeTemplateId && fs.existsSync(projectDir)) {
+            try {
+                const tplMemPath = path.join(projectDir, 'TEMPLATE_MEMORY.md');
+                let learnedSummary = '';
+                if (fs.existsSync(tplMemPath)) {
+                    learnedSummary = (await fs.promises.readFile(tplMemPath, 'utf8')).trim().slice(0, 1800);
+                } else if (learnedStyleNotes) {
+                    learnedSummary = learnedStyleNotes.slice(0, 1800);
+                    await fs.promises.writeFile(tplMemPath, learnedSummary + '\n', 'utf8');
+                }
+
+                const reusableDirs: string[] = [];
+                for (const rel of ['src/scenes', 'src/theme.tokens.ts', 'TEMPLATE_MEMORY.md']) {
+                    if (fs.existsSync(path.join(projectDir, rel))) reusableDirs.push(rel);
+                }
+
+                if (reusableDirs.length > 0) {
+                    const capTarPath = path.join(outDir, 'capsule.tar.gz');
+                    await new Promise<void>((resolve) => {
+                        const pack = spawn(
+                            'tar',
+                            ['--exclude=node_modules', '--exclude=.env*', '--exclude=.git', '-czf', capTarPath, '-C', projectDir, ...reusableDirs],
+                            { stdio: 'ignore' }
+                        );
+                        pack.on('close', () => resolve());
+                        pack.on('error', () => resolve());
+                    });
+                    if (fs.existsSync(capTarPath)) {
+                        const capBuf = await fs.promises.readFile(capTarPath);
+                        if (capBuf.length > 64 && capBuf.length <= 20 * 1024 * 1024) {
+                            const sha = crypto.createHash('sha256').update(capBuf).digest('hex');
+                            const scopedPid = String(input.job.projectId || '_root').replace(/[^a-zA-Z0-9._-]/g, '_');
+                            const safeTpl = activeTemplateId.replace(/[^a-zA-Z0-9._-]/g, '_');
+                            const r2Key = `video-agent/capsules/${input.job.userId}/${scopedPid}/${safeTpl}/capsule.tar.gz`;
+                            const uploadedCap = await uploadArtifactToR2(capTarPath, r2Key, 'application/gzip').catch(() => null);
+                            if (uploadedCap) {
+                                const capsuleCacheDir =
+                                    process.env.RENDER_CAPSULE_CACHE_DIR || path.join(os.tmpdir(), 'trimqa-capsules');
+                                const localCached = path.join(capsuleCacheDir, input.job.userId, `${safeTpl}_${sha}.tar.gz`);
+                                await fs.promises.mkdir(path.dirname(localCached), { recursive: true, mode: 0o700 }).catch(() => {});
+                                await fs.promises.copyFile(capTarPath, localCached).catch(() => {});
+                                capsuleResult = {
+                                    templateId: activeTemplateId,
+                                    capsuleR2Key: uploadedCap.key,
+                                    capsuleSha256: sha,
+                                    capsuleBytes: capBuf.length,
+                                    learnedSummaryMd: learnedSummary,
+                                    reusableFiles: reusableDirs,
+                                };
+                            }
+                        }
+                    }
+                }
+            } catch {
+                // Non-fatal capsule sync
+            }
+        }
+
         return {
             outputVideoKey: uploadedVideo.key,
             outputVideoUrl: uploadedVideo.url,
@@ -1744,6 +1859,7 @@ export async function runIsolatedRenderJob(input: RunRenderJobInput): Promise<Ru
             learnedStyleNotes,
             transcriptText,
             captionEditorOutputs,
+            capsuleResult,
         };
     } finally {
         if (ttsProxy) {

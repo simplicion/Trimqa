@@ -203,15 +203,24 @@ export function validateJobInstructionsAndAssets(params: {
     const raw = params.instructions && typeof params.instructions === 'object' ? { ...params.instructions } : {};
 
     const rawInputMode = raw.inputMode !== undefined ? String(raw.inputMode).toLowerCase().trim() : undefined;
-    if (rawInputMode !== undefined && !['video', 'script', 'voice'].includes(rawInputMode)) {
+    if (rawInputMode !== undefined && !['video', 'script', 'voice', 'audio'].includes(rawInputMode)) {
         throw new VideoAgentGuardError(
             400,
             'INVALID_INPUT_MODE',
-            'inputMode must be video, script, or voice.'
+            'inputMode must be video, script, or audio.'
         );
     }
     if (rawInputMode) {
-        raw.inputMode = rawInputMode;
+        // Canonicalize UI "audio" alias to "voice" internally for seamless worker compatibility
+        raw.inputMode = rawInputMode === 'audio' ? 'voice' : rawInputMode;
+    }
+
+    if (raw.renderMode !== undefined) {
+        const rm = String(raw.renderMode).toLowerCase().trim();
+        if (!['normal', '2d', '3d'].includes(rm)) {
+            throw new VideoAgentGuardError(400, 'INVALID_RENDER_MODE', 'renderMode must be normal, 2d, or 3d.');
+        }
+        raw.renderMode = rm;
     }
 
     const rawDurVal = raw.durationSec;
@@ -275,6 +284,8 @@ export function validateJobInstructionsAndAssets(params: {
     raw.enhanceBeauty = enhanceMedia ? raw.enhanceBeauty !== false : false;
     // Auto Volume Stabilization (-14 LUFS) defaults to ON unless explicitly disabled by user
     raw.stabilizeVolume = raw.stabilizeVolume !== false;
+    // Video optical-flow stabilization (Video mode only when requested by template)
+    raw.stabilizeVideo = raw.stabilizeVideo === true;
 
     const rawUpscale = String(raw.upscaleQuality || 'hd_1080').toLowerCase().trim();
     if (!['hd_1080', 'uhd_2k'].includes(rawUpscale)) {

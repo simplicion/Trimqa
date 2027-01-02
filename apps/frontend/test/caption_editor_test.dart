@@ -179,8 +179,9 @@ void main() {
       expect(find.byKey(const ValueKey('customize-case')), findsOneWidget);
       await tester.tap(find.text('Apply Format'));
       await tester.pumpAndSettle();
-      // Brand colours come first.
-      expect(find.bySemanticsLabel('Brand colour #123ABC'), findsWidgets);
+      // Project Brand Colours are completely removed; standard palette swatches render cleanly.
+      expect(find.bySemanticsLabel('Brand colour #123ABC'), findsNothing);
+      expect(find.bySemanticsLabel('Colour #22D3EE'), findsWidgets);
     });
 
     testWidgets('format sheet updates case and applies cleanly', (tester) async {
@@ -196,14 +197,14 @@ void main() {
       expect(got!.textCase, 'upper');
     });
 
-    testWidgets('a brand colour tap sets that colour; Reset calls back', (tester) async {
+    testWidgets('a palette colour tap sets that colour; Reset calls back', (tester) async {
       CaptionOverrides? got;
       var reset = 0;
       await pumpSheet(tester, _template(), onApply: (o, _) => got = o, onReset: () => reset++);
-      await tester.tap(find.byKey(const ValueKey('swatch-text-#123ABC')));
+      await tester.tap(find.byKey(const ValueKey('swatch-text-#22D3EE')));
       await tester.pumpAndSettle();
       await tester.tap(find.byKey(const ValueKey('customize-apply')));
-      expect(got!.colors['text'], '#123ABC');
+      expect(got!.colors['text'], '#22D3EE');
       await tester.tap(find.byKey(const ValueKey('customize-reset')));
       expect(reset, 1);
     });
